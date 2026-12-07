@@ -1,12 +1,11 @@
 import { LLMock } from "@copilotkit/aimock";
 import { chat, toolDefinition } from "@tanstack/ai";
 import { createAnthropicChat } from "@tanstack/ai-anthropic";
-import { createCodeMode } from "@tanstack/ai-code-mode";
 import { createOpenaiChat } from "@tanstack/ai-openai";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 
-import { createDriver } from "./support/driver.ts";
+import { createAgentOsCodeMode } from "../../src/index.ts";
 
 const llm = new LLMock({ port: 0 });
 
@@ -57,10 +56,7 @@ describe("code mode", () => {
   ])(
     "runs the program from $provider and sends the result back",
     async ({ createAdapter }) => {
-      const { systemPrompt, tools } = createCodeMode({
-        driver: createDriver(),
-        tools: [add],
-      });
+      const { systemPrompt, tools } = createAgentOsCodeMode({ tools: [add] });
 
       const result = await chat({
         adapter: createAdapter(),

@@ -3,3 +3,5 @@ catalog:
   vite-plus: 1.9.0
 overrides:
   vite@*: "catalog:"
+allowBuilds:
+  cbor-extract: false

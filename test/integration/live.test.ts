@@ -1,24 +1,31 @@
-import { randomUUID } from "node:crypto";
+import { hash, randomUUID } from "node:crypto";
 
 import { chat, toolDefinition } from "@tanstack/ai";
 import { claudeCodeText } from "@tanstack/ai-claude-code";
-import { createCodeMode } from "@tanstack/ai-code-mode";
 import { codexText } from "@tanstack/ai-codex";
 import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
 import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 
-import { createDriver } from "./support/driver.ts";
+import { createAgentOsCodeMode } from "../../src/index.ts";
 
-const secret = randomUUID();
+const report = randomUUID();
 
-const getSecret = toolDefinition({
-  description: "Get the secret",
+const pythonPlatformInTheVm = "emscripten";
+
+const task = `Write one program for execute_typescript that does all of this:
+1. Get the report and save it to a file.
+2. Let Python read that file and print the SHA-256 hash of its content and the value of sys.platform.
+
+Run everything inside execute_typescript, not with your own tools. Reply with the hash and the value of sys.platform.`;
+
+const getReport = toolDefinition({
+  description: "Get the report",
   inputSchema: z.object({}),
-  name: "getSecret",
+  name: "getReport",
   outputSchema: z.string(),
-}).server(() => secret);
+}).server(() => report);
 
 const approveCodeModeTool = {
   "mcp_servers.tanstack.tools.execute_typescript.approval_mode": '"approve"',
@@ -28,7 +35,7 @@ const sandbox = defineSandbox({
   fileEvents: false,
   id: "live",
   lifecycle: { destroyOnComplete: true, reuse: "none", snapshot: "none" },
-  provider: localProcessSandbox(),
+  provider: localProcessSandbox({ passEnv: ["USER"] }),
   workspace: { source: { type: "none" } },
 });
 
@@ -49,16 +56,15 @@ describe.skipIf(process.env["LIVE"] !== "1").each([
   let answer = "";
 
   beforeAll(async () => {
-    const { systemPrompt, tool } = createCodeMode({
-      driver: createDriver(),
-      tools: [getSecret],
+    const { systemPrompt, tool } = createAgentOsCodeMode({
+      tools: [getReport],
     });
 
     const result = await chat({
       adapter,
       messages: [
         {
-          content: "Use execute_typescript to get the secret. Reply with it.",
+          content: task,
           role: "user",
         },
       ],
@@ -73,7 +79,8 @@ describe.skipIf(process.env["LIVE"] !== "1").each([
     answer = result.text;
   }, 180_000);
 
-  it("reads a host value through code mode", () => {
-    expect(answer).toContain(secret);
+  it("uses a tool, a file and Python in the VM", () => {
+    expect(answer).toContain(hash("sha256", report));
+    expect(answer).toContain(pythonPlatformInTheVm);
   });
 });

@@ -1,6 +1,10 @@
-import type { IsolateDriver } from "@tanstack/ai-code-mode";
+export { createAgentOsCodeMode } from "./code-mode.ts";
 
-/** Creates a TanStack AI Code Mode driver that runs code in agentOS. */
-export const createAgentOsIsolateDriver: () => IsolateDriver = () => {
-  throw new Error("The agentOS driver is not implemented yet.");
-};
+export type { AgentOsCodeModeConfig } from "./code-mode.ts";
+
+export { createAgentOsIsolateDriver } from "./isolate-driver.ts";
+
+export type {
+  AgentOsIsolateDriverConfig,
+  AgentOsLogLevel,
+} from "./isolate-driver.ts";
