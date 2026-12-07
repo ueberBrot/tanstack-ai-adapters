@@ -1,0 +1,190 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import type { ToolBinding } from "@tanstack/ai-code-mode";
+
+import { drivers } from "./drivers.ts";
+import type { DriverName } from "./drivers.ts";
+
+const sumRecords = `
+  const records = Array.from({ length: 50_000 }, (_, id) => ({ group: id % 7, id, value: (id * 7919) % 1000 }));
+  const sorted = JSON.parse(JSON.stringify(records)).sort((a, b) => a.value - b.value || a.id - b.id);
+  const totals = {};
+  for (const { group, value } of sorted) totals[group] = (totals[group] ?? 0) + value;
+  return Object.values(totals).reduce((a, b) => a + b, 0);
+`;
+
+const programs = [
+  { code: "return 1", name: "Small program", runs: 30, value: 1 },
+  {
+    code: "return await ping({})",
+    name: "1 tool call",
+    runs: 30,
+    value: 1,
+  },
+  {
+    code: "let sum = 0; for (let i = 0; i < 20; i++) sum += await ping({}); return sum",
+    name: "20 tool calls, one after another",
+    runs: 10,
+    value: 20,
+  },
+  {
+    code: "const all = await Promise.all(Array.from({ length: 20 }, () => wait({}))); return all.length",
+    name: "20 tool calls at once, 50 ms each",
+    runs: 5,
+    value: 20,
+  },
+  {
+    code: "const fib = (n) => (n < 2 ? n : fib(n - 1) + fib(n - 2)); return fib(30)",
+    name: "Compute fib(30)",
+    runs: 5,
+    value: 832_040,
+  },
+  {
+    code: sumRecords,
+    name: "Sort and sum 50,000 records",
+    runs: 5,
+    value: 24_975_000,
+  },
+];
+
+const binding = (name: string, execute: ToolBinding["execute"]) => ({
+  description: "",
+  inputSchema: { properties: {}, type: "object" },
+  execute,
+  name,
+});
+
+const listProcesses = (pid: string): string[] => [
+  pid,
+  ...readdirSync(`/proc/${pid}/task`)
+    .flatMap((thread) =>
+      readFileSync(`/proc/${pid}/task/${thread}/children`, "utf-8").split(" ")
+    )
+    .filter((child) => child !== "")
+    .flatMap((child) => listProcesses(child)),
+];
+
+const readMemory = () => {
+  const kilobytes = listProcesses(String(process.pid)).map((pid) =>
+    Number(
+      /^Pss: +(?<size>\d+)/mu.exec(
+        readFileSync(`/proc/${pid}/smaps_rollup`, "utf-8")
+      )?.groups?.["size"]
+    )
+  );
+
+  return kilobytes.reduce((sum, size) => sum + size, 0) / 1024;
+};
+
+const isDriverName = (name: string): name is DriverName =>
+  Object.hasOwn(drivers, name);
+
+const driverName = process.argv[2] ?? "";
+
+if (!isDriverName(driverName)) {
+  throw new Error(`Unknown driver: ${driverName}`);
+}
+
+const memoryBefore = readMemory();
+const start = performance.now();
+
+const driver = await drivers[driverName]();
+
+const run = async (
+  { code, value }: { code: string; value: number },
+  tools: ToolBinding[] = []
+) => {
+  const begin = performance.now();
+
+  const context = await driver.createContext({
+    bindings: Object.fromEntries(
+      [
+        binding("ping", async () => await Promise.resolve(1)),
+        binding("wait", async () => {
+          await sleep(50);
+        }),
+        ...tools,
+      ].map((tool) => [tool.name, tool])
+    ),
+  });
+
+  const result = await context.execute(code);
+
+  await context.dispose();
+
+  if (result.value !== value) {
+    throw new Error(`Wrong result: ${JSON.stringify(result)}`);
+  }
+
+  return performance.now() - begin;
+};
+
+const repeat = async (
+  runs: number,
+  program: { code: string; value: number }
+): Promise<number[]> =>
+  runs === 0 ? [] : [await run(program), ...(await repeat(runs - 1, program))];
+
+const measure = async ([program, ...rest]: typeof programs): Promise<
+  [string, number[]][]
+> =>
+  program
+    ? [
+        [program.name, await repeat(program.runs, program)],
+        ...(await measure(rest)),
+      ]
+    : [];
+
+const small = { code: "return 1", value: 1 };
+
+await run(small);
+
+const firstProgram = performance.now() - start;
+
+await repeat(10, small);
+
+const samples = new Map([
+  ["First program, with loading the driver", [firstProgram]],
+  ...(await measure(programs)),
+]);
+
+const programCount = 20;
+const begin = performance.now();
+
+await Promise.all(
+  Array.from({ length: programCount }, async () => await run(small))
+);
+
+samples.set("20 small programs at once", [performance.now() - begin]);
+
+const allWaiting = Promise.withResolvers<null>();
+let waiting = 0;
+
+await Promise.all(
+  Array.from(
+    { length: programCount },
+    async () =>
+      await run({ code: "return await gate({})", value: 1 }, [
+        binding("gate", async () => {
+          waiting += 1;
+
+          if (waiting === programCount) {
+            samples.set("Memory with 20 running programs", [
+              readMemory() - memoryBefore,
+            ]);
+
+            allWaiting.resolve(null);
+          }
+
+          await allWaiting.promise;
+
+          return 1;
+        }),
+      ])
+  )
+);
+
+process.send?.(Object.fromEntries(samples), () => {
+  process.exit();
+});

@@ -68,6 +68,13 @@ export default defineConfig({
   },
   run: {
     tasks: {
+      bench: {
+        cache: false,
+        command: [
+          "docker build --file bench/Dockerfile --tag agentos-bench .",
+          "docker run --rm --cpuset-cpus 0-3 --memory 4g agentos-bench",
+        ],
+      },
       changeset: { cache: false, command: "changeset" },
       verify: {
         cache: false,
