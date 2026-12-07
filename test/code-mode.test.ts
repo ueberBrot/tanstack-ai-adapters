@@ -15,7 +15,7 @@ const add = toolDefinition({
   inputSchema: z.object({ a: z.number(), b: z.number() }),
   name: "add",
   outputSchema: z.number(),
-}).server(async ({ a, b }) => a + b);
+}).server(({ a, b }) => a + b);
 
 describe("code mode", () => {
   beforeAll(async () => {
@@ -33,7 +33,9 @@ describe("code mode", () => {
         ],
       }
     );
+
     llm.on({ toolResultContains: '"sum":42' }, { content: "The sum is 42." });
+
     await llm.start();
   });
 

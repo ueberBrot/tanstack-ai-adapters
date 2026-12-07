@@ -26,3 +26,7 @@ Run `vp toolchain` to show versions and relationships in the active Vite+ releas
 - [ ] If setup, runtime, or package-manager behavior looks wrong, run `vp env doctor` and include its output when asking for help.
 
 <!--VITE PLUS END-->
+
+## Before You Finish
+
+Run `vp check --fix --continue-on-error` to fix what it can and list every error left. Then run `vp run verify`. Change the code to satisfy a lint rule. Do not turn the rule off.

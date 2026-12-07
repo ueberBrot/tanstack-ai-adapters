@@ -4,6 +4,7 @@
     "lib": ["ES2024"],
     "module": "NodeNext",
     "types": ["node"],
+    "resolveJsonModule": true,
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "noFallthroughCasesInSwitch": true,
@@ -18,5 +19,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "vite.config.ts"]
+  "include": ["src", "test", "vite.config.ts"]
 }

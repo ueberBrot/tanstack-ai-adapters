@@ -6,13 +6,16 @@ import { createDriver } from "./support/driver.ts";
 
 const binding = (
   name: string,
-  execute: ToolBinding["execute"]
-): ToolBinding => ({
-  description: name,
-  execute,
-  inputSchema: { properties: {}, type: "object" },
-  name,
-});
+  respond: (
+    args: Parameters<ToolBinding["execute"]>[0]
+  ) => Awaited<ReturnType<ToolBinding["execute"]>>
+) =>
+  ({
+    description: name,
+    execute: async (args) => await respond(args),
+    inputSchema: { properties: {}, type: "object" },
+    name,
+  }) satisfies ToolBinding;
 
 const run = async (
   code: string,
@@ -46,7 +49,20 @@ describe("driver contract", () => {
   });
 
   it("runs tool calls in parallel", async () => {
-    const double = binding("double", async (args) => Number(args) * 2);
+    const bothStarted = Promise.withResolvers<null>();
+    const started: unknown[] = [];
+
+    const double = binding("double", async (args) => {
+      started.push(args);
+
+      if (started.length === 2) {
+        bothStarted.resolve(null);
+      }
+
+      await bothStarted.promise;
+
+      return Number(args) * 2;
+    });
 
     await expect(
       run("return await Promise.all([double(1), double(2)])", {
@@ -59,14 +75,9 @@ describe("driver contract", () => {
     "keeps every JSON value intact between host and sandbox",
     async (json) => {
       const value: unknown = JSON.parse(json);
-      const received: unknown[] = [];
-      const load = binding("load", async () => value);
-
-      const save = binding("save", async (args) => {
-        received.push(args);
-
-        return null;
-      });
+      const saved: unknown[] = [];
+      const load = binding("load", () => value);
+      const save = binding("save", (args) => saved.push(args));
 
       const result = await run(
         "const value = await load({}); await save(value); return value",
@@ -75,12 +86,12 @@ describe("driver contract", () => {
 
       expect(result).toMatchObject({ success: true });
       expect(result.value).toStrictEqual(value);
-      expect(received).toStrictEqual([value]);
+      expect(saved).toStrictEqual([value]);
     }
   );
 
   it("reports the error of a failed tool", async () => {
-    const fail = binding("fail", async () => {
+    const fail = binding("fail", () => {
       throw new Error("no stock");
     });
 
@@ -134,6 +145,7 @@ describe("driver contract", () => {
 
   it("refuses to run after dispose", async () => {
     const context = await createDriver().createContext({ bindings: {} });
+
     await context.dispose();
 
     await expect(context.execute("return 1")).resolves.toMatchObject({
@@ -148,6 +160,7 @@ describe("driver contract", () => {
     await expect(run("return typeof leak")).resolves.toMatchObject({
       value: "undefined",
     });
+
     expect({}).not.toHaveProperty("leak");
   });
 });

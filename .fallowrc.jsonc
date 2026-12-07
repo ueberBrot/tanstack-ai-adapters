@@ -3,7 +3,7 @@
   // `vp pack` loads both packages, so no file imports them.
   "ignoreDependencies": ["@arethetypeswrong/cli", "publint"],
   "health": {
-    "ignore": ["tests/**", "vite.config.ts"],
+    "ignore": ["test/**", "vite.config.ts"],
   },
   "rules": {
     "private-type-leaks": "error",

@@ -24,11 +24,8 @@
     "access": "public"
   },
   "scripts": {
-    "changeset": "changeset",
     "prepare": "vp config --no-agent",
-    "prepublishOnly": "vp pack",
-    "verify": "vp check --continue-on-error && vp test && vp pack && fallow",
-    "version-packages": "changeset version && vp fmt CHANGELOG.md package.json"
+    "release": "vp pack && changeset publish"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
@@ -36,6 +33,7 @@
     "@changesets/cli": "^3.1.0",
     "@copilotkit/aimock": "^1.49.2",
     "@fast-check/vitest": "^0.6.1",
+    "@interfere/landmines": "^0.4.0",
     "@tanstack/ai": "^1.11.0",
     "@tanstack/ai-anthropic": "^1.2.4",
     "@tanstack/ai-claude-code": "^1.1.0",
@@ -46,6 +44,9 @@
     "@tanstack/ai-sandbox": "^1.7.0",
     "@tanstack/ai-sandbox-local-process": "^1.0.1",
     "@types/node": "^26.6.5",
+    "eslint-plugin-jsdoc": "^65.7.2",
+    "eslint-plugin-sonarjs": "^4.2.3",
+    "eslint-plugin-tsdoc": "^0.5.4",
     "fallow": "^3.53.0",
     "publint": "^0.3.25",
     "ultracite": "^8.3.2",

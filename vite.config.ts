@@ -1,22 +1,47 @@
+import landmines from "@interfere/landmines/configs/all.json" with { type: "json" };
 import ultraciteFormat from "ultracite/oxfmt";
 import antiSlop from "ultracite/oxlint/anti-slop";
 import ultraciteCore from "ultracite/oxlint/core";
+import { selectJsPlugins } from "ultracite/oxlint/js-plugins";
 import ultraciteVitest from "ultracite/oxlint/vitest";
 import { defineConfig } from "vite-plus";
 
-// Installed agent skills are third-party code, so the toolchain leaves them alone.
-const agentFiles = [".agents/**", ".claude/**"];
+const thirdPartySkills = [".agents/**", ".claude/**"];
+
+const landminesRules = Object.fromEntries(
+  Object.keys(landmines.rules).map((rule) => [rule, "error"] as const)
+);
+
+const qualityAndDocs = selectJsPlugins(["sonarjs", "tsdoc", "jsdoc-js"]);
 
 export default defineConfig({
   fmt: {
     ...ultraciteFormat,
-    ignorePatterns: [...(ultraciteFormat.ignorePatterns ?? []), ...agentFiles],
+    ignorePatterns: [
+      ...(ultraciteFormat.ignorePatterns ?? []),
+      ...thirdPartySkills,
+    ],
   },
   lint: {
     env: { node: true },
-    extends: [ultraciteCore, ultraciteVitest, antiSlop],
-    ignorePatterns: [...(ultraciteCore.ignorePatterns ?? []), ...agentFiles],
-    jsPlugins: antiSlop.jsPlugins ?? [],
+    extends: [
+      ultraciteCore,
+      ultraciteVitest,
+      antiSlop,
+      qualityAndDocs,
+      { jsPlugins: landmines.jsPlugins, rules: landminesRules },
+    ],
+    ignorePatterns: [
+      ...(ultraciteCore.ignorePatterns ?? []),
+      ...thirdPartySkills,
+    ],
+    jsPlugins: [
+      ...(antiSlop.jsPlugins ?? []),
+      { name: "jsdoc-js", specifier: "eslint-plugin-jsdoc" },
+      { name: "sonarjs", specifier: "eslint-plugin-sonarjs" },
+      { name: "tsdoc", specifier: "eslint-plugin-tsdoc" },
+      ...landmines.jsPlugins,
+    ],
     options: {
       denyWarnings: true,
       typeAware: true,
@@ -24,12 +49,9 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["tests/**"],
-        plugins: ["eslint", "typescript", "vitest"],
+        files: ["test/**"],
+        plugins: ["vitest"],
         rules: {
-          // Fake tools are async to match the interface, but have nothing to await.
-          "eslint/require-await": "off",
-          "typescript/require-await": "off",
           "vitest/no-standalone-expect": [
             "error",
             { additionalTestBlockFunctions: ["propertyIt.prop"] },
@@ -44,10 +66,28 @@ export default defineConfig({
     exports: true,
     publint: { level: "error", strict: true },
   },
+  run: {
+    tasks: {
+      changeset: { cache: false, command: "changeset" },
+      verify: {
+        cache: false,
+        command: [
+          "vp check --continue-on-error",
+          "vp test",
+          "vp pack",
+          "fallow",
+        ],
+      },
+      "version-packages": {
+        cache: false,
+        command: ["changeset version", "vp fmt CHANGELOG.md package.json"],
+      },
+    },
+  },
   staged: {
     "*": "vp check --fix",
   },
   test: {
-    include: ["tests/**/*.test.ts"],
+    include: ["test/**/*.test.ts"],
   },
 });
