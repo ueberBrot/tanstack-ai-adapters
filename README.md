@@ -22,7 +22,7 @@ Use another driver in these cases:
 | --- | --- |
 | The code only calls tools and reshapes the results | `@tanstack/ai-isolate-quickjs`. It is faster and uses less memory. |
 | Many strangers run code on one server | A cloud sandbox such as E2B or Daytona. All agentOS VMs share one process by default, so a crash stops all of them. |
-| You need Windows, Alpine Linux or a stable release | `@tanstack/ai-isolate-quickjs`. This package uses a release candidate of agentOS 0.5. |
+| You need Windows, Alpine Linux or a stable release | `@tanstack/ai-isolate-quickjs`. agentOS does not support the first two, and this package uses a pre-release of it. |
 
 A small program takes about 13 ms here and 0.5 ms in QuickJS. Twenty programs at once use about 430 MB here and 60 MB in QuickJS. For heavy computation, agentOS is 6 to 9 times as fast as QuickJS. See the [benchmarks](bench/README.md).
 
@@ -88,8 +88,6 @@ createAgentOsCodeMode({
 ```
 
 With `network: "allow"`, programs can open every public address. They can then also send the results of your tools to any server, so prefer a list of addresses.
-
-Programs use `fetch` for requests. Python works too, but in agentOS 0.5.0-rc.6 it cannot access the internet when a program starts it. Load the data with `fetch`, save it to a file and read that file in Python.
 
 ## Good to know
 
