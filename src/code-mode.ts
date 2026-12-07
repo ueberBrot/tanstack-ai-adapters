@@ -19,9 +19,13 @@ const describeNetwork = (network: NetworkPermissions = "deny") => {
     return "There is no internet access.";
   }
 
-  return network === "allow"
-    ? "Internet access is available, for example with `fetch`."
-    : "Internet access is limited. Requests to some addresses are blocked.";
+  const access =
+    network === "allow"
+      ? "Internet access is available."
+      : "Internet access is limited. Requests to some addresses are blocked.";
+
+  // WARNING: Remove the Python note when https://github.com/rivet-dev/agentos/issues/2170 is fixed.
+  return `${access} Use \`fetch\` for requests, because Python has no internet access.`;
 };
 
 const shellNote =

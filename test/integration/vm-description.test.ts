@@ -29,7 +29,7 @@ describe("VM description for the model", () => {
   it.each<{ text: string; vm?: AgentOsCodeModeConfig["vm"] }>([
     { text: "There is no internet access." },
     {
-      text: "Internet access is available",
+      text: "Internet access is available. Use `fetch` for requests, because Python has no internet access.",
       vm: { permissions: { network: "allow" } },
     },
     {
