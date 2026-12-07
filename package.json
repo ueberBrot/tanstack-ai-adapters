@@ -1,5 +1,5 @@
 {
-  "name": "tanstack-ai-isolate-agentos",
+  "name": "@ueberbrot/tanstack-ai-isolate-agentos",
   "version": "0.0.0",
   "description": "agentOS isolate driver for TanStack AI Code Mode.",
   "homepage": "https://github.com/ueberBrot/tanstack-ai-isolate-agentos#readme",
