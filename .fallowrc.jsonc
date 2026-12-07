@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/fallow/schema.json",
+  // `vp pack` loads both packages, so no file imports them.
+  "ignoreDependencies": ["@arethetypeswrong/cli", "publint"],
+  "health": {
+    "ignore": ["tests/**", "vite.config.ts"],
+  },
+  "rules": {
+    "private-type-leaks": "error",
+    "unused-dev-dependencies": "error",
+  },
+}

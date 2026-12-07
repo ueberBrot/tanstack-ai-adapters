@@ -1,0 +1,65 @@
+{
+  "name": "tanstack-ai-isolate-agentos",
+  "version": "0.0.0",
+  "description": "agentOS isolate driver for TanStack AI Code Mode.",
+  "homepage": "https://github.com/ueberBrot/tanstack-ai-isolate-agentos#readme",
+  "bugs": {
+    "url": "https://github.com/ueberBrot/tanstack-ai-isolate-agentos/issues"
+  },
+  "license": "ISC",
+  "author": "Maurice de Bruyn",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ueberBrot/tanstack-ai-isolate-agentos.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "changeset": "changeset",
+    "prepare": "vp config --no-agent",
+    "prepublishOnly": "vp pack",
+    "verify": "vp check --continue-on-error && vp test && vp pack && fallow",
+    "version-packages": "changeset version && vp fmt CHANGELOG.md package.json"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@changesets/changelog-github": "^2.0.1",
+    "@changesets/cli": "^3.1.0",
+    "@copilotkit/aimock": "^1.49.2",
+    "@fast-check/vitest": "^0.6.1",
+    "@tanstack/ai": "^1.11.0",
+    "@tanstack/ai-anthropic": "^1.2.4",
+    "@tanstack/ai-claude-code": "^1.1.0",
+    "@tanstack/ai-code-mode": "^1.2.0",
+    "@tanstack/ai-codex": "^1.2.0",
+    "@tanstack/ai-isolate-quickjs": "^1.1.0",
+    "@tanstack/ai-openai": "^1.2.1",
+    "@tanstack/ai-sandbox": "^1.7.0",
+    "@tanstack/ai-sandbox-local-process": "^1.0.1",
+    "@types/node": "^26.6.5",
+    "fallow": "^3.53.0",
+    "publint": "^0.3.25",
+    "ultracite": "^8.3.2",
+    "vite-plus": "catalog:",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@tanstack/ai-code-mode": "^1.2.0"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.26.0",
+      "onFail": "download"
+    }
+  }
+}
