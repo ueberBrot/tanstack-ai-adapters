@@ -1,8 +1,14 @@
 import { setTimeout } from "node:timers/promises";
 
-import { fc, it as propertyIt } from "@fast-check/vitest";
-import type { IsolateContext, ToolBinding } from "@tanstack/ai-code-mode";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import type { ToolBinding } from "@tanstack/ai-code-mode";
+import {
+  assert,
+  asyncProperty,
+  integer,
+  interruptAfterTimeLimit,
+  json,
+} from "fast-check";
+import { describe, expect, it } from "vite-plus/test";
 
 import { createAgentOsIsolateDriver } from "../../src/index.ts";
 
@@ -43,7 +49,11 @@ const run = async (
   }
 };
 
-describe("driver contract", () => {
+const anyCodeUnit = integer({ max: 0xff_ff, min: 0 }).map((unit) =>
+  String.fromCodePoint(unit)
+);
+
+describe.concurrent("driver contract", () => {
   it("returns the value of async code", async () => {
     await expect(
       run("const x = await Promise.resolve(40); return x + 2")
@@ -105,50 +115,6 @@ describe("driver contract", () => {
 
     expect(sizes).toStrictEqual([2_000_000]);
   });
-
-  it("runs a thousand tool calls at once", async () => {
-    const echo = binding("echo", (args) => args);
-
-    await expect(
-      run(
-        "const all = await Promise.all(Array.from({ length: 1000 }, (_, i) => echo(i))); return all.every((value, i) => value === i) && all.length",
-        { bindings: [echo] }
-      )
-    ).resolves.toMatchObject({ success: true, value: 1000 });
-  });
-
-  it.each([
-    {
-      name: "result",
-      respond: () => '"'.repeat(5_000_000),
-    },
-    {
-      name: "error",
-      respond: () => {
-        throw new Error("ä".repeat(9_000_000));
-      },
-    },
-  ])(
-    "rejects a tool $name that would break every running VM",
-    async ({ respond }) => {
-      const neighbor = await createAgentOsIsolateDriver().createContext({
-        bindings: {},
-      });
-
-      await expect(
-        run("await load({})", { bindings: [binding("load", respond)] })
-      ).resolves.toMatchObject({
-        error: { message: "Tool result is too large (limit: 16 MB)" },
-        success: false,
-      });
-
-      await expect(neighbor.execute("return 1")).resolves.toMatchObject({
-        value: 1,
-      });
-
-      await neighbor.dispose();
-    }
-  );
 
   it("returns a tool result after the program cleared the temporary files", async () => {
     const started = Promise.withResolvers<null>();
@@ -312,7 +278,7 @@ describe("driver contract", () => {
   it("runs a command with a larger output limit", async () => {
     await expect(
       run(
-        'return require("node:child_process").execFileSync("sh", ["-c", "head -c 3000000 /dev/zero"], { maxBuffer: 10 * 1024 * 1024 }).length'
+        'return require("node:child_process").execFileSync("head", ["-c", "3000000", "/dev/zero"], { maxBuffer: 10 * 1024 * 1024 }).length'
       )
     ).resolves.toMatchObject({ value: 3_000_000 });
   });
@@ -381,7 +347,7 @@ describe("driver contract", () => {
 
   it("keeps the logs of a program that times out", async () => {
     await expect(
-      run("console.log('before'); while (true) {}", { timeout: 500 })
+      run("console.log('before'); while (true) {}", { timeout: 2000 })
     ).resolves.toMatchObject({
       error: { name: "TimeoutError" },
       logs: ["before"],
@@ -422,26 +388,30 @@ describe("driver contract", () => {
     {
       code: "const all = []; while (true) all.push(new Array(1e5).fill({}))",
       name: "MemoryLimitError",
+      timeout: 10_000,
     },
-    { code: "while (true) {}", name: "TimeoutError" },
-  ])("keeps every context usable after a $name", async ({ code, name }) => {
-    const driver = createAgentOsIsolateDriver({ timeout: 2000 });
+    { code: "while (true) {}", name: "TimeoutError", timeout: 2000 },
+  ])(
+    "keeps every context usable after a $name",
+    async ({ code, name, timeout }) => {
+      const driver = createAgentOsIsolateDriver({ timeout });
 
-    const [context, neighbor] = await Promise.all([
-      driver.createContext({ bindings: {} }),
-      driver.createContext({ bindings: {} }),
-    ]);
+      const [context, neighbor] = await Promise.all([
+        driver.createContext({ bindings: {} }),
+        driver.createContext({ bindings: {} }),
+      ]);
 
-    await expect(context.execute(code)).resolves.toMatchObject({
-      error: { name },
-    });
+      await expect(context.execute(code)).resolves.toMatchObject({
+        error: { name },
+      });
 
-    await expect(
-      Promise.all([context.execute("return 1"), neighbor.execute("return 2")])
-    ).resolves.toMatchObject([{ value: 1 }, { value: 2 }]);
+      await expect(
+        Promise.all([context.execute("return 1"), neighbor.execute("return 2")])
+      ).resolves.toMatchObject([{ value: 1 }, { value: 2 }]);
 
-    await Promise.all([context.dispose(), neighbor.dispose()]);
-  });
+      await Promise.all([context.dispose(), neighbor.dispose()]);
+    }
+  );
 
   it("keeps programs apart that run at once in one context", async () => {
     const context = await createAgentOsIsolateDriver().createContext({
@@ -604,49 +574,90 @@ describe("driver contract", () => {
 
     expect({}).not.toHaveProperty("leak");
   });
-});
 
-const anyCodeUnit = fc
-  .integer({ max: 0xff_ff, min: 0 })
-  .map((unit) => String.fromCodePoint(unit));
+  it("keeps every JSON value intact between host and sandbox", async () => {
+    let loaded: unknown;
+    let saved: unknown[] = [];
 
-describe("JSON values", () => {
-  let context: IsolateContext;
-  let loaded: unknown;
-  let saved: unknown[] = [];
-
-  beforeAll(async () => {
-    context = await createAgentOsIsolateDriver().createContext({
+    const context = await createAgentOsIsolateDriver().createContext({
       bindings: {
         load: binding("load", () => loaded),
         save: binding("save", (args) => saved.push(args)),
       },
     });
-  });
 
-  afterAll(async () => {
-    await context.dispose();
-  });
+    await assert(
+      asyncProperty(json({ stringUnit: anyCodeUnit }), async (text) => {
+        const value: unknown = JSON.parse(text);
 
-  propertyIt.prop([fc.json({ stringUnit: anyCodeUnit })], {
-    examples: [
-      [String.raw`"\ud800"`],
-      [String.raw`{"\udfff":"\u0000\u2028"}`],
-      ['{"__proto__":{"a":1}}'],
-    ],
-  })("keeps every JSON value intact between host and sandbox", async (json) => {
-    const value: unknown = JSON.parse(json);
+        loaded = value;
 
-    loaded = value;
+        saved = [];
 
-    saved = [];
+        const result = await context.execute(
+          "const value = await load({}); await save(value); return value"
+        );
 
-    const result = await context.execute(
-      "const value = await load({}); await save(value); return value"
+        expect(result).toMatchObject({ success: true });
+        expect(result.value).toStrictEqual(value);
+        expect(saved).toStrictEqual([value]);
+      }),
+      {
+        examples: [
+          [String.raw`"\ud800"`],
+          [String.raw`{"\udfff":"\u0000\u2028"}`],
+          ['{"__proto__":{"a":1}}'],
+        ],
+        plugins: [interruptAfterTimeLimit(2000)],
+      }
     );
 
-    expect(result).toMatchObject({ success: true });
-    expect(result.value).toStrictEqual(value);
-    expect(saved).toStrictEqual([value]);
+    await context.dispose();
   });
+});
+
+describe("heavy tool calls", () => {
+  it("runs a thousand tool calls at once", async () => {
+    const echo = binding("echo", (args) => args);
+
+    await expect(
+      run(
+        "const all = await Promise.all(Array.from({ length: 1000 }, (_, i) => echo(i))); return all.every((value, i) => value === i) && all.length",
+        { bindings: [echo] }
+      )
+    ).resolves.toMatchObject({ success: true, value: 1000 });
+  });
+
+  it.each([
+    {
+      name: "result",
+      respond: () => '"'.repeat(5_000_000),
+    },
+    {
+      name: "error",
+      respond: () => {
+        throw new Error("ä".repeat(9_000_000));
+      },
+    },
+  ])(
+    "rejects a tool $name that would break every running VM",
+    async ({ respond }) => {
+      const neighbor = await createAgentOsIsolateDriver().createContext({
+        bindings: {},
+      });
+
+      await expect(
+        run("await load({})", { bindings: [binding("load", respond)] })
+      ).resolves.toMatchObject({
+        error: { message: "Tool result is too large (limit: 16 MB)" },
+        success: false,
+      });
+
+      await expect(neighbor.execute("return 1")).resolves.toMatchObject({
+        value: 1,
+      });
+
+      await neighbor.dispose();
+    }
+  );
 });

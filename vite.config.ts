@@ -47,18 +47,6 @@ export default defineConfig({
       typeAware: true,
       typeCheck: true,
     },
-    overrides: [
-      {
-        files: ["test/**"],
-        plugins: ["vitest"],
-        rules: {
-          "vitest/no-standalone-expect": [
-            "error",
-            { additionalTestBlockFunctions: ["propertyIt.prop"] },
-          ],
-        },
-      },
-    ],
   },
   pack: {
     attw: { level: "error", profile: "esm-only" },

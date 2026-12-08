@@ -8,23 +8,41 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
-  verify:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A download is faster than the GitHub cache here, and nobody can tamper with it.
+      - &setup
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          cache: false
+          require-lockfile: true
+          runtime: node@24
+      - run: pnpm exec vp check
+      - run: pnpm exec vp pack
+      - run: pnpm exec fallow
+
+  test:
+    name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2.2.0
-        with:
-          bun-version: 1.4.5
-      - uses: voidzero-dev/setup-vp@v1.22.0
-        with:
-          node-version: "24"
-          cache: true
-      - run: vp run verify
+      - *checkout
+      - *setup
+      - run: pnpm runtime set bun 1.4.5 --global
+      - run: pnpm exec vp test

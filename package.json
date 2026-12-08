@@ -36,7 +36,6 @@
     "@changesets/changelog-github": "^2.0.1",
     "@changesets/cli": "^3.1.0",
     "@copilotkit/aimock": "^1.49.2",
-    "@fast-check/vitest": "^0.6.1",
     "@interfere/landmines": "^0.4.0",
     "@tanstack/ai": "^1.11.0",
     "@tanstack/ai-anthropic": "^1.2.4",
@@ -54,6 +53,7 @@
     "eslint-plugin-sonarjs": "^4.2.3",
     "eslint-plugin-tsdoc": "^0.5.4",
     "fallow": "^3.53.0",
+    "fast-check": "^4.11.0",
     "publint": "^0.3.25",
     "ultracite": "^8.3.2",
     "vite-plus": "catalog:"
