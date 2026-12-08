@@ -1,6 +1,7 @@
 export const guestProgram = String.raw`(async () => {
   const { execFile } = require("node:child_process");
-  const { unlinkSync, writeFileSync } = require("node:fs");
+  const { randomUUID } = require("node:crypto");
+  const { rmSync, writeFileSync } = require("node:fs");
   const { inspect, promisify } = require("node:util");
   const runCommand = promisify(execFile);
   const write = process.stdout.write.bind(process.stdout);
@@ -30,6 +31,10 @@ export const guestProgram = String.raw`(async () => {
     warn: logger("WARN: "),
   });
 
+  process.on("unhandledRejection", (reason) => {
+    logger("ERROR: ")("Unhandled rejection:", reason);
+  });
+
   const waiting = [];
   let freeSlots = 128;
 
@@ -46,7 +51,7 @@ export const guestProgram = String.raw`(async () => {
   };
 
   const sendRequest = async (request) => {
-    const file = "/tmp/tanstack-" + crypto.randomUUID() + ".json";
+    const file = "/tmp/tanstack-" + randomUUID() + ".json";
     writeFileSync(file, JSON.stringify(request));
     try {
       const { stdout } = await runCommand(
@@ -56,7 +61,7 @@ export const guestProgram = String.raw`(async () => {
       );
       return JSON.parse(JSON.parse(stdout).result);
     } finally {
-      unlinkSync(file);
+      rmSync(file, { force: true });
     }
   };
 
@@ -71,11 +76,19 @@ export const guestProgram = String.raw`(async () => {
     };
   }
 
+  const respond = (outcome) => {
+    const response = JSON.stringify(outcome);
+    if (Buffer.byteLength(JSON.stringify(response)) <= 8_300_000) {
+      return response;
+    }
+    throw new RangeError("Program result is too large (limit: 8 MB)");
+  };
+
   const AsyncFunction = (async () => {}).constructor;
 
   try {
     const value = await new AsyncFunction(inputs.code)();
-    return JSON.stringify({ success: true, value });
+    return respond({ success: true, value });
   } catch (thrown) {
     const error =
       thrown instanceof Error

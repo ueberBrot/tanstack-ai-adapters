@@ -37,7 +37,9 @@ describe.each([
         tools: [{ ...tool, execute: () => 1 }],
       });
 
-      await run.execute({ typescriptCode: "return 1" });
+      await run.execute({
+        typescriptCode: 'require("node:child_process").execFileSync("sh", ["-c", "true"])',
+      });
     `;
 
     ({ stderr } = spawnSync(

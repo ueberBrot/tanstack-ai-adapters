@@ -1,3 +1,5 @@
+import { setTimeout } from "node:timers/promises";
+
 import { fc, it as propertyIt } from "@fast-check/vitest";
 import type { IsolateContext, ToolBinding } from "@tanstack/ai-code-mode";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -148,6 +150,50 @@ describe("driver contract", () => {
     }
   );
 
+  it("returns a tool result after the program cleared the temporary files", async () => {
+    const started = Promise.withResolvers<null>();
+    const cleared = Promise.withResolvers<null>();
+
+    const load = binding("load", async () => {
+      started.resolve(null);
+
+      await cleared.promise;
+
+      return 1;
+    });
+
+    const waitForStart = binding(
+      "waitForStart",
+      async () => await started.promise
+    );
+
+    const finish = binding("finish", () => {
+      cleared.resolve(null);
+    });
+
+    await expect(
+      run(
+        `
+          const { readdirSync, rmSync } = require("node:fs");
+          const result = load({});
+          await waitForStart({});
+          for (const file of readdirSync("/tmp")) rmSync("/tmp/" + file, { recursive: true });
+          await finish({});
+          return await result;
+        `,
+        { bindings: [finish, load, waitForStart] }
+      )
+    ).resolves.toMatchObject({ success: true, value: 1 });
+  });
+
+  it("calls a tool that has the name of a global", async () => {
+    await expect(
+      run("return await crypto({})", {
+        bindings: [binding("crypto", () => 1)],
+      })
+    ).resolves.toMatchObject({ success: true, value: 1 });
+  });
+
   it("survives a tool error that is not valid Unicode", async () => {
     const fail = binding("fail", (args) => {
       throw new Error(`unknown item ${String(args)}`);
@@ -233,14 +279,68 @@ describe("driver contract", () => {
     });
   });
 
-  it("reports the text of an unhandled rejection", async () => {
-    const result = await run(
-      "Promise.reject(new Error('lost')); await new Promise((resolve) => setTimeout(resolve, 1000))"
-    );
+  it("lets a program catch a tool error later", async () => {
+    const fail = binding("fail", () => {
+      throw new Error("no stock");
+    });
 
-    expect(result.success).toBeFalsy();
-    expect(result.error?.message).toContain("lost");
+    const wait = binding("wait", async () => {
+      await setTimeout(200);
+    });
+
+    await expect(
+      run(
+        "const stock = (async () => await fail({}))(); await wait({}); try { await stock } catch (error) { return error.message }",
+        { bindings: [fail, wait] }
+      )
+    ).resolves.toMatchObject({ success: true, value: "no stock" });
   });
+
+  it("logs an unhandled rejection", async () => {
+    await expect(
+      run(
+        "Promise.reject(new Error('lost')); await new Promise((resolve) => setTimeout(resolve, 100)); return 1"
+      )
+    ).resolves.toMatchObject({
+      logs: [
+        expect.stringContaining("ERROR: Unhandled rejection: Error: lost"),
+      ],
+      value: 1,
+    });
+  });
+
+  it("runs a command with a larger output limit", async () => {
+    await expect(
+      run(
+        'return require("node:child_process").execFileSync("sh", ["-c", "head -c 3000000 /dev/zero"], { maxBuffer: 10 * 1024 * 1024 }).length'
+      )
+    ).resolves.toMatchObject({ value: 3_000_000 });
+  });
+
+  it("keeps the logs when the return value is too large", async () => {
+    await expect(
+      run("console.log('before'); return 'a'.repeat(9_000_000)")
+    ).resolves.toMatchObject({
+      error: { message: "Program result is too large (limit: 8 MB)" },
+      logs: ["before"],
+      success: false,
+    });
+  });
+
+  it.each([
+    { depth: 1000, success: true },
+    { depth: 100_000, success: false },
+  ])(
+    "returns only values that the host can serialize: $depth levels",
+    async ({ depth, success }) => {
+      const result = await run(
+        `let value = []; for (let i = 1; i < ${depth}; i++) value = [value]; return value`
+      );
+
+      expect(result.success).toBe(success);
+      expect(() => JSON.stringify(result)).not.toThrow();
+    }
+  );
 
   it("captures console output", async () => {
     await expect(

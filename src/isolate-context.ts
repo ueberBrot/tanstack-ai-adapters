@@ -1,5 +1,9 @@
 import type { AgentOs, CodeEvaluationResult } from "@rivet-dev/agentos";
-import type { IsolateContext, NormalizedError } from "@tanstack/ai-code-mode";
+import type {
+  ExecutionResult,
+  IsolateContext,
+  NormalizedError,
+} from "@tanstack/ai-code-mode";
 import { z } from "zod";
 
 import { guestProgram } from "./guest-program.ts";
@@ -27,9 +31,27 @@ const limitErrors = new Map<string, NormalizedError>([
   ],
 ]);
 
-const readOutcome = ({ error, stderr = "", value }: CodeEvaluationResult) => {
+const maximumDepth = 1000;
+
+const isTooDeep = (value: ExecutionResult["value"], depth = 0): boolean =>
+  value instanceof Object &&
+  (depth === maximumDepth ||
+    Object.values(value).some((item) => isTooDeep(item, depth + 1)));
+
+const readOutcome = (
+  { error, value }: CodeEvaluationResult,
+  stderr: string
+) => {
   if (!error) {
-    return outcomeSchema.parse(JSON.parse(z.string().parse(value)));
+    const outcome = outcomeSchema.parse(JSON.parse(z.string().parse(value)));
+
+    if (outcome.success && isTooDeep(outcome.value)) {
+      throw new RangeError(
+        `Return value is nested too deeply (limit: ${maximumDepth} levels)`
+      );
+    }
+
+    return outcome;
   }
 
   const message = stderr.trim();
@@ -43,7 +65,27 @@ const readOutcome = ({ error, stderr = "", value }: CodeEvaluationResult) => {
   };
 };
 
-const readLogs = (stdout = "") =>
+const maximumOutputBytes = 1024 * 1024;
+
+const createOutput = () => {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+
+  return {
+    add: (chunk: Uint8Array) => {
+      const kept = chunk.slice(0, maximumOutputBytes - size);
+
+      if (kept.length > 0) {
+        chunks.push(kept);
+
+        size += kept.length;
+      }
+    },
+    read: () => Buffer.concat(chunks).toString(),
+  };
+};
+
+const readLogs = (stdout: string) =>
   stdout
     .split("\n")
     .filter((line) => line !== "")
@@ -81,20 +123,32 @@ export const createAgentOsIsolateContext = (options: {
   let disposed = false;
 
   const run = async (code: string, signal?: AbortSignal) => {
+    const stdout = createOutput();
+    const stderr = createOutput();
+
     try {
       const result = await vm.javascript.evaluate(guestProgram, {
         inputs: { code, names },
-        output: { capture: "all" },
+        onStderr: stderr.add,
+        onStdout: stdout.add,
+        output: { capture: "none" },
         timeoutMs: timeout,
         ...(signal && { signal }),
       });
 
-      return { ...readOutcome(result), logs: readLogs(result.stdout) };
+      return {
+        ...readOutcome(result, stderr.read()),
+        logs: readLogs(stdout.read()),
+      };
     } catch (error) {
       const { message, name } =
         error instanceof Error ? error : new Error(String(error));
 
-      return { error: { message, name }, logs: [], success: false as const };
+      return {
+        error: { message, name },
+        logs: readLogs(stdout.read()),
+        success: false as const,
+      };
     }
   };
 

@@ -23,13 +23,17 @@ export interface AgentOsIsolateDriverConfig {
    * if it is not set. All VMs share one agentOS process, so the first VM decides.
    */
   logLevel?: AgentOsLogLevel;
-  /** Memory limit for each process in the VM, in MB. At least 16. Defaults to 128. */
+  /**
+   * Memory limit for each JavaScript process in the VM, in MB. At least 16.
+   * Defaults to 128. Python has its own limits in `vm.limits.python`.
+   */
   memoryLimit?: number;
   /** Time limit for a program in ms. Defaults to 30000. */
   timeout?: number;
   /**
    * Options for the agentOS VM, such as permissions, mounts and limits. Programs
-   * have no internet access unless `permissions.network` allows it.
+   * have no internet access unless `permissions.network` allows it. Programs and
+   * tool calls need the Node.js module `child_process`, so do not block it.
    */
   vm?: Omit<AgentOsOptions, "hostFunctions">;
 }
@@ -85,10 +89,13 @@ const createLimits = (
     maxTimeoutMs: Math.max(300_000, timeout * 2),
   },
   jsRuntime: {
-    capturedOutputLimitBytes: 1024 * 1024,
     cpuTimeLimitMs: 0,
     ...limits?.jsRuntime,
     v8HeapLimitMb: memoryLimit,
+  },
+  reactor: {
+    operationDeadlineMs: Math.max(30_000, timeout),
+    ...limits?.reactor,
   },
 });
 
