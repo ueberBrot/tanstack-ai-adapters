@@ -92,4 +92,5 @@ With `network: "allow"`, programs can open every public address. They can then a
 ## Good to know
 
 - A shell command that a program starts sometimes hangs until the timeout. We saw this in up to 4% of our test runs and [reported it](https://github.com/rivet-dev/agentos/pull/2166).
+- Python has no internet access when a program starts it. We [reported it](https://github.com/rivet-dev/agentos/issues/2170). Use `fetch` instead.
 - The package works in Node.js and Bun. A short Bun script must call `process.exit()` at the end, because it does not stop on its own.
