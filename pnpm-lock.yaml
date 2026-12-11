@@ -184,6 +184,12 @@ settings:
 
 catalogs:
   default:
+    '@effect/vitest':
+      specifier: 4.2.1
+      version: 4.2.1
+    effect:
+      specifier: 4.2.1
+      version: 4.2.1
     vite-plus:
       specifier: 1.9.0
       version: 1.9.0
@@ -241,7 +247,7 @@ importers:
         specifier: 0.5.0-rc.6
         version: 0.5.0-rc.6(ws@8.23.1)
       effect:
-        specifier: 4.2.1
+        specifier: 'catalog:'
         version: 4.2.1
       zod:
         specifier: ^4.6.7
@@ -251,7 +257,7 @@ importers:
         specifier: ^1.49.2
         version: 1.49.2(vitest@5.1.2)
       '@effect/vitest':
-        specifier: 4.2.1
+        specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
       '@tanstack/ai':
         specifier: ^1.11.0
@@ -4741,6 +4747,33 @@ snapshots:
       publint: 0.3.25
       tsrs: 7.1.0-beta.tsrs7
       typescript: 5.6.1-rc
+      yaml: 2.9.1
+    transitivePeerDependencies:
+      - '@yuku-toolchain/wasm'
+
+  '@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.1)':
+    dependencies:
+      '@oxc-project/runtime': 0.161.0
+      '@oxc-project/types': 0.161.0
+      lightningcss: 1.33.0
+      postcss: 8.5.34
+      yuku: 0.29.0
+    optionalDependencies:
+      '@arethetypeswrong/core': 0.18.5
+      '@types/node': 26.6.11
+      '@voidzero-dev/vite-plus-darwin-arm64': 1.9.0
+      '@voidzero-dev/vite-plus-darwin-x64': 1.9.0
+      '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.9.0
+      '@voidzero-dev/vite-plus-linux-arm64-musl': 1.9.0
+      '@voidzero-dev/vite-plus-linux-x64-gnu': 1.9.0
+      '@voidzero-dev/vite-plus-linux-x64-musl': 1.9.0
+      '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.9.0
+      '@voidzero-dev/vite-plus-win32-x64-msvc': 1.9.0
+      fsevents: 2.3.3
+      napi-windows-process-start-time: 0.1.0
+      publint: 0.3.25
+      tsrs: 7.1.0-beta.tsrs7
+      typescript: 6.0.3
       yaml: 2.9.1
     transitivePeerDependencies:
       - '@yuku-toolchain/wasm'
