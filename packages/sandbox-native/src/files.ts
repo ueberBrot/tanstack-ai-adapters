@@ -6,9 +6,13 @@ import type * as PlatformError from "effect/PlatformError";
 
 import type { makeWorkspacePaths } from "./workspace.ts";
 
-type WorkspacePaths = Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
+/** The path checks of one sandbox's workspace. */
+export type WorkspacePaths = Effect.Success<
+  ReturnType<typeof makeWorkspacePaths>
+>;
 
-type Runner = <A, E>(
+/** Runs a file operation as a Promise that rejects once the signal aborts. */
+export type Runner = <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
   signal?: AbortSignal
 ) => Promise<A>;

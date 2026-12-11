@@ -96,6 +96,25 @@ const Options = Schema.Struct({
   dir: Schema.optionalKey(HostPath),
 });
 
+const withDefaults = ({
+  dir,
+  filesystem = {},
+  network = {},
+  passEnv = [],
+  secrets = {},
+}: typeof Options.Type) => {
+  const { deny = {} } = secrets;
+
+  return {
+    allowWrite: filesystem.allowWrite ?? [],
+    denyEnv: deny.env ?? [],
+    denyFiles: [...defaultDenyFiles, ...(deny.files ?? [])],
+    dir: Option.fromUndefinedOr(dir),
+    policy: { allow: network.allow ?? [] },
+    passEnv,
+  } satisfies SeatbeltConfig;
+};
+
 /**
  * Validates the options of `seatbeltSandbox()` and adds the defaults.
  *
@@ -112,20 +131,7 @@ export const decodeOptions = (input: SeatbeltSandboxOptions) =>
         new TypeError(`Invalid seatbeltSandbox() options:
 ${message}`)
     ),
-    Result.map(
-      (options) =>
-        ({
-          allowWrite: options.filesystem?.allowWrite ?? [],
-          denyEnv: options.secrets?.deny?.env ?? [],
-          denyFiles: [
-            ...defaultDenyFiles,
-            ...(options.secrets?.deny?.files ?? []),
-          ],
-          passEnv: options.passEnv ?? [],
-          policy: { allow: options.network?.allow ?? [] },
-          dir: Option.fromUndefinedOr(options.dir),
-        }) satisfies SeatbeltConfig
-    )
+    Result.map(withDefaults)
   );
 
 /**

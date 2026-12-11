@@ -14,8 +14,7 @@ import * as Socket from "effect/socket/Socket";
 import { readHead, untilClosed } from "../../src/stream.ts";
 import type { Pull } from "../../src/stream.ts";
 
-/** What an upstream server saw. */
-export type UpstreamEvent =
+type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }
   | { readonly _tag: "Received"; readonly head: string; readonly path: string };
 

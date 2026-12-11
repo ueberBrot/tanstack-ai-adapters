@@ -3,15 +3,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-/** A file operation would reach outside the workspace or into a denied path. */
-export class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
+class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
 }> {
-  /**
-   * Names the refused path.
-   *
-   * @returns The message.
-   */
   override get message() {
     return `seatbelt: ${JSON.stringify(this.path)} is outside the sandbox workspace or on its deny list`;
   }
