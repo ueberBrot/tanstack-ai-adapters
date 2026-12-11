@@ -26,22 +26,19 @@ const ipv4Networks: readonly (readonly [
   [[240, 0, 0, 0], 4],
 ];
 
+const globalUnicast = IpNetwork.fromInputUnsafe({
+  address: [0x20_00, 0, 0, 0, 0, 0, 0, 0],
+  prefixLength: 3,
+});
+
 const ipv6Networks: readonly (readonly [
   address: Ipv6,
   prefixLength: number,
 ])[] = [
-  [[0, 0, 0, 0, 0, 0, 0, 0], 96],
-  [[0x64, 0xff_9b, 1, 0, 0, 0, 0, 0], 48],
-  [[0x1_00, 0, 0, 0, 0, 0, 0, 0], 64],
   [[0x20_01, 0, 0, 0, 0, 0, 0, 0], 23],
   [[0x20_01, 0xd_b8, 0, 0, 0, 0, 0, 0], 32],
   [[0x20_02, 0, 0, 0, 0, 0, 0, 0], 16],
   [[0x3f_ff, 0, 0, 0, 0, 0, 0, 0], 20],
-  [[0x5f_00, 0, 0, 0, 0, 0, 0, 0], 16],
-  [[0xfc_00, 0, 0, 0, 0, 0, 0, 0], 7],
-  [[0xfe_80, 0, 0, 0, 0, 0, 0, 0], 10],
-  [[0xfe_c0, 0, 0, 0, 0, 0, 0, 0], 10],
-  [[0xff_00, 0, 0, 0, 0, 0, 0, 0], 8],
 ];
 
 const nonPublicNetworks = [...ipv4Networks, ...ipv6Networks].map(
@@ -74,7 +71,9 @@ export const canonicalAddress = (address: NetAddress.IpAddress) =>
 /**
  * Tells whether an address is reachable on the public internet. Private,
  * loopback, link-local, shared (CGNAT), multicast, documentation and the
- * other special-purpose ranges of the IANA registries are not.
+ * other special-purpose ranges of the IANA registries are not. An IPv6
+ * address is public only in the global unicast range `2000::/3`, outside the
+ * IETF protocol, documentation and 6to4 ranges in it.
  *
  * @param address - The address the proxy would connect to.
  * @returns `true` for a public address.
@@ -82,7 +81,9 @@ export const canonicalAddress = (address: NetAddress.IpAddress) =>
 export const isPublicAddress = (address: NetAddress.IpAddress) => {
   const canonical = canonicalAddress(address);
 
-  return !nonPublicNetworks.some((network) =>
-    IpNetwork.contains(network, canonical)
+  return (
+    (NetAddress.isIpv4Address(canonical) ||
+      IpNetwork.contains(globalUnicast, canonical)) &&
+    !nonPublicNetworks.some((network) => IpNetwork.contains(network, canonical))
   );
 };

@@ -31,6 +31,18 @@ const ipv6 = (segments: readonly number[]) =>
     segments.map((segment) => segment.toString(16)).join(":")
   );
 
+const mappedPrefix = [0, 0, 0, 0, 0, 0xff_ff];
+
+const nat64Prefix = [0x64, 0xff_9b, 0, 0, 0, 0];
+
+const hasPrefix = (segments: readonly number[], prefix: readonly number[]) =>
+  prefix.every((segment, index) => segments[index] === segment);
+
+const lastOctets = (segments: readonly number[]) =>
+  segments
+    .slice(6)
+    .flatMap((segment) => [Math.floor(segment / 0x1_00), segment % 0x1_00]);
+
 const ipv4Ranges = [
   { name: "0.0.0.0/8, this network", place: (o) => [0, o[1], o[2], o[3]] },
   { name: "10.0.0.0/8, private", place: (o) => [10, o[1], o[2], o[3]] },
@@ -96,6 +108,23 @@ describe("public addresses", () => {
   }
 
   it.prop(
+    "refuses every IPv6 address outside 2000::/3 unless it embeds a public IPv4 address",
+    [Ipv6],
+    ([[first, ...rest]]) => {
+      const head = first % 0xc0_00;
+      const segments = [head < 0x20_00 ? head : head + 0x20_00, ...rest];
+
+      const embedsIpv4 =
+        hasPrefix(segments, mappedPrefix) || hasPrefix(segments, nat64Prefix);
+
+      return (
+        isPublicAddress(ipv6(segments)) ===
+        (embedsIpv4 && isPublicAddress(ipv4(lastOctets(segments))))
+      );
+    }
+  );
+
+  it.prop(
     "classifies an IPv4 address the same inside IPv4-mapped and NAT64 IPv6",
     [Ipv4],
     ([octets]) => {
@@ -144,6 +173,41 @@ describe("public addresses", () => {
       address: ipv6([0x20_01, 0xd_b8, 0, 0, 0, 0, 0, 1]),
       expected: false,
       name: "an IPv6 documentation address",
+    },
+    {
+      address: ipv6([0, 0, 0, 0, 0xff_ff, 0, 0x7f_00, 1]),
+      expected: false,
+      name: "an IPv4-translated loopback address",
+    },
+    {
+      address: ipv6([0, 0, 0, 0, 0, 0, 0x7f_00, 1]),
+      expected: false,
+      name: "an IPv4-compatible loopback address",
+    },
+    {
+      address: ipv6([0, 0, 0, 0, 0, 0, 0x1_01, 0x1_01]),
+      expected: false,
+      name: "an IPv4-compatible public address",
+    },
+    {
+      address: ipv6([0x40_00, 0, 0, 0, 0, 0, 0, 1]),
+      expected: false,
+      name: "an address outside 2000::/3",
+    },
+    {
+      address: ipv6([0x20_01, 0, 0, 0, 0, 0, 0x7f_00, 1]),
+      expected: false,
+      name: "a Teredo address",
+    },
+    {
+      address: ipv6([0x20_02, 0x7f_00, 1, 0, 0, 0, 0, 1]),
+      expected: false,
+      name: "a 6to4 address",
+    },
+    {
+      address: ipv6([0x3f_ff, 0, 0, 0, 0, 0, 0, 1]),
+      expected: false,
+      name: "an address in the 3fff::/20 documentation range",
     },
   ])("classifies $name as public: $expected", ({ address, expected }) => {
     expect(isPublicAddress(address)).toBe(expected);
