@@ -1,3 +1,5 @@
+import { format } from "node:util";
+
 import { AgentOs } from "@rivet-dev/agentos";
 import type { AgentOsLimits, AgentOsOptions } from "@rivet-dev/agentos";
 import type {
@@ -12,7 +14,6 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import { z } from "zod";
 
 import { makeAgentOsIsolateContext } from "./isolate-context.ts";
-import { format } from "./platform/util.ts";
 
 /** A log level of agentOS. */
 export type AgentOsLogLevel =

@@ -12,6 +12,11 @@ const landminesRules = Object.fromEntries(
   Object.keys(landmines.rules).map((rule) => [rule, "error"] as const)
 );
 
+const nodeBuiltIns = {
+  group: ["node:*", "node:*/**"],
+  message: "Use the Effect equivalent of this Node.js built-in.",
+};
+
 const qualityAndDocs = selectJsPlugins(["sonarjs", "tsdoc", "jsdoc-js"]);
 
 export default defineConfig({
@@ -44,25 +49,26 @@ export default defineConfig({
     ],
     overrides: [
       {
-        files: ["packages/*/src/**"],
+        files: ["lint/**", "packages/**", "vite.config.ts"],
+        rules: {
+          "no-restricted-imports": ["error", { patterns: [nodeBuiltIns] }],
+        },
+      },
+      {
+        files: ["packages/isolate-agentos/src/isolate-driver.ts"],
         rules: {
           "no-restricted-imports": [
             "error",
             {
               patterns: [
                 {
-                  group: ["node:*", "node:*/**"],
-                  message:
-                    "Use the Effect API, or put the Node.js built-in in this package's src/platform/ folder.",
+                  ...nodeBuiltIns,
+                  group: [...nodeBuiltIns.group, "!node:util"],
                 },
               ],
             },
           ],
         },
-      },
-      {
-        files: ["packages/*/src/platform/**"],
-        rules: { "no-restricted-imports": "error" },
       },
     ],
     options: {
