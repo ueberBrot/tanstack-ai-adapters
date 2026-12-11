@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Socket from "effect/socket/Socket";
 
-import { parseHostPattern } from "../../src/index.ts";
+import { parseHostPattern } from "../../src/policy.ts";
 import { copyAll, readHead, untilClosed } from "../../src/stream.ts";
 import type { Pull } from "../../src/stream.ts";
 

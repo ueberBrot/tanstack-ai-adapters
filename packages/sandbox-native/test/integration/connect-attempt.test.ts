@@ -6,7 +6,7 @@ import * as Dns from "effect/net/Dns";
 import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
 
-import { makeSharedProxy } from "../../src/index.ts";
+import { makeSharedProxy } from "../../src/proxy.ts";
 import {
   connectRequest,
   echoServer,

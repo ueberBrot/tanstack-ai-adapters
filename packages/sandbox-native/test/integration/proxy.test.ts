@@ -6,8 +6,8 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Scope from "effect/Scope";
 
-import { makeSharedProxy } from "../../src/index.ts";
-import type { Listener } from "../../src/index.ts";
+import { makeSharedProxy } from "../../src/proxy.ts";
+import type { Listener } from "../../src/proxy.ts";
 import {
   closedPort,
   connectRequest,

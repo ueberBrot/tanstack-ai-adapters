@@ -19,20 +19,11 @@ export type Listener =
   | { readonly _tag: "Tcp" }
   | { readonly _tag: "Unix"; readonly path: string };
 
-/** A sandbox's own way into the proxy. */
-export interface Channel {
-  /** The address that the sandbox's commands send their requests to. */
+interface Channel {
   readonly address: NetAddress.SocketAddress;
 }
 
-/** One proxy that serves every sandbox of a provider. */
-export interface SharedProxy {
-  /**
-   * Opens a channel for one sandbox. The proxy applies `policy` to every
-   * request that arrives on this channel, and to no other request. The sandbox
-   * counts as a user of the proxy until the scope closes, which also closes
-   * the channel and its connections.
-   */
+interface SharedProxy {
   readonly attach: (
     policy: Policy,
     listener: Listener

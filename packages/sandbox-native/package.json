@@ -14,17 +14,7 @@
     "url": "git+https://github.com/ueberBrot/tanstack-ai-adapters.git",
     "directory": "packages/sandbox-native"
   },
-  "files": [
-    "dist"
-  ],
   "type": "module",
-  "exports": {
-    ".": "./dist/index.mjs",
-    "./package.json": "./package.json"
-  },
-  "scripts": {
-    "build": "vp pack"
-  },
   "dependencies": {
     "@effect/platform-node-shared": "catalog:",
     "effect": "catalog:"
