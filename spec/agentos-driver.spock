@@ -1,0 +1,271 @@
+// One context of the agentOS Code Mode driver (packages/isolate-agentos), as callers of
+// its public API see it: createContext, execute, the tool bindings, and dispose.
+//
+// A tool call is a host task in the agentOS VM. The VM cannot tear down while a host task
+// waits for its answer. dispose() therefore answers every waiting tool call with an error
+// first (the release), then disposes the VM. Without the release, dispose() hangs until
+// the tool finishes, and the result reaches a program after dispose.
+
+type Run;
+
+type Call;
+
+// The driver answers waiting tool calls on dispose. False only in bug models.
+const RELEASE: Bool;
+
+type Phase =
+    | Absent
+    | Live
+    | Disposing
+    | Disposed
+
+// What execute() resolves with: the program's value, TimeoutError, or DisposedError.
+type Outcome =
+    | Value
+    | Timeout
+    | DisposedError
+
+type Program =
+    | Idle
+    | Running
+    | Reported(Outcome)
+
+type ToolCall =
+    | Unused
+    // The binding runs, and the program waits for its answer.
+    | Waiting(Run)
+    // The binding runs, but the program got the disposal error instead.
+    | Released(Run)
+    // The binding has returned.
+    | Done
+
+fn release(call: ToolCall) -> ToolCall {
+    match call {
+        Waiting(r) => Released(r),
+        Unused => Unused,
+        Released(r) => Released(r),
+        Done => Done,
+    }
+}
+
+struct State {
+    phase: Phase,
+    runs: Map<Run, Program>,
+    calls: Map<Call, ToolCall>,
+    // How often execute() resolved for each run.
+    reports: Map<Run, 0..=2>,
+    // How often the caller called dispose(), counted up to 2.
+    disposes: 0..=2,
+    // Not observable: a tool result reached a program after dispose() was called.
+    late: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: Absent,
+            runs: {r -> Idle for r: Run},
+            calls: {c -> Unused for c: Call},
+            reports: {r -> 0 for r: Run},
+            disposes: 0,
+            late: false,
+        }
+    }
+
+    // createContext() resolves.
+    action create(self) -> State {
+        require self.phase == Absent;
+        Self {
+            ..self,
+            phase: Live,
+        }
+    }
+
+    // The caller calls execute(). After dispose() it still starts, and ends as DisposedError.
+    action execute(self, r: Run) -> State {
+        require self.phase != Absent;
+        require self.runs[r] == Idle;
+        Self {
+            ..self,
+            runs: self.runs.update(r, Running),
+        }
+    }
+
+    // A running program calls a tool, and its binding starts. Once released, the program
+    // gets the disposal error at once, while the binding still runs.
+    action call_tool(self, r: Run, c: Call) -> State {
+        require self.phase == Live || self.phase == Disposing;
+        require self.runs[r] == Running;
+        require self.calls[c] == Unused;
+        let call = if RELEASE && self.phase == Disposing { Released(r) } else { Waiting(r) };
+        Self {
+            ..self,
+            calls: self.calls.update(c, call),
+        }
+    }
+
+    // The binding returns. A waiting program that still runs gets the result.
+    action finish_tool(self, c: Call) -> State {
+        require self.calls[c] != Unused && self.calls[c] != Done;
+        let delivered = exists r: Run {
+            self.calls[c] == Waiting(r) && self.runs[r] == Running
+        };
+        Self {
+            ..self,
+            calls: self.calls.update(c, Done),
+            late: self.late || (delivered && self.phase != Live),
+        }
+    }
+
+    fn report(self, r: Run, o: Outcome) -> State {
+        Self {
+            ..self,
+            runs: self.runs.update(r, Reported(o)),
+            reports: self.reports.update(r, self.reports[r] + 1),
+        }
+    }
+
+    // The program returns while its VM still runs.
+    action succeed(self, r: Run) -> State {
+        require self.runs[r] == Running;
+        require self.phase == Live || self.phase == Disposing;
+        self.report(r, Value)
+    }
+
+    // The program runs past the timeout. Its bindings keep running.
+    action time_out(self, r: Run) -> State {
+        require self.runs[r] == Running;
+        require self.phase == Live;
+        self.report(r, Timeout)
+    }
+
+    // A program ends after dispose(): it got the disposal error, or its VM is gone.
+    action cut(self, r: Run) -> State {
+        require self.runs[r] == Running;
+        require self.phase == Disposed || (RELEASE && self.phase == Disposing);
+        self.report(r, DisposedError)
+    }
+
+    // The caller calls dispose(). Only the first call does anything.
+    action dispose(self) -> State {
+        require self.phase != Absent;
+        let disposes = if self.disposes == 2 { 2 } else { self.disposes + 1 };
+        if self.phase == Live {
+            let calls = if RELEASE {
+                {c -> release(self.calls[c]) for c: Call}
+            } else {
+                self.calls
+            };
+            Self {
+                ..self,
+                phase: Disposing,
+                calls,
+                disposes,
+            }
+        } else {
+            Self {
+                ..self,
+                disposes,
+            }
+        }
+    }
+
+    // dispose() resolves once the VM has no waiting host task.
+    action teardown(self) -> State {
+        require self.phase == Disposing;
+        require all c: Call {
+            !self.is_waiting(c)
+        };
+        Self {
+            ..self,
+            phase: Disposed,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.create(),
+            self.dispose(),
+            self.teardown(),
+            any r: Run { self.execute(r), self.succeed(r), self.time_out(r), self.cut(r) },
+            any c: Call {
+                self.finish_tool(c)
+            },
+            any r: Run,
+            c: Call {
+                self.call_tool(r, c)
+            },
+        }
+    }
+
+    fn is_waiting(self, c: Call) -> Bool {
+        match self.calls[c] {
+            Waiting(_r) => true,
+            Unused => false,
+            Released(_r) => false,
+            Done => false,
+        }
+    }
+
+    // No tool result reaches a program after dispose() was called.
+    fn no_result_after_dispose(self) -> Bool {
+        !self.late
+    }
+
+    // execute() resolves at most once for each run.
+    fn reported_once(self) -> Bool {
+        all r: Run {
+            self.reports[r] <= 1
+        }
+    }
+
+    // A second dispose() changes nothing.
+    fn second_dispose_changes_nothing(self, next: State) -> Bool {
+        (self.disposes == 1 && next.disposes == 2)
+        ==> next == State {
+            ..self,
+            disposes: 2,
+        }
+    }
+
+    // Once dispose() is called, it resolves, even while a binding never returns.
+    fn dispose_completes() -> Temporal {
+        leads_to(|s: State| s.phase == Disposing, |s: State| s.phase == Disposed)
+    }
+}
+
+model driver {
+    type Run = {r1, r2};
+    type Call = {c1, c2};
+    const RELEASE = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::no_result_after_dispose,
+        State::reported_once,
+    ];
+    step_properties = [State::second_dispose_changes_nothing];
+    deadlock = false;
+}
+
+model disposes {
+    ..driver;
+    properties = [State::dispose_completes];
+    fairness = [weakly_fair(|s: State| s.teardown())];
+}
+
+// Without the release, a binding that returns after dispose() hands its result to the
+// program, because the VM waits for that host task before it tears down.
+model no_release {
+    ..driver;
+    const RELEASE = false;
+    expect = invariant(State::no_result_after_dispose);
+}
+
+// Without the release, dispose() hangs while a binding never returns.
+model no_release_hangs {
+    ..disposes;
+    const RELEASE = false;
+    invariants = [State::reported_once];
+    expect = property(State::dispose_completes);
+}
