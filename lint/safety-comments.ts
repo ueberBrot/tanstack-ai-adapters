@@ -11,10 +11,7 @@ const modules = new Map<string, readonly string[]>([
   ["effect/Function", ["Function"]],
 ]);
 
-const uncheckedConversions = new Set([
-  "Function.cast",
-  "Function.unsafeCoerce",
-]);
+const uncheckedConversions = new Set(["Function.cast"]);
 
 const exportedName = (name: ESTree.ModuleExportName) =>
   name.type === "Literal" ? name.value : name.name;
@@ -132,7 +129,7 @@ export default defineRule({
   meta: {
     messages: {
       misplaced:
-        "A `// SAFETY:` comment may only stand directly above an unchecked type conversion with effect's Function.cast or Function.unsafeCoerce. Move it there or delete it. Other explanations belong in the commit message.",
+        "A `// SAFETY:` comment may only stand directly above an unchecked type conversion with effect's Function.cast. Move it there or delete it. Other explanations belong in the commit message.",
       missing:
         "`{{conversion}}` converts a type without checking it. Write a `// SAFETY:` comment on the line directly above that says why the value really has the target type.",
     },
