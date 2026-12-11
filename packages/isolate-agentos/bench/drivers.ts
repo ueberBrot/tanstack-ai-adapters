@@ -26,5 +26,4 @@ export const drivers = {
   },
 } satisfies Record<string, () => Promise<IsolateDriver>>;
 
-/** The name of a driver in {@link drivers}. */
 export type DriverName = keyof typeof drivers;

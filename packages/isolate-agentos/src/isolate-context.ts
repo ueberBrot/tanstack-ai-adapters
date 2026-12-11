@@ -134,14 +134,6 @@ const disposedError = {
   name: "DisposedError",
 };
 
-/**
- * Starts an agentOS VM and runs programs in it. The VM lives in a scope that
- * `dispose` closes: first the released effect completes, which answers every
- * waiting tool call, then the VM is disposed.
- *
- * @param options - The VM factory, the tool names, the runtime, and the limits of a program.
- * @returns A context that owns the VM.
- */
 export const makeAgentOsIsolateContext = Effect.fnUntraced(
   function* makeAgentOsIsolateContext({
     createVm,

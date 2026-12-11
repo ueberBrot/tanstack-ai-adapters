@@ -17,6 +17,11 @@ const nodeBuiltIns = {
   message: "Use the Effect equivalent of this Node.js built-in.",
 };
 
+const publicApiFiles = [
+  "packages/isolate-agentos/src/code-mode.ts",
+  "packages/isolate-agentos/src/isolate-driver.ts",
+];
+
 const qualityAndDocs = selectJsPlugins(["sonarjs", "tsdoc", "jsdoc-js"]);
 
 export default defineConfig({
@@ -50,6 +55,11 @@ export default defineConfig({
     ],
     overrides: [
       {
+        excludeFiles: publicApiFiles,
+        files: ["**/*.ts"],
+        rules: { "jsdoc-js/require-jsdoc": "off" },
+      },
+      {
         files: ["lint/**", "packages/**", "vite.config.ts"],
         rules: {
           "no-restricted-imports": ["error", { patterns: [nodeBuiltIns] }],
@@ -72,7 +82,18 @@ export default defineConfig({
         },
       },
     ],
-    rules: { "app/safety-comments": "error" },
+    rules: {
+      "app/safety-comments": "error",
+      "landmines/no-comments": [
+        "error",
+        {
+          allow: ["SAFETY"],
+          publicApi: publicApiFiles.map(
+            (file) => `/${file.replaceAll(".", "\\.")}$`
+          ),
+        },
+      ],
+    },
     options: {
       denyWarnings: true,
       typeAware: true,

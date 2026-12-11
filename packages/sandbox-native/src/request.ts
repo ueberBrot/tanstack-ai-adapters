@@ -6,7 +6,6 @@ import { parseHost } from "./host.ts";
 import type { RequestHost } from "./host.ts";
 import { Refusal } from "./refusal.ts";
 
-/** Where a request wants to go. */
 export interface Destination {
   readonly host: RequestHost;
   readonly port: number;
@@ -14,10 +13,6 @@ export interface Destination {
 
 type Headers = readonly (readonly [name: string, value: string])[];
 
-/**
- * A request the proxy accepts: a `CONNECT` tunnel, or a plain HTTP request
- * with an absolute `http://` URI that the proxy forwards.
- */
 export type ProxyRequest =
   | { readonly _tag: "Connect"; readonly destination: Destination }
   | {
@@ -231,14 +226,6 @@ const parseForward: (
   );
 };
 
-/**
- * Parses a request head, the bytes before the empty line, read as Latin-1.
- * Lines end in CRLF. Obsolete line folding and malformed headers are refused,
- * so that the head the proxy forwards is the head it checked.
- *
- * @param head - The request line and the header lines.
- * @returns The request, or a 400 refusal that says why it is invalid.
- */
 export const parseRequestHead: (
   head: string
 ) => Result.Result<ProxyRequest, Refusal> = (head) => {
@@ -264,14 +251,6 @@ export const parseRequestHead: (
   );
 };
 
-/**
- * Formats a destination as a URI authority, such as `example.com:8080` or
- * `[::1]:80`.
- *
- * @param destination - The host and port.
- * @param defaultPort - A port to leave out.
- * @returns The authority.
- */
 export const formatAuthority = (
   { host, port }: Destination,
   defaultPort?: number
@@ -282,15 +261,6 @@ export const formatAuthority = (
   return port === defaultPort ? name : `${name}:${port}`;
 };
 
-/**
- * Formats the head that the proxy sends to the destination of a plain HTTP
- * request: the path in origin form, the `Host` header from the URI, no
- * hop-by-hop headers, and `Connection: close`, so that one connection carries
- * one request.
- *
- * @param request - A request to forward.
- * @returns The head, with the empty line that ends it.
- */
 export const forwardHead = (
   request: Extract<ProxyRequest, { readonly _tag: "Forward" }>
 ) => {

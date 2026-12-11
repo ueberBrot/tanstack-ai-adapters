@@ -5,7 +5,6 @@ import type * as Socket from "effect/socket/Socket";
 
 import { Refusal } from "./refusal.ts";
 
-/** Reads the next bytes from a socket, or `None` once the peer closed it. */
 export type Pull = Effect.Effect<
   Option.Option<Arr.NonEmptyReadonlyArray<Uint8Array>>,
   Socket.SocketError
@@ -16,13 +15,6 @@ interface ReceivedHead {
   readonly rest: Uint8Array;
 }
 
-/**
- * Turns a socket's pull into a {@link Pull}, so that a close ends the bytes
- * instead of failing.
- *
- * @param pull - The socket's binary pull.
- * @returns The pull that yields `None` after a close.
- */
 export const untilClosed = (
   pull: Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>
 ) =>
@@ -35,12 +27,6 @@ export const untilClosed = (
     )
   );
 
-/**
- * Joins byte arrays into one.
- *
- * @param parts - The arrays in order.
- * @returns A new array with all their bytes.
- */
 export const concatBytes = (parts: readonly Uint8Array[]) => {
   let length = 0;
 
@@ -60,22 +46,9 @@ export const concatBytes = (parts: readonly Uint8Array[]) => {
   return joined;
 };
 
-/**
- * Encodes text whose characters are all below U+0100 as one byte each.
- *
- * @param text - The text, such as a request head.
- * @returns The bytes.
- */
 export const encodeLatin1 = (text: string) =>
   Uint8Array.from(text, (character) => character.codePointAt(0) ?? 0);
 
-/**
- * Writes every byte from a pull to a writer until the pull ends.
- *
- * @param pull - The bytes to copy.
- * @param writer - Where to write them.
- * @returns An effect that completes when the source has closed.
- */
 export const copyAll: (
   pull: Pull,
   writer: Socket.Writer
@@ -145,13 +118,5 @@ const readMore: (
     )
   );
 
-/**
- * Reads a request head: every byte up to the first empty line.
- *
- * @param pull - The client's bytes.
- * @param maxHeadBytes - The largest head to accept.
- * @returns The head as Latin-1 text and the bytes after it, `None` when the
- *   client closed first, or a 431 refusal for a head that is too large.
- */
 export const readHead = (pull: Pull, maxHeadBytes: number) =>
   readMore(pull, maxHeadBytes, new Uint8Array());
