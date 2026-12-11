@@ -2,15 +2,15 @@
   "name": "@ueberbrot/tanstack-ai-isolate-agentos",
   "version": "0.0.0",
   "description": "agentOS isolate driver for TanStack AI Code Mode.",
-  "homepage": "https://github.com/ueberBrot/tanstack-ai-isolate-agentos#readme",
+  "homepage": "https://github.com/ueberBrot/tanstack-ai-adapters#readme",
   "bugs": {
-    "url": "https://github.com/ueberBrot/tanstack-ai-isolate-agentos/issues"
+    "url": "https://github.com/ueberBrot/tanstack-ai-adapters/issues"
   },
   "license": "ISC",
   "author": "Maurice de Bruyn",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ueberBrot/tanstack-ai-isolate-agentos.git"
+    "url": "git+https://github.com/ueberBrot/tanstack-ai-adapters.git"
   },
   "files": [
     "dist"

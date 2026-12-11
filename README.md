@@ -3,7 +3,7 @@
 Run [TanStack AI Code Mode](https://tanstack.com/ai) programs in a local Linux VM with files, a shell and Python. The VM comes from [agentOS](https://github.com/rivet-dev/agentos) and runs on your own server, so you need no cloud account.
 
 > [!WARNING]
-> This package is still in development and not on npm yet. It uses a pre-release of agentOS, which still has bugs. Some of them can stop all running VMs. Until 1.0, a new minor version such as 0.2.0 can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-isolate-agentos/releases) list them.
+> This package is still in development and not on npm yet. It uses a pre-release of agentOS, which still has bugs. Some of them can stop all running VMs. Until 1.0, a new minor version such as 0.2.0 can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
 
 This is a community package. It is not affiliated with TanStack or Rivet.
 
