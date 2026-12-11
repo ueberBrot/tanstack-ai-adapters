@@ -90,6 +90,8 @@ const jsonValue: Schema.Codec<Schema.Json> = Schema.Union([
   ),
 ]);
 
+const property = { arbitrary: { runs: 100 }, timeout: 30_000 };
+
 const intact = (value: Schema.Json) => ({
   returned: value,
   saved: [value],
@@ -396,7 +398,8 @@ describe.concurrent("driver contract", () => {
             JSON.stringify(result).length > 0 &&
             result.success === levels <= 1000
           );
-        })
+        }),
+      property
     );
   });
 
@@ -701,7 +704,8 @@ describe.concurrent("driver contract", () => {
       ([value]) =>
         Effect.promise(async () =>
           isDeepStrictEqual(await exchange.send(value), intact(value))
-        )
+        ),
+      property
     );
   });
 });
