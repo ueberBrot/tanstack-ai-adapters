@@ -1,0 +1,203 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
+
+import { sbplString, seatbeltProfile } from "../../src/profile.ts";
+
+type Expression =
+  | { readonly _tag: "List"; readonly items: readonly Expression[] }
+  | { readonly _tag: "String"; readonly value: string }
+  | { readonly _tag: "Symbol"; readonly value: string };
+
+const readString = (text: string, start: number) => {
+  let value = "";
+  let index = start + 1;
+
+  while (text[index] !== '"') {
+    if (index >= text.length) {
+      throw new SyntaxError("unterminated string");
+    }
+
+    if (text[index] === "\\") {
+      index += 1;
+    }
+
+    value += text[index];
+
+    index += 1;
+  }
+
+  return { end: index + 1, value };
+};
+
+const readSymbol = (text: string, start: number) => {
+  let end = start;
+
+  while (end < text.length && !/[\s()"]/u.test(text.charAt(end))) {
+    end += 1;
+  }
+
+  return { end, value: text.slice(start, end) };
+};
+
+const parseSbpl = (text: string) => {
+  const stack: Expression[][] = [[]];
+  let index = 0;
+
+  const top = () => stack.at(-1) ?? [];
+
+  while (index < text.length) {
+    const character = text.charAt(index);
+
+    if (/\s/u.test(character)) {
+      index += 1;
+    } else if (character === "(") {
+      stack.push([]);
+
+      index += 1;
+    } else if (character === ")") {
+      const items = stack.pop() ?? [];
+
+      top().push({ _tag: "List", items });
+
+      index += 1;
+    } else if (character === '"') {
+      const { end, value } = readString(text, index);
+
+      top().push({ _tag: "String", value });
+
+      index = end;
+    } else {
+      const { end, value } = readSymbol(text, index);
+
+      top().push({ _tag: "Symbol", value });
+
+      index = end;
+    }
+  }
+
+  if (stack.length !== 1) {
+    throw new SyntaxError("unbalanced parentheses");
+  }
+
+  return top();
+};
+
+const symbolsOf = (expression: Expression) =>
+  expression._tag === "List"
+    ? expression.items.flatMap((item) =>
+        item._tag === "Symbol" ? [item.value] : []
+      )
+    : [];
+
+const stringsIn = (expression: Expression): string[] => {
+  if (expression._tag === "String") {
+    return [expression.value];
+  }
+
+  return expression._tag === "List" ? expression.items.flatMap(stringsIn) : [];
+};
+
+const formWith = (forms: readonly Expression[], head: string) =>
+  forms.find((form) => symbolsOf(form).join(" ") === head);
+
+const Tricky = Schema.Literals([
+  "a",
+  "/",
+  " ",
+  '"',
+  "\\",
+  "(",
+  ")",
+  ";",
+  "#|",
+  "|#",
+  "\n",
+  "\t",
+  "é",
+  "😀",
+  "\\x41",
+]);
+
+const PathText = Schema.Array(Tricky).check(Schema.isMinLength(1));
+
+const Paths = Schema.Array(PathText).check(Schema.isMaxLength(4));
+
+const Port = Schema.Int.check(
+  Schema.isBetween({ maximum: 65_535, minimum: 1 })
+);
+
+const toPath = (parts: readonly string[]) => `/${parts.join("")}`;
+
+describe("SBPL strings", () => {
+  it.prop(
+    "reading the literal back gives the text and ends at its closing quote",
+    [PathText],
+    ([parts]) => {
+      const text = parts.join("");
+      const literal = sbplString(text);
+
+      return (
+        readString(`${literal})`, 0).value === text &&
+        readString(`${literal})`, 0).end === literal.length
+      );
+    }
+  );
+});
+
+describe("the Seatbelt profile", () => {
+  it.prop(
+    "keeps every path inside its own rule, whatever the path contains",
+    [Paths, Paths, Port],
+    ([writableParts, unreadableParts, proxyPort]) => {
+      const writable = writableParts.map(toPath);
+      const unreadable = unreadableParts.map(toPath);
+
+      const forms = parseSbpl(
+        seatbeltProfile({ proxyPort, unreadable, writable })
+      );
+
+      const heads = forms.map((form) => symbolsOf(form).join(" "));
+
+      const stringsOf = (head: string) => {
+        const form = formWith(forms, head);
+
+        return form === undefined ? [] : stringsIn(form);
+      };
+
+      const networkRules = heads.filter((head) =>
+        head.startsWith("allow network")
+      );
+
+      const pathsStayInTheirRules =
+        stringsOf("allow file-write*").join("\0") === writable.join("\0") &&
+        stringsOf("deny file-read* file-write*").join("\0") ===
+          unreadable.join("\0");
+
+      return (
+        !heads.includes("allow default") &&
+        networkRules.join(",") === "allow network-outbound" &&
+        stringsOf("allow network-outbound").join(",") ===
+          `localhost:${proxyPort}` &&
+        pathsStayInTheirRules
+      );
+    }
+  );
+
+  it("denies by default and allows reads before it denies the secrets", () => {
+    const forms = parseSbpl(
+      seatbeltProfile({
+        proxyPort: 4000,
+        unreadable: ["/Users/me/.ssh"],
+        writable: ["/work"],
+      })
+    ).map((form) => symbolsOf(form).join(" "));
+
+    expect(forms.slice(0, 2)).toStrictEqual(["version 1", "deny default"]);
+
+    expect(forms.indexOf("allow file-read*")).toBeLessThan(
+      forms.indexOf("deny file-read* file-write*")
+    );
+
+    expect(forms).toContain("deny file-write-unlink");
+  });
+});

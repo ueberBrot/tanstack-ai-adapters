@@ -1,0 +1,123 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+import {
+  decodeOptions,
+  defaultDenyFiles,
+  expandHome,
+} from "../../src/options.ts";
+import { seatbeltSandbox } from "../../src/seatbelt.ts";
+import type { SeatbeltSandboxOptions } from "../../src/seatbelt.ts";
+
+const EnvName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,12}$/u)
+);
+
+const Segment = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,8}$/u));
+
+const Segments = Schema.Array(Segment).check(Schema.isMinLength(1));
+
+const BadEnvName = Schema.String.check(
+  Schema.isPattern(/^(?:[0-9][A-Z]*|[A-Z]*[-= .][A-Z]*)$/u)
+);
+
+const decoded = (options: SeatbeltSandboxOptions) =>
+  Result.getOrThrow(decodeOptions(options));
+
+describe("seatbeltSandbox() options", () => {
+  it.prop(
+    "keeps the environment names as given",
+    [Schema.Array(EnvName), Schema.Array(EnvName)],
+    ([passEnv, deny]) => {
+      const config = decoded({ passEnv, secrets: { deny: { env: deny } } });
+
+      return (
+        config.passEnv.join(",") === passEnv.join(",") &&
+        config.denyEnv.join(",") === deny.join(",")
+      );
+    }
+  );
+
+  it.prop(
+    "always denies the default secret files, and adds the caller's",
+    [Schema.Array(Segments)],
+    ([files]) => {
+      const paths = files.map((segments) => `~/${segments.join("/")}`);
+      const config = decoded({ secrets: { deny: { files: paths } } });
+
+      return (
+        config.denyFiles.join("\n") ===
+        [...defaultDenyFiles, ...paths].join("\n")
+      );
+    }
+  );
+
+  it.prop(
+    "expands ~/ to the home folder and leaves absolute paths alone",
+    [Segments, Segments],
+    ([home, segments]) => {
+      const homeFolder = `/${home.join("/")}`;
+      const relative = segments.join("/");
+
+      const config = expandHome(
+        decoded({
+          filesystem: { allowWrite: [`~/${relative}`, `/${relative}`] },
+          workspace: `~/${relative}`,
+        }),
+        homeFolder
+      );
+
+      const expanded = `${homeFolder}/${relative}`;
+
+      const writesExpanded =
+        config.allowWrite.join("\n") === `${expanded}\n/${relative}`;
+
+      return (
+        writesExpanded &&
+        Option.getOrUndefined(config.workspace) === expanded &&
+        config.denyFiles.includes(`${homeFolder}/.ssh`)
+      );
+    }
+  );
+
+  it.prop(
+    "refuses a path that is neither absolute nor under ~/",
+    [Segments],
+    ([segments]) =>
+      Result.isFailure(decodeOptions({ workspace: segments.join("/") }))
+  );
+
+  it.prop(
+    "refuses an environment name a shell cannot set",
+    [BadEnvName],
+    ([name]) => Result.isFailure(decodeOptions({ passEnv: [name] }))
+  );
+
+  it("parses the allow-list into the sandbox's policy", () => {
+    expect(
+      decoded({
+        network: { allow: ["api.github.com", "*.npmjs.org", "::1"] },
+      }).policy.allow.map(({ _tag }) => _tag)
+    ).toStrictEqual(["Exact", "Subdomains", "Address"]);
+  });
+
+  it("names every invalid option in one error", () => {
+    expect(() =>
+      seatbeltSandbox({
+        network: { allow: ["*.*.example.com"] },
+        passEnv: ["1BAD"],
+      })
+    ).toThrow(
+      /allow-list entry[\s\S]*environment variable name|environment variable name[\s\S]*allow-list entry/u
+    );
+  });
+
+  it("refuses a relative path and an option it does not know", () => {
+    const misspelled = { passEnv: [], secret: { deny: {} } };
+
+    expect(() => seatbeltSandbox({ workspace: "project" })).toThrow(TypeError);
+    expect(() => seatbeltSandbox(misspelled)).toThrow(/secret/u);
+  });
+});
