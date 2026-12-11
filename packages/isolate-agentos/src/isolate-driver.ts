@@ -46,7 +46,7 @@ export interface AgentOsIsolateDriverConfig {
   vm?: Omit<AgentOsOptions, "hostFunctions">;
 }
 
-const maximumResponseBytes = 16_000_000;
+const agentOsMessageLimitBytes = 16_000_000;
 const minimumMemoryLimit = 16;
 
 const toolCallSchema = z.object({ args: z.string(), name: z.string() });
@@ -76,10 +76,9 @@ const runTool = Effect.fnUntraced(function* runTool(
   });
 });
 
-// WARNING: agentOS escapes the response again, and one message above 16 MiB breaks every running VM.
-const isTooLarge = (response: string) =>
-  response.length > maximumResponseBytes ||
-  Buffer.byteLength(JSON.stringify(response)) > maximumResponseBytes;
+const breaksEveryRunningVm = (response: string) =>
+  response.length > agentOsMessageLimitBytes ||
+  Buffer.byteLength(JSON.stringify(response)) > agentOsMessageLimitBytes;
 
 const tooLargeResponse = JSON.stringify({
   error: "Tool result is too large (limit: 16 MB)",
@@ -98,7 +97,7 @@ const callTool = (
       )
     ),
     Effect.map((response) =>
-      isTooLarge(response) ? tooLargeResponse : response
+      breaksEveryRunningVm(response) ? tooLargeResponse : response
     )
   );
 
