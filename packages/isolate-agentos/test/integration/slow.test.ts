@@ -1,9 +1,13 @@
 import type { ExecutionResult } from "@tanstack/ai-code-mode";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { createAgentOsIsolateDriver } from "../../src/index.ts";
 
-describe.skipIf(process.env["SLOW"] !== "1").each([
+const slow = Effect.runSync(Config.String("SLOW").pipe(Config.withDefault("")));
+
+describe.skipIf(slow !== "1").each([
   {
     code: "const end = Date.now() + 35_000; while (Date.now() < end) {} return 'done'",
     name: "long computation",

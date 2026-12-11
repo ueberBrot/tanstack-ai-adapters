@@ -1,6 +1,7 @@
 packages:
   - packages/*
 catalog:
+  "@effect/platform-node": 4.2.1
   "@effect/platform-node-shared": 4.2.1
   "@effect/vitest": 4.2.1
   effect: 4.2.1

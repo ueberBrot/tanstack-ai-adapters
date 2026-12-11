@@ -11,39 +11,23 @@ import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
 import type { Policy } from "./policy.ts";
 
-/**
- * Where a sandbox's channel listens: TCP on 127.0.0.1 with a free port (for
- * Seatbelt), or a Unix socket at a path (for Bubblewrap's relay).
- */
 export type Listener =
   | { readonly _tag: "Tcp" }
   | { readonly _tag: "Unix"; readonly path: string };
 
-/** A sandbox's own way into the proxy. */
-export interface Channel {
-  /** The address that the sandbox's commands send their requests to. */
+interface Channel {
   readonly address: NetAddress.SocketAddress;
 }
 
-/** One proxy that serves every sandbox of a provider. */
-export interface SharedProxy {
-  /**
-   * Opens a channel for one sandbox. The proxy applies `policy` to every
-   * request that arrives on this channel, and to no other request. The sandbox
-   * counts as a user of the proxy until the scope closes, which also closes
-   * the channel and its connections.
-   */
+interface SharedProxy {
   readonly attach: (
     policy: Policy,
     listener: Listener
   ) => Effect.Effect<Channel, SocketServer.SocketServerError, Scope.Scope>;
 }
 
-/** Options for {@link makeSharedProxy}. */
 export interface SharedProxyOptions {
-  /** Overrides some of the bounds on client connections. */
   readonly limits?: Partial<Limits>;
-  /** Creates the resolver that the proxy uses while it runs. */
   readonly resolver?: Effect.Effect<Dns.Dns["Service"], never, Scope.Scope>;
 }
 
@@ -53,15 +37,6 @@ const defaultLimits: Limits = {
   maxHeadBytes: 16_384,
 };
 
-/**
- * Creates the shared proxy. It starts when the first sandbox attaches and
- * stops when the last one detaches, so it runs while any sandbox is being
- * created or is live. It learns which sandbox sent a request from the channel
- * the request arrives on, never from the request itself.
- *
- * @param options - Limits and the resolver.
- * @returns The proxy, which lives as long as the scope.
- */
 export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
   Effect.gen(function* startProxy() {
     const limits = { ...defaultLimits, ...options.limits };

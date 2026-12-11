@@ -7,17 +7,11 @@ import { canonicalAddress, isPublicAddress } from "./address.ts";
 import { InvalidHost, parseHost } from "./host.ts";
 import type { RequestHost } from "./host.ts";
 
-/**
- * One allow-list entry: an exact domain name, all subdomains of a name
- * (`*.example.com`, which does not match `example.com` itself), or one IP
- * address.
- */
 export type HostPattern =
   | { readonly _tag: "Address"; readonly address: NetAddress.IpAddress }
   | { readonly _tag: "Exact"; readonly name: Host.DomainName }
   | { readonly _tag: "Subdomains"; readonly parent: Host.DomainName };
 
-/** The network rules of one sandbox. */
 export interface Policy {
   readonly allow: readonly HostPattern[];
 }
@@ -41,14 +35,6 @@ const toPattern = (input: string, wildcard: boolean) => (host: RequestHost) => {
   );
 };
 
-/**
- * Parses one allow-list entry. Wildcards follow `@anthropic-ai/sandbox-runtime`
- * (Apache-2.0): only a leading `*.` is allowed, and it matches subdomains of
- * any depth but not the parent name.
- *
- * @param input - An entry such as `api.github.com`, `*.npmjs.org` or `127.0.0.1`.
- * @returns The pattern, or why the entry is invalid.
- */
 export const parseHostPattern = (input: string) => {
   const wildcard = input.startsWith("*.");
   const host = wildcard ? input.slice(2) : input;
@@ -85,24 +71,9 @@ const matches = (host: RequestHost) => (pattern: HostPattern) => {
   }
 };
 
-/**
- * Tells whether a sandbox may send requests to a host.
- *
- * @param policy - The sandbox's rules.
- * @param host - The host the request names.
- * @returns `true` when an allow-list entry matches the host.
- */
 export const allowsHost = (policy: Policy, host: RequestHost) =>
   policy.allow.some(matches(host));
 
-/**
- * Tells whether the proxy may connect to an address for a sandbox: a public
- * address, or one that the allow-list names itself.
- *
- * @param policy - The sandbox's rules.
- * @param address - An address the host resolved to, or the host itself.
- * @returns `true` when the proxy may connect to it.
- */
 export const allowsAddress = (
   policy: Policy,
   address: NetAddress.IpAddress

@@ -24,17 +24,12 @@ import {
 } from "./stream.ts";
 import type { Pull } from "./stream.ts";
 
-/** Bounds on what one client connection may cost the proxy. */
 export interface Limits {
-  /** The time to connect to one address of the destination. */
   readonly connectTimeout: Duration.Input;
-  /** The time a client has to send its whole request head. */
   readonly headTimeout: Duration.Input;
-  /** The largest request head the proxy reads, in bytes. */
   readonly maxHeadBytes: number;
 }
 
-/** What every connection of one sandbox needs. */
 export interface ConnectionContext {
   readonly dns: Dns.Dns["Service"];
   readonly limits: Limits;
@@ -267,18 +262,6 @@ const handle = Effect.fnUntraced(function* handle(
   );
 });
 
-/**
- * Serves one client connection of a sandbox: reads the request head and
- * applies the sandbox's policy. A tunnel then carries bytes both ways until
- * each side has closed. A plain request is forwarded with its body, and the
- * connection closes after the response, so no byte the client sends after
- * that body reaches the destination. A refused request gets an HTTP error
- * response. The proxy never follows redirects; they go back to the client
- * like any other response.
- *
- * @param context - The sandbox's policy, the resolver and the limits.
- * @returns A handler for `SocketServer.run`.
- */
 export const serveConnection =
   (context: ConnectionContext) => (client: Socket.Socket) =>
     Effect.scoped(

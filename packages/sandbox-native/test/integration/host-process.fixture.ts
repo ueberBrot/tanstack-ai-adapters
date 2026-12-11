@@ -3,8 +3,8 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { makeSharedProxy } from "../../src/index.ts";
-import type { Listener } from "../../src/index.ts";
+import { makeSharedProxy } from "../../src/proxy.ts";
+import type { Listener } from "../../src/proxy.ts";
 import {
   connectRequest,
   echoServer,

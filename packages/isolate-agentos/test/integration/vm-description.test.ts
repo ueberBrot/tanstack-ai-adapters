@@ -59,10 +59,9 @@ describe("VM description for the model", () => {
   });
 });
 
-describe("described features", () => {
+describe("described features, with only shell built-ins, because a program that a shell starts in agentOS 0.5.0-rc.6 sometimes hangs", () => {
   let result: ExecutionResult;
 
-  // WARNING: The shell uses only built-in commands here, because a program that a shell starts in agentOS 0.5.0-rc.6 sometimes hangs.
   beforeAll(async () => {
     const context = await createAgentOsIsolateDriver().createContext({
       bindings: {},
@@ -82,7 +81,7 @@ describe("described features", () => {
     await context.dispose();
   }, 30_000);
 
-  it("shares files between Node.js, the shell and Python", () => {
+  it("shares files between Node.js, the shell's built-in commands and Python", () => {
     expect(result.value).toStrictEqual(["[1, 2]\n", "3\n"]);
   });
 });

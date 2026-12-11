@@ -2,17 +2,10 @@ import * as Result from "effect/Result";
 
 import { Refusal } from "./refusal.ts";
 
-/** How a request marks the end of its body. */
 export type BodyFraming =
   | { readonly _tag: "Chunked" }
   | { readonly _tag: "Length"; readonly length: number };
 
-/**
- * Where the proxy is in a request body. `Data` counts down the bytes of a
- * `Content-Length` body or of one chunk. The other states walk the chunked
- * coding one byte at a time, and `Literal` waits for one exact byte, such as
- * the line feed after a carriage return.
- */
 export type BodyState =
   | {
       readonly _tag: "Data";
@@ -31,11 +24,8 @@ export type BodyState =
   | { readonly _tag: "Trailer" }
   | { readonly _tag: "Whitespace"; readonly size: number };
 
-/** How far some bytes moved a request body. */
 export interface BodyProgress {
-  /** How many leading bytes belong to the body. */
   readonly length: number;
-  /** Where the body stands after them. */
   readonly state: BodyState;
 }
 
@@ -184,12 +174,6 @@ const malformed = new Refusal({
   status: 400,
 });
 
-/**
- * The state at the first byte of a request body.
- *
- * @param framing - How the request marks the end of its body.
- * @returns The state, which is `Done` for an empty body.
- */
 export const startBody: (framing: BodyFraming) => BodyState = (framing) => {
   if (framing._tag === "Chunked") {
     return chunkStart;
@@ -200,16 +184,6 @@ export const startBody: (framing: BodyFraming) => BodyState = (framing) => {
     : { _tag: "Data", chunked: false, remaining: framing.length };
 };
 
-/**
- * Reads the next bytes a client sent and finds how many of them belong to
- * the request body. The bytes after the body come after the request, and
- * never reach the destination.
- *
- * @param state - Where the body stands before these bytes.
- * @param bytes - The bytes the client sent next.
- * @returns The new state and how many leading bytes are body, or a 400
- *   refusal for a malformed chunked body.
- */
 export const advanceBody: (
   state: BodyState,
   bytes: Uint8Array

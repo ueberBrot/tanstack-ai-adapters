@@ -7,12 +7,14 @@ import type {
 } from "@tanstack/ai-code-mode";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Predicate from "effect/Predicate";
 import { z } from "zod";
 
 import { makeAgentOsIsolateContext } from "./isolate-context.ts";
-import { format } from "./platform/util.ts";
+import { utf8ByteLength } from "./utf8.ts";
 
 /** A log level of agentOS. */
 export type AgentOsLogLevel =
@@ -45,7 +47,7 @@ export interface AgentOsIsolateDriverConfig {
   vm?: Omit<AgentOsOptions, "hostFunctions">;
 }
 
-const maximumResponseBytes = 16_000_000;
+const agentOsMessageLimitBytes = 16_000_000;
 const minimumMemoryLimit = 16;
 
 const toolCallSchema = z.object({ args: z.string(), name: z.string() });
@@ -75,10 +77,9 @@ const runTool = Effect.fnUntraced(function* runTool(
   });
 });
 
-// WARNING: agentOS escapes the response again, and one message above 16 MiB breaks every running VM.
-const isTooLarge = (response: string) =>
-  response.length > maximumResponseBytes ||
-  Buffer.byteLength(JSON.stringify(response)) > maximumResponseBytes;
+const breaksEveryRunningVm = (response: string) =>
+  response.length > agentOsMessageLimitBytes ||
+  utf8ByteLength(JSON.stringify(response)) > agentOsMessageLimitBytes;
 
 const tooLargeResponse = JSON.stringify({
   error: "Tool result is too large (limit: 16 MB)",
@@ -89,15 +90,17 @@ const callTool = (
   toolCall: z.infer<typeof toolCallSchema>
 ) =>
   runTool(bindings, toolCall).pipe(
-    Effect.catchTag("ToolError", ({ cause }) =>
-      Effect.succeed(
+    Effect.catchTag("ToolError", ({ cause }) => {
+      const reason = cause instanceof Error ? cause.message : cause;
+
+      return Effect.succeed(
         JSON.stringify({
-          error: format("%s", cause instanceof Error ? cause.message : cause),
+          error: Predicate.isString(reason) ? reason : Formatter.format(reason),
         })
-      )
-    ),
+      );
+    }),
     Effect.map((response) =>
-      isTooLarge(response) ? tooLargeResponse : response
+      breaksEveryRunningVm(response) ? tooLargeResponse : response
     )
   );
 

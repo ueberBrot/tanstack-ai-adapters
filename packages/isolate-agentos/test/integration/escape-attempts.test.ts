@@ -1,17 +1,19 @@
-import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import path from "node:path";
-
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Layer from "effect/Layer";
+import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { createAgentOsIsolateDriver } from "../../src/index.ts";
 import type { AgentOsIsolateDriverConfig } from "../../src/index.ts";
 
-const secret = randomUUID();
+const secret = SecureRandom.uuidV4Unsafe();
 
 const run = async (code: string, config?: AgentOsIsolateDriverConfig) => {
   const context = await createAgentOsIsolateDriver(config).createContext({
@@ -26,37 +28,56 @@ const run = async (code: string, config?: AgentOsIsolateDriverConfig) => {
 };
 
 describe("escape attempts", () => {
-  const server = createServer((_request, response) => {
-    response.end(secret);
-  });
+  const host = ManagedRuntime.make(
+    HttpServer.serve(Effect.succeed(HttpServerResponse.text(secret))).pipe(
+      Layer.provideMerge(NodeHttpServer.layerTest)
+    )
+  );
 
   let directory = "";
   let port = 0;
+  let secretFile = "";
 
   beforeAll(async () => {
     process.env["HOST_SECRET"] = secret;
 
-    directory = await mkdtemp(path.join(tmpdir(), "escape-attempts-"));
+    ({ directory, port, secretFile } = await host.runPromise(
+      Effect.gen(function* writeHostSecret() {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const server = yield* HttpServer.HttpServer;
 
-    await writeFile(path.join(directory, "secret"), secret);
+        const made = yield* fs.makeTempDirectory({
+          prefix: "escape-attempts-",
+        });
 
-    server.listen(0, "127.0.0.1");
+        const file = path.join(made, "secret");
 
-    await once(server, "listening");
+        yield* fs.writeFileString(file, secret);
 
-    ({ port } = Schema.decodeUnknownSync(
-      Schema.Struct({ port: Schema.Number })
-    )(server.address()));
+        return {
+          directory: made,
+          port: Schema.decodeUnknownSync(
+            Schema.Struct({ port: Schema.Number })
+          )(server.address).port,
+          secretFile: file,
+        };
+      })
+    ));
   });
 
   afterAll(async () => {
-    server.close();
+    await host.runPromise(
+      FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.remove(directory, { recursive: true }))
+      )
+    );
 
-    await rm(directory, { recursive: true });
+    await host.dispose();
   });
 
   it("cannot read a host file", async () => {
-    const file = JSON.stringify(path.join(directory, "secret"));
+    const file = JSON.stringify(secretFile);
 
     const result = await run(
       `return require("node:fs").readFileSync(${file}, "utf8")`

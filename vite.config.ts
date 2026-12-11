@@ -12,7 +12,50 @@ const landminesRules = Object.fromEntries(
   Object.keys(landmines.rules).map((rule) => [rule, "error"] as const)
 );
 
-const qualityAndDocs = selectJsPlugins(["sonarjs", "tsdoc", "jsdoc-js"]);
+const nodeBuiltIns = {
+  group: ["node:*", "node:*/**"],
+  message: "Use the Effect equivalent of this Node.js built-in.",
+};
+
+const buffer = "Use effect/Bytes, TextEncoder or TextDecoder.";
+
+const stdio = ["argv", "stderr", "stdin", "stdout"].map((property) => ({
+  message: "Use the Stdio service from effect/Stdio.",
+  object: "process",
+  property,
+}));
+
+const hostGlobals = [
+  ...stdio,
+  { message: buffer, object: "globalThis", property: "Buffer" },
+  {
+    message: "Name `process` directly, so the lint sees which part you use.",
+    object: "globalThis",
+    property: "process",
+  },
+];
+
+const processEnv = {
+  message: "Read the environment with effect/Config.",
+  object: "process",
+  property: "env",
+};
+
+const processEnvWriters = [
+  "packages/isolate-agentos/src/isolate-driver.ts",
+  "packages/isolate-agentos/test/integration/escape-attempts.test.ts",
+];
+
+const publicApiFiles = [
+  "packages/isolate-agentos/src/code-mode.ts",
+  "packages/isolate-agentos/src/isolate-driver.ts",
+];
+
+const quality = selectJsPlugins(["sonarjs", "tsdoc"]);
+
+const publicApiDocs = selectJsPlugins(["jsdoc-js", "tsdoc"]).overrides.map(
+  (override) => ({ ...override, files: publicApiFiles })
+);
 
 export default defineConfig({
   fmt: {
@@ -28,7 +71,7 @@ export default defineConfig({
       ultraciteCore,
       ultraciteVitest,
       antiSlop,
-      qualityAndDocs,
+      quality,
       { jsPlugins: landmines.jsPlugins, rules: landminesRules },
     ],
     ignorePatterns: [
@@ -36,6 +79,7 @@ export default defineConfig({
       ...thirdPartySkills,
     ],
     jsPlugins: [
+      { name: "app", specifier: "./lint/plugin.ts" },
       ...(antiSlop.jsPlugins ?? []),
       { name: "jsdoc-js", specifier: "eslint-plugin-jsdoc" },
       { name: "sonarjs", specifier: "eslint-plugin-sonarjs" },
@@ -43,28 +87,43 @@ export default defineConfig({
       ...landmines.jsPlugins,
     ],
     overrides: [
+      ...publicApiDocs,
       {
-        files: ["packages/*/src/**"],
+        files: ["lint/**", "packages/**", "vite.config.ts"],
         rules: {
-          "no-restricted-imports": [
+          "no-restricted-globals": [
             "error",
-            {
-              patterns: [
-                {
-                  group: ["node:*", "node:*/**"],
-                  message:
-                    "Use the Effect API, or put the Node.js built-in in this package's src/platform/ folder.",
-                },
-              ],
-            },
+            { message: buffer, name: "Buffer" },
           ],
+          "no-restricted-imports": ["error", { patterns: [nodeBuiltIns] }],
+          "no-restricted-properties": ["error", ...hostGlobals, processEnv],
         },
       },
       {
-        files: ["packages/*/src/platform/**"],
-        rules: { "no-restricted-imports": "error" },
+        files: processEnvWriters,
+        rules: { "no-restricted-properties": ["error", ...hostGlobals] },
       },
     ],
+    rules: {
+      "app/safety-comments": "error",
+      "landmines/no-comments": [
+        "error",
+        {
+          allow: ["SAFETY"],
+          publicApi: publicApiFiles.map(
+            (file) => `/${file.replaceAll(".", "\\.")}$`
+          ),
+        },
+      ],
+      "typescript/consistent-type-assertions": [
+        "error",
+        { assertionStyle: "never" },
+      ],
+      "typescript/no-unnecessary-type-assertion": [
+        "error",
+        { checkLiteralConstAssertions: true },
+      ],
+    },
     options: {
       denyWarnings: true,
       typeAware: true,
@@ -108,6 +167,6 @@ export default defineConfig({
     "*": "vp check --fix",
   },
   test: {
-    include: ["packages/*/test/**/*.test.ts"],
+    include: ["packages/*/test/**/*.test.ts", "lint/*.test.ts"],
   },
 });

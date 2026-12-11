@@ -5,12 +5,10 @@ import * as Result from "effect/Result";
 
 import { canonicalAddress } from "./address.ts";
 
-/** A host as a request or an allow-list entry names it. */
 export type RequestHost =
   | { readonly _tag: "Address"; readonly address: NetAddress.IpAddress }
   | { readonly _tag: "Name"; readonly name: Host.DomainName };
 
-/** A host or an allow-list entry that cannot be parsed. */
 export class InvalidHost extends Data.TaggedError("InvalidHost")<{
   readonly input: string;
   readonly reason: string;
@@ -44,15 +42,6 @@ const fromName = (input: string) =>
     },
   });
 
-/**
- * Parses a host: a domain name, a dotted-decimal IPv4 address, or an IPv6
- * address with or without brackets. Names are lowercased and lose a trailing
- * dot. IPv4 shorthand such as `127.1` and names that end in a number are
- * refused, because resolvers read them as addresses.
- *
- * @param input - The host as written.
- * @returns The parsed host, or why it is invalid.
- */
 export const parseHost = (input: string) => {
   if (input.startsWith("[") && input.endsWith("]")) {
     return fromAddress(input, NetAddress.ipv6FromString(input.slice(1, -1)));

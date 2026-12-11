@@ -7,16 +7,10 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Socket from "effect/socket/Socket";
 
-import { parseHostPattern } from "../../src/index.ts";
+import { parseHostPattern } from "../../src/policy.ts";
 import { copyAll, readHead, untilClosed } from "../../src/stream.ts";
 import type { Pull } from "../../src/stream.ts";
 
-/**
- * Builds a sandbox policy from allow-list entries.
- *
- * @param entries - Valid entries.
- * @returns The policy.
- */
 export const policyOf = (...entries: string[]) => ({
   allow: entries.map((entry) => Result.getOrThrow(parseHostPattern(entry))),
 });
@@ -87,16 +81,8 @@ const listen = <E>(
     return portOf(server.address);
   });
 
-/** Starts a TCP server on 127.0.0.1 that sends back what it receives, and returns its port. */
 export const echoServer = listen(copyAll);
 
-/**
- * Starts a TCP server on 127.0.0.1 that sends a greeting, closes its sending
- * side at once, and keeps reading until the client closes.
- *
- * @param greeting - The text it sends.
- * @returns Its port, and the text it received.
- */
 export const greetingServer = (greeting: string) =>
   Effect.gen(function* startGreetingServer() {
     const received = yield* Deferred.make<string>();
@@ -111,14 +97,6 @@ export const greetingServer = (greeting: string) =>
     return { port, received: Deferred.await(received) };
   });
 
-/**
- * Starts a server on 127.0.0.1 that answers once it has received enough,
- * closes its sending side, and records every byte until the client closes.
- *
- * @param response - The bytes it answers with.
- * @param answerAfter - Tells from the text so far whether to answer.
- * @returns Its port, and the text it received.
- */
 export const recordingServer = (
   response: string,
   answerAfter: (text: string) => boolean
@@ -152,12 +130,6 @@ export const recordingServer = (
     return { port, received: Deferred.await(received) };
   });
 
-/**
- * Starts an HTTP server on 127.0.0.1 that answers one request.
- *
- * @param response - The bytes it answers with.
- * @returns Its port, and the request head it received.
- */
 export const httpServer = (response: string) =>
   Effect.gen(function* startHttpServer() {
     const requestHead = yield* Deferred.make<string>();
@@ -179,19 +151,12 @@ export const httpServer = (response: string) =>
     return { port, requestHead: Deferred.await(requestHead) };
   });
 
-/** A port on 127.0.0.1 that had a listener a moment ago and has none now. */
 export const closedPort = Effect.scoped(
   NodeSocketServer.make({ host: "127.0.0.1", port: 0 }).pipe(
     Effect.map((server) => portOf(server.address))
   )
 );
 
-/**
- * Connects to an address and returns a client that collects what it receives.
- *
- * @param address - A proxy channel or another server.
- * @returns Functions to send text and to read until a condition holds.
- */
 export const openClient = (address: NetAddress.SocketAddress) =>
   Effect.gen(function* connectClient() {
     const socket = yield* NodeSocket.makeNet(connectOptions(address));
@@ -226,13 +191,6 @@ export const openClient = (address: NetAddress.SocketAddress) =>
     };
   });
 
-/**
- * Sends one request and reads until the server closes the connection.
- *
- * @param address - Where to send it.
- * @param request - The request bytes.
- * @returns Everything the server sent.
- */
 export const exchange = (address: NetAddress.SocketAddress, request: string) =>
   Effect.scoped(
     Effect.gen(function* sendOneRequest() {
@@ -244,13 +202,6 @@ export const exchange = (address: NetAddress.SocketAddress, request: string) =>
     })
   );
 
-/**
- * Sends one request and reads the status code of the response.
- *
- * @param address - Where to send it.
- * @param request - The request bytes.
- * @returns The status code.
- */
 export const requestStatus = (
   address: NetAddress.SocketAddress,
   request: string
@@ -267,11 +218,5 @@ export const requestStatus = (
     })
   );
 
-/**
- * Formats a `CONNECT` request head.
- *
- * @param authority - The `host:port` to tunnel to.
- * @returns The request head.
- */
 export const connectRequest = (authority: string) =>
   `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`;
