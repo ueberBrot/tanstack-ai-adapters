@@ -1,8 +1,11 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodeStdio from "@effect/platform-node/NodeStdio";
 import type { ToolBinding } from "@tanstack/ai-code-mode";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type * as PlatformError from "effect/PlatformError";
+import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 
 import { drivers } from "./drivers.ts";
 import type { DriverName } from "./drivers.ts";
@@ -87,7 +90,7 @@ const readMemory = async () =>
   await Effect.runPromise(
     Effect.gen(function* sumMemory() {
       const fs = yield* FileSystem.FileSystem;
-      const pids = yield* listProcesses(String(process.pid));
+      const pids = yield* listProcesses("self");
 
       const kilobytes = yield* Effect.all(
         pids.map((pid) =>
@@ -108,7 +111,9 @@ const readMemory = async () =>
 const isDriverName = (name: string): name is DriverName =>
   Object.hasOwn(drivers, name);
 
-const driverName = process.argv[2] ?? "";
+const stdio = Effect.runSync(Stdio.Stdio.pipe(Effect.provide(NodeStdio.layer)));
+
+const [driverName = ""] = Effect.runSync(stdio.args);
 
 if (!isDriverName(driverName)) {
   throw new Error(`Unknown driver: ${driverName}`);
@@ -214,6 +219,11 @@ await Promise.all(
   )
 );
 
-process.stdout.write(`${JSON.stringify(Object.fromEntries(samples))}\n`, () => {
-  process.exit();
-});
+await Effect.runPromise(
+  Stream.run(
+    Stream.make(`${JSON.stringify(Object.fromEntries(samples))}\n`),
+    stdio.stdout({ endOnDone: true })
+  )
+);
+
+process.exit();
