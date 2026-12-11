@@ -26,17 +26,50 @@ const portOf = (address: NetAddress.SocketAddress) =>
 
 const connectOptions = (address: NetAddress.SocketAddress) =>
   address._tag === "UnixPathAddress"
-    ? { path: address.path }
-    : { host: NetAddress.formatIp(address.address), port: address.port };
+    ? { allowHalfOpen: true, path: address.path }
+    : {
+        allowHalfOpen: true,
+        host: NetAddress.formatIp(address.address),
+        port: address.port,
+      };
+
+const readText = (pull: Pull) =>
+  Effect.gen(function* readUntilClosed() {
+    const decoder = new TextDecoder();
+    let text = "";
+
+    for (;;) {
+      const chunks = yield* pull;
+
+      if (Option.isNone(chunks)) {
+        return text;
+      }
+
+      for (const chunk of chunks.value) {
+        text += decoder.decode(chunk, { stream: true });
+      }
+    }
+  });
+
+const sendAndEnd = (socket: Socket.Socket, text: string) =>
+  socket.writer.pipe(
+    Effect.flatMap((writer) => writer.write(text)),
+    Effect.scoped
+  );
 
 const listen = <E>(
   handle: (
     pull: Pull,
-    writer: Socket.Writer
+    writer: Socket.Writer,
+    socket: Socket.Socket
   ) => Effect.Effect<void, E | Socket.SocketError>
 ) =>
   Effect.gen(function* listenOnLoopback() {
-    const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 });
+    const server = yield* NodeSocketServer.make({
+      allowHalfOpen: true,
+      host: "127.0.0.1",
+      port: 0,
+    });
 
     yield* Effect.forkScoped(
       server.run((socket) =>
@@ -45,7 +78,7 @@ const listen = <E>(
             const pull = untilClosed(yield* Socket.readerBytes(socket));
             const writer = yield* socket.writer;
 
-            yield* handle(pull, writer);
+            yield* handle(pull, writer, socket);
           })
         ).pipe(Effect.ignore)
       )
@@ -56,6 +89,27 @@ const listen = <E>(
 
 /** Starts a TCP server on 127.0.0.1 that sends back what it receives, and returns its port. */
 export const echoServer = listen(copyAll);
+
+/**
+ * Starts a TCP server on 127.0.0.1 that sends a greeting, closes its sending
+ * side at once, and keeps reading until the client closes.
+ *
+ * @param greeting - The text it sends.
+ * @returns Its port, and the text it received.
+ */
+export const greetingServer = (greeting: string) =>
+  Effect.gen(function* startGreetingServer() {
+    const received = yield* Deferred.make<string>();
+
+    const port = yield* listen((pull, _writer, socket) =>
+      sendAndEnd(socket, greeting).pipe(
+        Effect.andThen(readText(pull)),
+        Effect.flatMap((text) => Deferred.succeed(received, text))
+      )
+    );
+
+    return { port, received: Deferred.await(received) };
+  });
 
 /**
  * Starts an HTTP server on 127.0.0.1 that answers one request.
@@ -126,6 +180,7 @@ export const openClient = (address: NetAddress.SocketAddress) =>
       readAll: readUntil(() => false),
       readHead: readUntil((text) => text.includes("\r\n\r\n")),
       send: (text: string) => writer.write(text),
+      sendAndEnd: (text: string) => sendAndEnd(socket, text),
       readUntil,
     };
   });

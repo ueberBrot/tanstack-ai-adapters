@@ -13,6 +13,7 @@ import {
   connectRequest,
   echoServer,
   exchange,
+  greetingServer,
   httpServer,
   openClient,
   policyOf,
@@ -93,6 +94,73 @@ describe("shared proxy", () => {
         "Connection: close",
       ].join("\r\n")
     );
+  });
+
+  it("answers a client that closes its sending side after a plain request", async () => {
+    const response =
+      "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+
+    const received = await run(
+      Effect.gen(function* forwardHalfClosedRequest() {
+        const upstream = yield* httpServer(response);
+        const proxy = yield* makeSharedProxy();
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const client = yield* openClient(channel.address);
+
+        yield* client.sendAndEnd(
+          `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
+        );
+
+        return yield* client.readAll;
+      })
+    );
+
+    expect(received).toBe(response);
+  });
+
+  it("passes the client's half-close through a tunnel and keeps the reply", async () => {
+    const received = await run(
+      Effect.gen(function* tunnelClientHalfClose() {
+        const echo = yield* echoServer;
+        const proxy = yield* makeSharedProxy();
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const client = yield* openClient(channel.address);
+
+        yield* client.send(connectRequest(`127.0.0.1:${echo}`));
+
+        yield* client.readHead;
+
+        yield* client.sendAndEnd("ping");
+
+        return yield* client.readAll;
+      })
+    );
+
+    expect(received).toBe(`${established}ping`);
+  });
+
+  it("passes the destination's half-close through a tunnel and keeps the client's bytes", async () => {
+    const { received, sent } = await run(
+      Effect.gen(function* tunnelDestinationHalfClose() {
+        const greeter = yield* greetingServer("hello");
+        const proxy = yield* makeSharedProxy();
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const client = yield* openClient(channel.address);
+
+        yield* client.send(connectRequest(`127.0.0.1:${greeter.port}`));
+
+        const answer = yield* client.readAll;
+
+        yield* client.sendAndEnd("ping");
+
+        return { received: answer, sent: yield* greeter.received };
+      })
+    );
+
+    expect({ received, sent }).toStrictEqual({
+      received: `${established}hello`,
+      sent: "ping",
+    });
   });
 
   it.each([

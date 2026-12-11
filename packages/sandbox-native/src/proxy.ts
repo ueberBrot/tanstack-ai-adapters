@@ -79,8 +79,8 @@ export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
 
           const server = yield* NodeSocketServer.make(
             listener._tag === "Tcp"
-              ? { host: "127.0.0.1", port: 0 }
-              : { path: listener.path }
+              ? { allowHalfOpen: true, host: "127.0.0.1", port: 0 }
+              : { allowHalfOpen: true, path: listener.path }
           );
 
           yield* Effect.forkScoped(

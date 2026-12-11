@@ -110,6 +110,7 @@ const connectTo = (
 
     return yield* Effect.gen(function* openSocket() {
       const socket = yield* NodeSocket.makeNet({
+        allowHalfOpen: true,
         host: NetAddress.formatIp(address),
         openTimeout: timeout,
         port,
