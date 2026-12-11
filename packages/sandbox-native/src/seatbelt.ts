@@ -44,8 +44,6 @@ import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
 
 export { NativeSandboxUnavailableError } from "./availability.ts";
 
-export type { UnavailableReason } from "./availability.ts";
-
 export type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
 
 const providerName = "seatbelt";
