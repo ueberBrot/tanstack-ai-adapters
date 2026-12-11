@@ -29,12 +29,12 @@
   },
   "dependencies": {
     "@rivet-dev/agentos": "0.5.0-rc.6",
-    "effect": "4.2.1",
+    "effect": "catalog:",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@copilotkit/aimock": "^1.49.2",
-    "@effect/vitest": "4.2.1",
+    "@effect/vitest": "catalog:",
     "@tanstack/ai": "^1.11.0",
     "@tanstack/ai-anthropic": "^1.2.4",
     "@tanstack/ai-claude-code": "^1.1.0",

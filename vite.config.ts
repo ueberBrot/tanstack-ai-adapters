@@ -42,6 +42,29 @@ export default defineConfig({
       { name: "tsdoc", specifier: "eslint-plugin-tsdoc" },
       ...landmines.jsPlugins,
     ],
+    overrides: [
+      {
+        files: ["packages/*/src/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["node:*", "node:*/**"],
+                  message:
+                    "Use the Effect API, or put the Node.js built-in in this package's src/platform/ folder.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["packages/*/src/platform/**"],
+        rules: { "no-restricted-imports": "error" },
+      },
+    ],
     options: {
       denyWarnings: true,
       typeAware: true,
@@ -64,12 +87,17 @@ export default defineConfig({
         ],
       },
       changeset: { cache: false, command: "changeset" },
+      "check-dependencies": {
+        cache: false,
+        command: "vpx ./check-dependencies.ts",
+      },
       spec: { cache: false, command: "spock spec/" },
       verify: {
         cache: false,
         command: [
           "vp check --continue-on-error",
           "vp run spec",
+          "vp run check-dependencies",
           "vp test",
           "vp run -r build",
           "fallow",

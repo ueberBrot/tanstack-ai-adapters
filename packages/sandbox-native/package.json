@@ -1,0 +1,42 @@
+{
+  "name": "@ueberbrot/tanstack-ai-sandbox-native",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Seatbelt and Bubblewrap sandbox provider for TanStack AI.",
+  "homepage": "https://github.com/ueberBrot/tanstack-ai-adapters/tree/main/packages/sandbox-native#readme",
+  "bugs": {
+    "url": "https://github.com/ueberBrot/tanstack-ai-adapters/issues"
+  },
+  "license": "ISC",
+  "author": "Maurice de Bruyn",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ueberBrot/tanstack-ai-adapters.git",
+    "directory": "packages/sandbox-native"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack"
+  },
+  "dependencies": {
+    "@effect/platform-node-shared": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.26.0",
+      "onFail": "download"
+    }
+  }
+}

@@ -184,6 +184,15 @@ settings:
 
 catalogs:
   default:
+    '@effect/platform-node-shared':
+      specifier: 4.2.1
+      version: 4.2.1
+    '@effect/vitest':
+      specifier: 4.2.1
+      version: 4.2.1
+    effect:
+      specifier: 4.2.1
+      version: 4.2.1
     vite-plus:
       specifier: 1.9.0
       version: 1.9.0
@@ -204,12 +213,18 @@ importers:
       '@changesets/cli':
         specifier: ^3.1.0
         version: 3.1.0
+      '@effect/platform-node-shared':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)
       '@interfere/landmines':
         specifier: ^0.4.0
         version: 0.4.0(oxlint@1.96.0)
       '@types/node':
         specifier: ^26.6.5
         version: 26.6.11
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
       eslint-plugin-jsdoc:
         specifier: ^65.7.2
         version: 65.7.2(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc)
@@ -241,7 +256,7 @@ importers:
         specifier: 0.5.0-rc.6
         version: 0.5.0-rc.6(ws@8.23.1)
       effect:
-        specifier: 4.2.1
+        specifier: 'catalog:'
         version: 4.2.1
       zod:
         specifier: ^4.6.7
@@ -251,7 +266,7 @@ importers:
         specifier: ^1.49.2
         version: 1.49.2(vitest@5.1.2)
       '@effect/vitest':
-        specifier: 4.2.1
+        specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
       '@tanstack/ai':
         specifier: ^1.11.0
@@ -289,6 +304,19 @@ importers:
       vitest-spock:
         specifier: 0.15.0
         version: 0.15.0(vitest@5.1.2)
+
+  packages/sandbox-native:
+    dependencies:
+      '@effect/platform-node-shared':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+    devDependencies:
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
 
 packages:
 
@@ -506,6 +534,12 @@ packages:
         optional: true
       vitest:
         optional: true
+
+  '@effect/platform-node-shared@4.2.1':
+    resolution: {integrity: sha512-c2dtjIuXQZ9O5NfizsFnV5ecIDGx/AekcS8dMXT1WVAf+hreBypVyYnpWYjkKqCxaJUqBfFkByJWsm8yruzsMQ==}
+    engines: {node: '>=22.19.0'}
+    peerDependencies:
+      effect: ^4.2.1
 
   '@effect/vitest@4.2.1':
     resolution: {integrity: sha512-7F/u/v1xbegPssiyTjGUzpFe2U0V/+jJ4I0KgPPjdc4HNHb35fDPJBWd57Ok8GdT2EDF9n8DIa6EHMcFCCFQfg==}
@@ -1529,6 +1563,9 @@ packages:
 
   '@types/retry@0.12.2':
     resolution: {integrity: sha512-XISRgDJ2Tc5q4TRqvgJtzsRkFYNJzZrhTdtMoGVBttwzzQJkPnS3WWTFc7kuDRoPtPakl+T+OfdEUjYJj7Jbow==}
+
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
 
   '@typescript-eslint/project-service@8.56.1':
     resolution: {integrity: sha512-TAdqQTzHNNvlVFfR+hu2PDJrURiwKsUvxFn1M0h95BB8ah5jejas08jUWG4dBA68jDMI988IvtfdAI53JzEHOQ==}
@@ -3750,6 +3787,15 @@ snapshots:
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
 
+  '@effect/platform-node-shared@4.2.1(effect@4.2.1)':
+    dependencies:
+      '@types/ws': 8.18.2
+      effect: 4.2.1
+      ws: 8.23.1
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
   '@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.1.2)':
     dependencies:
       effect: 4.2.1
@@ -4547,6 +4593,10 @@ snapshots:
 
   '@types/retry@0.12.2': {}
 
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 26.6.11
+
   '@typescript-eslint/project-service@8.56.1(supports-color@7.2.0)(typescript@5.6.1-rc)':
     dependencies:
       '@typescript-eslint/tsconfig-utils': 8.56.1(typescript@5.6.1-rc)
@@ -4741,6 +4791,33 @@ snapshots:
       publint: 0.3.25
       tsrs: 7.1.0-beta.tsrs7
       typescript: 5.6.1-rc
+      yaml: 2.9.1
+    transitivePeerDependencies:
+      - '@yuku-toolchain/wasm'
+
+  '@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.1)':
+    dependencies:
+      '@oxc-project/runtime': 0.161.0
+      '@oxc-project/types': 0.161.0
+      lightningcss: 1.33.0
+      postcss: 8.5.34
+      yuku: 0.29.0
+    optionalDependencies:
+      '@arethetypeswrong/core': 0.18.5
+      '@types/node': 26.6.11
+      '@voidzero-dev/vite-plus-darwin-arm64': 1.9.0
+      '@voidzero-dev/vite-plus-darwin-x64': 1.9.0
+      '@voidzero-dev/vite-plus-linux-arm64-gnu': 1.9.0
+      '@voidzero-dev/vite-plus-linux-arm64-musl': 1.9.0
+      '@voidzero-dev/vite-plus-linux-x64-gnu': 1.9.0
+      '@voidzero-dev/vite-plus-linux-x64-musl': 1.9.0
+      '@voidzero-dev/vite-plus-win32-arm64-msvc': 1.9.0
+      '@voidzero-dev/vite-plus-win32-x64-msvc': 1.9.0
+      fsevents: 2.3.3
+      napi-windows-process-start-time: 0.1.0
+      publint: 0.3.25
+      tsrs: 7.1.0-beta.tsrs7
+      typescript: 6.0.3
       yaml: 2.9.1
     transitivePeerDependencies:
       - '@yuku-toolchain/wasm'
