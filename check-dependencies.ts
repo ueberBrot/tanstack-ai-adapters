@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as SemVer from "effect/SemVer";
 
 const minimumWeeklyDownloads = 10_000;
 const maximumMonthsSinceRelease = 6;
@@ -72,16 +73,14 @@ interface Facts {
   readonly name: string;
 }
 
-const releaseLine = (version: string) => {
-  const [major = 0, minor = 0] = version
-    .split(".")
-    .map((part) => Math.trunc(Number(part)));
-
-  return major === 0 ? minor : major * 1_000_000;
-};
+const startOfReleaseLine = ({ major, minor }: SemVer.SemVer) =>
+  SemVer.make({ major, minor: major === 0 ? minor : 0, patch: 0 });
 
 const isBehind = (version: string, latest: string) =>
-  releaseLine(version) < releaseLine(latest);
+  SemVer.isLessThan(
+    SemVer.parseUnsafe(version),
+    startOfReleaseLine(SemVer.parseUnsafe(latest))
+  );
 
 const rules = [
   {
