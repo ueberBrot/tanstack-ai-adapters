@@ -4,21 +4,43 @@ import type {
   IsolateContext,
   NormalizedError,
 } from "@tanstack/ai-code-mode";
-import { z } from "zod";
+import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import type * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import { guestProgram } from "./guest-program.ts";
 
-const outcomeSchema = z.discriminatedUnion("success", [
-  z.object({ success: z.literal(true), value: z.any().optional() }),
-  z.object({
-    error: z.object({
-      message: z.string(),
-      name: z.string(),
-      stack: z.string().exactOptional(),
+class EvaluationError extends Data.TaggedError("EvaluationError")<{
+  readonly cause: unknown;
+}> {}
+
+const Outcome = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({
+      success: Schema.Literal(true),
+      value: Schema.optionalKey(Schema.Any),
     }),
-    success: z.literal(false),
-  }),
-]);
+    Schema.Struct({
+      error: Schema.Struct({
+        message: Schema.String,
+        name: Schema.String,
+        stack: Schema.optionalKey(Schema.String),
+      }),
+      success: Schema.Literal(false),
+    }),
+  ])
+);
+
+const decodeOutcome = Schema.decodeUnknownEffect(Outcome);
+
+const decodeLogLine = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.String)
+);
 
 const limitErrors = new Map<string, NormalizedError>([
   [
@@ -38,31 +60,42 @@ const isTooDeep = (value: ExecutionResult["value"], depth = 0): boolean =>
   (depth === maximumDepth ||
     Object.values(value).some((item) => isTooDeep(item, depth + 1)));
 
+const failed = (error: NormalizedError) => ({ error, success: false as const });
+
+const normalize = (cause: unknown) => {
+  const { message, name } =
+    cause instanceof Error ? cause : new Error(String(cause));
+
+  return { message, name } satisfies NormalizedError;
+};
+
 const readOutcome = (
   { error, value }: CodeEvaluationResult,
   stderr: string
 ) => {
   if (!error) {
-    const outcome = outcomeSchema.parse(JSON.parse(z.string().parse(value)));
-
-    if (outcome.success && isTooDeep(outcome.value)) {
-      throw new RangeError(
-        `Return value is nested too deeply (limit: ${maximumDepth} levels)`
-      );
-    }
-
-    return outcome;
+    return decodeOutcome(value).pipe(
+      Effect.filterOrFail(
+        (outcome) => !(outcome.success && isTooDeep(outcome.value)),
+        () =>
+          new RangeError(
+            `Return value is nested too deeply (limit: ${maximumDepth} levels)`
+          )
+      ),
+      Effect.mapError((cause) => new EvaluationError({ cause }))
+    );
   }
 
   const message = stderr.trim();
 
-  return {
-    error: limitErrors.get(error.code) ?? {
-      message: message === "" ? error.message : message,
-      name: error.name,
-    },
-    success: false as const,
-  };
+  return Effect.succeed(
+    failed(
+      limitErrors.get(error.code) ?? {
+        message: message === "" ? error.message : message,
+        name: error.name,
+      }
+    )
+  );
 };
 
 const maximumOutputBytes = 1024 * 1024;
@@ -89,13 +122,7 @@ const readLogs = (stdout: string) =>
   stdout
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => {
-      try {
-        return z.string().parse(JSON.parse(line));
-      } catch {
-        return line;
-      }
-    });
+    .map((line) => Option.getOrElse(decodeLogLine(line), () => line));
 
 const abortError = ({ reason }: AbortSignal) => ({
   message: reason instanceof Error ? reason.message : "Execution was aborted",
@@ -108,60 +135,69 @@ const disposedError = {
 };
 
 /**
- * Runs programs in one agentOS VM.
+ * Starts an agentOS VM and runs programs in it. The VM lives in a scope that
+ * `dispose` closes: first the released effect completes, which answers every
+ * waiting tool call, then the VM is disposed.
  *
- * @param options - The VM, its tool names, and the limits of a program.
+ * @param options - The VM factory, the tool names, the runtime, and the limits of a program.
  * @returns A context that owns the VM.
  */
-export const createAgentOsIsolateContext = (options: {
-  names: string[];
-  releaseToolCalls: () => void;
-  timeout: number;
-  vm: AgentOs;
-}) => {
-  const { names, releaseToolCalls, timeout, vm } = options;
-  let disposed = false;
+export const makeAgentOsIsolateContext = Effect.fnUntraced(
+  function* makeAgentOsIsolateContext({
+    createVm,
+    names,
+    runtime,
+    timeout,
+  }: {
+    createVm: (released: Effect.Effect<NormalizedError>) => Promise<AgentOs>;
+    names: string[];
+    runtime: ManagedRuntime.ManagedRuntime<never, never>;
+    timeout: number;
+  }) {
+    const scope = yield* Scope.make();
+    const disposal = yield* Deferred.make<NormalizedError>();
 
-  const run = async (code: string, signal?: AbortSignal) => {
-    const stdout = createOutput();
-    const stderr = createOutput();
+    const vm = yield* Effect.acquireRelease(
+      Effect.promise(async () => await createVm(Deferred.await(disposal))),
+      (created) =>
+        Effect.promise(async () => {
+          await created.dispose();
+        })
+    ).pipe(Scope.provide(scope));
 
-    try {
-      const result = await vm.javascript.evaluate(guestProgram, {
-        inputs: { code, names },
-        onStderr: stderr.add,
-        onStdout: stdout.add,
-        output: { capture: "none" },
-        timeoutMs: timeout,
-        ...(signal && { signal }),
-      });
+    yield* Scope.addFinalizer(scope, Deferred.succeed(disposal, disposedError));
 
-      return {
-        ...readOutcome(result, stderr.read()),
-        logs: readLogs(stdout.read()),
-      };
-    } catch (error) {
-      const { message, name } =
-        error instanceof Error ? error : new Error(String(error));
+    const dispose = yield* Effect.cached(Scope.close(scope, Exit.void));
 
-      return {
-        error: { message, name },
-        logs: readLogs(stdout.read()),
-        success: false as const,
-      };
-    }
-  };
+    const execute = Effect.fnUntraced(function* execute(
+      code: string,
+      signal: AbortSignal | undefined
+    ) {
+      const stdout = createOutput();
+      const stderr = createOutput();
 
-  const context: IsolateContext = {
-    dispose: async () => {
-      disposed = true;
-
-      releaseToolCalls();
-
-      await vm.dispose();
-    },
-    execute: async (code, { signal }: { signal?: AbortSignal } = {}) => {
-      const result = await run(code, signal);
+      const result = yield* Effect.tryPromise({
+        catch: (cause) => new EvaluationError({ cause }),
+        try: async () =>
+          await vm.javascript.evaluate(guestProgram, {
+            inputs: { code, names },
+            onStderr: stderr.add,
+            onStdout: stdout.add,
+            output: { capture: "none" },
+            timeoutMs: timeout,
+            ...(signal && { signal }),
+          }),
+      }).pipe(
+        Effect.flatMap((evaluated) => readOutcome(evaluated, stderr.read())),
+        Effect.map((read) => ({ ...read, logs: readLogs(stdout.read()) })),
+        Effect.catchTag("EvaluationError", ({ cause }) =>
+          Effect.succeed({
+            error: normalize(cause),
+            logs: readLogs(stdout.read()),
+            success: false as const,
+          })
+        )
+      );
 
       if (result.success) {
         return result;
@@ -171,9 +207,19 @@ export const createAgentOsIsolateContext = (options: {
         return { ...result, error: abortError(signal) };
       }
 
-      return disposed ? { ...result, error: disposedError } : result;
-    },
-  };
+      return (yield* Deferred.isDone(disposal))
+        ? { ...result, error: disposedError }
+        : result;
+    });
 
-  return context;
-};
+    const context: IsolateContext = {
+      dispose: async () => {
+        await runtime.runPromise(dispose);
+      },
+      execute: async (code, { signal }: { signal?: AbortSignal } = {}) =>
+        await runtime.runPromise(execute(code, signal)),
+    };
+
+    return context;
+  }
+);
