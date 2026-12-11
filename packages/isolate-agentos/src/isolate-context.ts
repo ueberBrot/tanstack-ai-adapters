@@ -4,21 +4,32 @@ import type {
   IsolateContext,
   NormalizedError,
 } from "@tanstack/ai-code-mode";
-import { z } from "zod";
+import { Option, Schema } from "effect";
 
 import { guestProgram } from "./guest-program.ts";
 
-const outcomeSchema = z.discriminatedUnion("success", [
-  z.object({ success: z.literal(true), value: z.any().optional() }),
-  z.object({
-    error: z.object({
-      message: z.string(),
-      name: z.string(),
-      stack: z.string().exactOptional(),
-    }),
-    success: z.literal(false),
-  }),
-]);
+const decodeOutcome = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({
+        success: Schema.Literal(true),
+        value: Schema.optionalKey(Schema.Any),
+      }),
+      Schema.Struct({
+        error: Schema.Struct({
+          message: Schema.String,
+          name: Schema.String,
+          stack: Schema.optionalKey(Schema.String),
+        }),
+        success: Schema.Literal(false),
+      }),
+    ])
+  )
+);
+
+const decodeLogLine = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.String)
+);
 
 const limitErrors = new Map<string, NormalizedError>([
   [
@@ -43,7 +54,7 @@ const readOutcome = (
   stderr: string
 ) => {
   if (!error) {
-    const outcome = outcomeSchema.parse(JSON.parse(z.string().parse(value)));
+    const outcome = decodeOutcome(value);
 
     if (outcome.success && isTooDeep(outcome.value)) {
       throw new RangeError(
@@ -89,13 +100,7 @@ const readLogs = (stdout: string) =>
   stdout
     .split("\n")
     .filter((line) => line !== "")
-    .map((line) => {
-      try {
-        return z.string().parse(JSON.parse(line));
-      } catch {
-        return line;
-      }
-    });
+    .map((line) => Option.getOrElse(decodeLogLine(line), () => line));
 
 const abortError = ({ reason }: AbortSignal) => ({
   message: reason instanceof Error ? reason.message : "Execution was aborted",
