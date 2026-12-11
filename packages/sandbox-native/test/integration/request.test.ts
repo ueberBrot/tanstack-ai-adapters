@@ -188,6 +188,26 @@ describe("request heads", () => {
       name: "a bare line feed",
     },
     { head: "GET  http://example.com/ HTTP/1.1", name: "a double space" },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 5",
+      name: "both Transfer-Encoding and Content-Length",
+    },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nTransfer-Encoding: gzip",
+      name: "a Transfer-Encoding that does not end in chunked",
+    },
+    {
+      head: "POST http://example.com/ HTTP/1.0\r\nTransfer-Encoding: chunked",
+      name: "a Transfer-Encoding in HTTP/1.0",
+    },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6",
+      name: "two different Content-Length values",
+    },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nContent-Length: +5",
+      name: "a Content-Length that is not a number",
+    },
   ])("refuses $name with 400", ({ head }) => {
     expect(statusOf(head)).toStrictEqual(Option.some(400));
   });

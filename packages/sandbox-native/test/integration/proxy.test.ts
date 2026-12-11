@@ -17,6 +17,7 @@ import {
   httpServer,
   openClient,
   policyOf,
+  recordingServer,
   requestStatus,
 } from "./proxy.test-utils.ts";
 
@@ -116,6 +117,96 @@ describe("shared proxy", () => {
     );
 
     expect(received).toBe(response);
+  });
+
+  it.each([
+    { body: "", framing: [], name: "a request without a body", pieces: [] },
+    {
+      body: "hello",
+      framing: ["Content-Length: 5"],
+      name: "a Content-Length body",
+      pieces: ["hel", "lo"],
+    },
+    {
+      body: "5;x=1\r\nhello\r\n0\r\nX-T: 1\r\n\r\n",
+      framing: ["Transfer-Encoding: chunked"],
+      name: "a chunked body",
+      pieces: ["5;x=1\r\nhel", "lo\r\n0\r\nX-T: 1\r", "\n\r\n"],
+    },
+  ])(
+    "forwards $name and no byte the client sends after it",
+    async ({ body, framing, pieces }) => {
+      const response =
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+
+      let expected = "";
+
+      const { forwarded, received } = await run(
+        Effect.gen(function* forwardOneRequest() {
+          const upstream = yield* recordingServer(
+            response,
+            (text) => text.length >= expected.length
+          );
+
+          expected = [
+            "POST /first HTTP/1.1",
+            `Host: 127.0.0.1:${upstream.port}`,
+            ...framing,
+            "Connection: close",
+            "",
+            body,
+          ].join("\r\n");
+
+          const proxy = yield* makeSharedProxy();
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+          const answer = yield* Effect.scoped(
+            Effect.gen(function* sendPipelined() {
+              const client = yield* openClient(channel.address);
+
+              for (const piece of [
+                [
+                  `POST http://127.0.0.1:${upstream.port}/first HTTP/1.1`,
+                  ...framing,
+                  "",
+                  "",
+                ].join("\r\n"),
+                ...pieces,
+                `GET http://127.0.0.1:${upstream.port}/second HTTP/1.1\r\nProxy-Authorization: Basic eA==\r\n\r\n`,
+              ]) {
+                yield* client.send(piece);
+              }
+
+              return yield* client.readAll;
+            })
+          );
+
+          return { forwarded: yield* upstream.received, received: answer };
+        })
+      );
+
+      expect({ forwarded, received }).toStrictEqual({
+        forwarded: expected,
+        received: response,
+      });
+    }
+  );
+
+  it("answers 400 to a malformed chunked body", async () => {
+    const status = await run(
+      Effect.gen(function* refuseMalformedBody() {
+        const upstream = yield* recordingServer("", () => false);
+        const proxy = yield* makeSharedProxy();
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+        return yield* requestStatus(
+          channel.address,
+          `POST http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\nhello\r\n0\r\n\r\n`
+        );
+      })
+    );
+
+    expect(status).toBe(400);
   });
 
   it("passes the client's half-close through a tunnel and keeps the reply", async () => {

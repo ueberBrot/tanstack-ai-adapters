@@ -112,6 +112,47 @@ export const greetingServer = (greeting: string) =>
   });
 
 /**
+ * Starts a server on 127.0.0.1 that answers once it has received enough,
+ * closes its sending side, and records every byte until the client closes.
+ *
+ * @param response - The bytes it answers with.
+ * @param answerAfter - Tells from the text so far whether to answer.
+ * @returns Its port, and the text it received.
+ */
+export const recordingServer = (
+  response: string,
+  answerAfter: (text: string) => boolean
+) =>
+  Effect.gen(function* startRecordingServer() {
+    const received = yield* Deferred.make<string>();
+
+    const port = yield* listen((pull, _writer, socket) =>
+      Effect.gen(function* record() {
+        const decoder = new TextDecoder();
+        let text = "";
+
+        while (!answerAfter(text)) {
+          const chunks = yield* pull;
+
+          if (Option.isNone(chunks)) {
+            break;
+          }
+
+          for (const chunk of chunks.value) {
+            text += decoder.decode(chunk, { stream: true });
+          }
+        }
+
+        yield* sendAndEnd(socket, response);
+
+        yield* Deferred.succeed(received, text + (yield* readText(pull)));
+      })
+    );
+
+    return { port, received: Deferred.await(received) };
+  });
+
+/**
  * Starts an HTTP server on 127.0.0.1 that answers one request.
  *
  * @param response - The bytes it answers with.

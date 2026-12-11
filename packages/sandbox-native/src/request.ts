@@ -1,6 +1,7 @@
 import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
+import type { BodyFraming } from "./body.ts";
 import { parseHost } from "./host.ts";
 import type { RequestHost } from "./host.ts";
 import { Refusal } from "./refusal.ts";
@@ -21,6 +22,7 @@ export type ProxyRequest =
   | { readonly _tag: "Connect"; readonly destination: Destination }
   | {
       readonly _tag: "Forward";
+      readonly body: BodyFraming;
       readonly destination: Destination;
       readonly headers: readonly (readonly [name: string, value: string])[];
       readonly method: string;
@@ -158,6 +160,37 @@ const parseHeaders: (lines: readonly string[]) => Parsed<Headers> = (lines) => {
   return Result.succeed(headers);
 };
 
+const listValues = (headers: Headers, name: string) =>
+  headers
+    .filter(([field]) => field.toLowerCase() === name)
+    .flatMap(([, value]) => value.split(",").map((item) => item.trim()));
+
+const parseBody: (headers: Headers, version: string) => Parsed<BodyFraming> = (
+  headers,
+  version
+) => {
+  const codings = listValues(headers, "transfer-encoding");
+  const lengths = listValues(headers, "content-length");
+  const [length = "0"] = lengths;
+
+  if (codings.length > 0 && lengths.length > 0) {
+    return badRequest(
+      "A request cannot have both Transfer-Encoding and Content-Length"
+    );
+  }
+
+  if (codings.length > 0) {
+    return version === "HTTP/1.1" && codings.at(-1)?.toLowerCase() === "chunked"
+      ? Result.succeed({ _tag: "Chunked" })
+      : badRequest(`Unsupported Transfer-Encoding: ${codings.join(", ")}`);
+  }
+
+  return /^\d{1,15}$/u.test(length) &&
+    lengths.every((other) => other === length)
+    ? Result.succeed({ _tag: "Length", length: Number(length) })
+    : badRequest(`Invalid Content-Length: ${lengths.join(", ")}`);
+};
+
 const parseForward: (
   method: string,
   target: string,
@@ -179,12 +212,16 @@ const parseForward: (
   const authority = pathStart === -1 ? rest : rest.slice(0, pathStart);
   const path = pathStart === -1 ? "" : rest.slice(pathStart);
 
-  return parseAuthority(authority, 80).pipe(
+  return Result.all({
+    body: parseBody(headers, version),
+    destination: parseAuthority(authority, 80),
+  }).pipe(
     Result.map(
-      (destination) =>
+      ({ body, destination }) =>
         ({
           _tag: "Forward",
           path: path.startsWith("/") ? path : `/${path}`,
+          body,
           destination,
           headers,
           method,

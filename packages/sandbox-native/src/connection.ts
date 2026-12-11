@@ -8,11 +8,13 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
+import { advanceBody, startBody } from "./body.ts";
+import type { BodyFraming, BodyProgress } from "./body.ts";
 import { allowsAddress, allowsHost } from "./policy.ts";
 import type { Policy } from "./policy.ts";
 import { Refusal, refusalResponse } from "./refusal.ts";
 import { formatAuthority, forwardHead, parseRequestHead } from "./request.ts";
-import type { Destination } from "./request.ts";
+import type { Destination, ProxyRequest } from "./request.ts";
 import {
   concatBytes,
   copyAll,
@@ -38,6 +40,8 @@ export interface ConnectionContext {
   readonly limits: Limits;
   readonly policy: Policy;
 }
+
+type ForwardRequest = Extract<ProxyRequest, { readonly _tag: "Forward" }>;
 
 const connectionEstablished = new TextEncoder().encode(
   "HTTP/1.1 200 Connection Established\r\n\r\n"
@@ -158,6 +162,77 @@ const headTimeout = (limits: Limits) =>
       ),
   });
 
+const sendBody = Effect.fnUntraced(function* sendBody(
+  pull: Pull,
+  writer: Socket.Writer,
+  framing: BodyFraming,
+  first: Uint8Array
+) {
+  let state = startBody(framing);
+  let bytes = first;
+
+  for (;;) {
+    const advanced: BodyProgress = yield* Effect.fromResult(
+      advanceBody(state, bytes)
+    );
+
+    if (advanced.length > 0) {
+      yield* writer.write(bytes.subarray(0, advanced.length));
+    }
+
+    ({ state } = advanced);
+
+    if (state._tag === "Done") {
+      return;
+    }
+
+    bytes = concatBytes(
+      yield* pull.pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new Refusal({
+                  reason:
+                    "The client stopped sending before the request body ended",
+                  status: 400,
+                })
+              ),
+            onSome: Effect.succeed,
+          })
+        )
+      )
+    );
+  }
+});
+
+const discardAll = (pull: Pull): Effect.Effect<void, Socket.SocketError> =>
+  pull.pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: () => discardAll(pull),
+      })
+    )
+  );
+
+const sendRequest = Effect.fnUntraced(function* sendRequest(
+  pull: Pull,
+  upstream: Socket.Socket,
+  request: ForwardRequest,
+  rest: Uint8Array
+) {
+  const writer = yield* upstream.writer;
+
+  yield* writer.write(encodeLatin1(forwardHead(request)));
+
+  yield* sendBody(pull, writer, request.body, rest);
+
+  yield* discardAll(pull);
+
+  return yield* Effect.never;
+});
+
 const handle = Effect.fnUntraced(function* handle(
   context: ConnectionContext,
   client: Socket.Socket,
@@ -174,30 +249,32 @@ const handle = Effect.fnUntraced(function* handle(
   const { head, rest } = received.value;
   const request = yield* Effect.fromResult(parseRequestHead(head));
   const upstream = yield* connect(context, request.destination);
-  const tunnel = request._tag === "Connect";
 
-  yield* Effect.all(
-    [
-      relay(
-        pull,
-        upstream.socket,
-        tunnel ? rest : concatBytes([encodeLatin1(forwardHead(request)), rest])
-      ),
-      relay(
-        upstream.pull,
-        client,
-        tunnel ? connectionEstablished : new Uint8Array()
-      ),
-    ],
-    { concurrency: 2, discard: true }
+  if (request._tag === "Connect") {
+    yield* Effect.all(
+      [
+        relay(pull, upstream.socket, rest),
+        relay(upstream.pull, client, connectionEstablished),
+      ],
+      { concurrency: 2, discard: true }
+    );
+
+    return;
+  }
+
+  yield* sendRequest(pull, upstream.socket, request, rest).pipe(
+    Effect.raceFirst(relay(upstream.pull, client, new Uint8Array()))
   );
 });
 
 /**
- * Serves one client connection of a sandbox: reads the request head, applies
- * the sandbox's policy, and then tunnels or forwards the bytes until both
- * sides close. A refused request gets an HTTP error response. The proxy never
- * follows redirects; they go back to the client like any other response.
+ * Serves one client connection of a sandbox: reads the request head and
+ * applies the sandbox's policy. A tunnel then carries bytes both ways until
+ * each side has closed. A plain request is forwarded with its body, and the
+ * connection closes after the response, so no byte the client sends after
+ * that body reaches the destination. A refused request gets an HTTP error
+ * response. The proxy never follows redirects; they go back to the client
+ * like any other response.
  *
  * @param context - The sandbox's policy, the resolver and the limits.
  * @returns A handler for `SocketServer.run`.
