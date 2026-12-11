@@ -1,10 +1,12 @@
 // One context of the agentOS Code Mode driver (packages/isolate-agentos), as callers of
 // its public API see it: createContext, execute, the tool bindings, and dispose.
 //
-// A tool call is a host task in the agentOS VM. The VM cannot tear down while a host task
-// waits for its answer. dispose() therefore answers every waiting tool call with an error
-// first (the release), then disposes the VM. Without the release, dispose() hangs until
-// the tool finishes, and the result reaches a program after dispose.
+// A tool call is a host task in the agentOS VM. vm.dispose() stops the programs at once,
+// but tears the VM down only once no host task is active, and rejects after agentOS's
+// shutdown deadline (5 s). A host task ends when its binding returns, or when the program
+// times out, because the driver gives host tasks the program's time limit. dispose()
+// therefore answers every waiting tool call with an error first (the release), then
+// disposes the VM. Without the release, dispose() waits for the binding or the timeout.
 
 type Run;
 
@@ -139,10 +141,10 @@ impl State {
         self.report(r, Timeout)
     }
 
-    // A program ends after dispose(): it got the disposal error, or its VM is gone.
+    // A program fails after dispose(): it got the disposal error, or the VM stopped it.
     action cut(self, r: Run) -> State {
         require self.runs[r] == Running;
-        require self.phase == Disposed || (RELEASE && self.phase == Disposing);
+        require self.phase == Disposing || self.phase == Disposed;
         self.report(r, DisposedError)
     }
 
@@ -170,11 +172,11 @@ impl State {
         }
     }
 
-    // dispose() resolves once the VM has no waiting host task.
+    // dispose() resolves once the VM has no active host task.
     action teardown(self) -> State {
         require self.phase == Disposing;
         require all c: Call {
-            !self.is_waiting(c)
+            !self.blocks_teardown(c)
         };
         Self {
             ..self,
@@ -198,9 +200,10 @@ impl State {
         }
     }
 
-    fn is_waiting(self, c: Call) -> Bool {
+    // A waiting tool call keeps its host task active until its program times out.
+    fn blocks_teardown(self, c: Call) -> Bool {
         match self.calls[c] {
-            Waiting(_r) => true,
+            Waiting(r) => self.runs[r] != Reported(Timeout),
             Unused => false,
             Released(_r) => false,
             Done => false,
@@ -228,7 +231,8 @@ impl State {
         }
     }
 
-    // Once dispose() is called, it resolves, even while a binding never returns.
+    // Once dispose() is called, it resolves without waiting for a binding to return or a
+    // program to time out.
     fn dispose_completes() -> Temporal {
         leads_to(|s: State| s.phase == Disposing, |s: State| s.phase == Disposed)
     }
@@ -254,15 +258,17 @@ model disposes {
     fairness = [weakly_fair(|s: State| s.teardown())];
 }
 
-// Without the release, a binding that returns after dispose() hands its result to the
-// program, because the VM waits for that host task before it tears down.
+// Without the release, a binding that returns while the VM still runs the program hands
+// its result to the program. agentOS stops the program as soon as vm.dispose() starts, but
+// the spec does not rely on that: the release alone keeps the result out.
 model no_release {
     ..driver;
     const RELEASE = false;
     expect = invariant(State::no_result_after_dispose);
 }
 
-// Without the release, dispose() hangs while a binding never returns.
+// Without the release, dispose() waits while a binding never returns, and agentOS rejects
+// it after its shutdown deadline.
 model no_release_hangs {
     ..disposes;
     const RELEASE = false;
