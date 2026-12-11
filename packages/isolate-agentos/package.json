@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@copilotkit/aimock": "^1.49.2",
+    "@effect/vitest": "4.2.1",
     "@tanstack/ai": "^1.11.0",
     "@tanstack/ai-anthropic": "^1.2.4",
     "@tanstack/ai-claude-code": "^1.1.0",
