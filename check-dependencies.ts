@@ -11,8 +11,15 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-const minimumWeeklyDownloads = 100;
-const maximumMonthsSinceRelease = 12;
+const minimumWeeklyDownloads = 10_000;
+const maximumMonthsSinceRelease = 6;
+
+const fewDownloadsAllowed = new Map([
+  [
+    "@rivet-dev/agentos",
+    "isolate-agentos is the adapter for agentOS; there is no alternative",
+  ],
+]);
 
 const Dependencies = Schema.optional(
   Schema.Record(Schema.String, Schema.String)
@@ -58,14 +65,28 @@ const fetchJson = <S extends Schema.Decoder<unknown>>(url: string, schema: S) =>
   );
 
 interface Facts {
+  readonly behind: readonly string[];
   readonly deprecated: readonly string[];
   readonly downloads: number;
   readonly lastRelease: string;
+  readonly name: string;
 }
+
+const releaseLine = (version: string) => {
+  const [major = 0, minor = 0] = version
+    .split(".")
+    .map((part) => Math.trunc(Number(part)));
+
+  return major === 0 ? minor : major * 1_000_000;
+};
+
+const isBehind = (version: string, latest: string) =>
+  releaseLine(version) < releaseLine(latest);
 
 const rules = [
   {
-    broken: ({ downloads }: Facts) => downloads < minimumWeeklyDownloads,
+    broken: ({ downloads, name }: Facts) =>
+      downloads < minimumWeeklyDownloads && !fewDownloadsAllowed.has(name),
     reason: ({ downloads }: Facts) =>
       `fewer than ${minimumWeeklyDownloads} downloads a week (${downloads})`,
   },
@@ -73,6 +94,11 @@ const rules = [
     broken: ({ lastRelease }: Facts, releasedAfter: string) =>
       lastRelease < releasedAfter,
     reason: () => `no release in ${maximumMonthsSinceRelease} months`,
+  },
+  {
+    broken: ({ behind }: Facts) => behind.length > 0,
+    reason: ({ behind }: Facts) =>
+      `behind the latest release line: ${behind.join(", ")}`,
   },
   {
     broken: ({ deprecated }: Facts) => deprecated.length > 0,
@@ -137,9 +163,11 @@ const checkDependency = Effect.fnUntraced(function* checkDependency(
     Downloads
   );
 
+  const { latest } = packument["dist-tags"];
+
   const facts: Facts = {
-    downloads,
-    deprecated: [packument["dist-tags"].latest, ...installed].filter(
+    behind: installed.filter((version) => isBehind(version, latest)),
+    deprecated: [latest, ...installed].filter(
       (version) => packument.versions[version]?.deprecated !== undefined
     ),
     lastRelease:
@@ -147,6 +175,8 @@ const checkDependency = Effect.fnUntraced(function* checkDependency(
         .map((version) => packument.time[version] ?? "")
         .toSorted()
         .at(-1) ?? "",
+    downloads,
+    name,
   };
 
   const reasons = rules.flatMap((rule) =>
@@ -157,7 +187,11 @@ const checkDependency = Effect.fnUntraced(function* checkDependency(
     line: [
       `${reasons.length === 0 ? "ok  " : "FAIL"} ${name}:`,
       `${downloads} downloads last week,`,
-      `last release ${facts.lastRelease.slice(0, 10)}`,
+      `last release ${facts.lastRelease.slice(0, 10)},`,
+      `installed ${installed.join(", ")}, latest ${latest}`,
+      ...[fewDownloadsAllowed.get(name) ?? []]
+        .flat()
+        .map((why) => `(few downloads allowed: ${why})`),
       ...reasons.map((reason) => `[${reason}]`),
     ].join(" "),
     name,
