@@ -4,7 +4,7 @@
   "baseBranch": "main",
   "changelog": [
     "@changesets/changelog-github",
-    { "disableThanks": true, "repo": "ueberBrot/tanstack-ai-isolate-agentos" }
+    { "disableThanks": true, "repo": "ueberBrot/tanstack-ai-adapters" }
   ],
   "format": false
 }
