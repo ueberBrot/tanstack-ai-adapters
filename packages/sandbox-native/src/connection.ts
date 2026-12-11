@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import type * as Dns from "effect/net/Dns";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
 import { allowsAddress, allowsHost } from "./policy.ts";
@@ -105,15 +106,22 @@ const connectTo = (
   timeout: Duration.Input
 ) =>
   Effect.gen(function* connectToAddress() {
-    const socket = yield* NodeSocket.makeNet({
-      host: NetAddress.formatIp(address),
-      openTimeout: timeout,
-      port,
-    });
+    const attempt = yield* Scope.fork(yield* Effect.scope);
 
-    const pull = yield* Socket.readerBytes(socket);
+    return yield* Effect.gen(function* openSocket() {
+      const socket = yield* NodeSocket.makeNet({
+        host: NetAddress.formatIp(address),
+        openTimeout: timeout,
+        port,
+      });
 
-    return { pull: untilClosed(pull), socket };
+      const pull = yield* Socket.readerBytes(socket);
+
+      return { pull: untilClosed(pull), socket };
+    }).pipe(
+      Scope.provide(attempt),
+      Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause)))
+    );
   });
 
 const connect = Effect.fnUntraced(function* connect(
