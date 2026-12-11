@@ -18,6 +18,12 @@ export const drivers = {
 
     return createQuickJSIsolateDriver();
   },
+  quickjsBun: async () => {
+    const { createQuickJSBunIsolateDriver } =
+      await import("@tanstack/ai-isolate-quickjs-bun");
+
+    return createQuickJSBunIsolateDriver();
+  },
 } satisfies Record<string, () => Promise<IsolateDriver>>;
 
 /** The name of a driver in {@link drivers}. */
