@@ -42,13 +42,11 @@ const decodeLogLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.String)
 );
 
-const timeoutError: NormalizedError = {
-  message: "Execution timed out",
-  name: "TimeoutError",
-};
-
 const limitErrors = new Map<string, NormalizedError>([
-  ["execution_timed_out", timeoutError],
+  [
+    "execution_timed_out",
+    { message: "Execution timed out", name: "TimeoutError" },
+  ],
   [
     "execution_heap_limit_exceeded",
     { message: "Memory limit exceeded", name: "MemoryLimitError" },
@@ -99,25 +97,6 @@ const readOutcome = (
     )
   );
 };
-
-const settle = async (evaluation: Promise<CodeEvaluationResult>) => {
-  try {
-    return Exit.succeed(await evaluation);
-  } catch (error) {
-    return Exit.fail(new EvaluationError({ cause: error }));
-  }
-};
-
-const evaluateUntilStopped = (
-  start: (signal: AbortSignal) => Promise<CodeEvaluationResult>
-) =>
-  Effect.callback<CodeEvaluationResult, EvaluationError>((resume, signal) => {
-    const settled = settle(start(signal));
-
-    void settled.then(resume);
-
-    return Effect.promise(async () => await settled);
-  });
 
 const maximumOutputBytes = 1024 * 1024;
 
@@ -197,23 +176,19 @@ export const makeAgentOsIsolateContext = Effect.fnUntraced(
       const stdout = createOutput();
       const stderr = createOutput();
 
-      const outcome = yield* evaluateUntilStopped(
-        async (interruption) =>
+      const outcome = yield* Effect.tryPromise({
+        catch: (cause) => new EvaluationError({ cause }),
+        try: async () =>
           await vm.javascript.evaluate(guestProgram, {
             inputs: { code, names },
             onStderr: stderr.add,
             onStdout: stdout.add,
             output: { capture: "none" },
-            signal: signal
-              ? AbortSignal.any([signal, interruption])
-              : interruption,
-          })
-      ).pipe(
-        Effect.timeout(timeout),
+            timeoutMs: timeout,
+            ...(signal && { signal }),
+          }),
+      }).pipe(
         Effect.flatMap((result) => readOutcome(result, stderr.read())),
-        Effect.catchTag("TimeoutError", () =>
-          Effect.succeed(failed(timeoutError))
-        ),
         Effect.catchTag("EvaluationError", ({ cause }) =>
           Effect.succeed(failed(normalize(cause)))
         )
