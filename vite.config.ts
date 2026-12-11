@@ -101,6 +101,14 @@ export default defineConfig({
           ),
         },
       ],
+      "typescript/consistent-type-assertions": [
+        "error",
+        { assertionStyle: "never" },
+      ],
+      "typescript/no-unnecessary-type-assertion": [
+        "error",
+        { checkLiteralConstAssertions: true },
+      ],
     },
     options: {
       denyWarnings: true,
