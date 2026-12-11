@@ -1,6 +1,9 @@
-import { fork } from "node:child_process";
-import { once } from "node:events";
-
+import * as NodePath from "@effect/platform-node/NodePath";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as Stream from "effect/Stream";
 import { z } from "zod";
 
 import type { DriverName } from "./drivers.ts";
@@ -34,32 +37,46 @@ const median = (values: number[]) =>
 
 const format = (value: number) => value.toFixed(value < 10 ? 1 : 0);
 
-const messageSchema = z.tuple(
-  [z.record(z.string(), z.array(z.number()))],
-  z.unknown()
+const resultSchema = z.record(z.string(), z.array(z.number()));
+
+const workerPath = Effect.runSync(
+  Path.Path.pipe(
+    Effect.flatMap((path) =>
+      path.fromFileUrl(new URL("worker.ts", import.meta.url))
+    ),
+    Effect.provide(NodePath.layer)
+  )
 );
 
-const runWorker = async ({ driver, execArgv = [], name, runtime }: Setup) => {
-  const worker = fork(new URL("worker.ts", import.meta.url), [driver], {
-    execArgv,
-    env: { ...process.env, AGENTOS_LOG_LEVEL: "off" },
-    execPath: runtime,
-    timeout: 120_000,
-  });
+const runWorker = async ({ driver, execArgv = [], name, runtime }: Setup) =>
+  await Effect.runPromise(
+    Effect.gen(function* collectResult() {
+      const worker = yield* ChildProcess.make(
+        runtime,
+        [...execArgv, workerPath, driver],
+        {
+          env: { AGENTOS_LOG_LEVEL: "off" },
+          extendEnv: true,
+          stderr: "inherit",
+        }
+      );
 
-  const exit = once(worker, "exit");
+      const output = yield* Stream.mkString(Stream.decodeText(worker.stdout));
+      const result = output.trimEnd().split("\n").at(-1) ?? "";
 
-  const message = await Promise.race([
-    once(worker, "message").then((event) => messageSchema.parse(event)),
-    once(worker, "disconnect").then(() => {
-      throw new Error(`${name} stopped without a result`);
-    }),
-  ]);
+      yield* worker.exitCode;
 
-  await exit;
+      if (result === "") {
+        return yield* Effect.die(new Error(`${name} stopped without a result`));
+      }
 
-  return message[0];
-};
+      return resultSchema.parse(JSON.parse(result));
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout("120 seconds"),
+      Effect.provide(NodeServices.layer)
+    )
+  );
 
 const measure = async ([setup, ...rest]: typeof setups): Promise<void> => {
   if (!setup) {

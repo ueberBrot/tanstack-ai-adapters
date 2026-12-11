@@ -1,17 +1,27 @@
-import { hash, randomUUID } from "node:crypto";
-
 import { chat, toolDefinition } from "@tanstack/ai";
 import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { codexText } from "@tanstack/ai-codex";
 import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
 import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { createAgentOsCodeMode } from "../../src/index.ts";
 import { toolSchema } from "../tool-schema.ts";
 
-const report = randomUUID();
+const report = SecureRandom.uuidV4Unsafe();
+
+const reportHash = await Effect.runPromise(
+  Digest.Digest.pipe(
+    Effect.flatMap((digest) =>
+      digest.digestHex(Digest.sha256, new TextEncoder().encode(report))
+    ),
+    Effect.provide(Digest.layerWebCrypto)
+  )
+);
 
 const pythonPlatformInTheVm = "emscripten";
 
@@ -72,7 +82,7 @@ describe.skipIf(process.env["LIVE"] !== "1").each([
       middleware: [withSandbox(sandbox)],
       stream: false,
       systemPrompts: [systemPrompt],
-      threadId: randomUUID(),
+      threadId: SecureRandom.uuidV4Unsafe(),
       toolChoice: { name: tool.name, type: "tool" },
       tools: [tool],
     });
@@ -81,7 +91,7 @@ describe.skipIf(process.env["LIVE"] !== "1").each([
   }, 180_000);
 
   it("uses a tool, a file and Python in the VM", () => {
-    expect(answer).toContain(hash("sha256", report));
+    expect(answer).toContain(reportHash);
     expect(answer).toContain(pythonPlatformInTheVm);
   });
 });

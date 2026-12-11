@@ -1,9 +1,7 @@
-import { setTimeout } from "node:timers/promises";
-import { isDeepStrictEqual } from "node:util";
-
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import type { IsolateContext, ToolBinding } from "@tanstack/ai-code-mode";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
@@ -325,7 +323,7 @@ describe.concurrent("driver contract", () => {
     });
 
     const wait = binding("wait", async () => {
-      await setTimeout(200);
+      await Effect.runPromise(Effect.sleep("200 millis"));
     });
 
     await expect(
@@ -703,7 +701,7 @@ describe.concurrent("driver contract", () => {
       [jsonValue],
       ([value]) =>
         Effect.promise(async () =>
-          isDeepStrictEqual(await exchange.send(value), intact(value))
+          Equal.equals(await exchange.send(value), intact(value))
         ),
       property
     );

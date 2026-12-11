@@ -1,6 +1,7 @@
-import { fileURLToPath } from "node:url";
-
+import * as NodePath from "@effect/platform-node/NodePath";
 import type { ExecutionResult, ToolBinding } from "@tanstack/ai-code-mode";
+import * as Effect from "effect/Effect";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { createTrace } from "vitest-spock";
@@ -9,7 +10,14 @@ import { runSpockTrace } from "vitest-spock/node";
 
 import { createAgentOsIsolateDriver } from "../../src/index.ts";
 
-const repository = fileURLToPath(new URL("../../../..", import.meta.url));
+const repository = Effect.runSync(
+  Path.Path.pipe(
+    Effect.flatMap((path) =>
+      path.fromFileUrl(new URL("../../../..", import.meta.url))
+    ),
+    Effect.provide(NodePath.layer)
+  )
+);
 
 const runName = Schema.Literals(["r1", "r2"]);
 const callName = Schema.Literals(["c1", "c2"]);

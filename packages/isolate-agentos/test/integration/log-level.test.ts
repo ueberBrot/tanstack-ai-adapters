@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
-
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as Stream from "effect/Stream";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 const driverUrl = new URL("../../src/index.ts", import.meta.url).href;
@@ -27,7 +29,7 @@ describe.each([
 ])("log level from $name", ({ config, env, log }) => {
   let stderr = "";
 
-  beforeAll(() => {
+  beforeAll(async () => {
     const script = `
       import { createAgentOsCodeMode } from "${driverUrl}";
 
@@ -42,15 +44,23 @@ describe.each([
       });
     `;
 
-    ({ stderr } = spawnSync(
-      process.execPath,
-      ["--input-type=module", "--eval", script],
-      {
-        encoding: "utf-8",
-        env: { HOME: process.env["HOME"], PATH: process.env["PATH"], ...env },
-        timeout: 9000,
-      }
-    ));
+    stderr = await Effect.runPromise(
+      ChildProcess.make(
+        process.execPath,
+        ["--input-type=module", "--eval", script],
+        {
+          env: { HOME: process.env["HOME"], PATH: process.env["PATH"], ...env },
+          stdout: "ignore",
+        }
+      ).pipe(
+        Effect.flatMap((host) =>
+          Stream.mkString(Stream.decodeText(host.stderr))
+        ),
+        Effect.scoped,
+        Effect.timeout("9 seconds"),
+        Effect.provide(NodeServices.layer)
+      )
+    );
   });
 
   it("decides what agentOS writes to stderr", () => {

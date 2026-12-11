@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import path from "node:path";
-
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Stream from "effect/Stream";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 const driverUrl = new URL("../../src/index.ts", import.meta.url).href;
@@ -19,10 +20,41 @@ const script = `
   console.log(value);
 `;
 
-const bun = (process.env["PATH"] ?? "")
-  .split(path.delimiter)
-  .map((directory) => path.join(directory, "bun"))
-  .find((file) => existsSync(file));
+const bunInstalled = await Effect.runPromise(
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.exitCode(ChildProcess.make("bun", ["--version"]))
+    ),
+    Effect.isSuccess,
+    Effect.provide(NodeServices.layer)
+  )
+);
+
+const outputOf = async (command: string, args: readonly string[]) =>
+  await Effect.runPromise(
+    Effect.gen(function* runHost() {
+      const host = yield* ChildProcess.make(command, args, {
+        stderr: "inherit",
+      });
+
+      const [output, exitCode] = yield* Effect.all(
+        [Stream.mkString(Stream.decodeText(host.stdout)), host.exitCode],
+        { concurrency: "unbounded" }
+      );
+
+      if (exitCode !== 0) {
+        return yield* Effect.die(
+          new Error(`${command} exited with code ${exitCode}`)
+        );
+      }
+
+      return output;
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout("9 seconds"),
+      Effect.provide(NodeServices.layer)
+    )
+  );
 
 describe.each([
   {
@@ -30,20 +62,20 @@ describe.each([
     command: process.execPath,
     name: "Node.js, which exits on its own",
   },
-  ...(bun === undefined
-    ? []
-    : [
+  ...(bunInstalled
+    ? [
         {
           args: ["--eval", `${script} process.exit();`],
-          command: bun,
+          command: "bun",
           name: "Bun",
         },
-      ]),
+      ]
+    : []),
 ])("host process in $name", ({ args, command }) => {
   let output = "";
 
-  beforeAll(() => {
-    output = execFileSync(command, args, { encoding: "utf-8", timeout: 9000 });
+  beforeAll(async () => {
+    output = await outputOf(command, args);
   });
 
   it("gets the result of a tool call", () => {

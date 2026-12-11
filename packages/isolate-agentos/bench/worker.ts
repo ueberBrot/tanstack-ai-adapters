@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { setTimeout as sleep } from "node:timers/promises";
-
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import type { ToolBinding } from "@tanstack/ai-code-mode";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import type * as PlatformError from "effect/PlatformError";
 
 import { drivers } from "./drivers.ts";
 import type { DriverName } from "./drivers.ts";
@@ -55,27 +56,54 @@ const binding = (name: string, execute: ToolBinding["execute"]) => ({
   name,
 });
 
-const listProcesses = (pid: string): string[] => [
-  pid,
-  ...readdirSync(`/proc/${pid}/task`)
-    .flatMap((thread) =>
-      readFileSync(`/proc/${pid}/task/${thread}/children`, "utf-8").split(" ")
-    )
-    .filter((child) => child !== "")
-    .flatMap((child) => listProcesses(child)),
-];
+const listProcesses = (
+  pid: string
+): Effect.Effect<
+  string[],
+  PlatformError.PlatformError,
+  FileSystem.FileSystem
+> =>
+  Effect.gen(function* listChildren() {
+    const fs = yield* FileSystem.FileSystem;
+    const threads = yield* fs.readDirectory(`/proc/${pid}/task`);
 
-const readMemory = () => {
-  const kilobytes = listProcesses(String(process.pid)).map((pid) =>
-    Number(
-      /^Pss: +(?<size>\d+)/mu.exec(
-        readFileSync(`/proc/${pid}/smaps_rollup`, "utf-8")
-      )?.groups?.["size"]
-    )
+    const children = yield* Effect.all(
+      threads.map((thread) =>
+        fs.readFileString(`/proc/${pid}/task/${thread}/children`)
+      )
+    );
+
+    const descendants = yield* Effect.all(
+      children
+        .flatMap((text) => text.split(" "))
+        .filter((child) => child !== "")
+        .map(listProcesses)
+    );
+
+    return [pid, ...descendants.flat()];
+  });
+
+const readMemory = async () =>
+  await Effect.runPromise(
+    Effect.gen(function* sumMemory() {
+      const fs = yield* FileSystem.FileSystem;
+      const pids = yield* listProcesses(String(process.pid));
+
+      const kilobytes = yield* Effect.all(
+        pids.map((pid) =>
+          fs
+            .readFileString(`/proc/${pid}/smaps_rollup`)
+            .pipe(
+              Effect.map((text) =>
+                Number(/^Pss: +(?<size>\d+)/mu.exec(text)?.groups?.["size"])
+              )
+            )
+        )
+      );
+
+      return kilobytes.reduce((sum, size) => sum + size, 0) / 1024;
+    }).pipe(Effect.provide(NodeFileSystem.layer))
   );
-
-  return kilobytes.reduce((sum, size) => sum + size, 0) / 1024;
-};
 
 const isDriverName = (name: string): name is DriverName =>
   Object.hasOwn(drivers, name);
@@ -86,7 +114,8 @@ if (!isDriverName(driverName)) {
   throw new Error(`Unknown driver: ${driverName}`);
 }
 
-const memoryBefore = readMemory();
+const memoryBefore = await readMemory();
+
 const start = performance.now();
 
 const driver = await drivers[driverName]();
@@ -102,7 +131,7 @@ const run = async (
       [
         binding("ping", async () => await Promise.resolve(1)),
         binding("wait", async () => {
-          await sleep(50);
+          await Effect.runPromise(Effect.sleep("50 millis"));
         }),
         ...tools,
       ].map((tool) => [tool.name, tool])
@@ -171,7 +200,7 @@ await Promise.all(
 
           if (waiting === programCount) {
             samples.set("Memory with 20 running programs", [
-              readMemory() - memoryBefore,
+              (await readMemory()) - memoryBefore,
             ]);
 
             allWaiting.resolve(null);
@@ -185,6 +214,6 @@ await Promise.all(
   )
 );
 
-process.send?.(Object.fromEntries(samples), () => {
+process.stdout.write(`${JSON.stringify(Object.fromEntries(samples))}\n`, () => {
   process.exit();
 });
