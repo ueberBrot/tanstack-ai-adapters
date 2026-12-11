@@ -64,6 +64,7 @@ export default defineConfig({
         ],
       },
       changeset: { cache: false, command: "changeset" },
+      spec: { cache: false, command: "spock spec/" },
       verify: {
         cache: false,
         command: [

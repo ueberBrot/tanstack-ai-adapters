@@ -270,6 +270,9 @@ importers:
       publint:
         specifier: ^0.3.25
         version: 0.3.25
+      spock-cli:
+        specifier: 0.15.0
+        version: 0.15.0
       ultracite:
         specifier: ^8.3.2
         version: 8.3.2(eslint@10.16.0(supports-color@7.2.0))(oxfmt@0.81.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))(oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))
@@ -3144,6 +3147,11 @@ packages:
   split2@4.2.0:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
     engines: {node: '>= 10.x'}
+
+  spock-cli@0.15.0:
+    resolution: {integrity: sha512-X6aoPysIgP370LtLP5GPKNtuTdhZJcvgjBNuhejLvdXsApRzQ3wc8eK+inbsu4Tk7qp4E076ivWOrFK9tUP8HQ==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   standardwebhooks@1.4.2:
     resolution: {integrity: sha512-o+vfJtMhDfyEYh9d8qdPcr4OWN7uhru7CARM+sGaGtvc4c8+Sc/tCCFIsixuZK+lGFexM1TRXY4rAKUe7QUHbA==}
@@ -6026,6 +6034,8 @@ snapshots:
   spdx-license-ids@3.0.24: {}
 
   split2@4.2.0: {}
+
+  spock-cli@0.15.0: {}
 
   standardwebhooks@1.4.2: {}
 
