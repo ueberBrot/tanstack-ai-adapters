@@ -35,6 +35,7 @@
     "@effect/vitest": "catalog:",
     "@tanstack/ai": "catalog:",
     "@tanstack/ai-claude-code": "catalog:",
+    "@tanstack/ai-codex": "catalog:",
     "@tanstack/ai-sandbox": "catalog:",
     "vitest-spock": "catalog:"
   },

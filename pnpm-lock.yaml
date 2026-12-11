@@ -199,6 +199,9 @@ catalogs:
     '@tanstack/ai-claude-code':
       specifier: ^1.1.0
       version: 1.1.0
+    '@tanstack/ai-codex':
+      specifier: ^1.2.0
+      version: 1.2.0
     '@tanstack/ai-sandbox':
       specifier: ^1.7.0
       version: 1.7.0
@@ -293,7 +296,7 @@ importers:
         specifier: ^1.2.0
         version: 1.2.0(@tanstack/ai@1.11.0)(zod@4.6.7)
       '@tanstack/ai-codex':
-        specifier: ^1.2.0
+        specifier: 'catalog:'
         version: 1.2.0(@tanstack/ai-sandbox@1.7.0)(@tanstack/ai@1.11.0)
       '@tanstack/ai-isolate-node':
         specifier: ^1.1.0
@@ -335,6 +338,9 @@ importers:
       '@tanstack/ai-claude-code':
         specifier: 'catalog:'
         version: 1.1.0(@tanstack/ai-sandbox@1.7.0)(@tanstack/ai@1.11.0)
+      '@tanstack/ai-codex':
+        specifier: 'catalog:'
+        version: 1.2.0(@tanstack/ai-sandbox@1.7.0)(@tanstack/ai@1.11.0)
       '@tanstack/ai-sandbox':
         specifier: 'catalog:'
         version: 1.7.0(@tanstack/ai@1.11.0)(vitest@5.1.2)(zod@4.6.7)
