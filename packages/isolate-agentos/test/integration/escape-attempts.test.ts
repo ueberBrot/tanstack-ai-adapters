@@ -5,8 +5,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import * as Schema from "effect/Schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { z } from "zod";
 
 import { createAgentOsIsolateDriver } from "../../src/index.ts";
 import type { AgentOsIsolateDriverConfig } from "../../src/index.ts";
@@ -44,7 +44,9 @@ describe("escape attempts", () => {
 
     await once(server, "listening");
 
-    ({ port } = z.object({ port: z.number() }).parse(server.address()));
+    ({ port } = Schema.decodeUnknownSync(
+      Schema.Struct({ port: Schema.Number })
+    )(server.address()));
   });
 
   afterAll(async () => {

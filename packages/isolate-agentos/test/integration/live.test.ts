@@ -5,10 +5,11 @@ import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { codexText } from "@tanstack/ai-codex";
 import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
 import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process";
+import * as Schema from "effect/Schema";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
-import { z } from "zod";
 
 import { createAgentOsCodeMode } from "../../src/index.ts";
+import { toolSchema } from "../tool-schema.ts";
 
 const report = randomUUID();
 
@@ -22,9 +23,9 @@ Run everything inside execute_typescript, not with your own tools. Reply with th
 
 const getReport = toolDefinition({
   description: "Get the report",
-  inputSchema: z.object({}),
+  inputSchema: toolSchema(Schema.Record(Schema.String, Schema.Unknown)),
   name: "getReport",
-  outputSchema: z.string(),
+  outputSchema: toolSchema(Schema.String),
 }).server(() => report);
 
 const approveCodeModeTool = {
