@@ -69,6 +69,7 @@ export default defineConfig({
         cache: false,
         command: [
           "vp check --continue-on-error",
+          "vp run spec",
           "vp test",
           "vp run -r build",
           "fallow",
