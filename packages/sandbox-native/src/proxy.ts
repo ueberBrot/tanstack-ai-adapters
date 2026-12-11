@@ -15,11 +15,11 @@ export type Listener =
   | { readonly _tag: "Tcp" }
   | { readonly _tag: "Unix"; readonly path: string };
 
-interface Channel {
+export interface Channel {
   readonly address: NetAddress.SocketAddress;
 }
 
-interface SharedProxy {
+export interface SharedProxy {
   readonly attach: (
     policy: Policy,
     listener: Listener

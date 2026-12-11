@@ -1,0 +1,320 @@
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
+import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodePath from "@effect/platform-node-shared/NodePath";
+import {
+  createExecBackedGit,
+  UnsupportedCapabilityError,
+} from "@tanstack/ai-sandbox";
+import type {
+  ProcessOptions,
+  SandboxCapabilities,
+  SandboxCreateInput,
+  SandboxHandle,
+  SandboxProcess,
+  SandboxProvider,
+  SpawnHandle,
+} from "@tanstack/ai-sandbox";
+import type * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Option from "effect/Option";
+import * as UserDirectories from "effect/persistence/UserDirectories";
+import * as Predicate from "effect/Predicate";
+import type * as ChildProcess from "effect/process/ChildProcess";
+import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
+
+import { unsupportedPlatform } from "./availability.ts";
+import { makeSandboxFs } from "./files.ts";
+import { decodeOptions } from "./options.ts";
+import type { SeatbeltConfig } from "./options.ts";
+import { makeSharedProxy } from "./proxy.ts";
+import type { SharedProxy } from "./proxy.ts";
+import {
+  collectText,
+  exitCodeOf,
+  makeSandbox,
+  signalWithNumber,
+} from "./sandbox.ts";
+import type { Sandbox } from "./sandbox.ts";
+import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
+
+export { NativeSandboxUnavailableError } from "./availability.ts";
+
+export type { UnavailableReason } from "./availability.ts";
+
+export type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
+
+const providerName = "seatbelt";
+
+class ProxyService extends Context.Service<ProxyService, SharedProxy>()(
+  "@ueberbrot/tanstack-ai-sandbox-native/ProxyService"
+) {}
+
+const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+
+const services = Layer.mergeAll(
+  platform,
+  UserDirectories.layer,
+  NodeChildProcessSpawner.layer.pipe(Layer.provide(platform)),
+  Layer.effect(ProxyService, makeSharedProxy())
+);
+
+type Services = Layer.Success<typeof services>;
+
+type Runtime = ManagedRuntime.ManagedRuntime<Services, never>;
+
+const runWith =
+  (runtime: Runtime) =>
+  async <A, E>(effect: Effect.Effect<A, E, Services>, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+
+    try {
+      return await runtime.runPromise(
+        effect,
+        signal === undefined ? undefined : { signal }
+      );
+    } catch (error) {
+      throw signal?.aborted === true ? signal.reason : error;
+    }
+  };
+
+const isSignal = (name: string | undefined): name is ChildProcess.Signal =>
+  name?.startsWith("SIG") === true;
+
+const toSignal = (signal: NodeJS.Signals | number | undefined) => {
+  const name = Predicate.isNumber(signal) ? signalWithNumber(signal) : signal;
+
+  return isSignal(name) ? name : undefined;
+};
+
+const encoder = new TextEncoder();
+
+const capabilitiesOf = (config: SeatbeltConfig) =>
+  ({
+    backgroundProcesses: true,
+    durableFilesystem: Option.isSome(config.workspace),
+    env: true,
+    exec: true,
+    fork: false,
+    fs: true,
+    killableProcesses: true,
+    networkPolicy: true,
+    ports: false,
+    snapshots: false,
+    writableStdin: true,
+  }) satisfies SandboxCapabilities;
+
+interface HandleInput {
+  readonly config: SeatbeltConfig;
+  readonly createEnv: Readonly<Record<string, string>>;
+  readonly id: string;
+  readonly onDestroyed: () => void;
+  readonly runtime: Runtime;
+  readonly sandbox: Sandbox;
+}
+
+const makeHandle = ({
+  config,
+  createEnv,
+  id,
+  onDestroyed,
+  runtime,
+  sandbox,
+}: HandleInput) => {
+  const run = runWith(runtime);
+  let sandboxEnv = createEnv;
+  let destroying: Promise<void> | undefined;
+
+  const ensureLive = () => {
+    if (destroying !== undefined) {
+      throw new Error(`seatbelt: sandbox ${id} was destroyed`);
+    }
+  };
+
+  const settingsOf = (options: ProcessOptions | undefined) => ({
+    cwd: options?.cwd,
+    env: options?.env,
+    given: sandboxEnv,
+  });
+
+  const exec: SandboxProcess["exec"] = async (command, options) => {
+    ensureLive();
+
+    return await run(
+      Effect.gen(function* execCommand() {
+        const { handle, stop } = yield* sandbox.start(command, {
+          ...settingsOf(options),
+          stdin: "ignore",
+        });
+
+        return yield* Effect.all(
+          {
+            exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
+            stderr: collectText(handle.stderr),
+            stdout: collectText(handle.stdout),
+          },
+          { concurrency: "unbounded" }
+        ).pipe(Effect.onInterrupt(() => stop));
+      }),
+      options?.signal
+    );
+  };
+
+  const spawn: SandboxProcess["spawn"] = async (command, options) => {
+    ensureLive();
+
+    const input = await run(Queue.unbounded<Uint8Array, Cause.Done>());
+
+    const { handle, stop } = await run(
+      sandbox.start(command, {
+        ...settingsOf(options),
+        stdin: Stream.fromQueue(input),
+      })
+    );
+
+    options?.signal?.addEventListener(
+      "abort",
+      () => {
+        runtime.runFork(stop);
+      },
+      { once: true }
+    );
+
+    return {
+      kill: async (signal) => {
+        runtime.runFork(handle.kill({ killSignal: toSignal(signal) }));
+
+        await Promise.resolve();
+      },
+      pid: handle.pid,
+      stderr: Stream.toAsyncIterable(Stream.decodeText(handle.stderr)),
+      stdin: {
+        end: async () => {
+          await run(Queue.end(input));
+        },
+        write: async (data) => {
+          await run(Queue.offer(input, encoder.encode(data)));
+        },
+      },
+      stdout: Stream.toAsyncIterable(Stream.decodeText(handle.stdout)),
+      wait: async () =>
+        await run(handle.exitStatus.pipe(Effect.map(exitCodeOf))),
+    } satisfies SpawnHandle;
+  };
+
+  const process = { exec, spawn } satisfies SandboxProcess;
+
+  return {
+    capabilities: capabilitiesOf(config),
+    destroy: async () => {
+      destroying ??= run(sandbox.destroy).finally(onDestroyed);
+
+      await destroying;
+    },
+    env: {
+      set: async (vars) => {
+        sandboxEnv = { ...sandboxEnv, ...vars };
+
+        await Promise.resolve();
+      },
+    },
+    fs: makeSandboxFs(sandbox.paths, async (effect, signal) => {
+      ensureLive();
+
+      return await run(effect, signal);
+    }),
+    git: createExecBackedGit(process, sandbox.workspace),
+    ports: {
+      connect: async () => {
+        await Promise.resolve();
+
+        throw new UnsupportedCapabilityError(providerName, "ports");
+      },
+    },
+    provider: providerName,
+    workspaceRoot: sandbox.workspace,
+    id,
+    process,
+  } satisfies SandboxHandle;
+};
+
+const createSandbox = (config: SeatbeltConfig) =>
+  Effect.gen(function* createWithSharedProxy() {
+    const proxy = yield* ProxyService;
+
+    return yield* makeSandbox(config, proxy);
+  });
+
+/**
+ * Creates a `@tanstack/ai-sandbox` provider that runs every command under a
+ * macOS Seatbelt profile. Commands can write only to the workspace and their
+ * own temp folder, cannot read the denied secret files, and reach the network
+ * only through a proxy in this process that forwards requests to the allowed
+ * hosts. All sandboxes of one provider share that proxy, and each sandbox has
+ * its own channel into it, so each keeps its own allow-list.
+ *
+ * @param options - The workspace, the network allow-list, the environment
+ * and the secrets.
+ * @returns The provider.
+ * @throws {@link NativeSandboxUnavailableError} On an operating system other
+ * than macOS. `create()` rejects with it when `/usr/bin/sandbox-exec` is
+ * missing.
+ * @throws {@link TypeError} When an option is invalid.
+ */
+export const seatbeltSandbox: (
+  options?: SeatbeltSandboxOptions
+) => SandboxProvider = (options = {}) => {
+  const unavailable = unsupportedPlatform(globalThis.process.platform);
+
+  if (unavailable !== undefined) {
+    throw unavailable;
+  }
+
+  const config = Result.getOrThrow(decodeOptions(options));
+  const runtime: Runtime = ManagedRuntime.make(services);
+  const run = runWith(runtime);
+  const live = new Map<string, SandboxHandle>();
+
+  const create = async ({ env = {}, id, signal }: SandboxCreateInput) => {
+    const sandboxId = id ?? crypto.randomUUID();
+
+    if (live.has(sandboxId)) {
+      throw new Error(`seatbelt: a sandbox with id ${sandboxId} is live`);
+    }
+
+    const sandbox = await run(createSandbox(config), signal);
+
+    const handle = makeHandle({
+      createEnv: env,
+      id: sandboxId,
+      onDestroyed: () => {
+        live.delete(sandboxId);
+      },
+      config,
+      runtime,
+      sandbox,
+    });
+
+    live.set(sandboxId, handle);
+
+    return handle;
+  };
+
+  return {
+    capabilities: () => capabilitiesOf(config),
+    destroy: async ({ id }) => {
+      await live.get(id)?.destroy();
+    },
+    name: providerName,
+    resume: async ({ id }) => {
+      await Promise.resolve();
+
+      return live.get(id) ?? null;
+    },
+    create,
+  } satisfies SandboxProvider;
+};

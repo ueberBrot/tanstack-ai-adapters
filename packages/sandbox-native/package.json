@@ -1,7 +1,6 @@
 {
   "name": "@ueberbrot/tanstack-ai-sandbox-native",
   "version": "0.0.0",
-  "private": true,
   "description": "Seatbelt and Bubblewrap sandbox provider for TanStack AI.",
   "homepage": "https://github.com/ueberBrot/tanstack-ai-adapters/tree/main/packages/sandbox-native#readme",
   "bugs": {
@@ -14,7 +13,20 @@
     "url": "git+https://github.com/ueberBrot/tanstack-ai-adapters.git",
     "directory": "packages/sandbox-native"
   },
+  "files": [
+    "dist"
+  ],
   "type": "module",
+  "exports": {
+    "./seatbelt": "./dist/seatbelt.mjs",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "vp pack src/seatbelt.ts --no-exports"
+  },
   "dependencies": {
     "@effect/platform-node-shared": "catalog:",
     "effect": "catalog:"

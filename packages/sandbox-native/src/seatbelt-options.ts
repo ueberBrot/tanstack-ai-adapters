@@ -1,0 +1,50 @@
+/**
+ * Options for `seatbeltSandbox()`. A path is absolute or starts with `~/`.
+ */
+export interface SeatbeltSandboxOptions {
+  /**
+   * The host folder that commands work in, and may write to. It stays after
+   * `destroy()`. Without it, every sandbox gets a new temp folder that
+   * `destroy()` removes.
+   */
+  readonly workspace?: string;
+  readonly network?: {
+    /**
+     * The hosts that commands may reach through the proxy: exact names such
+     * as `api.github.com`, `*.example.com` for all subdomains (not
+     * `example.com` itself), or IP addresses. Ports are not part of an entry.
+     * Nothing is allowed by default.
+     */
+    readonly allow?: readonly string[];
+  };
+  /**
+   * Host environment variables that commands get. Every command gets `PATH`,
+   * `HOME`, `LANG` and `LC_ALL` of the host, and no other host variable unless
+   * it is listed here.
+   */
+  readonly passEnv?: readonly string[];
+  readonly secrets?: {
+    /** Secrets that never enter the sandbox. */
+    readonly deny?: {
+      /**
+       * Environment variables that no command gets, even when `passEnv`, the
+       * sandbox's `env` or a command's `env` names them.
+       */
+      readonly env?: readonly string[];
+      /**
+       * Files and folders that commands can neither read nor change, on top
+       * of the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`,
+       * `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`,
+       * `~/.kube` and `~/.netrc`.
+       */
+      readonly files?: readonly string[];
+    };
+  };
+  readonly filesystem?: {
+    /**
+     * Folders and files that commands may write besides the workspace and
+     * the sandbox's temp folder, such as `~/.claude` for Claude Code.
+     */
+    readonly allowWrite?: readonly string[];
+  };
+}
