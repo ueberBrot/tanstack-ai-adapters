@@ -3,8 +3,9 @@ export type Network =
   | { readonly _tag: "Offline" }
   | { readonly _tag: "Proxy"; readonly port: number };
 
-/** The network and the paths that a profile allows and denies. */
+/** The network, the bridges and the paths that a profile allows and denies. */
 export interface ProfileInput {
+  readonly bridgePorts: readonly number[];
   readonly network: Network;
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
@@ -92,24 +93,26 @@ const devices = [
   '(subpath "/dev/fd")',
 ];
 
-const networkRules = (network: Network) => {
-  if (network._tag === "Offline") {
-    return [];
-  }
+const outboundTo = (port: number) => {
+  const endpoint = sbplString(["localhost", port].join(":"));
 
-  const proxyEndpoint = sbplString(`localhost:${network.port}`);
-
-  return [`(allow network-outbound (remote ip ${proxyEndpoint}))`];
+  return `(allow network-outbound (remote ip ${endpoint}))`;
 };
+
+const networkRules = (network: Network, bridgePorts: readonly number[]) => [
+  ...(network._tag === "Offline" ? [] : [outboundTo(network.port)]),
+  ...bridgePorts.map(outboundTo),
+];
 
 /**
  * Builds the Seatbelt profile of one sandbox, which denies what it does not
  * allow.
  *
- * @param input - The network and the paths.
+ * @param input - The network, the bridge ports and the paths.
  * @returns The profile text for `sandbox-exec -p`.
  */
 export const seatbeltProfile = ({
+  bridgePorts,
   network,
   unreadable,
   writable,
@@ -126,6 +129,6 @@ export const seatbeltProfile = ({
       "deny file-write-unlink",
       literals([...new Set(unreadable.flatMap(ancestorsThatMustNotBeRenamed))])
     ),
-    ...networkRules(network),
+    ...networkRules(network, bridgePorts),
     "",
   ].join("\n");

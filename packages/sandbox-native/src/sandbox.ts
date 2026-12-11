@@ -14,6 +14,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { missingSandboxExec, sandboxExec } from "./availability.ts";
+import { bridgePorts, claimBridges } from "./bridges.ts";
+import type { BridgeOwner } from "./bridges.ts";
 import { commandEnvironment, keptHostVariables } from "./environment.ts";
 import { expandHome } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
@@ -148,8 +150,9 @@ interface CommandRunner {
   readonly config: SeatbeltConfig;
   readonly home: string;
   readonly host: Readonly<Record<string, string>>;
+  readonly owner: BridgeOwner;
   readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
-  readonly profile: string;
+  readonly profile: (bridges: readonly number[]) => string;
   readonly network: Network;
   readonly temp: string;
   readonly workspace: string;
@@ -168,6 +171,8 @@ const startCommand = (
         ? runner.workspace
         : yield* runner.paths.follow(settings.cwd);
 
+    claimBridges(runner.owner, command);
+
     const commandScope = yield* Scope.fork(commands, "sequential");
 
     const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
@@ -176,7 +181,13 @@ const startCommand = (
 
     const handle = yield* ChildProcess.make(
       sandboxExec,
-      ["-p", runner.profile, "/bin/sh", "-c", command],
+      [
+        "-p",
+        runner.profile(bridgePorts(runner.owner)),
+        "/bin/sh",
+        "-c",
+        command,
+      ],
       {
         cwd,
         detached: true,
@@ -239,10 +250,15 @@ export const makeSandbox = (
   Effect.gen(function* createSandbox() {
     const scope = yield* Scope.make("sequential");
 
+    const owner: BridgeOwner = { _tag: "BridgeOwner" };
+
     return yield* Effect.gen(function* attachThenBuild() {
       const network = access.network
         ? yield* proxy
-            .attach(options.policy, { _tag: "Tcp" })
+            .attach(
+              { ...options.policy, bridgePorts: () => bridgePorts(owner) },
+              { _tag: "Tcp" }
+            )
             .pipe(Effect.map((channel) => proxyNetwork(channel.address)))
         : offline;
 
@@ -262,16 +278,20 @@ export const makeSandbox = (
         ]),
       ];
 
-      const profile = seatbeltProfile({
-        network,
-        unreadable,
-        writable: [
-          ...(access.writeWorkspace ? [workspace] : []),
-          home,
-          temp,
-          ...(yield* Effect.all(config.allowWrite.map(canonicalPath))),
-        ],
-      });
+      const writable = [
+        ...(access.writeWorkspace ? [workspace] : []),
+        home,
+        temp,
+        ...(yield* Effect.all(config.allowWrite.map(canonicalPath))),
+      ];
+
+      const profile = (bridges: readonly number[]) =>
+        seatbeltProfile({
+          bridgePorts: bridges,
+          network,
+          unreadable,
+          writable,
+        });
 
       const paths = yield* makeWorkspacePaths(
         access.workspaceRoot,
@@ -289,12 +309,16 @@ export const makeSandbox = (
         host,
         paths,
         network,
+        owner,
         profile,
         temp,
         workspace,
       };
 
       return {
+        claimBridges: (handed: string | Uint8Array) => {
+          claimBridges(owner, handed);
+        },
         destroy: Scope.close(scope, Exit.void),
         start: (command: string, settings: CommandSettings) =>
           startCommand(runner, command, settings),

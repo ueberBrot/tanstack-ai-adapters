@@ -1,6 +1,12 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
+import { toolDefinition } from "@tanstack/ai";
+import { nodeHttpBridgeProvisioner } from "@tanstack/ai-sandbox";
+import type {
+  ProvisionedBridge,
+  SandboxHandle,
+  SandboxProvider,
+} from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -45,6 +51,49 @@ const hostHome = await Effect.runPromise(
 );
 
 const hostSsh = `${hostHome}/.ssh`;
+
+const echoTool = toolDefinition({
+  description: "Returns the text it gets.",
+  inputSchema: {
+    properties: { text: { type: "string" } },
+    required: ["text"],
+    type: "object",
+  },
+  name: "echo",
+}).server(() => "echo-ok");
+
+const mcpConfig = (bridge: ProvisionedBridge) =>
+  JSON.stringify({
+    mcpServers: {
+      [bridge.name]: {
+        headers: { Authorization: `Bearer ${bridge.token}` },
+        type: "http",
+        url: bridge.url,
+      },
+    },
+  });
+
+const toolCall = (bridge: ProvisionedBridge, flags = "") => {
+  const body = JSON.stringify({
+    id: 1,
+    jsonrpc: "2.0",
+    method: "tools/call",
+    params: { arguments: { text: "hi" }, name: "echo" },
+  });
+
+  const authorization = `Authorization: Bearer ${bridge.token}`;
+
+  return [
+    "curl -s --max-time 5",
+    flags,
+    "-H 'Content-Type: application/json'",
+    "-H 'Accept: application/json, text/event-stream'",
+    `-H ${quote(authorization)}`,
+    `-d ${quote(body)}`,
+    quote(bridge.url),
+    "| grep -o echo-ok || echo blocked",
+  ].join(" ");
+};
 
 const hostFolders = onHost(
   Effect.gen(function* folders() {
@@ -222,6 +271,76 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
     expect(result.stdout).toBe("000\nerror EPERM\n");
     expect(upstream.seen()).toBe(seenBefore);
+  });
+
+  it("reaches a tool bridge that the host handed it, and no other loopback port", async () => {
+    const bridged = seatbeltSandbox();
+
+    const owner = await bridged.create({});
+
+    const other = await bridged.create({});
+
+    const bridge = await nodeHttpBridgeProvisioner.provision([echoTool], {
+      provider: owner.provider,
+      threadId: "escape",
+    });
+
+    const upstreamUrl = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/bridge");
+
+    try {
+      await owner.fs.write(".tanstack-mcp-bridge.json", mcpConfig(bridge));
+
+      const fromOwner = await owner.process.exec(
+        [
+          toolCall(bridge),
+          toolCall(bridge, "--noproxy '*'"),
+          curlStatus(upstreamUrl),
+          curlStatus(upstreamUrl, "--noproxy '*'"),
+        ].join("; echo; ")
+      );
+
+      const fromOther = await other.process.exec(
+        [
+          toolCall(bridge),
+          curlStatus(bridge.url),
+          curlStatus(bridge.url, "--noproxy '*'"),
+        ].join("; echo; ")
+      );
+
+      expect(fromOwner.stdout).toBe("echo-ok\n\necho-ok\n\n403\n000");
+      expect(fromOther.stdout).toBe("blocked\n\n403\n000");
+    } finally {
+      await bridge.close();
+    }
+
+    try {
+      const afterClose = await owner.process.exec(curlStatus(bridge.url));
+
+      expect(afterClose.stdout).toBe("403");
+    } finally {
+      await owner.destroy();
+
+      await other.destroy();
+    }
+  });
+
+  it("reaches a tool bridge that the host names in a command, as Codex does", async () => {
+    const box = await seatbeltSandbox().create({});
+
+    const bridge = await nodeHttpBridgeProvisioner.provision([echoTool], {
+      provider: box.provider,
+      threadId: "escape-command",
+    });
+
+    try {
+      const result = await box.process.exec(toolCall(bridge));
+
+      expect(result.stdout).toBe("echo-ok\n");
+    } finally {
+      await bridge.close();
+
+      await box.destroy();
+    }
   });
 
   it("refuses host file access through a symbolic link that a command plants", async () => {

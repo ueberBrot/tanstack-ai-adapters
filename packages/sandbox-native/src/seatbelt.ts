@@ -31,6 +31,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import { unsupportedPlatform } from "./availability.ts";
+import { watchBridges } from "./bridges.ts";
 import { makeSandboxFs } from "./files.ts";
 import { decodeOptions } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
@@ -209,6 +210,12 @@ const makeHandle = ({
 
   const process = { exec, spawn } satisfies SandboxProcess;
 
+  const fs = makeSandboxFs(sandbox.paths, async (effect, signal) => {
+    ensureLive();
+
+    return await run(effect, signal);
+  });
+
   return {
     capabilities: capabilitiesOf(config),
     destroy: async () => {
@@ -223,11 +230,14 @@ const makeHandle = ({
         await Promise.resolve();
       },
     },
-    fs: makeSandboxFs(sandbox.paths, async (effect, signal) => {
-      ensureLive();
+    fs: {
+      ...fs,
+      write: async (path, data, options) => {
+        sandbox.claimBridges(data);
 
-      return await run(effect, signal);
-    }),
+        await fs.write(path, data, options);
+      },
+    },
     git: createExecBackedGit(process, sandbox.workspace),
     ports: {
       connect: async () => {
@@ -294,6 +304,9 @@ export const seatbeltSandbox: (
   }
 
   const config = Result.getOrThrow(decodeOptions(options));
+
+  watchBridges(providerName);
+
   const runtime: Runtime = ManagedRuntime.make(services);
   const run = runWith(runtime);
   const live = new Map<string, SandboxHandle>();

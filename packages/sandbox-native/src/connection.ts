@@ -10,7 +10,7 @@ import * as Socket from "effect/socket/Socket";
 
 import { advanceBody, startBody } from "./body.ts";
 import type { BodyFraming, BodyProgress } from "./body.ts";
-import { allowsAddress, allowsHost } from "./policy.ts";
+import { allowsAddress, allowsBridge, allowsHost } from "./policy.ts";
 import type { Policy } from "./policy.ts";
 import { Refusal, refusalResponse } from "./refusal.ts";
 import { formatAuthority, forwardHead, parseRequestHead } from "./request.ts";
@@ -65,6 +65,10 @@ const resolve = Effect.fnUntraced(function* resolve(
   destination: Destination
 ) {
   const { host } = destination;
+
+  if (host._tag === "Address" && allowsBridge(policy, destination)) {
+    return [host.address] as const;
+  }
 
   if (!allowsHost(policy, host)) {
     return yield* new Refusal({

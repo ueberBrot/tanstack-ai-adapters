@@ -76,9 +76,10 @@ Durable runs write their journals to `/tmp/tanstack-runs`. Add it to `filesystem
 - **Your home folder.** `HOME` is a folder of the sandbox that `destroy()` removes, as in a container. A host login that TanStack lends to a run, such as Codex's `~/.codex/auth.json`, is copied into it and removed after the run. A refreshed token is copied back to your file. Its `Library/Keychains` links to yours, so a CLI can read its Keychain login.
 - **Secret files.** Commands cannot read, change or rename the denied files and folders.
 - **Network.** Commands can connect only to a proxy in your process. The proxy forwards a request only to a host on the allow-list, and refuses private and loopback addresses unless the allow-list names the address itself. Every sandbox has its own channel into the proxy, so a command cannot borrow another sandbox's allow-list. Commands get `HTTP_PROXY`, `HTTPS_PROXY`, the lowercase forms and `NODE_USE_ENV_PROXY=1`, so `curl`, `git` and Node's `fetch` use it.
+- **Host tool bridges.** When a harness adapter starts TanStack's tool bridge on `127.0.0.1` and hands its URL and token to a sandbox, in a file or a command, that sandbox may connect to the bridge's port, through the proxy or directly, until the bridge closes. Every other loopback port stays closed, and so does the bridge for other sandboxes. Only a bridge that TanStack's default provisioner started in your process counts, so a command cannot open a port this way.
 - **Environment.** Commands get only the variables above, never a denied one.
 - **Leftover processes.** Each command leads its own process group. When the command exits, the rest of its group is stopped. `destroy()` stops every group, then closes the sandbox's proxy channel. Calling `destroy()` again returns the same result.
-- **Host file access.** `sandbox.fs` refuses paths outside the workspace, also through a symbolic link that a command created.
+- **Host file access.** `sandbox.fs` refuses paths outside the workspace and the sandbox's home, also through a symbolic link that a command created.
 
 A command takes about 12 ms (median of 25 runs of `true` on an Apple Silicon Mac). Most of it is `sandbox-exec` itself.
 
@@ -89,7 +90,6 @@ A command takes about 12 ms (median of 25 runs of `true` on an Apple Silicon Mac
 - **Your workspace.** A command can change everything in it, including `.git/hooks` and other files that your own tools run later.
 - **Processes that leave their group.** A command that starts a process with `setsid` escapes the group stop. It still has no network after `destroy()`, and it still cannot write outside the sandbox's folders.
 - **Other tools than HTTP.** There is no SOCKS proxy, so `git` over SSH does not work. Use HTTPS.
-- **Host tool bridges.** A tool bridge that the harness starts on `127.0.0.1` is unreachable unless the allow-list names `127.0.0.1`, which opens every loopback port. Harness tools that need the bridge do not work yet.
 - **The macOS temp folder.** Programs that ignore `TMPDIR` and write to the per-user temp folder, such as `mktemp` without a template, fail.
 - **Masked secrets.** A secret can only be withheld for now. A later release adds `secrets.mask`, which lets the proxy put a real token into requests to the hosts that may receive it.
 
