@@ -1,0 +1,92 @@
+# @ueberbrot/tanstack-ai-sandbox-native
+
+Run coding agents such as Claude Code in a native sandbox on your own Mac, as a [TanStack AI](https://tanstack.com/ai) sandbox provider. `seatbeltSandbox()` runs every command under macOS Seatbelt (`/usr/bin/sandbox-exec`). You need no Docker, no VM and no cloud account.
+
+> [!WARNING]
+> This package is still in development and not on npm yet. Until 1.0, a new minor version such as 0.2.0 can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
+
+This is a community package. It is not affiliated with TanStack or Anthropic.
+
+## Install
+
+```bash
+pnpm add @tanstack/ai @tanstack/ai-sandbox @ueberbrot/tanstack-ai-sandbox-native
+```
+
+## Usage
+
+This example also needs `@tanstack/ai-claude-code` and a logged-in `claude` CLI.
+
+```ts
+import { chat } from "@tanstack/ai";
+import { claudeCodeText } from "@tanstack/ai-claude-code";
+import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
+import { seatbeltSandbox } from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt";
+
+const sandbox = defineSandbox({
+  id: "my-project",
+  provider: seatbeltSandbox({
+    workspace: "~/code/my-project",
+    network: { allow: ["api.anthropic.com", "registry.npmjs.org"] },
+    filesystem: { allowWrite: ["~/.claude", "~/.claude.json"] },
+    passEnv: ["USER"],
+  }),
+  workspace: { source: { type: "none" } },
+});
+
+const result = await chat({
+  adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
+  messages: [{ role: "user", content: "Run the tests and fix what fails." }],
+  middleware: [withSandbox(sandbox)],
+  stream: false,
+  threadId: "my-project",
+});
+```
+
+Claude Code keeps its login and sessions in `~/.claude` and `~/.claude.json`, so it needs `filesystem.allowWrite` for both.
+
+## Options
+
+All options are optional. A path is absolute or starts with `~/`.
+
+| Option | What it does |
+| --- | --- |
+| `workspace` | The folder that commands run and write in. It stays after `destroy()`. Without it, each sandbox gets a new temp folder that `destroy()` removes. |
+| `network.allow` | The hosts that commands may reach: `api.github.com`, `*.example.com` (all subdomains, not `example.com` itself) or an IP address. Ports are not part of an entry. Nothing is allowed by default. |
+| `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `HOME`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |
+| `secrets.deny.env` | Environment variables that never reach a command, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. |
+| `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`, `~/.kube` and `~/.netrc`. |
+| `filesystem.allowWrite` | More folders and files that commands may write. |
+
+An invalid option, or one the provider does not know, throws a `TypeError` that names it.
+
+## What the sandbox protects
+
+- **Writes.** Commands can write only to the workspace, the sandbox's own temp folder (`TMPDIR`, also `CLAUDE_CODE_TMPDIR`) and `filesystem.allowWrite`.
+- **Secret files.** Commands cannot read, change or rename the denied files and folders.
+- **Network.** Commands can connect only to a proxy in your process. The proxy forwards a request only to a host on the allow-list, and refuses private and loopback addresses unless the allow-list names the address itself. Every sandbox has its own channel into the proxy, so a command cannot borrow another sandbox's allow-list. Commands get `HTTP_PROXY`, `HTTPS_PROXY`, the lowercase forms and `NODE_USE_ENV_PROXY=1`, so `curl`, `git` and Node's `fetch` use it.
+- **Environment.** Commands get only the variables above, never a denied one.
+- **Leftover processes.** Each command leads its own process group. When the command exits, the rest of its group is stopped. `destroy()` stops every group, then closes the sandbox's proxy channel. Calling `destroy()` again returns the same result.
+- **Host file access.** `sandbox.fs` refuses paths outside the workspace, also through a symbolic link that a command created.
+
+A command takes about 12 ms (median of 25 runs of `true` on an Apple Silicon Mac). Most of it is `sandbox-exec` itself.
+
+## What it does not protect
+
+- **Reads.** Commands can read every file except the denied ones, including other projects and other sandboxes' workspaces. List every secret file in `secrets.deny.files`.
+- **Allowed hosts.** A command can send anything it can read to an allowed host. Allow only the hosts the agent needs.
+- **Your workspace.** A command can change everything in it, including `.git/hooks` and other files that your own tools run later.
+- **Processes that leave their group.** A command that starts a process with `setsid` escapes the group stop. It still has no network after `destroy()`, and it still cannot write outside the sandbox's folders.
+- **Other tools than HTTP.** There is no SOCKS proxy, so `git` over SSH does not work. Use HTTPS.
+- **Host tool bridges.** A tool bridge that the harness starts on `127.0.0.1` is unreachable unless the allow-list names `127.0.0.1`, which opens every loopback port. Harness tools that need the bridge do not work yet.
+- **The macOS temp folder.** Programs that ignore `TMPDIR` and write to the per-user temp folder, such as `mktemp` without a template, fail.
+- **Masked secrets.** A secret can only be withheld for now. A later release adds `secrets.mask`, which lets the proxy put a real token into requests to the hosts that may receive it.
+
+## Platforms
+
+- **macOS only, for now.** On any other system `seatbeltSandbox()` throws `NativeSandboxUnavailableError` with a `reason`. On Linux the message points to `bubblewrapSandbox()`, which a later release adds under `@ueberbrot/tanstack-ai-sandbox-native/bubblewrap`. `create()` rejects with the same error when `/usr/bin/sandbox-exec` is missing.
+- **Node.js and Bun.** The provider and its proxy run in your process on both.
+
+## Credits
+
+The system rules of the Seatbelt profile (processes, Mach services, IPC, sysctl, devices), the rule that keeps denied folders from being renamed, and the wildcard rule of the allow-list follow [`@anthropic-ai/sandbox-runtime`](https://github.com/anthropics/sandbox-runtime) (Apache-2.0).
