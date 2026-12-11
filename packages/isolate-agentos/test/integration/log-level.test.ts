@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Stream from "effect/Stream";
@@ -45,14 +46,17 @@ describe.each([
     `;
 
     stderr = await Effect.runPromise(
-      ChildProcess.make(
-        process.execPath,
-        ["--input-type=module", "--eval", script],
-        {
-          env: { HOME: process.env["HOME"], PATH: process.env["PATH"], ...env },
-          stdout: "ignore",
-        }
-      ).pipe(
+      Config.all({
+        HOME: Config.String("HOME"),
+        PATH: Config.String("PATH"),
+      }).pipe(
+        Effect.flatMap((hostEnv) =>
+          ChildProcess.make(
+            process.execPath,
+            ["--input-type=module", "--eval", script],
+            { env: { ...hostEnv, ...env }, stdout: "ignore" }
+          )
+        ),
         Effect.flatMap((host) =>
           Stream.mkString(Stream.decodeText(host.stderr))
         ),

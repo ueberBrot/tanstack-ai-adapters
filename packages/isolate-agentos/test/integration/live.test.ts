@@ -3,6 +3,7 @@ import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { codexText } from "@tanstack/ai-codex";
 import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
 import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process";
+import * as Config from "effect/Config";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -50,7 +51,9 @@ const sandbox = defineSandbox({
   workspace: { source: { type: "none" } },
 });
 
-describe.skipIf(process.env["LIVE"] !== "1").each([
+const live = Effect.runSync(Config.String("LIVE").pipe(Config.withDefault("")));
+
+describe.skipIf(live !== "1").each([
   {
     adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
     cli: "Claude Code",
