@@ -32,7 +32,7 @@ A small program takes about 13 ms here and 0.5 ms in QuickJS. Twenty programs at
 pnpm add --allow-build=cbor-extract @tanstack/ai @tanstack/ai-code-mode @ueberbrot/tanstack-ai-isolate-agentos zod
 ```
 
-`cbor-extract` is a dependency of agentOS with an install script. Without the flag, pnpm 12 stops with `ERR_PNPM_IGNORED_BUILDS`. npm does not need the flag.
+`cbor-extract` is a dependency of agentOS with an install script. Without the flag, pnpm 12 stops with `ERR_PNPM_IGNORED_BUILDS`. npm and Bun do not need the flag.
 
 ## Usage
 
@@ -94,4 +94,4 @@ With `network: "allow"`, programs can open every public address. They can then a
 - We report the agentOS bugs that we find. See the [list on GitHub](https://github.com/rivet-dev/agentos/issues?q=is%3Aissue%20author%3AueberBrot).
 - A shell command that a program starts sometimes hangs until the timeout. We saw this in up to 4% of our test runs and [reported it](https://github.com/rivet-dev/agentos/pull/2166).
 - Python has no internet access when a program starts it. We [reported it](https://github.com/rivet-dev/agentos/issues/2170). Use `fetch` instead.
-- The package works in Node.js.
+- The package works in Node.js and Bun. A short Bun script must call `process.exit()` at the end, because it does not stop on its own.

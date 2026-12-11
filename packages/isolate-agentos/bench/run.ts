@@ -9,15 +9,23 @@ interface Setup {
   driver: DriverName;
   execArgv?: string[];
   name: string;
+  runtime: "bun" | "node";
 }
 
 const rounds = 9;
 
 const setups = (
   [
-    { driver: "agentos", name: "agentOS" },
-    { driver: "quickjs", name: "QuickJS" },
-    { driver: "node", execArgv: ["--no-node-snapshot"], name: "Node" },
+    { driver: "agentos", name: "agentOS", runtime: "node" },
+    { driver: "quickjs", name: "QuickJS", runtime: "node" },
+    {
+      driver: "node",
+      execArgv: ["--no-node-snapshot"],
+      name: "Node",
+      runtime: "node",
+    },
+    { driver: "agentos", name: "agentOS on Bun", runtime: "bun" },
+    { driver: "quickjsBun", name: "QuickJS Bun", runtime: "bun" },
   ] satisfies Setup[]
 ).map((setup: Setup) => ({ ...setup, results: new Map<string, number[]>() }));
 
@@ -31,10 +39,11 @@ const messageSchema = z.tuple(
   z.unknown()
 );
 
-const runWorker = async ({ driver, execArgv = [], name }: Setup) => {
+const runWorker = async ({ driver, execArgv = [], name, runtime }: Setup) => {
   const worker = fork(new URL("worker.ts", import.meta.url), [driver], {
     execArgv,
     env: { ...process.env, AGENTOS_LOG_LEVEL: "off" },
+    execPath: runtime,
     timeout: 120_000,
   });
 

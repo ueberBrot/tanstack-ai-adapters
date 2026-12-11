@@ -267,6 +267,9 @@ importers:
       '@tanstack/ai-isolate-quickjs':
         specifier: ^1.1.0
         version: 1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))
+      '@tanstack/ai-isolate-quickjs-bun':
+        specifier: ^1.1.0
+        version: 1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))
       '@tanstack/ai-openai':
         specifier: ^1.2.1
         version: 1.2.1(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)
@@ -1350,6 +1353,12 @@ packages:
   '@tanstack/ai-isolate-node@1.1.0':
     resolution: {integrity: sha512-pJlqNwrqEcIjo5zajXwPa9MCmdZNS5af0dTMTRtuYPGJiccn/nJImU3UOozQsRvj3rEMMGLJvTqsXpAI838Ugg==}
     engines: {node: '>=22'}
+    peerDependencies:
+      '@tanstack/ai-code-mode': ^1.1.0
+
+  '@tanstack/ai-isolate-quickjs-bun@1.1.0':
+    resolution: {integrity: sha512-/jKItcLI2oHC+SP4EDeMbjDpcfv3Z+Xgqfpi2w7+Abfp5zOA+PGIwi3VukclSMeXznxsm2QQAUER26RVjUX1nQ==}
+    engines: {bun: '>=1.3.14'}
     peerDependencies:
       '@tanstack/ai-code-mode': ^1.1.0
 
@@ -2968,6 +2977,10 @@ packages:
   quick-format-unescaped@4.0.4:
     resolution: {integrity: sha512-tYC1Q1hgyRuHgloV/YXs2w15unPVh8qfu/qCTfhTYamaw7fyhumKa2yGpdSo87vY32rIclj+4fWYQXUMs9EHvg==}
 
+  quickjs-bun@0.1.2:
+    resolution: {integrity: sha512-mmbG4UwB+FqckVGJXttx4vAg92X/mjcp5e42UZXWrIe80m48x6/Vs3SW3UFTHzRzGFHuzCPnChCKB+W7AK8OSA==}
+    engines: {bun: '>=1.3.14'}
+
   quickjs-emscripten-core@0.31.0:
     resolution: {integrity: sha512-oQz8p0SiKDBc1TC7ZBK2fr0GoSHZKA0jZIeXxsnCyCs4y32FStzCW4d1h6E1sE0uHDMbGITbk2zhNaytaoJwXQ==}
 
@@ -4377,6 +4390,11 @@ snapshots:
     dependencies:
       '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
       isolated-vm: 6.2.0
+
+  '@tanstack/ai-isolate-quickjs-bun@1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))':
+    dependencies:
+      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+      quickjs-bun: 0.1.2
 
   '@tanstack/ai-isolate-quickjs@1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))':
     dependencies:
@@ -5815,6 +5833,8 @@ snapshots:
   queue-microtask@1.2.3: {}
 
   quick-format-unescaped@4.0.4: {}
+
+  quickjs-bun@0.1.2: {}
 
   quickjs-emscripten-core@0.31.0:
     dependencies:
