@@ -17,11 +17,29 @@ const nodeBuiltIns = {
   message: "Use the Effect equivalent of this Node.js built-in.",
 };
 
+const buffer = "Use effect/Bytes, TextEncoder or TextDecoder.";
+
 const stdio = ["argv", "stderr", "stdin", "stdout"].map((property) => ({
   message: "Use the Stdio service from effect/Stdio.",
   object: "process",
   property,
 }));
+
+const hostGlobals = [
+  ...stdio,
+  { message: buffer, object: "globalThis", property: "Buffer" },
+  {
+    message: "Name `process` directly, so the lint sees which part you use.",
+    object: "globalThis",
+    property: "process",
+  },
+];
+
+const processEnv = {
+  message: "Read the environment with effect/Config.",
+  object: "process",
+  property: "env",
+};
 
 const processEnvWriters = [
   "packages/isolate-agentos/src/isolate-driver.ts",
@@ -75,19 +93,15 @@ export default defineConfig({
         rules: {
           "no-restricted-globals": [
             "error",
-            {
-              message: "Use effect/Bytes, TextEncoder or TextDecoder.",
-              name: "Buffer",
-            },
+            { message: buffer, name: "Buffer" },
           ],
           "no-restricted-imports": ["error", { patterns: [nodeBuiltIns] }],
-          "no-restricted-properties": ["error", ...stdio],
-          "node/no-process-env": "error",
+          "no-restricted-properties": ["error", ...hostGlobals, processEnv],
         },
       },
       {
         files: processEnvWriters,
-        rules: { "node/no-process-env": "off" },
+        rules: { "no-restricted-properties": ["error", ...hostGlobals] },
       },
     ],
     rules: {
