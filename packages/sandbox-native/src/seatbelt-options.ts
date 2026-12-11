@@ -4,11 +4,27 @@
 export interface SeatbeltSandboxOptions {
   /**
    * The host folder that backs the workspace, as in `localProcessSandbox`.
-   * Commands work in it and may write to it. It stays after `destroy()`.
-   * Without it, every sandbox gets a new temp folder that `destroy()`
-   * removes.
+   * Commands work in it and may write to it. It stays after `destroy()`
+   * unless `removeOnDestroy` is `true`. Without it, every sandbox gets a new
+   * folder in `baseDir` that `destroy()` removes.
    */
   readonly dir?: string;
+  /**
+   * The folder in which sandboxes get their own folders, as in
+   * `localProcessSandbox`. Defaults to the system temp folder.
+   */
+  readonly baseDir?: string;
+  /**
+   * Whether `destroy()` removes the workspace folder, as in
+   * `localProcessSandbox`. Defaults to `true` without `dir` and `false` with
+   * it.
+   */
+  readonly removeOnDestroy?: boolean;
+  /**
+   * Environment variables that no command gets, as in `localProcessSandbox`.
+   * The same as `secrets.deny.env`.
+   */
+  readonly scrubEnv?: readonly string[];
   readonly network?: {
     /**
      * The hosts that commands may reach through the proxy: exact names such

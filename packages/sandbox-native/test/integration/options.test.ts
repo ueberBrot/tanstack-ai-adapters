@@ -41,6 +41,27 @@ describe("seatbeltSandbox() options", () => {
   );
 
   it.prop(
+    "denies the scrubEnv names like secrets.deny.env",
+    [Schema.Array(EnvName), Schema.Array(EnvName)],
+    ([scrubEnv, deny]) => {
+      const config = decoded({ scrubEnv, secrets: { deny: { env: deny } } });
+
+      return config.denyEnv.join(",") === [...deny, ...scrubEnv].join(",");
+    }
+  );
+
+  it("removes the workspace on destroy() by default only when dir is not set", () => {
+    expect(
+      [
+        decoded({}),
+        decoded({ dir: "/work" }),
+        decoded({ removeOnDestroy: false }),
+        decoded({ dir: "/work", removeOnDestroy: true }),
+      ].map(({ removeOnDestroy }) => removeOnDestroy)
+    ).toStrictEqual([true, false, false, true]);
+  });
+
+  it.prop(
     "always denies the default secret files, and adds the caller's",
     [Schema.Array(Segments)],
     ([files]) => {
@@ -64,6 +85,7 @@ describe("seatbeltSandbox() options", () => {
       const config = expandHome(
         decoded({
           filesystem: { allowWrite: [`~/${relative}`, `/${relative}`] },
+          baseDir: `~/${relative}`,
           dir: `~/${relative}`,
         }),
         homeFolder
@@ -77,6 +99,7 @@ describe("seatbeltSandbox() options", () => {
       return (
         writesExpanded &&
         Option.getOrUndefined(config.dir) === expanded &&
+        Option.getOrUndefined(config.baseDir) === expanded &&
         config.denyFiles.includes(`${homeFolder}/.ssh`)
       );
     }

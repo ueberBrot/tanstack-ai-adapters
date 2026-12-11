@@ -11,6 +11,7 @@ import type {
   ProcessOptions,
   SandboxCapabilities,
   SandboxCreateInput,
+  SandboxFs,
   SandboxHandle,
   SandboxPolicy,
   SandboxProcess,
@@ -22,7 +23,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import * as Option from "effect/Option";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
@@ -98,7 +98,7 @@ const encoder = new TextEncoder();
 const capabilitiesOf = (config: SeatbeltConfig) =>
   ({
     backgroundProcesses: true,
-    durableFilesystem: Option.isSome(config.dir),
+    durableFilesystem: !config.removeOnDestroy,
     env: true,
     exec: true,
     fork: false,
@@ -216,6 +216,31 @@ const makeHandle = ({
     return await run(effect, signal);
   });
 
+  const watch: NonNullable<SandboxFs["watch"]> = async (path, onEvent) => {
+    ensureLive();
+
+    const base = path.replace(/\/$/u, "");
+
+    const { stop } = await run(
+      sandbox.paths.follow(path).pipe(
+        Effect.flatMap((folder) =>
+          sandbox.watch(folder, (event) => {
+            onEvent({
+              path: `${base}/${event.path}`,
+              type: event._tag === "Update" ? "change" : "rename",
+            });
+          })
+        )
+      )
+    );
+
+    return {
+      stop: async () => {
+        await run(stop);
+      },
+    };
+  };
+
   return {
     capabilities: capabilitiesOf(config),
     destroy: async () => {
@@ -237,6 +262,7 @@ const makeHandle = ({
 
         await fs.write(path, data, options);
       },
+      watch,
     },
     git: createExecBackedGit(process, sandbox.workspace),
     ports: {

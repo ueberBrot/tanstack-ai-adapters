@@ -50,14 +50,17 @@ All options are optional. A path is absolute or starts with `~/`.
 
 | Option | What it does |
 | --- | --- |
-| `dir` | The host folder behind the workspace, as in `localProcessSandbox`. Commands run and write in it. It stays after `destroy()`. Without it, each sandbox gets a new temp folder that `destroy()` removes. |
+| `dir` | The host folder behind the workspace, as in `localProcessSandbox`. Commands run and write in it. Without it, each sandbox gets a new folder in `baseDir`. |
+| `baseDir` | The folder in which each sandbox gets its own folder, as in `localProcessSandbox`. Defaults to the system temp folder. |
+| `removeOnDestroy` | Whether `destroy()` removes the workspace folder, as in `localProcessSandbox`. Defaults to `true` without `dir` and `false` with it. |
+| `scrubEnv` | Environment variables that no command gets, as in `localProcessSandbox`. The same as `secrets.deny.env`. |
 | `network.allow` | The hosts that commands may reach: `api.github.com`, `*.example.com` (all subdomains, not `example.com` itself) or an IP address. Ports are not part of an entry. Nothing is allowed by default. |
 | `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |
 | `secrets.deny.env` | Environment variables that never reach a command, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. |
 | `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`, `~/.kube` and `~/.netrc`. |
 | `filesystem.allowWrite` | More folders and files that commands may write. |
 
-An invalid option, or one the provider does not know, throws a `TypeError` that names it. `passEnv` and `dir` work as in `localProcessSandbox`; `secrets.deny.env` does what its `scrubEnv` does, for every source of variables.
+An invalid option, or one the provider does not know, throws a `TypeError` that names it. `dir`, `baseDir`, `removeOnDestroy`, `scrubEnv` and `passEnv` work as in `localProcessSandbox`. `sandbox.fs.watch` reports file events as there, so TanStack's `watchWorkspace` gets native events.
 
 ## What `create()` takes from TanStack
 

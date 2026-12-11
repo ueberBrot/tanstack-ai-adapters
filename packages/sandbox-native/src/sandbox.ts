@@ -1,8 +1,10 @@
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
@@ -93,18 +95,59 @@ interface CommandSettings {
   readonly stdin: ChildProcess.CommandInput;
 }
 
+interface SandboxFolders {
+  readonly home: string;
+  readonly root: string;
+  readonly temp: string;
+  readonly workspace: string;
+}
+
+const foldersToRemove = (
+  { dir, removeOnDestroy }: SeatbeltConfig,
+  { home, root, temp, workspace }: SandboxFolders
+) => {
+  if (Option.isNone(dir)) {
+    return removeOnDestroy ? [root] : [temp, home];
+  }
+
+  return removeOnDestroy ? [root, workspace] : [root];
+};
+
 const sandboxFolders = (config: SeatbeltConfig) =>
   Effect.gen(function* folders() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directories = yield* UserDirectories.UserDirectories;
+    const baseDir = Option.getOrUndefined(config.baseDir);
+
+    if (baseDir !== undefined) {
+      yield* fs.makeDirectory(baseDir, { recursive: true });
+    }
 
     const root = yield* fs.realPath(
-      yield* fs.makeTempDirectoryScoped({ prefix: "tanstack-seatbelt-" })
+      yield* fs.makeTempDirectory({
+        directory: baseDir,
+        prefix: "tanstack-seatbelt-",
+      })
     );
 
     const temp = path.join(root, "tmp");
     const home = path.join(root, "home");
+
+    const workspace = Option.getOrElse(config.dir, () =>
+      path.join(root, "workspace")
+    );
+
+    const leftovers = foldersToRemove(config, { home, root, temp, workspace });
+
+    yield* Effect.addFinalizer(() =>
+      Effect.all(
+        leftovers.map((folder) =>
+          fs.remove(folder, { force: true, recursive: true })
+        ),
+        { discard: true }
+      ).pipe(Effect.ignore)
+    );
 
     yield* fs.makeDirectory(temp);
 
@@ -113,10 +156,6 @@ const sandboxFolders = (config: SeatbeltConfig) =>
     yield* fs.symlink(
       path.join(yield* directories.home, "Library", "Keychains"),
       path.join(home, "Library", "Keychains")
-    );
-
-    const workspace = Option.getOrElse(config.dir, () =>
-      path.join(root, "workspace")
     );
 
     yield* fs.makeDirectory(workspace, { recursive: true });
@@ -215,6 +254,36 @@ const startCommand = (
     );
 
     return { handle, stop: stopProcessGroup };
+  });
+
+const watchFolder = (
+  commands: Scope.Scope,
+  folder: string,
+  onChange: (event: FileSystem.WatchEvent) => void
+) =>
+  Effect.gen(function* startWatching() {
+    const fs = yield* FileSystem.FileSystem;
+    const ready = yield* Deferred.make<boolean>();
+
+    const watching = yield* fs
+      .watch(folder, {
+        onReady: () => {
+          Deferred.doneUnsafe(ready, Effect.succeed(true));
+        },
+        recursive: true,
+      })
+      .pipe(
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            onChange(event);
+          })
+        ),
+        Effect.forkIn(commands)
+      );
+
+    yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watching)));
+
+    return { stop: Fiber.interrupt(watching) };
   });
 
 /** What the caller's `SandboxPolicy` grants a sandbox. */
@@ -322,6 +391,10 @@ export const makeSandbox = (
         destroy: Scope.close(scope, Exit.void),
         start: (command: string, settings: CommandSettings) =>
           startCommand(runner, command, settings),
+        watch: (
+          folder: string,
+          onChange: (event: FileSystem.WatchEvent) => void
+        ) => watchFolder(commands, folder, onChange),
         network,
         paths,
         workspace,

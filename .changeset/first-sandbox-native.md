@@ -10,4 +10,5 @@ First release. `seatbeltSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/s
 - A sandbox reaches the TanStack tool bridge that the host hands it, and no other loopback port.
 - Commands get only the host environment variables you pass, never a denied one.
 - `destroy()` stops every process a sandbox started.
+- `dir`, `baseDir`, `removeOnDestroy`, `scrubEnv`, `passEnv` and `sandbox.fs.watch` work as in `localProcessSandbox`.
 - The package works in Node.js and Bun, on macOS.

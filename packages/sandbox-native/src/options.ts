@@ -11,7 +11,9 @@ import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
 
 /** The validated options with the defaults added. */
 export interface SeatbeltConfig {
+  readonly baseDir: Option.Option<string>;
   readonly dir: Option.Option<string>;
+  readonly removeOnDestroy: boolean;
   readonly policy: Policy;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
@@ -86,6 +88,8 @@ const Options = Schema.Struct({
   filesystem: Schema.optionalKey(Schema.Struct({ allowWrite: list(HostPath) })),
   network: Schema.optionalKey(Schema.Struct({ allow: list(AllowEntry) })),
   passEnv: list(EnvName),
+  removeOnDestroy: Schema.optionalKey(Schema.Boolean),
+  scrubEnv: list(EnvName),
   secrets: Schema.optionalKey(
     Schema.Struct({
       deny: Schema.optionalKey(
@@ -93,25 +97,31 @@ const Options = Schema.Struct({
       ),
     })
   ),
+  baseDir: Schema.optionalKey(HostPath),
   dir: Schema.optionalKey(HostPath),
 });
 
 const withDefaults = ({
+  baseDir,
   dir,
   filesystem = {},
   network = {},
   passEnv = [],
+  removeOnDestroy = dir === undefined,
+  scrubEnv = [],
   secrets = {},
 }: typeof Options.Type) => {
   const { deny = {} } = secrets;
 
   return {
     allowWrite: filesystem.allowWrite ?? [],
-    denyEnv: deny.env ?? [],
+    baseDir: Option.fromUndefinedOr(baseDir),
+    denyEnv: [...(deny.env ?? []), ...scrubEnv],
     denyFiles: [...defaultDenyFiles, ...(deny.files ?? [])],
     dir: Option.fromUndefinedOr(dir),
     policy: { allow: network.allow ?? [] },
     passEnv,
+    removeOnDestroy,
   } satisfies SeatbeltConfig;
 };
 
@@ -148,6 +158,7 @@ export const expandHome = (config: SeatbeltConfig, home: string) => {
   return {
     ...config,
     allowWrite: config.allowWrite.map(expand),
+    baseDir: config.baseDir.pipe(Option.map(expand)),
     denyFiles: config.denyFiles.map(expand),
     dir: config.dir.pipe(Option.map(expand)),
   } satisfies SeatbeltConfig;
