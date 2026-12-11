@@ -262,11 +262,11 @@ describe.concurrent("driver contract", () => {
       thrown: Object.assign(new Error("a"), { message: Symbol("b") }),
     },
     {
-      message: "[Object: null prototype] {}",
+      message: "{}",
       thrown: { __proto__: null },
     },
     {
-      message: "{ code: 7, message: 'no row' }",
+      message: '{"code":7,"message":"no row"}',
       thrown: { code: 7, message: "no row" },
     },
   ])("reports an unusual tool error: $message", async ({ message, thrown }) => {

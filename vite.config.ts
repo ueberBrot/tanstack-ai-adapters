@@ -65,22 +65,6 @@ export default defineConfig({
           "no-restricted-imports": ["error", { patterns: [nodeBuiltIns] }],
         },
       },
-      {
-        files: ["packages/isolate-agentos/src/isolate-driver.ts"],
-        rules: {
-          "no-restricted-imports": [
-            "error",
-            {
-              patterns: [
-                {
-                  ...nodeBuiltIns,
-                  group: [...nodeBuiltIns.group, "!node:util"],
-                },
-              ],
-            },
-          ],
-        },
-      },
     ],
     rules: {
       "app/safety-comments": "error",

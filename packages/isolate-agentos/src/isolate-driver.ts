@@ -1,5 +1,3 @@
-import { format } from "node:util";
-
 import { AgentOs } from "@rivet-dev/agentos";
 import type { AgentOsLimits, AgentOsOptions } from "@rivet-dev/agentos";
 import type {
@@ -9,8 +7,10 @@ import type {
 } from "@tanstack/ai-code-mode";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Predicate from "effect/Predicate";
 import { z } from "zod";
 
 import { makeAgentOsIsolateContext } from "./isolate-context.ts";
@@ -89,13 +89,15 @@ const callTool = (
   toolCall: z.infer<typeof toolCallSchema>
 ) =>
   runTool(bindings, toolCall).pipe(
-    Effect.catchTag("ToolError", ({ cause }) =>
-      Effect.succeed(
+    Effect.catchTag("ToolError", ({ cause }) => {
+      const reason = cause instanceof Error ? cause.message : cause;
+
+      return Effect.succeed(
         JSON.stringify({
-          error: format("%s", cause instanceof Error ? cause.message : cause),
+          error: Predicate.isString(reason) ? reason : Formatter.format(reason),
         })
-      )
-    ),
+      );
+    }),
     Effect.map((response) =>
       breaksEveryRunningVm(response) ? tooLargeResponse : response
     )
