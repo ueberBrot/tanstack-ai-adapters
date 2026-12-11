@@ -22,7 +22,11 @@ const publicApiFiles = [
   "packages/isolate-agentos/src/isolate-driver.ts",
 ];
 
-const qualityAndDocs = selectJsPlugins(["sonarjs", "tsdoc", "jsdoc-js"]);
+const quality = selectJsPlugins(["sonarjs", "tsdoc"]);
+
+const publicApiDocs = selectJsPlugins(["jsdoc-js", "tsdoc"]).overrides.map(
+  (override) => ({ ...override, files: publicApiFiles })
+);
 
 export default defineConfig({
   fmt: {
@@ -38,7 +42,7 @@ export default defineConfig({
       ultraciteCore,
       ultraciteVitest,
       antiSlop,
-      qualityAndDocs,
+      quality,
       { jsPlugins: landmines.jsPlugins, rules: landminesRules },
     ],
     ignorePatterns: [
@@ -54,11 +58,7 @@ export default defineConfig({
       ...landmines.jsPlugins,
     ],
     overrides: [
-      {
-        excludeFiles: publicApiFiles,
-        files: ["**/*.ts"],
-        rules: { "jsdoc-js/require-jsdoc": "off" },
-      },
+      ...publicApiDocs,
       {
         files: ["lint/**", "packages/**", "vite.config.ts"],
         rules: {
