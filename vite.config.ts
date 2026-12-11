@@ -17,6 +17,17 @@ const nodeBuiltIns = {
   message: "Use the Effect equivalent of this Node.js built-in.",
 };
 
+const stdio = ["argv", "stderr", "stdin", "stdout"].map((property) => ({
+  message: "Use the Stdio service from effect/Stdio.",
+  object: "process",
+  property,
+}));
+
+const processEnvWriters = [
+  "packages/isolate-agentos/src/isolate-driver.ts",
+  "packages/isolate-agentos/test/integration/escape-attempts.test.ts",
+];
+
 const publicApiFiles = [
   "packages/isolate-agentos/src/code-mode.ts",
   "packages/isolate-agentos/src/isolate-driver.ts",
@@ -62,8 +73,21 @@ export default defineConfig({
       {
         files: ["lint/**", "packages/**", "vite.config.ts"],
         rules: {
+          "no-restricted-globals": [
+            "error",
+            {
+              message: "Use effect/Bytes, TextEncoder or TextDecoder.",
+              name: "Buffer",
+            },
+          ],
           "no-restricted-imports": ["error", { patterns: [nodeBuiltIns] }],
+          "no-restricted-properties": ["error", ...stdio],
+          "node/no-process-env": "error",
         },
+      },
+      {
+        files: processEnvWriters,
+        rules: { "node/no-process-env": "off" },
       },
     ],
     rules: {
