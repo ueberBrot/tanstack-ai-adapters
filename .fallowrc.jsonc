@@ -1,10 +1,13 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
-  "supportEntry": ["bench/run.ts", "bench/worker.ts"],
+  "supportEntry": [
+    "packages/isolate-agentos/bench/run.ts",
+    "packages/isolate-agentos/bench/worker.ts",
+  ],
   // `vp pack` loads both packages, so no file imports them.
   "ignoreDependencies": ["@arethetypeswrong/cli", "publint"],
   "health": {
-    "ignore": ["bench/**", "test/**", "vite.config.ts"],
+    "ignore": ["packages/*/bench/**", "packages/*/test/**", "vite.config.ts"],
   },
   "rules": {
     "private-type-leaks": "error",

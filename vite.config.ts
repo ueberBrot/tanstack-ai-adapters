@@ -59,7 +59,7 @@ export default defineConfig({
       bench: {
         cache: false,
         command: [
-          "docker build --file bench/Dockerfile --tag agentos-bench .",
+          "docker build --file packages/isolate-agentos/bench/Dockerfile --tag agentos-bench .",
           "docker run --rm --cpuset-cpus 0-3 --memory 4g agentos-bench",
         ],
       },
@@ -70,13 +70,13 @@ export default defineConfig({
         command: [
           "vp check --continue-on-error",
           "vp test",
-          "vp pack",
+          "vp run -r build",
           "fallow",
         ],
       },
       "version-packages": {
         cache: false,
-        command: ["changeset version", "vp fmt CHANGELOG.md package.json"],
+        command: ["changeset version", "vp fmt packages"],
       },
     },
   },
@@ -84,6 +84,6 @@ export default defineConfig({
     "*": "vp check --fix",
   },
   test: {
-    include: ["test/**/*.test.ts"],
+    include: ["packages/*/test/**/*.test.ts"],
   },
 });
