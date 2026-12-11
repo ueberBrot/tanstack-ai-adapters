@@ -176,7 +176,7 @@ export const makeAgentOsIsolateContext = Effect.fnUntraced(
       const stdout = createOutput();
       const stderr = createOutput();
 
-      const outcome = yield* Effect.tryPromise({
+      const result = yield* Effect.tryPromise({
         catch: (cause) => new EvaluationError({ cause }),
         try: async () =>
           await vm.javascript.evaluate(guestProgram, {
@@ -188,13 +188,16 @@ export const makeAgentOsIsolateContext = Effect.fnUntraced(
             ...(signal && { signal }),
           }),
       }).pipe(
-        Effect.flatMap((result) => readOutcome(result, stderr.read())),
+        Effect.flatMap((evaluated) => readOutcome(evaluated, stderr.read())),
+        Effect.map((read) => ({ ...read, logs: readLogs(stdout.read()) })),
         Effect.catchTag("EvaluationError", ({ cause }) =>
-          Effect.succeed(failed(normalize(cause)))
+          Effect.succeed({
+            error: normalize(cause),
+            logs: readLogs(stdout.read()),
+            success: false as const,
+          })
         )
       );
-
-      const result = { ...outcome, logs: readLogs(stdout.read()) };
 
       if (result.success) {
         return result;
