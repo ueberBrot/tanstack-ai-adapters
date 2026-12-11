@@ -161,6 +161,14 @@ describe("request heads", () => {
     { head: "CONNECT example.com:0 HTTP/1.1", name: "port 0" },
     { head: "CONNECT example.com:65536 HTTP/1.1", name: "a port above 65535" },
     { head: "CONNECT ::1:443 HTTP/1.1", name: "IPv6 without brackets" },
+    {
+      head: "CONNECT [::1]x443 HTTP/1.1",
+      name: "a character other than a colon after the IPv6 bracket",
+    },
+    {
+      head: "GET http://[::1]x/ HTTP/1.1",
+      name: "a character other than a colon after the bracket of a URI",
+    },
     { head: "CONNECT 127.1:443 HTTP/1.1", name: "IPv4 shorthand" },
     { head: "CONNECT 0x7f.1:443 HTTP/1.1", name: "a numeric last label" },
     {

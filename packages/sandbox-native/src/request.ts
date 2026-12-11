@@ -85,6 +85,10 @@ const parseAuthority: (
     return badRequest("User information in the URI is not supported");
   }
 
+  if (/^\[[^\]]*\][^:]/u.test(authority)) {
+    return badRequest(`Only a port can follow an IPv6 address: ${authority}`);
+  }
+
   if (!host.startsWith("[") && host.includes(":")) {
     return badRequest(`IPv6 addresses need brackets: ${authority}`);
   }
