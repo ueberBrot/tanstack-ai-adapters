@@ -4,38 +4,45 @@ import type {
   IsolateContext,
   NormalizedError,
 } from "@tanstack/ai-code-mode";
-import { Option, Schema } from "effect";
+import { Data, Deferred, Effect, Exit, Option, Schema, Scope } from "effect";
+import type { ManagedRuntime } from "effect";
 
 import { guestProgram } from "./guest-program.ts";
 
-const decodeOutcome = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Union([
-      Schema.Struct({
-        success: Schema.Literal(true),
-        value: Schema.optionalKey(Schema.Any),
+class EvaluationError extends Data.TaggedError("EvaluationError")<{
+  readonly cause: unknown;
+}> {}
+
+const Outcome = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({
+      success: Schema.Literal(true),
+      value: Schema.optionalKey(Schema.Any),
+    }),
+    Schema.Struct({
+      error: Schema.Struct({
+        message: Schema.String,
+        name: Schema.String,
+        stack: Schema.optionalKey(Schema.String),
       }),
-      Schema.Struct({
-        error: Schema.Struct({
-          message: Schema.String,
-          name: Schema.String,
-          stack: Schema.optionalKey(Schema.String),
-        }),
-        success: Schema.Literal(false),
-      }),
-    ])
-  )
+      success: Schema.Literal(false),
+    }),
+  ])
 );
+
+const decodeOutcome = Schema.decodeUnknownEffect(Outcome);
 
 const decodeLogLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.String)
 );
 
+const timeoutError: NormalizedError = {
+  message: "Execution timed out",
+  name: "TimeoutError",
+};
+
 const limitErrors = new Map<string, NormalizedError>([
-  [
-    "execution_timed_out",
-    { message: "Execution timed out", name: "TimeoutError" },
-  ],
+  ["execution_timed_out", timeoutError],
   [
     "execution_heap_limit_exceeded",
     { message: "Memory limit exceeded", name: "MemoryLimitError" },
@@ -49,32 +56,62 @@ const isTooDeep = (value: ExecutionResult["value"], depth = 0): boolean =>
   (depth === maximumDepth ||
     Object.values(value).some((item) => isTooDeep(item, depth + 1)));
 
+const failed = (error: NormalizedError) => ({ error, success: false as const });
+
+const normalize = (cause: unknown) => {
+  const { message, name } =
+    cause instanceof Error ? cause : new Error(String(cause));
+
+  return { message, name } satisfies NormalizedError;
+};
+
 const readOutcome = (
   { error, value }: CodeEvaluationResult,
   stderr: string
 ) => {
   if (!error) {
-    const outcome = decodeOutcome(value);
-
-    if (outcome.success && isTooDeep(outcome.value)) {
-      throw new RangeError(
-        `Return value is nested too deeply (limit: ${maximumDepth} levels)`
-      );
-    }
-
-    return outcome;
+    return decodeOutcome(value).pipe(
+      Effect.filterOrFail(
+        (outcome) => !(outcome.success && isTooDeep(outcome.value)),
+        () =>
+          new RangeError(
+            `Return value is nested too deeply (limit: ${maximumDepth} levels)`
+          )
+      ),
+      Effect.mapError((cause) => new EvaluationError({ cause }))
+    );
   }
 
   const message = stderr.trim();
 
-  return {
-    error: limitErrors.get(error.code) ?? {
-      message: message === "" ? error.message : message,
-      name: error.name,
-    },
-    success: false as const,
-  };
+  return Effect.succeed(
+    failed(
+      limitErrors.get(error.code) ?? {
+        message: message === "" ? error.message : message,
+        name: error.name,
+      }
+    )
+  );
 };
+
+const settle = async (evaluation: Promise<CodeEvaluationResult>) => {
+  try {
+    return Exit.succeed(await evaluation);
+  } catch (error) {
+    return Exit.fail(new EvaluationError({ cause: error }));
+  }
+};
+
+const evaluateUntilStopped = (
+  start: (signal: AbortSignal) => Promise<CodeEvaluationResult>
+) =>
+  Effect.callback<CodeEvaluationResult, EvaluationError>((resume, signal) => {
+    const settled = settle(start(signal));
+
+    void settled.then(resume);
+
+    return Effect.promise(async () => await settled);
+  });
 
 const maximumOutputBytes = 1024 * 1024;
 
@@ -113,60 +150,70 @@ const disposedError = {
 };
 
 /**
- * Runs programs in one agentOS VM.
+ * Starts an agentOS VM and runs programs in it. The VM lives in a scope that
+ * `dispose` closes: first the released effect completes, which answers every
+ * waiting tool call, then the VM is disposed.
  *
- * @param options - The VM, its tool names, and the limits of a program.
+ * @param options - The VM factory, the tool names, the runtime, and the limits of a program.
  * @returns A context that owns the VM.
  */
-export const createAgentOsIsolateContext = (options: {
-  names: string[];
-  releaseToolCalls: () => void;
-  timeout: number;
-  vm: AgentOs;
-}) => {
-  const { names, releaseToolCalls, timeout, vm } = options;
-  let disposed = false;
+export const makeAgentOsIsolateContext = Effect.fnUntraced(
+  function* makeAgentOsIsolateContext({
+    createVm,
+    names,
+    runtime,
+    timeout,
+  }: {
+    createVm: (released: Effect.Effect<NormalizedError>) => Promise<AgentOs>;
+    names: string[];
+    runtime: ManagedRuntime.ManagedRuntime<never, never>;
+    timeout: number;
+  }) {
+    const scope = yield* Scope.make();
+    const disposal = yield* Deferred.make<NormalizedError>();
 
-  const run = async (code: string, signal?: AbortSignal) => {
-    const stdout = createOutput();
-    const stderr = createOutput();
+    const vm = yield* Effect.acquireRelease(
+      Effect.promise(async () => await createVm(Deferred.await(disposal))),
+      (created) =>
+        Effect.promise(async () => {
+          await created.dispose();
+        })
+    ).pipe(Scope.provide(scope));
 
-    try {
-      const result = await vm.javascript.evaluate(guestProgram, {
-        inputs: { code, names },
-        onStderr: stderr.add,
-        onStdout: stdout.add,
-        output: { capture: "none" },
-        timeoutMs: timeout,
-        ...(signal && { signal }),
-      });
+    yield* Scope.addFinalizer(scope, Deferred.succeed(disposal, disposedError));
 
-      return {
-        ...readOutcome(result, stderr.read()),
-        logs: readLogs(stdout.read()),
-      };
-    } catch (error) {
-      const { message, name } =
-        error instanceof Error ? error : new Error(String(error));
+    const dispose = yield* Effect.cached(Scope.close(scope, Exit.void));
 
-      return {
-        error: { message, name },
-        logs: readLogs(stdout.read()),
-        success: false as const,
-      };
-    }
-  };
+    const execute = Effect.fnUntraced(function* execute(
+      code: string,
+      signal: AbortSignal | undefined
+    ) {
+      const stdout = createOutput();
+      const stderr = createOutput();
 
-  const context: IsolateContext = {
-    dispose: async () => {
-      disposed = true;
+      const outcome = yield* evaluateUntilStopped(
+        async (interruption) =>
+          await vm.javascript.evaluate(guestProgram, {
+            inputs: { code, names },
+            onStderr: stderr.add,
+            onStdout: stdout.add,
+            output: { capture: "none" },
+            signal: signal
+              ? AbortSignal.any([signal, interruption])
+              : interruption,
+          })
+      ).pipe(
+        Effect.timeout(timeout),
+        Effect.flatMap((result) => readOutcome(result, stderr.read())),
+        Effect.catchTag("TimeoutError", () =>
+          Effect.succeed(failed(timeoutError))
+        ),
+        Effect.catchTag("EvaluationError", ({ cause }) =>
+          Effect.succeed(failed(normalize(cause)))
+        )
+      );
 
-      releaseToolCalls();
-
-      await vm.dispose();
-    },
-    execute: async (code, { signal }: { signal?: AbortSignal } = {}) => {
-      const result = await run(code, signal);
+      const result = { ...outcome, logs: readLogs(stdout.read()) };
 
       if (result.success) {
         return result;
@@ -176,9 +223,19 @@ export const createAgentOsIsolateContext = (options: {
         return { ...result, error: abortError(signal) };
       }
 
-      return disposed ? { ...result, error: disposedError } : result;
-    },
-  };
+      return (yield* Deferred.isDone(disposal))
+        ? { ...result, error: disposedError }
+        : result;
+    });
 
-  return context;
-};
+    const context: IsolateContext = {
+      dispose: async () => {
+        await runtime.runPromise(dispose);
+      },
+      execute: async (code, { signal }: { signal?: AbortSignal } = {}) =>
+        await runtime.runPromise(execute(code, signal)),
+    };
+
+    return context;
+  }
+);

@@ -2,10 +2,15 @@ import { format } from "node:util";
 
 import { AgentOs } from "@rivet-dev/agentos";
 import type { AgentOsLimits, AgentOsOptions } from "@rivet-dev/agentos";
-import type { IsolateDriver, ToolBinding } from "@tanstack/ai-code-mode";
+import type {
+  IsolateDriver,
+  NormalizedError,
+  ToolBinding,
+} from "@tanstack/ai-code-mode";
+import { Data, Effect, Layer, ManagedRuntime } from "effect";
 import { z } from "zod";
 
-import { createAgentOsIsolateContext } from "./isolate-context.ts";
+import { makeAgentOsIsolateContext } from "./isolate-context.ts";
 
 /** A log level of agentOS. */
 export type AgentOsLogLevel =
@@ -43,40 +48,56 @@ const minimumMemoryLimit = 16;
 
 const toolCallSchema = z.object({ args: z.string(), name: z.string() });
 
-const runTool = async (
+class ToolError extends Data.TaggedError("ToolError")<{
+  readonly cause: unknown;
+}> {}
+
+const runTool = Effect.fnUntraced(function* runTool(
   bindings: Map<string, ToolBinding>,
   { args, name }: z.infer<typeof toolCallSchema>
-) => {
-  try {
-    const binding = bindings.get(name);
+) {
+  const binding = bindings.get(name);
 
-    if (!binding) {
-      throw new Error(`Unknown tool: ${name}`);
-    }
-
-    return JSON.stringify({ value: await binding.execute(JSON.parse(args)) });
-  } catch (error) {
-    return JSON.stringify({
-      error: format("%s", error instanceof Error ? error.message : error),
-    });
+  if (!binding) {
+    return yield* new ToolError({ cause: new Error(`Unknown tool: ${name}`) });
   }
-};
+
+  const value = yield* Effect.tryPromise({
+    catch: (cause) => new ToolError({ cause }),
+    try: async () => await binding.execute(JSON.parse(args)),
+  });
+
+  return yield* Effect.try({
+    catch: (cause) => new ToolError({ cause }),
+    try: () => JSON.stringify({ value }),
+  });
+});
 
 // WARNING: agentOS escapes the response again, and one message above 16 MiB breaks every running VM.
 const isTooLarge = (response: string) =>
   response.length > maximumResponseBytes ||
   Buffer.byteLength(JSON.stringify(response)) > maximumResponseBytes;
 
-const callTool = async (
+const tooLargeResponse = JSON.stringify({
+  error: "Tool result is too large (limit: 16 MB)",
+});
+
+const callTool = (
   bindings: Map<string, ToolBinding>,
   toolCall: z.infer<typeof toolCallSchema>
-) => {
-  const response = await runTool(bindings, toolCall);
-
-  return isTooLarge(response)
-    ? JSON.stringify({ error: "Tool result is too large (limit: 16 MB)" })
-    : response;
-};
+) =>
+  runTool(bindings, toolCall).pipe(
+    Effect.catchTag("ToolError", ({ cause }) =>
+      Effect.succeed(
+        JSON.stringify({
+          error: format("%s", cause instanceof Error ? cause.message : cause),
+        })
+      )
+    ),
+    Effect.map((response) =>
+      isTooLarge(response) ? tooLargeResponse : response
+    )
+  );
 
 const createLimits = (
   limits: AgentOsLimits | undefined,
@@ -99,6 +120,28 @@ const createLimits = (
   },
 });
 
+const createHostFunctions = (
+  runtime: ManagedRuntime.ManagedRuntime<never, never>,
+  tools: Map<string, ToolBinding>,
+  released: Effect.Effect<NormalizedError>
+) => {
+  const releasedResponse = released.pipe(
+    Effect.map(({ message }) => JSON.stringify({ error: message }))
+  );
+
+  return {
+    tanstack: {
+      call: {
+        execute: async (toolCall: z.infer<typeof toolCallSchema>) =>
+          await runtime.runPromise(
+            callTool(tools, toolCall).pipe(Effect.raceFirst(releasedResponse))
+          ),
+        inputSchema: toolCallSchema,
+      },
+    },
+  };
+};
+
 /**
  * Creates a TanStack AI Code Mode driver that runs code in agentOS.
  *
@@ -107,47 +150,39 @@ const createLimits = (
  */
 export const createAgentOsIsolateDriver: (
   config?: AgentOsIsolateDriverConfig
-) => IsolateDriver = (config = {}) => ({
-  createContext: async ({
-    bindings,
-    memoryLimit = config.memoryLimit ?? 128,
-    timeout = config.timeout ?? 30_000,
-  }) => {
-    if (memoryLimit < minimumMemoryLimit) {
-      throw new RangeError(
-        `memoryLimit must be at least ${minimumMemoryLimit} MB`
-      );
-    }
+) => IsolateDriver = (config = {}) => {
+  const runtime = ManagedRuntime.make(Layer.empty);
 
-    process.env["AGENTOS_LOG_LEVEL"] =
-      config.logLevel ?? process.env["AGENTOS_LOG_LEVEL"] ?? "error";
-
-    const tools = new Map(Object.entries(bindings));
-    const disposal = Promise.withResolvers<string>();
-
-    const vm = await AgentOs.create({
-      ...config.vm,
-      hostFunctions: {
-        tanstack: {
-          call: {
-            execute: async (toolCall) =>
-              await Promise.race([callTool(tools, toolCall), disposal.promise]),
-            inputSchema: toolCallSchema,
-          },
-        },
-      },
-      limits: createLimits(config.vm?.limits, { memoryLimit, timeout }),
-    });
-
-    return createAgentOsIsolateContext({
-      names: [...tools.keys()],
-      releaseToolCalls: () => {
-        disposal.resolve(
-          JSON.stringify({ error: "Context has been disposed" })
+  return {
+    createContext: async ({
+      bindings,
+      memoryLimit = config.memoryLimit ?? 128,
+      timeout = config.timeout ?? 30_000,
+    }) => {
+      if (memoryLimit < minimumMemoryLimit) {
+        throw new RangeError(
+          `memoryLimit must be at least ${minimumMemoryLimit} MB`
         );
-      },
-      timeout,
-      vm,
-    });
-  },
-});
+      }
+
+      process.env["AGENTOS_LOG_LEVEL"] =
+        config.logLevel ?? process.env["AGENTOS_LOG_LEVEL"] ?? "error";
+
+      const tools = new Map(Object.entries(bindings));
+
+      return await runtime.runPromise(
+        makeAgentOsIsolateContext({
+          createVm: async (released) =>
+            await AgentOs.create({
+              ...config.vm,
+              hostFunctions: createHostFunctions(runtime, tools, released),
+              limits: createLimits(config.vm?.limits, { memoryLimit, timeout }),
+            }),
+          names: [...tools.keys()],
+          runtime,
+          timeout,
+        })
+      );
+    },
+  };
+};
