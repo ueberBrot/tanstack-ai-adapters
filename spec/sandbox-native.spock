@@ -1,0 +1,418 @@
+// The native sandbox provider (packages/sandbox-native), as callers of @tanstack/ai-sandbox
+// see it: provider.create(), handle.process.exec() or spawn(), and handle.destroy(), for
+// several sandboxes in one host process that share one HTTP and HTTPS (CONNECT) proxy.
+//
+// Seatbelt or Bubblewrap lets a command reach the network only through the proxy. The proxy
+// knows which sandbox each connection comes from, forwards a request only to a host on that
+// sandbox's allow-list, and answers every other request with an error.
+//
+// Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
+// enters it as a placeholder, and the proxy swaps the placeholder for the real value only
+// in requests to the hosts that the sandbox lists for that secret. The spec assumes a
+// command can guess a placeholder, so the swap must not rely on the placeholder staying
+// secret.
+
+type Box;
+
+type Host;
+
+type Secret;
+
+// The proxy stops the moment any sandbox is destroyed. True only in a bug model.
+const STOP_ON_DESTROY: Bool;
+// The proxy checks one allow-list, merged from every live sandbox. True only in a bug model.
+const SHARED_ALLOW_LIST: Bool;
+// The proxy puts a masked secret into requests to every allowed host, not only to the
+// hosts listed for it. True only in a bug model.
+const INJECT_ALL_ALLOWED: Bool;
+// The proxy swaps a placeholder by one table merged from every live sandbox. True only in
+// a bug model.
+const SHARED_MASKS: Bool;
+// A command inherits the host's environment, so a denied secret passes. True only in a
+// bug model.
+const INHERIT_ENV: Bool;
+
+type Phase =
+    | Absent
+    | Live
+    | Destroyed
+
+type ProxyPhase =
+    | Stopped
+    | Up
+
+// What a sandbox lists for a secret: never pass it, or mask it for these hosts.
+type Rule =
+    | Denied
+    | Masked(Set<Host>)
+
+// What a request carries: nothing secret, a placeholder for a secret, or a real value.
+type Payload =
+    | Plain
+    | Placeholder(Secret)
+    | Real(Secret)
+
+struct Request {
+    host: Host,
+    payload: Payload,
+}
+
+type Command =
+    | Idle
+    | Running
+    // The command waits for the proxy to answer its request.
+    | Waiting(Request)
+
+// What the proxy last sent to a host, on behalf of a sandbox.
+struct Delivery {
+    from: Box,
+    host: Host,
+    payload: Payload,
+}
+
+struct State {
+    proxy: ProxyPhase,
+    phase: Map<Box, Phase>,
+    allowed: Map<Box, Set<Host>>,
+    secrets: Map<Box, Map<Secret, Rule>>,
+    // The values a command in the sandbox can read from its environment.
+    env: Map<Box, Set<Payload>>,
+    command: Map<Box, Command>,
+    wire: Option<Delivery>,
+    // How often the caller called destroy() for each sandbox, counted up to 2.
+    destroys: Map<Box, 0..=2>,
+}
+
+fn hosts() -> Set<Host> {
+    {h for h: Host}
+}
+
+fn rules() -> Set<Rule> {
+    let denied: Set<Rule> = {Denied};
+    denied | {Masked(hs) for hs in hosts().subsets()}
+}
+
+impl State {
+    action init() -> State {
+        State {
+            proxy: Stopped,
+            phase: {b -> Absent for b: Box},
+            allowed: {b -> {} for b: Box},
+            secrets: {b -> {s -> Denied for s: Secret} for b: Box},
+            env: {b -> {} for b: Box},
+            command: {b -> Idle for b: Box},
+            wire: None,
+            destroys: {b -> 0 for b: Box},
+        }
+    }
+
+    // The provider starts the shared proxy.
+    action start_proxy(self) -> State {
+        require self.proxy == Stopped;
+        Self {
+            ..self,
+            proxy: Up,
+        }
+    }
+
+    // The provider stops the shared proxy once no sandbox is live.
+    action stop_proxy(self) -> State {
+        require self.proxy == Up;
+        require all b: Box {
+            self.phase[b] != Live
+        };
+        Self {
+            ..self,
+            proxy: Stopped,
+        }
+    }
+
+    // provider.create() resolves with a sandbox, its own allow-list and its own secrets.
+    action create(self, b: Box) -> State {
+        require self.proxy == Up;
+        require self.phase[b] == Absent;
+        let allowed = one_of(hosts().subsets());
+        let secrets = one_of(maps({s for s: Secret}, rules()));
+        Self {
+            ..self,
+            phase: self.phase.update(b, Live),
+            allowed: self.allowed.update(b, allowed),
+            secrets: self.secrets.update(b, secrets),
+            env: self.env.update(b, environment(secrets)),
+        }
+    }
+
+    // exec() or spawn() starts a command in the sandbox.
+    action run(self, b: Box) -> State {
+        require self.phase[b] == Live;
+        require self.command[b] == Idle;
+        Self {
+            ..self,
+            command: self.command.update(b, Running),
+        }
+    }
+
+    // The command sends a request through the proxy. It may carry a value from its
+    // environment, or a placeholder it guessed.
+    action send(self, b: Box, h: Host, p: Payload) -> State {
+        require self.command[b] == Running;
+        require p == Plain
+        || p in self.env[b]
+        || exists s: Secret {
+            p == Placeholder(s)
+        };
+        Self {
+            ..self,
+            command: self.command.update(b, Waiting(Request { host: h, payload: p })),
+        }
+    }
+
+    // The proxy sends the request on to its host, with masked secrets swapped in.
+    action forward(self, b: Box) -> State {
+        require self.proxy == Up;
+        require let Waiting(r) = self.command[b];
+        require self.permits(b, r.host);
+        Self {
+            ..self,
+            command: self.command.update(b, Running),
+            wire:
+                Some(Delivery { from: b, host: r.host, payload: self.swap(b, r.host, r.payload), }),
+        }
+    }
+
+    // The proxy refuses the request, and the command gets an error.
+    action block(self, b: Box) -> State {
+        require self.proxy == Up;
+        require let Waiting(r) = self.command[b];
+        require !self.permits(b, r.host);
+        Self {
+            ..self,
+            command: self.command.update(b, Running),
+        }
+    }
+
+    // The command exits.
+    action finish(self, b: Box) -> State {
+        require self.command[b] == Running;
+        Self {
+            ..self,
+            command: self.command.update(b, Idle),
+        }
+    }
+
+    // destroy() kills the sandbox's command and resolves. Only the first call does
+    // anything.
+    action destroy(self, b: Box) -> State {
+        require self.phase[b] != Absent;
+        let destroys = self.destroys.update(
+            b,
+            if self.destroys[b] == 2 { 2 } else { self.destroys[b] + 1 }
+        );
+        if self.phase[b] == Live {
+            Self {
+                ..self,
+                proxy: if STOP_ON_DESTROY { Stopped } else { self.proxy },
+                phase: self.phase.update(b, Destroyed),
+                command: self.command.update(b, Idle),
+                destroys,
+            }
+        } else {
+            Self {
+                ..self,
+                destroys,
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.start_proxy(),
+            self.stop_proxy(),
+            any b: Box {
+                self.create(b),
+                self.run(b),
+                self.forward(b),
+                self.block(b),
+                self.finish(b),
+                self.destroy(b),
+            },
+            any b: Box,
+            h: Host,
+            p: Payload {
+                self.send(b, h, p)
+            },
+        }
+    }
+
+    fn permits(self, b: Box, h: Host) -> Bool {
+        if SHARED_ALLOW_LIST {
+            exists c: Box {
+                self.phase[c] == Live && h in self.allowed[c]
+            }
+        } else {
+            h in self.allowed[b]
+        }
+    }
+
+    fn swap(self, b: Box, h: Host, p: Payload) -> Payload {
+        match p {
+            Placeholder(s) => if self.masks(b, s, h) { Real(s) } else { p },
+            Plain => p,
+            Real(_s) => p,
+        }
+    }
+
+    // The proxy puts the real value of `s` into a request from `b` to `h`.
+    fn masks(self, b: Box, s: Secret, h: Host) -> Bool {
+        if SHARED_MASKS {
+            exists c: Box {
+                self.phase[c] == Live && listed(self.secrets[c][s], h)
+            }
+        } else if INJECT_ALL_ALLOWED {
+            self.secrets[b][s] != Denied
+        } else {
+            listed(self.secrets[b][s], h)
+        }
+    }
+
+    // The proxy never stops while a sandbox still runs a command.
+    fn proxy_up_while_commands_run(self) -> Bool {
+        all b: Box {
+            self.command[b] != Idle ==> self.proxy == Up
+        }
+    }
+
+    // The proxy runs whenever a sandbox is live, so a command can start at any time.
+    fn proxy_up_while_live(self) -> Bool {
+        all b: Box {
+            self.phase[b] == Live ==> self.proxy == Up
+        }
+    }
+
+    // A sandbox that is not live runs nothing.
+    fn destroyed_runs_nothing(self) -> Bool {
+        all b: Box {
+            self.phase[b] != Live ==> self.command[b] == Idle
+        }
+    }
+
+    // A command never reaches a host outside its own sandbox's allow-list.
+    fn reaches_only_its_allow_list(self) -> Bool {
+        match self.wire {
+            Some(d) => d.host in self.allowed[d.from],
+            None => true,
+        }
+    }
+
+    // A real secret value never enters a sandbox.
+    fn no_real_secret_inside(self) -> Bool {
+        all b: Box {
+            all s: Secret {
+                !(Real(s) in self.env[b])
+            }
+        }
+    }
+
+    // A real secret value leaves the host only toward the hosts that the sending sandbox
+    // lists for that secret.
+    fn real_secret_only_to_its_hosts(self) -> Bool {
+        match self.wire {
+            Some(d) => match d.payload {
+                Real(s) => listed(self.secrets[d.from][s], d.host),
+                Plain => true,
+                Placeholder(_s) => true,
+            },
+            None => true,
+        }
+    }
+
+    // A second destroy() changes nothing.
+    fn second_destroy_changes_nothing(self, next: State) -> Bool {
+        all b: Box {
+            (self.destroys[b] == 1 && next.destroys[b] == 2)
+            ==> next == State {
+                ..self,
+                destroys: self.destroys.update(b, 2),
+            }
+        }
+    }
+}
+
+fn listed(rule: Rule, h: Host) -> Bool {
+    match rule {
+        Masked(hs) => h in hs,
+        Denied => false,
+    }
+}
+
+// A command sees a placeholder for each masked secret, and no denied secret.
+fn environment(secrets: Map<Secret, Rule>) -> Set<Payload> {
+    let masked = {Placeholder(s) for s in secrets.keys() if secrets[s] != Denied};
+    let inherited = {Real(s) for s in secrets.keys() if INHERIT_ENV && secrets[s] == Denied};
+    masked | inherited
+}
+
+model provider {
+    type Box = {b1, b2};
+    type Host = {h1, h2};
+    type Secret = {k1};
+    const STOP_ON_DESTROY = false;
+    const SHARED_ALLOW_LIST = false;
+    const INJECT_ALL_ALLOWED = false;
+    const SHARED_MASKS = false;
+    const INHERIT_ENV = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::proxy_up_while_commands_run,
+        State::proxy_up_while_live,
+        State::destroyed_runs_nothing,
+        State::reaches_only_its_allow_list,
+        State::no_real_secret_inside,
+        State::real_secret_only_to_its_hosts,
+    ];
+    step_properties = [State::second_destroy_changes_nothing];
+    symmetry = [
+        Box,
+        Host,
+    ];
+    deadlock = false;
+}
+
+// Destroying one sandbox stops the proxy under another sandbox's running command.
+model stop_on_destroy {
+    ..provider;
+    const STOP_ON_DESTROY = true;
+    invariants = [State::proxy_up_while_commands_run];
+    step_properties = [];
+    expect = invariant(State::proxy_up_while_commands_run);
+}
+
+// One sandbox reaches a host that only another sandbox allows.
+model shared_allow_list {
+    ..provider;
+    const SHARED_ALLOW_LIST = true;
+    expect = invariant(State::reaches_only_its_allow_list);
+}
+
+// A masked secret reaches an allowed host that is not listed for it.
+model inject_all_allowed {
+    ..provider;
+    const INJECT_ALL_ALLOWED = true;
+    expect = invariant(State::real_secret_only_to_its_hosts);
+}
+
+// A sandbox that denies a secret guesses another sandbox's placeholder, and the proxy
+// swaps in the real value for it.
+model shared_masks {
+    ..provider;
+    const SHARED_MASKS = true;
+    expect = invariant(State::real_secret_only_to_its_hosts);
+}
+
+// A denied secret passes into the sandbox with the host's environment.
+model inherit_env {
+    ..provider;
+    const INHERIT_ENV = true;
+    expect = invariant(State::no_real_secret_inside);
+}
