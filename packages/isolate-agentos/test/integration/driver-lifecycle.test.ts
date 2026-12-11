@@ -20,6 +20,7 @@ type RunName = z.infer<typeof runName>;
 type CallName = z.infer<typeof callName>;
 
 const failures = new Map([
+  ["AbortError", { action: "stop", outcome: "Aborted" }],
   ["DisposedError", { action: "cut", outcome: "DisposedError" }],
   ["TimeoutError", { action: "time_out", outcome: "Timeout" }],
 ]);
@@ -116,6 +117,11 @@ const observe = async ({ timeout = 10_000 } = {}) => {
   let disposed = false;
 
   return {
+    abort: (run: RunName, controller: AbortController) => {
+      controller.abort();
+
+      trace.step("abort", [run]);
+    },
     answer: async (name: CallName) => {
       callOf(name).answer.resolve(null);
 
@@ -142,10 +148,10 @@ const observe = async ({ timeout = 10_000 } = {}) => {
         trace.step("teardown", { phase: "Disposed" });
       }
     },
-    execute: async (run: RunName, code: string) => {
+    execute: async (run: RunName, code: string, signal?: AbortSignal) => {
       trace.step("execute", [run]);
 
-      const result = await context.execute(code);
+      const result = await context.execute(code, signal ? { signal } : {});
 
       const reported = (reports.get(run) ?? 0) + 1;
       const { action, outcome } = outcomeOf(result);
@@ -255,6 +261,32 @@ describe.concurrent("driver lifecycle against spec/agentos-driver.spock", () => 
     expect(driver.tornDown()).toBeFalsy();
 
     await Promise.all([run, disposal]);
+
+    await expect(traceOutcome(driver.trace)).resolves.toStrictEqual({
+      kind: "matches",
+    });
+  });
+
+  it("aborts and disposes while a tool call is pending", async () => {
+    const driver = await observe();
+
+    const controller = new AbortController();
+
+    const run = driver.execute(
+      "r1",
+      'return await wait({ run: "r1", call: "c1" })',
+      controller.signal
+    );
+
+    await driver.started("c1");
+
+    const disposal = driver.dispose();
+
+    driver.abort("r1", controller);
+
+    await Promise.all([run, disposal]);
+
+    await driver.answer("c1");
 
     await expect(traceOutcome(driver.trace)).resolves.toStrictEqual({
       kind: "matches",

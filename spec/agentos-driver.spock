@@ -28,6 +28,7 @@ type Outcome =
     // The program returned the result of this tool call.
     | Returned(Call)
     | Timeout
+    | Aborted
     | DisposedError
 
 type Program =
@@ -63,6 +64,8 @@ struct State {
     phase: Phase,
     runs: Map<Run, Program>,
     calls: Map<Call, ToolCall>,
+    // The runs whose AbortSignal the caller aborted.
+    aborted: Set<Run>,
     // How often execute() resolved for each run.
     reports: Map<Run, 0..=2>,
     // How often the caller called dispose(), counted up to 2.
@@ -75,6 +78,7 @@ impl State {
             phase: Absent,
             runs: {r -> Idle for r: Run},
             calls: {c -> Unused for c: Call},
+            aborted: {},
             reports: {r -> 0 for r: Run},
             disposes: 0,
         }
@@ -174,15 +178,35 @@ impl State {
     // The program runs past the timeout. Its bindings keep running.
     action time_out(self, r: Run) -> State {
         require self.runs[r] == Running;
+        require !(r in self.aborted);
         require self.phase == Live;
         self.report(r, Timeout)
     }
 
-    // A program fails after dispose(): it got the disposal error, or the VM stopped it.
+    // A program fails after dispose(): it got the disposal error, or the VM stopped it. An
+    // aborted signal wins over the disposal.
     action cut(self, r: Run) -> State {
         require self.runs[r] == Running;
+        require !(r in self.aborted);
         require self.phase == Disposing || self.phase == Disposed;
         self.report(r, DisposedError)
+    }
+
+    // The caller aborts the AbortSignal of a running program.
+    action abort(self, r: Run) -> State {
+        require self.runs[r] == Running;
+        require !(r in self.aborted);
+        Self {
+            ..self,
+            aborted: self.aborted | {r},
+        }
+    }
+
+    // A program whose signal is aborted fails with AbortError.
+    action stop(self, r: Run) -> State {
+        require self.runs[r] == Running;
+        require r in self.aborted;
+        self.report(r, Aborted)
     }
 
     // The caller calls dispose(). Only the first call does anything.
@@ -226,7 +250,14 @@ impl State {
             self.create(),
             self.dispose(),
             self.teardown(),
-            any r: Run { self.execute(r), self.succeed(r), self.time_out(r), self.cut(r) },
+            any r: Run {
+                self.execute(r),
+                self.succeed(r),
+                self.time_out(r),
+                self.cut(r),
+                self.abort(r),
+                self.stop(r),
+            },
             any c: Call {
                 self.finish_tool(c)
             },
