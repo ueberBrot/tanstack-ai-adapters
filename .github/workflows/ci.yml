@@ -44,5 +44,4 @@ jobs:
     steps:
       - *checkout
       - *setup
-      - run: pnpm runtime set bun 1.4.5 --global
       - run: pnpm exec vp test

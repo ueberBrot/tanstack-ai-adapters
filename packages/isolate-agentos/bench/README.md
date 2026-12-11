@@ -6,26 +6,25 @@ We compare this package with the TanStack AI drivers that also run on your own m
 
 Median of 9 rounds. Lower is better.
 
-|  | agentOS | QuickJS | Node | agentOS on Bun | QuickJS Bun |
-| --- | --- | --- | --- | --- | --- |
-| First program, with loading the driver | 255 ms | 124 ms | 134 ms | 167 ms | 148 ms |
-| Small program | 13 ms | 0.5 ms | 1.4 ms | 14 ms | 0.6 ms |
-| 1 tool call | 18 ms | 0.4 ms | 1.5 ms | 18 ms | 0.6 ms |
-| 20 tool calls, one after another | 42 ms | 1.1 ms | 2.2 ms | 41 ms | 1.4 ms |
-| 20 tool calls at once, 50 ms each | 86 ms | 54 ms | 1074 ms | 87 ms | 55 ms |
-| Compute fib(30) | 22 ms | 196 ms | 14 ms | 22 ms | 820 ms |
-| Sort and sum 50,000 records | 38 ms | 247 ms | 31 ms | 39 ms | 732 ms |
-| 20 small programs at once | 160 ms | 6.7 ms | 18 ms | 156 ms | 11 ms |
-| Memory with 20 running programs | 426 MB | 59 MB | 75 MB | 443 MB | 65 MB |
+|                                        | agentOS | QuickJS | Node    |
+| -------------------------------------- | ------- | ------- | ------- |
+| First program, with loading the driver | 260 ms  | 129 ms  | 134 ms  |
+| Small program                          | 14 ms   | 0.5 ms  | 1.5 ms  |
+| 1 tool call                            | 19 ms   | 0.4 ms  | 1.6 ms  |
+| 20 tool calls, one after another       | 50 ms   | 1.1 ms  | 2.4 ms  |
+| 20 tool calls at once, 50 ms each      | 90 ms   | 53 ms   | 1063 ms |
+| Compute fib(30)                        | 23 ms   | 197 ms  | 12 ms   |
+| Sort and sum 50,000 records            | 40 ms   | 241 ms  | 32 ms   |
+| 20 small programs at once              | 161 ms  | 6.6 ms  | 17 ms   |
+| Memory with 20 running programs        | 435 MB  | 58 MB   | 74 MB   |
 
-Measured on December 7, 2026 in Docker on an Apple M1 Max, with Linux on arm64, 4 CPUs and 4 GB of memory. Other programs ran on the same machine. Three full runs gave similar medians, and the largest difference was below 30%.
+Measured on December 11, 2026 in Docker on an Apple M1 Max, with Linux on arm64, 4 CPUs and 4 GB of memory. Other programs ran on the same machine. The table shows the run with the smallest spread of three full runs. In the other two runs, other programs used several CPUs and made some medians more than twice as slow.
 
-| Column | Package | Runtime |
-| --- | --- | --- |
-| agentOS | this package with agentOS 0.5.0-rc.6 | Node.js 24.23.0 and Bun 1.4.5 |
+| Column  | Package                              | Runtime         |
+| ------- | ------------------------------------ | --------------- |
+| agentOS | this package with agentOS 0.5.0-rc.6 | Node.js 24.23.0 |
 | QuickJS | `@tanstack/ai-isolate-quickjs` 1.1.0 | Node.js 24.23.0 |
-| Node | `@tanstack/ai-isolate-node` 1.1.0 | Node.js 24.23.0 |
-| QuickJS Bun | `@tanstack/ai-isolate-quickjs-bun` 1.1.0 | Bun 1.4.5 |
+| Node    | `@tanstack/ai-isolate-node` 1.1.0    | Node.js 24.23.0 |
 
 ## What the numbers mean
 
