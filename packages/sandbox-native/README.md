@@ -26,7 +26,7 @@ import { seatbeltSandbox } from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt"
 const sandbox = defineSandbox({
   id: "my-project",
   provider: seatbeltSandbox({
-    workspace: "~/code/my-project",
+    dir: "~/code/my-project",
     network: { allow: ["api.anthropic.com", "registry.npmjs.org"] },
     filesystem: { allowWrite: ["~/.claude", "~/.claude.json"] },
     passEnv: ["USER"],
@@ -51,14 +51,25 @@ All options are optional. A path is absolute or starts with `~/`.
 
 | Option | What it does |
 | --- | --- |
-| `workspace` | The folder that commands run and write in. It stays after `destroy()`. Without it, each sandbox gets a new temp folder that `destroy()` removes. |
+| `dir` | The host folder behind the workspace, as in `localProcessSandbox`. Commands run and write in it. It stays after `destroy()`. Without it, each sandbox gets a new temp folder that `destroy()` removes. |
 | `network.allow` | The hosts that commands may reach: `api.github.com`, `*.example.com` (all subdomains, not `example.com` itself) or an IP address. Ports are not part of an entry. Nothing is allowed by default. |
 | `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `HOME`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |
 | `secrets.deny.env` | Environment variables that never reach a command, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. |
 | `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`, `~/.kube` and `~/.netrc`. |
 | `filesystem.allowWrite` | More folders and files that commands may write. |
 
-An invalid option, or one the provider does not know, throws a `TypeError` that names it.
+An invalid option, or one the provider does not know, throws a `TypeError` that names it. `passEnv` and `dir` work as in `localProcessSandbox`; `secrets.deny.env` does what its `scrubEnv` does, for every source of variables.
+
+## What `create()` takes from TanStack
+
+The provider takes the `SandboxCreateInput` that `withSandbox()` passes:
+
+- `policy.capabilities.network: "deny"` (or a `policy.default` of `"deny"` without a network rule) gives the sandbox no network at all: no proxy channel, no proxy variables, and a profile without any network rule. `"allow"` and `"ask"` keep the allow-list; the harness adapter asks.
+- `policy.capabilities.fileWrite: "deny"` makes the workspace read-only for commands. The temp folder stays writable, and TanStack's own setup still writes through `sandbox.fs`.
+- `policy.commands` is enforced by the harness adapter, as with `localProcessSandbox`, not by the provider.
+- `id`, `env`, `signal` and `workspace.root` are honored. TanStack itself sets up `workspace.source`, `setup` and `secrets` through the handle.
+
+Durable runs write their journals to `/tmp/tanstack-runs`. Add it to `filesystem.allowWrite` when you use them.
 
 ## What the sandbox protects
 
