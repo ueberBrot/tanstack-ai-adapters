@@ -98,12 +98,17 @@ export default defineConfig({
         ],
       },
       changeset: { cache: false, command: "changeset" },
+      "check-dependencies": {
+        cache: false,
+        command: "vpx ./check-dependencies.ts",
+      },
       spec: { cache: false, command: "spock spec/" },
       verify: {
         cache: false,
         command: [
           "vp check --continue-on-error",
           "vp run spec",
+          "vp run check-dependencies",
           "vp test",
           "vp run -r build",
           "fallow",
