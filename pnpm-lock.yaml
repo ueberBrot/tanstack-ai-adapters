@@ -279,6 +279,9 @@ importers:
       fast-check:
         specifier: ^4.11.0
         version: 4.11.0
+      vitest-spock:
+        specifier: 0.15.0
+        version: 0.15.0(vitest@5.1.2)
 
 packages:
 
@@ -3342,6 +3345,15 @@ packages:
       playwright:
         optional: true
 
+  vitest-spock@0.15.0:
+    resolution: {integrity: sha512-j83Y1He3U4zykUM2THGyvFTzDEvGn3bXmQXCkVBqWNR4iNQF6YByNpBJDBw8GG4DbrzWjEAo3eAMCu/wGMo2nA==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      vitest: '>=2.0.0'
+    peerDependenciesMeta:
+      vitest:
+        optional: true
+
   vitest@5.1.2:
     resolution: {integrity: sha512-VIa2wXV208WraXUbzH+dQUrGcFpPuaiRA8HlhXS8R6/sy9cynw6OMqGj8fmAlH1hot7huTCtWUE14+FdXU3eLw==}
     engines: {node: ^22.12.0 || ^24.0.0 || >=26.0.0}
@@ -6249,6 +6261,10 @@ snapshots:
       - utf-8-validate
       - vue-tsc
       - yaml
+
+  vitest-spock@0.15.0(vitest@5.1.2):
+    optionalDependencies:
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
 
   vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1)):
     dependencies:

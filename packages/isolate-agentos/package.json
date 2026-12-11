@@ -43,7 +43,8 @@
     "@tanstack/ai-openai": "^1.2.1",
     "@tanstack/ai-sandbox": "^1.7.0",
     "@tanstack/ai-sandbox-local-process": "^1.0.1",
-    "fast-check": "^4.11.0"
+    "fast-check": "^4.11.0",
+    "vitest-spock": "0.15.0"
   },
   "peerDependencies": {
     "@tanstack/ai-code-mode": "^1.2.0"
