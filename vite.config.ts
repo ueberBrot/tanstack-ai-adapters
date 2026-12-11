@@ -14,17 +14,6 @@ const landminesRules = Object.fromEntries(
 
 const qualityAndDocs = selectJsPlugins(["sonarjs", "tsdoc", "jsdoc-js"]);
 
-const platformBuiltins = [
-  "child_process",
-  "crypto",
-  "fs",
-  "http",
-  "https",
-  "net",
-  "path",
-  "tls",
-].flatMap((name) => [`node:${name}`, `node:${name}/*`]);
-
 export default defineConfig({
   fmt: {
     ...ultraciteFormat,
@@ -62,7 +51,7 @@ export default defineConfig({
             {
               patterns: [
                 {
-                  group: platformBuiltins,
+                  group: ["node:*", "node:*/**"],
                   message:
                     "Use the Effect API, or put the Node.js built-in in this package's src/platform/ folder.",
                 },
