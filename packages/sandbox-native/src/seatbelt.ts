@@ -20,6 +20,7 @@ import type {
 } from "@tanstack/ai-sandbox";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
@@ -339,7 +340,7 @@ export const seatbeltSandbox: (
 
   const create = async (input: SandboxCreateInput) => {
     const { env = {}, id, signal } = input;
-    const sandboxId = id ?? crypto.randomUUID();
+    const sandboxId = id ?? uuidV4Unsafe();
 
     if (live.has(sandboxId)) {
       throw new Error(`seatbelt: a sandbox with id ${sandboxId} is live`);
