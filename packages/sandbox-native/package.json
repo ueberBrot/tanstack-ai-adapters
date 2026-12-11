@@ -20,7 +20,14 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:"
+    "@effect/vitest": "catalog:",
+    "@tanstack/ai": "catalog:",
+    "@tanstack/ai-claude-code": "catalog:",
+    "@tanstack/ai-sandbox": "catalog:",
+    "vitest-spock": "catalog:"
+  },
+  "peerDependencies": {
+    "@tanstack/ai-sandbox": "catalog:"
   },
   "devEngines": {
     "packageManager": {
