@@ -41,6 +41,7 @@ export default defineConfig({
       ...thirdPartySkills,
     ],
     jsPlugins: [
+      { name: "app", specifier: "./lint/plugin.ts" },
       ...(antiSlop.jsPlugins ?? []),
       { name: "jsdoc-js", specifier: "eslint-plugin-jsdoc" },
       { name: "sonarjs", specifier: "eslint-plugin-sonarjs" },
@@ -71,6 +72,7 @@ export default defineConfig({
         },
       },
     ],
+    rules: { "app/safety-comments": "error" },
     options: {
       denyWarnings: true,
       typeAware: true,
@@ -114,6 +116,6 @@ export default defineConfig({
     "*": "vp check --fix",
   },
   test: {
-    include: ["packages/*/test/**/*.test.ts"],
+    include: ["packages/*/test/**/*.test.ts", "lint/*.test.ts"],
   },
 });
