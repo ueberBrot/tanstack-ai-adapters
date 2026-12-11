@@ -20,8 +20,8 @@ export interface SeatbeltSandboxOptions {
   };
   /**
    * Host environment variables that commands get. Every command gets `PATH`,
-   * `HOME`, `LANG` and `LC_ALL` of the host, and no other host variable unless
-   * it is listed here.
+   * `LANG` and `LC_ALL` of the host, and no other host variable unless it is
+   * listed here. `HOME` is always the sandbox's own home folder.
    */
   readonly passEnv?: readonly string[];
   readonly secrets?: {

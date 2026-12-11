@@ -4,7 +4,8 @@
 
 First release. `seatbeltSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/seatbelt` runs TanStack AI sandbox commands, such as Claude Code, under macOS Seatbelt.
 
-- Commands write only to the workspace and their own temp folder, and cannot read `~/.ssh`, `~/.aws` and other secret files.
+- Commands write only to the workspace and their own home and temp folders, and cannot read `~/.ssh`, `~/.aws` and other secret files.
+- A host login that TanStack lends to a run, such as Codex's, goes into the sandbox's own home, never over your file.
 - Commands reach the network only through a proxy in your process that forwards requests to the allowed hosts.
 - Commands get only the host environment variables you pass, never a denied one.
 - `destroy()` stops every process a sandbox started.

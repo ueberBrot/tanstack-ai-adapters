@@ -95,14 +95,23 @@ const sandboxFolders = (config: SeatbeltConfig) =>
   Effect.gen(function* folders() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const directories = yield* UserDirectories.UserDirectories;
 
     const root = yield* fs.realPath(
       yield* fs.makeTempDirectoryScoped({ prefix: "tanstack-seatbelt-" })
     );
 
     const temp = path.join(root, "tmp");
+    const home = path.join(root, "home");
 
     yield* fs.makeDirectory(temp);
+
+    yield* fs.makeDirectory(path.join(home, "Library"), { recursive: true });
+
+    yield* fs.symlink(
+      path.join(yield* directories.home, "Library", "Keychains"),
+      path.join(home, "Library", "Keychains")
+    );
 
     const workspace = Option.getOrElse(config.dir, () =>
       path.join(root, "workspace")
@@ -110,7 +119,7 @@ const sandboxFolders = (config: SeatbeltConfig) =>
 
     yield* fs.makeDirectory(workspace, { recursive: true });
 
-    return { temp, workspace: yield* fs.realPath(workspace) };
+    return { home, temp, workspace: yield* fs.realPath(workspace) };
   });
 
 const hostVariables = (names: readonly string[]) =>
@@ -137,6 +146,7 @@ const preparedConfig = (config: SeatbeltConfig) =>
 interface CommandRunner {
   readonly commands: Scope.Closeable;
   readonly config: SeatbeltConfig;
+  readonly home: string;
   readonly host: Readonly<Record<string, string>>;
   readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
   readonly profile: string;
@@ -173,6 +183,7 @@ const startCommand = (
         env: commandEnvironment({
           denyEnv: config.denyEnv,
           given: { ...settings.given, ...settings.env },
+          homeDirectory: runner.home,
           host: runner.host,
           passEnv: config.passEnv,
           network: runner.network,
@@ -237,7 +248,7 @@ export const makeSandbox = (
 
       const config = yield* preparedConfig(options);
 
-      const { temp, workspace } = yield* sandboxFolders(config);
+      const { home, temp, workspace } = yield* sandboxFolders(config);
 
       const host = yield* hostVariables([
         ...keptHostVariables,
@@ -256,6 +267,7 @@ export const makeSandbox = (
         unreadable,
         writable: [
           ...(access.writeWorkspace ? [workspace] : []),
+          home,
           temp,
           ...(yield* Effect.all(config.allowWrite.map(canonicalPath))),
         ],
@@ -264,6 +276,7 @@ export const makeSandbox = (
       const paths = yield* makeWorkspacePaths(
         access.workspaceRoot,
         workspace,
+        home,
         unreadable
       );
 
@@ -272,6 +285,7 @@ export const makeSandbox = (
       const runner: CommandRunner = {
         commands,
         config,
+        home,
         host,
         paths,
         network,

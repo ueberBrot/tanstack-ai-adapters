@@ -33,11 +33,14 @@ const Input = Schema.Struct({
 
 const withNetwork = ({ proxyPort, ...rest }: typeof Input.Type) => ({
   ...rest,
+  homeDirectory,
   network: { _tag: "Proxy", port: proxyPort } as const,
   tempDirectory,
 });
 
 const tempDirectory = "/sandbox-temp";
+
+const homeDirectory = "/sandbox-home";
 
 const proxyNames = [
   "HTTP_PROXY",
@@ -72,13 +75,14 @@ describe("a command's environment", () => {
         (name) =>
           !Object.hasOwn(environment, name) ||
           name === "HTTP_PROXY" ||
+          name === "HOME" ||
           name === "TMPDIR"
       );
     }
   );
 
   it.prop(
-    "always routes through this sandbox's proxy and temp folder",
+    "always routes through this sandbox's proxy, home and temp folder",
     [Input],
     ([input]) => {
       const environment = commandEnvironment(withNetwork(input));
@@ -86,6 +90,7 @@ describe("a command's environment", () => {
 
       const {
         CLAUDE_CODE_TMPDIR,
+        HOME,
         NODE_USE_ENV_PROXY,
         NO_PROXY,
         TMPDIR,
@@ -99,8 +104,9 @@ describe("a command's environment", () => {
           NO_PROXY,
           TMPDIR,
           CLAUDE_CODE_TMPDIR,
+          HOME,
           no_proxy,
-        ].join(",") === `1,,${tempDirectory},${tempDirectory},`
+        ].join(",") === `1,,${tempDirectory},${tempDirectory},${homeDirectory},`
       );
     }
   );
@@ -110,9 +116,9 @@ describe("a command's environment", () => {
     [Input],
     ([input]) => {
       const environment = commandEnvironment(withNetwork(input));
-      const passed = new Set(["PATH", "HOME", "LANG", ...input.passEnv]);
+      const passed = new Set(["PATH", "LANG", ...input.passEnv]);
 
-      const overridden = new Set(["HTTP_PROXY", "TMPDIR"]);
+      const overridden = new Set(["HOME", "HTTP_PROXY", "TMPDIR"]);
       const environmentValues = new Map(Object.entries(environment));
 
       return Object.entries(input.host).every(([name, value]) => {

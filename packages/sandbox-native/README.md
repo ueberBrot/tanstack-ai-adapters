@@ -28,7 +28,6 @@ const sandbox = defineSandbox({
   provider: seatbeltSandbox({
     dir: "~/code/my-project",
     network: { allow: ["api.anthropic.com", "registry.npmjs.org"] },
-    filesystem: { allowWrite: ["~/.claude", "~/.claude.json"] },
     passEnv: ["USER"],
   }),
   workspace: { source: { type: "none" } },
@@ -43,7 +42,7 @@ const result = await chat({
 });
 ```
 
-Claude Code keeps its login and sessions in `~/.claude` and `~/.claude.json`, so it needs `filesystem.allowWrite` for both.
+Commands get their own home folder, so Claude Code starts with a fresh `~/.claude` in it. It finds your macOS login in the Keychain. Codex runs need `sandboxMode: "danger-full-access"`, because Codex cannot start its own Seatbelt sandbox inside this one, and `network.allow` for `chatgpt.com`, `auth.openai.com` and `api.openai.com`. Tools that read settings from `~`, such as git, do not see yours. Point them at your files through the sandbox's `env`, for example `GIT_CONFIG_GLOBAL`.
 
 ## Options
 
@@ -53,7 +52,7 @@ All options are optional. A path is absolute or starts with `~/`.
 | --- | --- |
 | `dir` | The host folder behind the workspace, as in `localProcessSandbox`. Commands run and write in it. It stays after `destroy()`. Without it, each sandbox gets a new temp folder that `destroy()` removes. |
 | `network.allow` | The hosts that commands may reach: `api.github.com`, `*.example.com` (all subdomains, not `example.com` itself) or an IP address. Ports are not part of an entry. Nothing is allowed by default. |
-| `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `HOME`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |
+| `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |
 | `secrets.deny.env` | Environment variables that never reach a command, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. |
 | `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`, `~/.kube` and `~/.netrc`. |
 | `filesystem.allowWrite` | More folders and files that commands may write. |
@@ -73,7 +72,8 @@ Durable runs write their journals to `/tmp/tanstack-runs`. Add it to `filesystem
 
 ## What the sandbox protects
 
-- **Writes.** Commands can write only to the workspace, the sandbox's own temp folder (`TMPDIR`, also `CLAUDE_CODE_TMPDIR`) and `filesystem.allowWrite`.
+- **Writes.** Commands can write only to the workspace, the sandbox's own home and temp folders (`HOME`, `TMPDIR`, also `CLAUDE_CODE_TMPDIR`) and `filesystem.allowWrite`.
+- **Your home folder.** `HOME` is a folder of the sandbox that `destroy()` removes, as in a container. A host login that TanStack lends to a run, such as Codex's `~/.codex/auth.json`, is copied into it and removed after the run. A refreshed token is copied back to your file. Its `Library/Keychains` links to yours, so a CLI can read its Keychain login.
 - **Secret files.** Commands cannot read, change or rename the denied files and folders.
 - **Network.** Commands can connect only to a proxy in your process. The proxy forwards a request only to a host on the allow-list, and refuses private and loopback addresses unless the allow-list names the address itself. Every sandbox has its own channel into the proxy, so a command cannot borrow another sandbox's allow-list. Commands get `HTTP_PROXY`, `HTTPS_PROXY`, the lowercase forms and `NODE_USE_ENV_PROXY=1`, so `curl`, `git` and Node's `fetch` use it.
 - **Environment.** Commands get only the variables above, never a denied one.

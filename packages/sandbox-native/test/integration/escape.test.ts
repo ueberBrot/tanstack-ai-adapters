@@ -4,6 +4,7 @@ import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import {
@@ -35,6 +36,15 @@ const nodeFetch = (url: string) => {
 
   return `node -e ${quote(script)}`;
 };
+
+const hostHome = await Effect.runPromise(
+  UserDirectories.UserDirectories.pipe(
+    Effect.flatMap((directories) => directories.home),
+    Effect.provide(UserDirectories.layer)
+  )
+);
+
+const hostSsh = `${hostHome}/.ssh`;
 
 const hostFolders = onHost(
   Effect.gen(function* folders() {
@@ -111,11 +121,11 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(exists).toBeFalsy();
   });
 
-  it("cannot read a denied folder, nor the default ~/.ssh", async () => {
+  it("cannot read a denied folder, nor the host's default ~/.ssh", async () => {
     const key = quote(`${folders.secrets}/id_ed25519`);
 
     const result = await sandbox.process.exec(
-      `cat ${key}; ls ${quote(folders.secrets)}; ls ~/.ssh`
+      `cat ${key}; ls ${quote(folders.secrets)}; ls ${quote(hostSsh)}`
     );
 
     expect(result.stdout).not.toContain("SECRET-KEY");

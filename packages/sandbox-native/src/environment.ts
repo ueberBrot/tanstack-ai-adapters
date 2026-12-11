@@ -8,9 +8,10 @@ export interface EnvironmentInput {
   readonly given: Readonly<Record<string, string>>;
   readonly network: Network;
   readonly tempDirectory: string;
+  readonly homeDirectory: string;
 }
 
-export const keptHostVariables = ["PATH", "HOME", "LANG", "LC_ALL"];
+export const keptHostVariables = ["PATH", "LANG", "LC_ALL"];
 
 const proxyVariables = (network: Network) => {
   if (network._tag === "Offline") {
@@ -32,16 +33,17 @@ const proxyVariables = (network: Network) => {
 
 /**
  * Builds the environment of one command: the passed host variables and the
- * given ones without any denied name, then the temp and proxy variables,
- * which nothing replaces. Claude Code takes its temp folder from
+ * given ones without any denied name, then the home, temp and proxy
+ * variables, which nothing replaces. Claude Code takes its temp folder from
  * `CLAUDE_CODE_TMPDIR`, not `TMPDIR`.
  *
- * @param input - The sources, the network and the temp folder.
+ * @param input - The sources, the network, the home and the temp folder.
  * @returns The complete environment.
  */
 export const commandEnvironment = ({
   denyEnv,
   given,
+  homeDirectory,
   host,
   network,
   passEnv,
@@ -59,6 +61,7 @@ export const commandEnvironment = ({
     ),
     ...proxyVariables(network),
     CLAUDE_CODE_TMPDIR: tempDirectory,
+    HOME: homeDirectory,
     TEMP: tempDirectory,
     TMP: tempDirectory,
     TMPDIR: tempDirectory,

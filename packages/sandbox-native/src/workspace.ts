@@ -60,11 +60,13 @@ export const canonicalPath = (path: string) =>
   });
 
 /**
- * Maps `SandboxFs` paths onto the workspace folder, and refuses a path that
- * leaves it or enters a denied path, also through a symbolic link.
+ * Maps `SandboxFs` paths onto the workspace folder, and an absolute path in
+ * the sandbox's home folder onto itself. Refuses a path that leaves both or
+ * enters a denied path, also through a symbolic link.
  *
  * @param virtualRoot - The path at which the sandbox sees its workspace.
  * @param root - The canonical workspace folder.
+ * @param home - The canonical home folder of the sandbox's commands.
  * @param denied - Canonical paths that the sandbox may not read.
  * @returns `follow` for operations that follow a final link, and `noFollow`
  * for those that act on the link itself.
@@ -72,12 +74,20 @@ export const canonicalPath = (path: string) =>
 export const makeWorkspacePaths = (
   virtualRoot: string,
   root: string,
+  home: string,
   denied: readonly string[]
 ) =>
   Effect.gen(function* workspacePaths() {
     const path = yield* Path.Path;
 
+    const inSandbox = (host: string) =>
+      isWithin(path, root, host) || isWithin(path, home, host);
+
     const toHost = (input: string) => {
+      if (path.isAbsolute(input) && isWithin(path, home, input)) {
+        return Effect.succeed(path.resolve(input));
+      }
+
       const relative =
         input === virtualRoot || input.startsWith(`${virtualRoot}/`)
           ? input.slice(virtualRoot.length + 1)
@@ -91,7 +101,7 @@ export const makeWorkspacePaths = (
     };
 
     const check = (input: string, resolved: string) =>
-      isWithin(path, root, resolved) &&
+      inSandbox(resolved) &&
       !denied.some((secret) => isWithin(path, secret, resolved))
         ? Effect.void
         : Effect.fail(new OutsideWorkspace({ path: input }));
