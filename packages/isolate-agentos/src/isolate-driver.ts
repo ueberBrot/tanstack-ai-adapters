@@ -14,6 +14,7 @@ import * as Predicate from "effect/Predicate";
 import { z } from "zod";
 
 import { makeAgentOsIsolateContext } from "./isolate-context.ts";
+import { utf8ByteLength } from "./utf8.ts";
 
 /** A log level of agentOS. */
 export type AgentOsLogLevel =
@@ -78,8 +79,7 @@ const runTool = Effect.fnUntraced(function* runTool(
 
 const breaksEveryRunningVm = (response: string) =>
   response.length > agentOsMessageLimitBytes ||
-  new TextEncoder().encode(JSON.stringify(response)).byteLength >
-    agentOsMessageLimitBytes;
+  utf8ByteLength(JSON.stringify(response)) > agentOsMessageLimitBytes;
 
 const tooLargeResponse = JSON.stringify({
   error: "Tool result is too large (limit: 16 MB)",
