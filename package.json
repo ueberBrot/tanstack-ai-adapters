@@ -1,66 +1,26 @@
 {
-  "name": "@ueberbrot/tanstack-ai-isolate-agentos",
-  "version": "0.0.0",
-  "description": "agentOS isolate driver for TanStack AI Code Mode.",
-  "homepage": "https://github.com/ueberBrot/tanstack-ai-adapters#readme",
-  "bugs": {
-    "url": "https://github.com/ueberBrot/tanstack-ai-adapters/issues"
-  },
+  "name": "tanstack-ai-adapters",
+  "private": true,
   "license": "ISC",
-  "author": "Maurice de Bruyn",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/ueberBrot/tanstack-ai-adapters.git"
-  },
-  "files": [
-    "dist"
-  ],
   "type": "module",
-  "exports": {
-    ".": "./dist/index.mjs",
-    "./package.json": "./package.json"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
     "prepare": "vp config --no-agent",
-    "release": "vp pack && changeset publish"
-  },
-  "dependencies": {
-    "@rivet-dev/agentos": "0.5.0-rc.6",
-    "zod": "^4.6.7"
+    "release": "vp run -r build && changeset publish"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
     "@changesets/changelog-github": "^2.0.1",
     "@changesets/cli": "^3.1.0",
-    "@copilotkit/aimock": "^1.49.2",
     "@interfere/landmines": "^0.4.0",
-    "@tanstack/ai": "^1.11.0",
-    "@tanstack/ai-anthropic": "^1.2.4",
-    "@tanstack/ai-claude-code": "^1.1.0",
-    "@tanstack/ai-code-mode": "^1.2.0",
-    "@tanstack/ai-codex": "^1.2.0",
-    "@tanstack/ai-isolate-node": "^1.1.0",
-    "@tanstack/ai-isolate-quickjs": "^1.1.0",
-    "@tanstack/ai-isolate-quickjs-bun": "^1.1.0",
-    "@tanstack/ai-openai": "^1.2.1",
-    "@tanstack/ai-sandbox": "^1.7.0",
-    "@tanstack/ai-sandbox-local-process": "^1.0.1",
     "@types/node": "^26.6.5",
     "eslint-plugin-jsdoc": "^65.7.2",
     "eslint-plugin-sonarjs": "^4.2.3",
     "eslint-plugin-tsdoc": "^0.5.4",
     "fallow": "^3.53.0",
-    "fast-check": "^4.11.0",
     "publint": "^0.3.25",
     "spock-cli": "0.15.0",
     "ultracite": "^8.3.2",
     "vite-plus": "catalog:"
-  },
-  "peerDependencies": {
-    "@tanstack/ai-code-mode": "^1.2.0"
   },
   "devEngines": {
     "packageManager": {

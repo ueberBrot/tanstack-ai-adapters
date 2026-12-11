@@ -193,13 +193,6 @@ overrides:
 importers:
 
   .:
-    dependencies:
-      '@rivet-dev/agentos':
-        specifier: 0.5.0-rc.6
-        version: 0.5.0-rc.6(ws@8.23.1)
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
     devDependencies:
       '@arethetypeswrong/cli':
         specifier: ^0.18.5
@@ -210,12 +203,49 @@ importers:
       '@changesets/cli':
         specifier: ^3.1.0
         version: 3.1.0
-      '@copilotkit/aimock':
-        specifier: ^1.49.2
-        version: 1.49.2(vitest@5.1.2)
       '@interfere/landmines':
         specifier: ^0.4.0
         version: 0.4.0(oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.11
+      eslint-plugin-jsdoc:
+        specifier: ^65.7.2
+        version: 65.7.2(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)
+      eslint-plugin-sonarjs:
+        specifier: ^4.2.3
+        version: 4.2.3(eslint@10.16.0(supports-color@7.2.0))
+      eslint-plugin-tsdoc:
+        specifier: ^0.5.4
+        version: 0.5.4(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)
+      fallow:
+        specifier: ^3.53.0
+        version: 3.53.0
+      publint:
+        specifier: ^0.3.25
+        version: 0.3.25
+      spock-cli:
+        specifier: 0.15.0
+        version: 0.15.0
+      ultracite:
+        specifier: ^8.3.2
+        version: 8.3.2(eslint@10.16.0(supports-color@7.2.0))(oxfmt@0.81.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))(oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)
+
+  packages/isolate-agentos:
+    dependencies:
+      '@rivet-dev/agentos':
+        specifier: 0.5.0-rc.6
+        version: 0.5.0-rc.6(ws@8.23.1)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@copilotkit/aimock':
+        specifier: ^1.49.2
+        version: 1.49.2(vitest@5.1.2)
       '@tanstack/ai':
         specifier: ^1.11.0
         version: 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
@@ -249,36 +279,9 @@ importers:
       '@tanstack/ai-sandbox-local-process':
         specifier: ^1.0.1
         version: 1.0.1(@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))
-      '@types/node':
-        specifier: ^26.6.5
-        version: 26.6.11
-      eslint-plugin-jsdoc:
-        specifier: ^65.7.2
-        version: 65.7.2(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)
-      eslint-plugin-sonarjs:
-        specifier: ^4.2.3
-        version: 4.2.3(eslint@10.16.0(supports-color@7.2.0))
-      eslint-plugin-tsdoc:
-        specifier: ^0.5.4
-        version: 0.5.4(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)
-      fallow:
-        specifier: ^3.53.0
-        version: 3.53.0
       fast-check:
         specifier: ^4.11.0
         version: 4.11.0
-      publint:
-        specifier: ^0.3.25
-        version: 0.3.25
-      spock-cli:
-        specifier: 0.15.0
-        version: 0.15.0
-      ultracite:
-        specifier: ^8.3.2
-        version: 8.3.2(eslint@10.16.0(supports-color@7.2.0))(oxfmt@0.81.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))(oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))
-      vite-plus:
-        specifier: 'catalog:'
-        version: 1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)
 
 packages:
 

@@ -30,7 +30,7 @@ jobs:
           require-lockfile: true
           runtime: node@24
       - run: pnpm exec vp check
-      - run: pnpm exec vp pack
+      - run: pnpm exec vp run -r build
       - run: pnpm exec fallow
 
   test:
