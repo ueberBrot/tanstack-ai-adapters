@@ -14,6 +14,17 @@ const landminesRules = Object.fromEntries(
 
 const qualityAndDocs = selectJsPlugins(["sonarjs", "tsdoc", "jsdoc-js"]);
 
+const platformBuiltins = [
+  "child_process",
+  "crypto",
+  "fs",
+  "http",
+  "https",
+  "net",
+  "path",
+  "tls",
+].flatMap((name) => [`node:${name}`, `node:${name}/*`]);
+
 export default defineConfig({
   fmt: {
     ...ultraciteFormat,
@@ -41,6 +52,29 @@ export default defineConfig({
       { name: "sonarjs", specifier: "eslint-plugin-sonarjs" },
       { name: "tsdoc", specifier: "eslint-plugin-tsdoc" },
       ...landmines.jsPlugins,
+    ],
+    overrides: [
+      {
+        files: ["packages/*/src/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: platformBuiltins,
+                  message:
+                    "Use the Effect API, or put the Node.js built-in in this package's src/platform/ folder.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["packages/*/src/platform/**"],
+        rules: { "no-restricted-imports": "error" },
+      },
     ],
     options: {
       denyWarnings: true,
