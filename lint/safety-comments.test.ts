@@ -19,9 +19,9 @@ const invalid = [
     name: "a cast without a SAFETY comment",
   },
   {
-    code: 'import { unsafeCoerce as coerce } from "effect/Function";\nconst row = coerce(value);',
+    code: 'import { cast as coerce } from "effect/Function";\nconst row = coerce(value);',
     errors: [{ line: 2, message: missing("coerce") }],
-    name: "a renamed named import of unsafeCoerce",
+    name: "a renamed named import of cast",
   },
   {
     code: 'import * as Fn from "effect/Function";\nconst rows = values.map(Fn.cast);',
@@ -53,6 +53,11 @@ const invalid = [
     errors: [misplaced],
     name: "a SAFETY comment above another Function helper",
   },
+  {
+    code: 'import { Function } from "effect";\n// SAFETY: the rows come from our own table.\nconst row = Function.unsafeCoerce(value);',
+    errors: [misplaced],
+    name: "a SAFETY comment above a helper effect does not export",
+  },
 ];
 
 const valid = [
@@ -61,7 +66,7 @@ const valid = [
     name: "a SAFETY comment directly above a cast inside an object",
   },
   {
-    code: 'import { Function } from "effect";\n// SAFETY: the rows come from our own table.\nconst row = Function.unsafeCoerce(value);',
+    code: 'import { Function } from "effect";\n// SAFETY: the rows come from our own table.\nconst row = Function.cast(value);',
     name: "Function imported under its own name",
   },
   {
