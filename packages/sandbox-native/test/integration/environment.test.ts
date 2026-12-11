@@ -31,6 +31,12 @@ const Input = Schema.Struct({
   proxyPort: Port,
 });
 
+const withNetwork = ({ proxyPort, ...rest }: typeof Input.Type) => ({
+  ...rest,
+  network: { _tag: "Proxy", port: proxyPort } as const,
+  tempDirectory,
+});
+
 const tempDirectory = "/sandbox-temp";
 
 const proxyNames = [
@@ -42,10 +48,25 @@ const proxyNames = [
 
 describe("a command's environment", () => {
   it.prop(
+    "has no proxy variable when the sandbox has no network",
+    [Input],
+    ([input]) => {
+      const environment = commandEnvironment({
+        ...withNetwork(input),
+        network: { _tag: "Offline" },
+      });
+
+      return [...proxyNames, "NODE_USE_ENV_PROXY", "NO_PROXY"].every(
+        (name) => !Object.hasOwn(environment, name) || name === "HTTP_PROXY"
+      );
+    }
+  );
+
+  it.prop(
     "never holds a denied name, unless the sandbox sets it itself",
     [Input],
     ([input]) => {
-      const environment = commandEnvironment({ ...input, tempDirectory });
+      const environment = commandEnvironment(withNetwork(input));
 
       return input.denyEnv.every(
         (name) =>
@@ -60,7 +81,7 @@ describe("a command's environment", () => {
     "always routes through this sandbox's proxy and temp folder",
     [Input],
     ([input]) => {
-      const environment = commandEnvironment({ ...input, tempDirectory });
+      const environment = commandEnvironment(withNetwork(input));
       const proxy = `http://127.0.0.1:${input.proxyPort}`;
 
       const {
@@ -88,7 +109,7 @@ describe("a command's environment", () => {
     "takes a host variable only when it is kept or passed",
     [Input],
     ([input]) => {
-      const environment = commandEnvironment({ ...input, tempDirectory });
+      const environment = commandEnvironment(withNetwork(input));
       const passed = new Set(["PATH", "HOME", "LANG", ...input.passEnv]);
 
       const overridden = new Set(["HTTP_PROXY", "TMPDIR"]);
@@ -114,10 +135,9 @@ describe("a command's environment", () => {
     [Input],
     ([input]) => {
       const environment = commandEnvironment({
-        ...input,
+        ...withNetwork(input),
         given: {},
         passEnv: [],
-        tempDirectory,
       });
 
       return ["USER", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "EDITOR"].every(

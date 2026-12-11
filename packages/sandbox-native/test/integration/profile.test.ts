@@ -153,7 +153,11 @@ describe("the Seatbelt profile", () => {
       const unreadable = unreadableParts.map(toPath);
 
       const forms = parseSbpl(
-        seatbeltProfile({ proxyPort, unreadable, writable })
+        seatbeltProfile({
+          network: { _tag: "Proxy", port: proxyPort },
+          unreadable,
+          writable,
+        })
       );
 
       const heads = forms.map((form) => symbolsOf(form).join(" "));
@@ -183,10 +187,28 @@ describe("the Seatbelt profile", () => {
     }
   );
 
+  it.prop(
+    "allows no network connection when the sandbox has no network",
+    [Paths],
+    ([writableParts]) => {
+      const forms = parseSbpl(
+        seatbeltProfile({
+          network: { _tag: "Offline" },
+          unreadable: [],
+          writable: writableParts.map(toPath),
+        })
+      );
+
+      return forms.every(
+        (form) => !symbolsOf(form).join(" ").includes("network")
+      );
+    }
+  );
+
   it("denies by default and allows reads before it denies the secrets", () => {
     const forms = parseSbpl(
       seatbeltProfile({
-        proxyPort: 4000,
+        network: { _tag: "Proxy", port: 4000 },
         unreadable: ["/Users/me/.ssh"],
         writable: ["/work"],
       })

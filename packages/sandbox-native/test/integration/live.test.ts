@@ -40,7 +40,7 @@ describe.skipIf(process.env["LIVE"] !== "1" || process.platform !== "darwin")(
           filesystem: { allowWrite: ["~/.claude", "~/.claude.json"] },
           network: { allow: ["api.anthropic.com"] },
           passEnv: ["USER"],
-          workspace,
+          dir: workspace,
         }),
         workspace: { source: { type: "none" } },
       });

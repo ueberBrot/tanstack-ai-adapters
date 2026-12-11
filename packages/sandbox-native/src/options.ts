@@ -11,7 +11,7 @@ import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
 
 /** The validated options with the defaults added. */
 export interface SeatbeltConfig {
-  readonly workspace: Option.Option<string>;
+  readonly dir: Option.Option<string>;
   readonly policy: Policy;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
@@ -93,7 +93,7 @@ const Options = Schema.Struct({
       ),
     })
   ),
-  workspace: Schema.optionalKey(HostPath),
+  dir: Schema.optionalKey(HostPath),
 });
 
 /**
@@ -123,7 +123,7 @@ ${message}`)
           ],
           passEnv: options.passEnv ?? [],
           policy: { allow: options.network?.allow ?? [] },
-          workspace: Option.fromUndefinedOr(options.workspace),
+          dir: Option.fromUndefinedOr(options.dir),
         }) satisfies SeatbeltConfig
     )
   );
@@ -143,6 +143,6 @@ export const expandHome = (config: SeatbeltConfig, home: string) => {
     ...config,
     allowWrite: config.allowWrite.map(expand),
     denyFiles: config.denyFiles.map(expand),
-    workspace: config.workspace.pipe(Option.map(expand)),
+    dir: config.dir.pipe(Option.map(expand)),
   } satisfies SeatbeltConfig;
 };

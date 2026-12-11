@@ -3,8 +3,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-const virtualRoot = "/workspace";
-
 /** A file operation would reach outside the workspace or into a denied path. */
 export class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
@@ -71,12 +69,17 @@ export const canonicalPath = (path: string) =>
  * Maps `SandboxFs` paths onto the workspace folder, and refuses a path that
  * leaves it or enters a denied path, also through a symbolic link.
  *
+ * @param virtualRoot - The path at which the sandbox sees its workspace.
  * @param root - The canonical workspace folder.
  * @param denied - Canonical paths that the sandbox may not read.
  * @returns `follow` for operations that follow a final link, and `noFollow`
  * for those that act on the link itself.
  */
-export const makeWorkspacePaths = (root: string, denied: readonly string[]) =>
+export const makeWorkspacePaths = (
+  virtualRoot: string,
+  root: string,
+  denied: readonly string[]
+) =>
   Effect.gen(function* workspacePaths() {
     const path = yield* Path.Path;
 

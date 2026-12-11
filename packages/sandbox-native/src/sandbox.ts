@@ -4,6 +4,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
@@ -17,6 +18,7 @@ import { commandEnvironment, keptHostVariables } from "./environment.ts";
 import { expandHome } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
 import { seatbeltProfile } from "./profile.ts";
+import type { Network } from "./profile.ts";
 import type { SharedProxy } from "./proxy.ts";
 import { canonicalPath, makeWorkspacePaths } from "./workspace.ts";
 
@@ -102,7 +104,7 @@ const sandboxFolders = (config: SeatbeltConfig) =>
 
     yield* fs.makeDirectory(temp);
 
-    const workspace = Option.getOrElse(config.workspace, () =>
+    const workspace = Option.getOrElse(config.dir, () =>
       path.join(root, "workspace")
     );
 
@@ -138,7 +140,7 @@ interface CommandRunner {
   readonly host: Readonly<Record<string, string>>;
   readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
   readonly profile: string;
-  readonly proxyPort: number;
+  readonly network: Network;
   readonly temp: string;
   readonly workspace: string;
 }
@@ -173,7 +175,7 @@ const startCommand = (
           given: { ...settings.given, ...settings.env },
           host: runner.host,
           passEnv: config.passEnv,
-          proxyPort: runner.proxyPort,
+          network: runner.network,
           tempDirectory: runner.temp,
         }),
         extendEnv: false,
@@ -193,25 +195,47 @@ const startCommand = (
     return { handle, stop: stopProcessGroup };
   });
 
+/** What the caller's `SandboxPolicy` grants a sandbox. */
+export interface SandboxAccess {
+  readonly network: boolean;
+  readonly writeWorkspace: boolean;
+  readonly workspaceRoot: string;
+}
+
+const offline = { _tag: "Offline" } satisfies Network;
+
+const proxyNetwork = (address: NetAddress.SocketAddress) =>
+  (address._tag === "UnixPathAddress"
+    ? offline
+    : { _tag: "Proxy", port: address.port }) satisfies Network;
+
 /**
- * Attaches to the shared proxy first, so the sandbox counts as a proxy user
- * from the start of `create()`, then builds the sandbox in a scope that
- * `destroy` closes.
+ * Attaches to the shared proxy first when the policy grants network, so the
+ * sandbox counts as a proxy user from the start of `create()`, then builds
+ * the sandbox in a scope that `destroy` closes. Without network the sandbox
+ * gets no channel and its profile allows no connection.
  *
  * @param options - The validated provider options.
  * @param proxy - The shared proxy.
+ * @param access - What the caller's `SandboxPolicy` grants.
  * @returns The sandbox.
  */
-export const makeSandbox = (options: SeatbeltConfig, proxy: SharedProxy) =>
+export const makeSandbox = (
+  options: SeatbeltConfig,
+  proxy: SharedProxy,
+  access: SandboxAccess
+) =>
   Effect.gen(function* createSandbox() {
     const scope = yield* Scope.make("sequential");
 
     return yield* Effect.gen(function* attachThenBuild() {
-      const channel = yield* proxy.attach(options.policy, { _tag: "Tcp" });
-      const config = yield* preparedConfig(options);
+      const network = access.network
+        ? yield* proxy
+            .attach(options.policy, { _tag: "Tcp" })
+            .pipe(Effect.map((channel) => proxyNetwork(channel.address)))
+        : offline;
 
-      const proxyPort =
-        channel.address._tag === "UnixPathAddress" ? 0 : channel.address.port;
+      const config = yield* preparedConfig(options);
 
       const { temp, workspace } = yield* sandboxFolders(config);
 
@@ -228,16 +252,21 @@ export const makeSandbox = (options: SeatbeltConfig, proxy: SharedProxy) =>
       ];
 
       const profile = seatbeltProfile({
-        proxyPort,
+        network,
         unreadable,
         writable: [
-          workspace,
+          ...(access.writeWorkspace ? [workspace] : []),
           temp,
           ...(yield* Effect.all(config.allowWrite.map(canonicalPath))),
         ],
       });
 
-      const paths = yield* makeWorkspacePaths(workspace, unreadable);
+      const paths = yield* makeWorkspacePaths(
+        access.workspaceRoot,
+        workspace,
+        unreadable
+      );
+
       const commands = yield* Scope.fork(scope, "parallel");
 
       const runner: CommandRunner = {
@@ -245,8 +274,8 @@ export const makeSandbox = (options: SeatbeltConfig, proxy: SharedProxy) =>
         config,
         host,
         paths,
+        network,
         profile,
-        proxyPort,
         temp,
         workspace,
       };
@@ -255,8 +284,8 @@ export const makeSandbox = (options: SeatbeltConfig, proxy: SharedProxy) =>
         destroy: Scope.close(scope, Exit.void),
         start: (command: string, settings: CommandSettings) =>
           startCommand(runner, command, settings),
+        network,
         paths,
-        proxyPort,
         workspace,
       };
     }).pipe(

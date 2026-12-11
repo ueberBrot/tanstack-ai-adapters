@@ -64,7 +64,7 @@ describe("seatbeltSandbox() options", () => {
       const config = expandHome(
         decoded({
           filesystem: { allowWrite: [`~/${relative}`, `/${relative}`] },
-          workspace: `~/${relative}`,
+          dir: `~/${relative}`,
         }),
         homeFolder
       );
@@ -76,7 +76,7 @@ describe("seatbeltSandbox() options", () => {
 
       return (
         writesExpanded &&
-        Option.getOrUndefined(config.workspace) === expanded &&
+        Option.getOrUndefined(config.dir) === expanded &&
         config.denyFiles.includes(`${homeFolder}/.ssh`)
       );
     }
@@ -85,8 +85,7 @@ describe("seatbeltSandbox() options", () => {
   it.prop(
     "refuses a path that is neither absolute nor under ~/",
     [Segments],
-    ([segments]) =>
-      Result.isFailure(decodeOptions({ workspace: segments.join("/") }))
+    ([segments]) => Result.isFailure(decodeOptions({ dir: segments.join("/") }))
   );
 
   it.prop(
@@ -117,7 +116,7 @@ describe("seatbeltSandbox() options", () => {
   it("refuses a relative path and an option it does not know", () => {
     const misspelled = { passEnv: [], secret: { deny: {} } };
 
-    expect(() => seatbeltSandbox({ workspace: "project" })).toThrow(TypeError);
+    expect(() => seatbeltSandbox({ dir: "project" })).toThrow(TypeError);
     expect(() => seatbeltSandbox(misspelled)).toThrow(/secret/u);
   });
 });

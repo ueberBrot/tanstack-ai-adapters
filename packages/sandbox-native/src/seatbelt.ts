@@ -3,6 +3,8 @@ import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import {
   createExecBackedGit,
+  DEFAULT_WORKSPACE_ROOT,
+  resolveApproval,
   UnsupportedCapabilityError,
 } from "@tanstack/ai-sandbox";
 import type {
@@ -10,6 +12,7 @@ import type {
   SandboxCapabilities,
   SandboxCreateInput,
   SandboxHandle,
+  SandboxPolicy,
   SandboxProcess,
   SandboxProvider,
   SpawnHandle,
@@ -94,7 +97,7 @@ const encoder = new TextEncoder();
 const capabilitiesOf = (config: SeatbeltConfig) =>
   ({
     backgroundProcesses: true,
-    durableFilesystem: Option.isSome(config.workspace),
+    durableFilesystem: Option.isSome(config.dir),
     env: true,
     exec: true,
     fork: false,
@@ -240,11 +243,29 @@ const makeHandle = ({
   } satisfies SandboxHandle;
 };
 
-const createSandbox = (config: SeatbeltConfig) =>
+const isDenied = (
+  policy: SandboxPolicy | undefined,
+  capability: "fileWrite" | "network"
+) => {
+  const { decision, needsApproval } = resolveApproval({
+    approvals: new Map(),
+    id: `${providerName}:${capability}`,
+    policy,
+    capability,
+  });
+
+  return decision === "deny" && !needsApproval;
+};
+
+const createSandbox = (config: SeatbeltConfig, input: SandboxCreateInput) =>
   Effect.gen(function* createWithSharedProxy() {
     const proxy = yield* ProxyService;
 
-    return yield* makeSandbox(config, proxy);
+    return yield* makeSandbox(config, proxy, {
+      network: !isDenied(input.policy, "network"),
+      workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
+      writeWorkspace: !isDenied(input.policy, "fileWrite"),
+    });
   });
 
 /**
@@ -277,14 +298,15 @@ export const seatbeltSandbox: (
   const run = runWith(runtime);
   const live = new Map<string, SandboxHandle>();
 
-  const create = async ({ env = {}, id, signal }: SandboxCreateInput) => {
+  const create = async (input: SandboxCreateInput) => {
+    const { env = {}, id, signal } = input;
     const sandboxId = id ?? crypto.randomUUID();
 
     if (live.has(sandboxId)) {
       throw new Error(`seatbelt: a sandbox with id ${sandboxId} is live`);
     }
 
-    const sandbox = await run(createSandbox(config), signal);
+    const sandbox = await run(createSandbox(config, input), signal);
 
     const handle = makeHandle({
       createEnv: env,

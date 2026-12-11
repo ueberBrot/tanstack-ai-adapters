@@ -1,6 +1,11 @@
-/** The proxy port and the paths that a profile allows and denies. */
+/** How a sandbox reaches the network: through its proxy channel, or not at all. */
+export type Network =
+  | { readonly _tag: "Offline" }
+  | { readonly _tag: "Proxy"; readonly port: number };
+
+/** The network and the paths that a profile allows and denies. */
 export interface ProfileInput {
-  readonly proxyPort: number;
+  readonly network: Network;
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
 }
@@ -86,21 +91,29 @@ const devices = [
   '(subpath "/dev/fd")',
 ];
 
+const networkRules = (network: Network) => {
+  if (network._tag === "Offline") {
+    return [];
+  }
+
+  const proxyEndpoint = sbplString(`localhost:${network.port}`);
+
+  return [`(allow network-outbound (remote ip ${proxyEndpoint}))`];
+};
+
 /**
  * Builds the Seatbelt profile of one sandbox, which denies what it does not
  * allow.
  *
- * @param input - The proxy port and the paths.
+ * @param input - The network and the paths.
  * @returns The profile text for `sandbox-exec -p`.
  */
 export const seatbeltProfile = ({
-  proxyPort,
+  network,
   unreadable,
   writable,
-}: ProfileInput) => {
-  const proxyEndpoint = sbplString(`localhost:${proxyPort}`);
-
-  return [
+}: ProfileInput) =>
+  [
     "(version 1)",
     "(deny default)",
     ...systemRulesFromAnthropicSandboxRuntime,
@@ -112,7 +125,6 @@ export const seatbeltProfile = ({
       "deny file-write-unlink",
       literals([...new Set(unreadable.flatMap(ancestorsThatMustNotBeRenamed))])
     ),
-    `(allow network-outbound (remote ip ${proxyEndpoint}))`,
+    ...networkRules(network),
     "",
   ].join("\n");
-};

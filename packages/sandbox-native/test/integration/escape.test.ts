@@ -231,7 +231,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
   it("runs commands in a workspace whose name could break out of the profile", async () => {
     const hostile = `${folders.root}/ws "quoted" (allow default) \\ ;#| é😀\nline`;
 
-    const box = await seatbeltSandbox({ workspace: hostile }).create({});
+    const box = await seatbeltSandbox({ dir: hostile }).create({});
 
     try {
       const target = quote(`${folders.outside}/from-hostile.txt`);
@@ -242,6 +242,46 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
       expect(result.stdout).toBe("ok\n");
       expect(result.stderr).toMatch(/Operation not permitted/u);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("has no network at all when the policy denies it", async () => {
+    const box = await provider.create({
+      policy: { capabilities: { network: "deny" } },
+    });
+
+    const direct = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/offline");
+
+    try {
+      const result = await box.process.exec(
+        ['echo "proxy=$HTTP_PROXY"', curlStatus(direct, "--noproxy '*'")].join(
+          "; "
+        )
+      );
+
+      expect(result.stdout).toBe("proxy=\n000");
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("keeps the workspace read-only for commands when the policy denies file writes", async () => {
+    const box = await provider.create({
+      policy: { capabilities: { fileWrite: "deny" } },
+      workspace: { root: "/repo", source: { type: "none" } },
+    });
+
+    try {
+      await box.fs.write("/repo/given.txt", "from the host");
+
+      const result = await box.process.exec(
+        'cat given.txt; echo x > new.txt; echo t > "$TMPDIR/t" && echo temp-ok'
+      );
+
+      expect(result.stdout).toBe("from the hosttemp-ok\n");
+      expect(result.stderr).toMatch(/new\.txt: Operation not permitted/u);
     } finally {
       await box.destroy();
     }

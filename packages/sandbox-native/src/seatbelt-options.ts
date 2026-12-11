@@ -3,11 +3,12 @@
  */
 export interface SeatbeltSandboxOptions {
   /**
-   * The host folder that commands work in, and may write to. It stays after
-   * `destroy()`. Without it, every sandbox gets a new temp folder that
-   * `destroy()` removes.
+   * The host folder that backs the workspace, as in `localProcessSandbox`.
+   * Commands work in it and may write to it. It stays after `destroy()`.
+   * Without it, every sandbox gets a new temp folder that `destroy()`
+   * removes.
    */
-  readonly workspace?: string;
+  readonly dir?: string;
   readonly network?: {
     /**
      * The hosts that commands may reach through the proxy: exact names such
