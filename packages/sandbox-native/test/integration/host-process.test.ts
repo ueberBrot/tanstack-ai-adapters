@@ -1,6 +1,7 @@
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -13,14 +14,15 @@ const platform = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
 );
 
-const fixture = Effect.runSync(
-  Path.Path.pipe(
-    Effect.flatMap((path) =>
-      path.fromFileUrl(new URL("host-process.fixture.ts", import.meta.url))
-    ),
-    Effect.provide(NodePath.layer)
-  )
-);
+const fixture = (name: string) =>
+  Effect.runSync(
+    Path.Path.pipe(
+      Effect.flatMap((path) =>
+        path.fromFileUrl(new URL(name, import.meta.url))
+      ),
+      Effect.provide(NodePath.layer)
+    )
+  );
 
 const bunInstalled = await Effect.runPromise(
   ChildProcessSpawner.ChildProcessSpawner.pipe(
@@ -32,10 +34,14 @@ const bunInstalled = await Effect.runPromise(
   )
 );
 
-const outputOf = async (command: string) =>
+const outputOf = async (
+  command: string,
+  name: string,
+  timeout: Duration.Input
+) =>
   await Effect.runPromise(
     Effect.gen(function* runHost() {
-      const host = yield* ChildProcess.make(command, [fixture], {
+      const host = yield* ChildProcess.make(command, [fixture(name)], {
         stderr: "inherit",
       });
 
@@ -51,24 +57,41 @@ const outputOf = async (command: string) =>
       }
 
       return output;
-    }).pipe(
-      Effect.scoped,
-      Effect.timeout("9 seconds"),
-      Effect.provide(platform)
-    )
+    }).pipe(Effect.scoped, Effect.timeout(timeout), Effect.provide(platform))
   );
 
-describe.each([
+const runtimes = [
   { command: process.execPath, name: "Node.js" },
   ...(bunInstalled ? [{ command: "bun", name: "Bun" }] : []),
-])("proxy in a $name host process", ({ command }) => {
+];
+
+describe.each(runtimes)("proxy in a $name host process", ({ command }) => {
   let output = "";
 
   beforeAll(async () => {
-    output = await outputOf(command);
+    output = await outputOf(command, "host-process.fixture.ts", "9 seconds");
   });
 
   it("tunnels over TCP and a Unix socket and refuses a loopback name", () => {
     expect(output).toBe("tcp ping\nunix ping\nloopback name 403\n");
   });
 });
+
+describe.skipIf(process.platform !== "darwin").each(runtimes)(
+  "seatbeltSandbox() in a $name host process",
+  ({ command }) => {
+    let output = "";
+
+    beforeAll(async () => {
+      output = await outputOf(
+        command,
+        "seatbelt-host.fixture.ts",
+        "20 seconds"
+      );
+    });
+
+    it("runs a sandboxed command, reads its file and exits on its own", () => {
+      expect(output).toBe("42 42\n");
+    });
+  }
+);
