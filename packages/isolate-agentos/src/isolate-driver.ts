@@ -78,7 +78,8 @@ const runTool = Effect.fnUntraced(function* runTool(
 
 const breaksEveryRunningVm = (response: string) =>
   response.length > agentOsMessageLimitBytes ||
-  Buffer.byteLength(JSON.stringify(response)) > agentOsMessageLimitBytes;
+  new TextEncoder().encode(JSON.stringify(response)).byteLength >
+    agentOsMessageLimitBytes;
 
 const tooLargeResponse = JSON.stringify({
   error: "Tool result is too large (limit: 16 MB)",

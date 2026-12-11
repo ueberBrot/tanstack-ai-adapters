@@ -4,6 +4,7 @@ import type {
   IsolateContext,
   NormalizedError,
 } from "@tanstack/ai-code-mode";
+import * as Bytes from "effect/Bytes";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -114,7 +115,10 @@ const createOutput = () => {
         size += kept.length;
       }
     },
-    read: () => Buffer.concat(chunks).toString(),
+    read: () =>
+      new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+        Bytes.concat(chunks)
+      ),
   };
 };
 
