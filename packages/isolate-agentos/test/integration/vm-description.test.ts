@@ -1,19 +1,22 @@
 import { toolDefinition } from "@tanstack/ai";
 import type { ExecutionResult } from "@tanstack/ai-code-mode";
+import * as Schema from "effect/Schema";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
-import { z } from "zod";
 
 import {
   createAgentOsCodeMode,
   createAgentOsIsolateDriver,
 } from "../../src/index.ts";
 import type { AgentOsCodeModeConfig } from "../../src/index.ts";
+import { toolSchema } from "../tool-schema.ts";
+
+const anyObject = toolSchema(Schema.Record(Schema.String, Schema.Unknown));
 
 const echo = toolDefinition({
   description: "Return the input",
-  inputSchema: z.object({}),
+  inputSchema: anyObject,
   name: "echo",
-  outputSchema: z.object({}),
+  outputSchema: anyObject,
 }).server((input) => input);
 
 const describeFor = (vm?: AgentOsCodeModeConfig["vm"]) => {

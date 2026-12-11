@@ -1,14 +1,12 @@
 import { setTimeout } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
-import type { ToolBinding } from "@tanstack/ai-code-mode";
-import {
-  assert,
-  asyncProperty,
-  integer,
-  interruptAfterTimeLimit,
-  json,
-} from "fast-check";
-import { describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import type { IsolateContext, ToolBinding } from "@tanstack/ai-code-mode";
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 
 import { createAgentOsIsolateDriver } from "../../src/index.ts";
 
@@ -49,9 +47,85 @@ const run = async (
   }
 };
 
-const anyCodeUnit = integer({ max: 0xff_ff, min: 0 }).map((unit) =>
-  String.fromCodePoint(unit)
-);
+const anyText = Schema.declare(Predicate.isString, {
+  toCodecArbitrary: () =>
+    Schema.link<string>()(
+      Schema.Array(
+        Schema.Union([
+          Schema.Int.check(Schema.isBetween({ maximum: 0xff_ff, minimum: 0 })),
+          Schema.Int.check(
+            Schema.isBetween({ maximum: 0xdf_ff, minimum: 0xd8_00 })
+          ),
+        ])
+      ),
+      {
+        decode: SchemaGetter.transform((units) =>
+          String.fromCodePoint(...units)
+        ),
+        encode: SchemaGetter.forbiddenEncoding,
+      }
+    ),
+});
+
+const jsonValue: Schema.Codec<Schema.Json> = Schema.Union([
+  Schema.Null,
+  Schema.Finite.check(Schema.makeFilter((number) => !Object.is(number, -0))),
+  Schema.Boolean,
+  anyText,
+  Schema.Array(Schema.suspend(() => jsonValue)),
+  Schema.declare(
+    (input): input is Schema.JsonObject => Predicate.isObject(input),
+    {
+      toCodecArbitrary: () =>
+        Schema.link<Schema.JsonObject>()(
+          Schema.Array(
+            Schema.Tuple([anyText, Schema.suspend(() => jsonValue)])
+          ),
+          {
+            decode: SchemaGetter.transform(Object.fromEntries),
+            encode: SchemaGetter.forbiddenEncoding,
+          }
+        ),
+    }
+  ),
+]);
+
+const property = { arbitrary: { runs: 100 }, timeout: 30_000 };
+
+const intact = (value: Schema.Json) => ({
+  returned: value,
+  saved: [value],
+  success: true,
+});
+
+const openJsonExchange = async () => {
+  let loaded: Schema.Json = null;
+  let saved: unknown[] = [];
+
+  const context = await createAgentOsIsolateDriver().createContext({
+    bindings: {
+      load: binding("load", () => loaded),
+      save: binding("save", (args) => saved.push(args)),
+    },
+  });
+
+  return {
+    dispose: async () => {
+      await context.dispose();
+    },
+    send: async (value: Schema.Json) => {
+      loaded = value;
+
+      saved = [];
+
+      const { success, value: returned } = await context.execute(
+        "const value = await load({}); await save(value); return value"
+      );
+
+      return { returned, saved, success };
+    },
+  };
+};
 
 describe.concurrent("driver contract", () => {
   it("returns the value of async code", async () => {
@@ -293,20 +367,41 @@ describe.concurrent("driver contract", () => {
     });
   });
 
-  it.each([
-    { depth: 1000, success: true },
-    { depth: 100_000, success: false },
-  ])(
-    "returns only values that the host can serialize: $depth levels",
-    async ({ depth, success }) => {
-      const result = await run(
-        `let value = []; for (let i = 1; i < ${depth}; i++) value = [value]; return value`
-      );
+  describe("nested values", () => {
+    const depth = Schema.Union([
+      Schema.Int.check(Schema.isBetween({ maximum: 1002, minimum: 998 })),
+      Schema.Int.check(Schema.isBetween({ maximum: 100_000, minimum: 1 })),
+    ]);
 
-      expect(result.success).toBe(success);
-      expect(() => JSON.stringify(result)).not.toThrow();
-    }
-  );
+    let context: IsolateContext;
+
+    beforeAll(async () => {
+      context = await createAgentOsIsolateDriver().createContext({
+        bindings: {},
+      });
+    });
+
+    afterAll(async () => {
+      await context.dispose();
+    });
+
+    it.live.prop(
+      "returns values up to 1000 levels deep and only values that the host can serialize",
+      [depth],
+      ([levels]) =>
+        Effect.promise(async () => {
+          const result = await context.execute(
+            `let value = []; for (let i = 1; i < ${levels}; i++) value = [value]; return value`
+          );
+
+          return (
+            JSON.stringify(result).length > 0 &&
+            result.success === levels <= 1000
+          );
+        }),
+      property
+    );
+  });
 
   it("captures console output", async () => {
     await expect(
@@ -575,44 +670,43 @@ describe.concurrent("driver contract", () => {
     expect({}).not.toHaveProperty("leak");
   });
 
-  it("keeps every JSON value intact between host and sandbox", async () => {
-    let loaded: unknown;
-    let saved: unknown[] = [];
+  it.each([
+    String.raw`"\ud800"`,
+    String.raw`{"\udfff":"\u0000\u2028"}`,
+    '{"__proto__":{"a":1}}',
+  ])(
+    "keeps the JSON value %s intact between host and sandbox",
+    async (text) => {
+      const value = Schema.decodeSync(Schema.fromJsonString(Schema.Json))(text);
 
-    const context = await createAgentOsIsolateDriver().createContext({
-      bindings: {
-        load: binding("load", () => loaded),
-        save: binding("save", (args) => saved.push(args)),
-      },
+      const exchange = await openJsonExchange();
+
+      await expect(exchange.send(value)).resolves.toStrictEqual(intact(value));
+
+      await exchange.dispose();
+    }
+  );
+
+  describe("generated JSON values", () => {
+    let exchange: Awaited<ReturnType<typeof openJsonExchange>>;
+
+    beforeAll(async () => {
+      exchange = await openJsonExchange();
     });
 
-    await assert(
-      asyncProperty(json({ stringUnit: anyCodeUnit }), async (text) => {
-        const value: unknown = JSON.parse(text);
+    afterAll(async () => {
+      await exchange.dispose();
+    });
 
-        loaded = value;
-
-        saved = [];
-
-        const result = await context.execute(
-          "const value = await load({}); await save(value); return value"
-        );
-
-        expect(result).toMatchObject({ success: true });
-        expect(result.value).toStrictEqual(value);
-        expect(saved).toStrictEqual([value]);
-      }),
-      {
-        examples: [
-          [String.raw`"\ud800"`],
-          [String.raw`{"\udfff":"\u0000\u2028"}`],
-          ['{"__proto__":{"a":1}}'],
-        ],
-        plugins: [interruptAfterTimeLimit(2000)],
-      }
+    it.live.prop(
+      "stay intact between host and sandbox",
+      [jsonValue],
+      ([value]) =>
+        Effect.promise(async () =>
+          isDeepStrictEqual(await exchange.send(value), intact(value))
+        ),
+      property
     );
-
-    await context.dispose();
   });
 });
 

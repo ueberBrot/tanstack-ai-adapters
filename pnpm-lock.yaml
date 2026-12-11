@@ -179,6 +179,7 @@ lockfileVersion: '9.0'
 
 settings:
   autoInstallPeers: true
+  dedupePeers: true
   excludeLinksFromLockfile: false
 
 catalogs:
@@ -205,19 +206,19 @@ importers:
         version: 3.1.0
       '@interfere/landmines':
         specifier: ^0.4.0
-        version: 0.4.0(oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))
+        version: 0.4.0(oxlint@1.96.0)
       '@types/node':
         specifier: ^26.6.5
         version: 26.6.11
       eslint-plugin-jsdoc:
         specifier: ^65.7.2
-        version: 65.7.2(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)
+        version: 65.7.2(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc)
       eslint-plugin-sonarjs:
         specifier: ^4.2.3
-        version: 4.2.3(eslint@10.16.0(supports-color@7.2.0))
+        version: 4.2.3(eslint@10.16.0)
       eslint-plugin-tsdoc:
         specifier: ^0.5.4
-        version: 0.5.4(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)
+        version: 0.5.4(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc)
       fallow:
         specifier: ^3.53.0
         version: 3.53.0
@@ -229,7 +230,7 @@ importers:
         version: 0.15.0
       ultracite:
         specifier: ^8.3.2
-        version: 8.3.2(eslint@10.16.0(supports-color@7.2.0))(oxfmt@0.81.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))(oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))
+        version: 8.3.2(eslint@10.16.0)(oxfmt@0.81.0)(oxlint@1.96.0)
       vite-plus:
         specifier: 'catalog:'
         version: 1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)
@@ -249,42 +250,42 @@ importers:
       '@copilotkit/aimock':
         specifier: ^1.49.2
         version: 1.49.2(vitest@5.1.2)
+      '@effect/vitest':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
       '@tanstack/ai':
         specifier: ^1.11.0
         version: 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       '@tanstack/ai-anthropic':
         specifier: ^1.2.4
-        version: 1.2.4(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+        version: 1.2.4(@tanstack/ai@1.11.0)(zod@4.6.7)
       '@tanstack/ai-claude-code':
         specifier: ^1.1.0
-        version: 1.1.0(@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))
+        version: 1.1.0(@tanstack/ai-sandbox@1.7.0)(@tanstack/ai@1.11.0)
       '@tanstack/ai-code-mode':
         specifier: ^1.2.0
-        version: 1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+        version: 1.2.0(@tanstack/ai@1.11.0)(zod@4.6.7)
       '@tanstack/ai-codex':
         specifier: ^1.2.0
-        version: 1.2.0(@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))
+        version: 1.2.0(@tanstack/ai-sandbox@1.7.0)(@tanstack/ai@1.11.0)
       '@tanstack/ai-isolate-node':
         specifier: ^1.1.0
-        version: 1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))
+        version: 1.1.0(@tanstack/ai-code-mode@1.2.0)
       '@tanstack/ai-isolate-quickjs':
         specifier: ^1.1.0
-        version: 1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))
+        version: 1.1.0(@tanstack/ai-code-mode@1.2.0)
       '@tanstack/ai-isolate-quickjs-bun':
         specifier: ^1.1.0
-        version: 1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))
+        version: 1.1.0(@tanstack/ai-code-mode@1.2.0)
       '@tanstack/ai-openai':
         specifier: ^1.2.1
-        version: 1.2.1(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)
+        version: 1.2.1(@tanstack/ai@1.11.0)(ws@8.23.1)(zod@4.6.7)
       '@tanstack/ai-sandbox':
         specifier: ^1.7.0
-        version: 1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+        version: 1.7.0(@tanstack/ai@1.11.0)(vitest@5.1.2)(zod@4.6.7)
       '@tanstack/ai-sandbox-local-process':
         specifier: ^1.0.1
-        version: 1.0.1(@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))
-      fast-check:
-        specifier: ^4.11.0
-        version: 4.11.0
+        version: 1.0.1(@tanstack/ai-sandbox@1.7.0)
       vitest-spock:
         specifier: 0.15.0
         version: 0.15.0(vitest@5.1.2)
@@ -505,6 +506,12 @@ packages:
         optional: true
       vitest:
         optional: true
+
+  '@effect/vitest@4.2.1':
+    resolution: {integrity: sha512-7F/u/v1xbegPssiyTjGUzpFe2U0V/+jJ4I0KgPPjdc4HNHb35fDPJBWd57Ok8GdT2EDF9n8DIa6EHMcFCCFQfg==}
+    peerDependencies:
+      effect: ^4.2.1
+      vitest: '>=5.0.0 <6.0.0'
 
   '@emnapi/core@1.11.2':
     resolution: {integrity: sha512-TC8MkTuZUtcTSiFeuC0ksCh9QIJ5+F21MvZ4Wn4ORfYaFJ/0dsiudv5tVkejgwZlwQ39jL9WWDe2lz8x0WglOA==}
@@ -2269,10 +2276,6 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  fast-check@4.11.0:
-    resolution: {integrity: sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==}
-    engines: {node: '>=12.17.0'}
-
   fast-deep-equal@3.1.3:
     resolution: {integrity: sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==}
 
@@ -2965,9 +2968,6 @@ packages:
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
-
-  pure-rand@8.4.2:
-    resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
 
   qified@0.10.1:
     resolution: {integrity: sha512-+Owyggi9IxT1ePKGafcI87ubSmxol6smwJ+RAHDQlx9+9cPwFWDiKFFCPuWhr9ignlGpZ9vDQLw67N4dcTVFEA==}
@@ -3748,7 +3748,12 @@ snapshots:
 
   '@copilotkit/aimock@1.49.2(vitest@5.1.2)':
     optionalDependencies:
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
+
+  '@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.1.2)':
+    dependencies:
+      effect: 4.2.1
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
 
   '@emnapi/core@1.11.2':
     dependencies:
@@ -3793,7 +3798,7 @@ snapshots:
 
   '@es-joy/resolve.exports@1.2.0': {}
 
-  '@eslint-community/eslint-utils@4.10.1(eslint@10.16.0(supports-color@7.2.0))':
+  '@eslint-community/eslint-utils@4.10.1(eslint@10.16.0)':
     dependencies:
       eslint: 10.16.0(supports-color@7.2.0)
       eslint-visitor-keys: 3.4.3
@@ -3876,14 +3881,14 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@interfere/landmines@0.4.0(oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))':
+  '@interfere/landmines@0.4.0(oxlint@1.96.0)':
     dependencies:
       '@babel/parser': 8.0.4
       '@babel/types': 8.0.4
       '@oxlint/plugins': 1.81.0
       jsonc-parser: 3.3.1
       oxc-resolver: 11.24.2
-      oxlint: 1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1))
+      oxlint: 1.96.0(vite-plus@1.9.0)
       zod: 4.6.6
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
@@ -4364,7 +4369,7 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@tanstack/ai-anthropic@1.2.4(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)':
+  '@tanstack/ai-anthropic@1.2.4(@tanstack/ai@1.11.0)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.135.0(zod@4.6.7)
       '@tanstack/ai': 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
@@ -4372,46 +4377,46 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  '@tanstack/ai-claude-code@1.1.0(@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))':
+  '@tanstack/ai-claude-code@1.1.0(@tanstack/ai-sandbox@1.7.0)(@tanstack/ai@1.11.0)':
     dependencies:
       '@tanstack/ai': 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-sandbox': 1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+      '@tanstack/ai-sandbox': 1.7.0(@tanstack/ai@1.11.0)(vitest@5.1.2)(zod@4.6.7)
 
-  '@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)':
+  '@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0)(zod@4.6.7)':
     dependencies:
       '@tanstack/ai': 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       sucrase: 3.35.1
       zod: 4.6.7
 
-  '@tanstack/ai-codex@1.2.0(@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))':
+  '@tanstack/ai-codex@1.2.0(@tanstack/ai-sandbox@1.7.0)(@tanstack/ai@1.11.0)':
     dependencies:
       '@tanstack/ai': 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-sandbox': 1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+      '@tanstack/ai-sandbox': 1.7.0(@tanstack/ai@1.11.0)(vitest@5.1.2)(zod@4.6.7)
 
   '@tanstack/ai-event-client@1.2.0':
     dependencies:
       '@tanstack/devtools-event-client': 0.4.4
 
-  '@tanstack/ai-isolate-node@1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))':
+  '@tanstack/ai-isolate-node@1.1.0(@tanstack/ai-code-mode@1.2.0)':
     dependencies:
-      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.11.0)(zod@4.6.7)
       isolated-vm: 6.2.0
 
-  '@tanstack/ai-isolate-quickjs-bun@1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))':
+  '@tanstack/ai-isolate-quickjs-bun@1.1.0(@tanstack/ai-code-mode@1.2.0)':
     dependencies:
-      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.11.0)(zod@4.6.7)
       quickjs-bun: 0.1.2
 
-  '@tanstack/ai-isolate-quickjs@1.1.0(@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))':
+  '@tanstack/ai-isolate-quickjs@1.1.0(@tanstack/ai-code-mode@1.2.0)':
     dependencies:
-      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.11.0)(zod@4.6.7)
       quickjs-emscripten: 0.31.0
 
-  '@tanstack/ai-openai@1.2.1(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)':
+  '@tanstack/ai-openai@1.2.1(@tanstack/ai@1.11.0)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@tanstack/ai': 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       '@tanstack/ai-utils': 1.1.0
-      '@tanstack/openai-base': 1.1.3(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)
+      '@tanstack/openai-base': 1.1.3(@tanstack/ai@1.11.0)(ws@8.23.1)(zod@4.6.7)
       openai: 7.71.0(ws@8.23.1)(zod@4.6.7)
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -4422,24 +4427,28 @@ snapshots:
       - ws
       - zod
 
-  '@tanstack/ai-sandbox-local-process@1.0.1(@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7))':
+  '@tanstack/ai-sandbox-local-process@1.0.1(@tanstack/ai-sandbox@1.7.0)':
     dependencies:
-      '@tanstack/ai-sandbox': 1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+      '@tanstack/ai-sandbox': 1.7.0(@tanstack/ai@1.11.0)(vitest@5.1.2)(zod@4.6.7)
       '@tanstack/ai-utils': 1.1.0
 
-  '@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)':
+  '@tanstack/ai-sandbox@1.7.0(@tanstack/ai@1.11.0)(vitest@5.1.2)(zod@4.6.7)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
       '@tanstack/ai': 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-skills': 1.0.5(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)
+      '@tanstack/ai-skills': 1.0.5(@tanstack/ai@1.11.0)(vitest@5.1.2)(zod@4.6.7)
       '@tanstack/ai-utils': 1.1.0
+    optionalDependencies:
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
     transitivePeerDependencies:
       - zod
 
-  '@tanstack/ai-skills@1.0.5(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(zod@4.6.7)':
+  '@tanstack/ai-skills@1.0.5(@tanstack/ai@1.11.0)(vitest@5.1.2)(zod@4.6.7)':
     dependencies:
       '@tanstack/ai': 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       zod: 4.6.7
+    optionalDependencies:
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
 
   '@tanstack/ai-utils@1.1.0': {}
 
@@ -4459,7 +4468,7 @@ snapshots:
 
   '@tanstack/devtools-event-client@0.4.4': {}
 
-  '@tanstack/openai-base@1.1.3(@tanstack/ai@1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7))(ws@8.23.1)(zod@4.6.7)':
+  '@tanstack/openai-base@1.1.3(@tanstack/ai@1.11.0)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
       '@tanstack/ai': 1.11.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       '@tanstack/ai-utils': 1.1.0
@@ -4608,9 +4617,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@typescript-eslint/utils@8.56.1(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)':
+  '@typescript-eslint/utils@8.56.1(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc)':
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(supports-color@7.2.0))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0)
       '@typescript-eslint/scope-manager': 8.56.1
       '@typescript-eslint/types': 8.56.1
       '@typescript-eslint/typescript-estree': 8.56.1(supports-color@7.2.0)(typescript@5.6.1-rc)
@@ -4619,9 +4628,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@typescript-eslint/utils@8.74.0(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)':
+  '@typescript-eslint/utils@8.74.0(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc)':
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(supports-color@7.2.0))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0)
       '@typescript-eslint/scope-manager': 8.74.0
       '@typescript-eslint/types': 8.74.0
       '@typescript-eslint/typescript-estree': 8.74.0(supports-color@7.2.0)(typescript@5.6.1-rc)
@@ -4641,29 +4650,29 @@ snapshots:
       '@typescript-eslint/types': 8.74.0
       eslint-visitor-keys: 5.0.1
 
-  '@vitest/browser-preview@5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))(vitest@5.1.2)':
+  '@vitest/browser-preview@5.1.2(@voidzero-dev/vite-plus-core@8.4.0)(vitest@5.1.2)':
     dependencies:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.14(@testing-library/dom@10.4.2)
-      '@vitest/browser': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))(vitest@5.1.2)
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      '@vitest/browser': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0)(vitest@5.1.2)
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
     transitivePeerDependencies:
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser@5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))(vitest@5.1.2)':
+  '@vitest/browser@5.1.2(@voidzero-dev/vite-plus-core@8.4.0)(vitest@5.1.2)':
     dependencies:
       '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
       '@vitest/utils': 5.1.2
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.1
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -4671,7 +4680,7 @@ snapshots:
       - utf-8-validate
       - vite
 
-  '@vitest/mocker@5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))':
+  '@vitest/mocker@5.1.2(@voidzero-dev/vite-plus-core@8.4.0)':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
@@ -4701,7 +4710,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.1
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
 
   '@vitest/utils@5.1.2':
     dependencies:
@@ -5033,12 +5042,12 @@ snapshots:
 
   escape-string-regexp@5.0.0: {}
 
-  eslint-plugin-jsdoc@65.7.2(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc):
+  eslint-plugin-jsdoc@65.7.2(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc):
     dependencies:
       '@es-joy/escodegen': 5.0.1
       '@es-joy/jsdoccomment': 1.2.6
       '@es-joy/resolve.exports': 1.2.0
-      '@typescript-eslint/utils': 8.74.0(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)
+      '@typescript-eslint/utils': 8.74.0(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc)
       are-docs-informative: 0.1.2
       comment-parser: 1.4.11
       debug: 4.4.3(supports-color@7.2.0)
@@ -5058,7 +5067,7 @@ snapshots:
       - '@typescript/native'
       - supports-color
 
-  eslint-plugin-sonarjs@4.2.3(eslint@10.16.0(supports-color@7.2.0)):
+  eslint-plugin-sonarjs@4.2.3(eslint@10.16.0):
     dependencies:
       '@eslint-community/regexpp': 4.12.4
       '@sonarsource/analyzer-commons-configurations': 2.31.0-5284
@@ -5077,11 +5086,11 @@ snapshots:
       typescript: 6.0.3
       yaml: 2.9.1
 
-  eslint-plugin-tsdoc@0.5.4(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc):
+  eslint-plugin-tsdoc@0.5.4(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc):
     dependencies:
       '@microsoft/tsdoc': 0.17.1
       '@microsoft/tsdoc-config': 0.18.3
-      '@typescript-eslint/utils': 8.56.1(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.6.1-rc)
+      '@typescript-eslint/utils': 8.56.1(eslint@10.16.0)(supports-color@7.2.0)(typescript@5.6.1-rc)
     optionalDependencies:
       eslint: 10.16.0(supports-color@7.2.0)
     transitivePeerDependencies:
@@ -5101,7 +5110,7 @@ snapshots:
 
   eslint@10.16.0(supports-color@7.2.0):
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0(supports-color@7.2.0))
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0)
       '@eslint-community/regexpp': 4.12.4
       '@eslint/config-array': 0.23.7(supports-color@7.2.0)
       '@eslint/config-helpers': 0.7.0
@@ -5191,10 +5200,6 @@ snapshots:
       '@fallow-cli/linux-x64-musl': 3.53.0
       '@fallow-cli/win32-arm64-msvc': 3.53.0
       '@fallow-cli/win32-x64-msvc': 3.53.0
-
-  fast-check@4.11.0:
-    dependencies:
-      pure-rand: 8.4.2
 
   fast-deep-equal@3.1.3: {}
 
@@ -5668,7 +5673,7 @@ snapshots:
       '@oxc-resolver/binding-win32-arm64-msvc': 11.24.2
       '@oxc-resolver/binding-win32-x64-msvc': 11.24.2
 
-  oxfmt@0.81.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)):
+  oxfmt@0.81.0(vite-plus@1.9.0):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -5693,7 +5698,7 @@ snapshots:
       '@oxfmt/binding-win32-x64-msvc': 0.81.0
       vite-plus: 1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)
 
-  oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)):
+  oxlint@1.96.0(vite-plus@1.9.0):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.96.0
       '@oxlint/binding-android-arm64': 1.96.0
@@ -5826,8 +5831,6 @@ snapshots:
       sade: 1.8.1
 
   punycode@2.3.1: {}
-
-  pure-rand@8.4.2: {}
 
   qified@0.10.1:
     dependencies:
@@ -6184,7 +6187,7 @@ snapshots:
 
   ufo@1.6.4: {}
 
-  ultracite@8.3.2(eslint@10.16.0(supports-color@7.2.0))(oxfmt@0.81.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1)))(oxlint@1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1))):
+  ultracite@8.3.2(eslint@10.16.0)(oxfmt@0.81.0)(oxlint@1.96.0):
     dependencies:
       '@clack/prompts': 1.9.0
       cli-truncate: 6.2.0
@@ -6207,8 +6210,8 @@ snapshots:
       zod: 4.6.7
     optionalDependencies:
       eslint: 10.16.0(supports-color@7.2.0)
-      oxfmt: 0.81.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1))
-      oxlint: 1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1))
+      oxfmt: 0.81.0(vite-plus@1.9.0)
+      oxlint: 1.96.0(vite-plus@1.9.0)
 
   undici-types@8.9.0: {}
 
@@ -6233,18 +6236,18 @@ snapshots:
       '@oxc-project/runtime': 0.161.0
       '@oxc-project/types': 0.161.0
       '@oxlint/plugins': 1.96.0
-      '@vitest/browser': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))(vitest@5.1.2)
-      '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))(vitest@5.1.2)
-      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      '@vitest/browser': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0)(vitest@5.1.2)
+      '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0)(vitest@5.1.2)
+      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0)
       '@vitest/pretty-format': 5.1.2
       '@vitest/snapshot': 5.1.2
       '@vitest/spy': 5.1.2
       '@vitest/utils': 5.1.2
-      oxfmt: 0.81.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1))
-      oxlint: 1.96.0(vite-plus@1.9.0(@arethetypeswrong/core@0.18.5)(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/ui@5.1.2)(publint@0.3.25)(typescript@5.6.1-rc)(yaml@2.9.1))
+      oxfmt: 0.81.0(vite-plus@1.9.0)
+      oxlint: 1.96.0(vite-plus@1.9.0)
       tsrs: 7.1.0-beta.tsrs7
       vite: '@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1)'
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
     optionalDependencies:
       '@voidzero-dev/vite-plus-darwin-arm64': 1.9.0
       '@voidzero-dev/vite-plus-darwin-x64': 1.9.0
@@ -6292,12 +6295,12 @@ snapshots:
 
   vitest-spock@0.15.0(vitest@5.1.2):
     optionalDependencies:
-      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
 
-  vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1)):
+  vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))
+      '@vitest/mocker': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0)
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -6313,7 +6316,7 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
       '@types/node': 26.6.11
-      '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0(@arethetypeswrong/core@0.18.5)(@types/node@26.6.11)(publint@0.3.25)(tsrs@7.1.0-beta.tsrs7)(typescript@5.6.1-rc)(yaml@2.9.1))(vitest@5.1.2)
+      '@vitest/browser-preview': 5.1.2(@voidzero-dev/vite-plus-core@8.4.0)(vitest@5.1.2)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
     transitivePeerDependencies:
       - msw

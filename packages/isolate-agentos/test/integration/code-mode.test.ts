@@ -2,18 +2,21 @@ import { LLMock } from "@copilotkit/aimock";
 import { chat, toolDefinition } from "@tanstack/ai";
 import { createAnthropicChat } from "@tanstack/ai-anthropic";
 import { createOpenaiChat } from "@tanstack/ai-openai";
+import * as Schema from "effect/Schema";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { z } from "zod";
 
 import { createAgentOsCodeMode } from "../../src/index.ts";
+import { toolSchema } from "../tool-schema.ts";
 
 const llm = new LLMock({ port: 0 });
 
 const add = toolDefinition({
   description: "Add two numbers",
-  inputSchema: z.object({ a: z.number(), b: z.number() }),
+  inputSchema: toolSchema(
+    Schema.Struct({ a: Schema.Finite, b: Schema.Finite })
+  ),
   name: "add",
-  outputSchema: z.number(),
+  outputSchema: toolSchema(Schema.Finite),
 }).server(({ a, b }) => a + b);
 
 describe("code mode", () => {

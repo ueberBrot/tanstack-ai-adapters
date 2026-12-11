@@ -1,23 +1,23 @@
 import { fileURLToPath } from "node:url";
 
 import type { ExecutionResult, ToolBinding } from "@tanstack/ai-code-mode";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
-import { z } from "zod";
 
 import { createAgentOsIsolateDriver } from "../../src/index.ts";
 
 const repository = fileURLToPath(new URL("../../../..", import.meta.url));
 
-const runName = z.enum(["r1", "r2"]);
-const callName = z.enum(["c1", "c2"]);
-const toolArgs = z.object({ call: callName, run: runName });
+const runName = Schema.Literals(["r1", "r2"]);
+const callName = Schema.Literals(["c1", "c2"]);
+const toolArgs = Schema.Struct({ call: callName, run: runName });
 
-type RunName = z.infer<typeof runName>;
+type RunName = typeof runName.Type;
 
-type CallName = z.infer<typeof callName>;
+type CallName = typeof callName.Type;
 
 const failures = new Map([
   ["AbortError", { action: "stop", outcome: "Aborted" }],
@@ -27,11 +27,9 @@ const failures = new Map([
 
 const outcomeOf = ({ error, success, value }: ExecutionResult) => {
   if (success) {
-    const returned = callName.safeParse(value);
-
     return {
       action: "succeed",
-      outcome: returned.success ? { Returned: returned.data } : "Value",
+      outcome: Schema.is(callName)(value) ? { Returned: value } : "Value",
     };
   }
 
@@ -86,7 +84,7 @@ const observe = async ({ timeout = 10_000 } = {}) => {
   const wait: ToolBinding = {
     description: "Returns the name of its call once the test answers it",
     execute: async (args) => {
-      const { call, run } = toolArgs.parse(args);
+      const { call, run } = Schema.decodeUnknownSync(toolArgs)(args);
       const pending = callOf(call);
 
       trace.step("call_tool", [run, call]);

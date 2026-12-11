@@ -8,3 +8,4 @@ overrides:
 allowBuilds:
   cbor-extract: true
   isolated-vm: false
+dedupePeers: true
