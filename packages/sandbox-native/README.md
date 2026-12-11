@@ -71,7 +71,7 @@ The provider takes the `SandboxCreateInput` that `withSandbox()` passes:
 - `policy.commands` is enforced by the harness adapter, as with `localProcessSandbox`, not by the provider.
 - `id`, `env`, `signal` and `workspace.root` are honored. TanStack itself sets up `workspace.source`, `setup` and `secrets` through the handle.
 
-Durable runs write their journals to `/tmp/tanstack-runs`. Add it to `filesystem.allowWrite` when you use them.
+Durable runs write their journals from inside the sandbox to `/tmp/tanstack-runs`, TanStack's default for `durability.journal`. Add that folder to `filesystem.allowWrite` when you use them. It is not writable by default because every sandbox on the machine shares it: a command could then append to another sandbox's journal, including a false end of run, and so change what that sandbox's client sees.
 
 ## What the sandbox protects
 
