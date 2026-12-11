@@ -7,7 +7,10 @@ import type {
   NormalizedError,
   ToolBinding,
 } from "@tanstack/ai-code-mode";
-import { Data, Effect, Layer, ManagedRuntime } from "effect";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as ManagedRuntime from "effect/ManagedRuntime";
 import { z } from "zod";
 
 import { makeAgentOsIsolateContext } from "./isolate-context.ts";

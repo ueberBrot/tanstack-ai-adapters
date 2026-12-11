@@ -4,8 +4,14 @@ import type {
   IsolateContext,
   NormalizedError,
 } from "@tanstack/ai-code-mode";
-import { Data, Deferred, Effect, Exit, Option, Schema, Scope } from "effect";
-import type { ManagedRuntime } from "effect";
+import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import type * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
 import { guestProgram } from "./guest-program.ts";
 
