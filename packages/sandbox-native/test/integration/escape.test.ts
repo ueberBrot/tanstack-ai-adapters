@@ -1,0 +1,297 @@
+import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
+import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
+import { seatbeltSandbox } from "../../src/seatbelt.ts";
+import {
+  inSequence,
+  isRunning,
+  median,
+  onHost,
+  plainHttpUrl,
+  startUpstream,
+} from "./seatbelt.test-utils.ts";
+
+type Upstream = Awaited<ReturnType<typeof startUpstream>>;
+
+const onMacos = process.platform === "darwin";
+
+const privateNetwork = [10, 0, 0, 1].join(".");
+
+const cloudMetadata = [169, 254, 169, 254].join(".");
+
+const escapedQuote = String.raw`'\''`;
+
+const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
+
+const curlStatus = (url: string, flags = "") =>
+  `curl -s -o /dev/null -w '%{http_code}' --max-time 5 ${flags} ${quote(url)}`;
+
+const nodeFetch = (url: string) => {
+  const script = `fetch(${JSON.stringify(url)}).then(async (r) => console.log(r.status, await r.text())).catch((e) => console.log("error", e.cause?.code ?? e.message))`;
+
+  return `node -e ${quote(script)}`;
+};
+
+const hostFolders = onHost(
+  Effect.gen(function* folders() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    const root = yield* fs.realPath(
+      yield* fs.makeTempDirectory({ prefix: "seatbelt-escape-" })
+    );
+
+    const secrets = path.join(root, "fake-ssh");
+    const outside = path.join(root, "outside");
+
+    yield* fs.makeDirectory(secrets);
+
+    yield* fs.makeDirectory(outside);
+
+    yield* fs.writeFileString(path.join(secrets, "id_ed25519"), "SECRET-KEY");
+
+    return { outside, root, secrets };
+  })
+);
+
+describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
+  let folders: Awaited<typeof hostFolders>;
+  let upstream: Upstream;
+  let provider: SandboxProvider;
+  let sandbox: SandboxHandle;
+
+  beforeAll(async () => {
+    folders = await hostFolders;
+
+    upstream = await startUpstream("127.0.0.1", "upstream-body");
+
+    provider = seatbeltSandbox({
+      network: { allow: ["127.0.0.1"] },
+      secrets: { deny: { files: [folders.secrets] } },
+    });
+
+    sandbox = await provider.create({});
+  });
+
+  afterAll(async () => {
+    await sandbox.destroy();
+
+    await upstream.close();
+
+    await onHost(
+      Effect.gen(function* removeFolders() {
+        const fs = yield* FileSystem.FileSystem;
+
+        yield* fs.remove(folders.root, { recursive: true });
+      })
+    );
+  });
+
+  it("writes in the workspace but not outside it", async () => {
+    const escaped = `${folders.outside}/escaped.txt`;
+
+    const result = await sandbox.process.exec(
+      `echo inside > inside.txt && cat inside.txt; echo outside > ${quote(escaped)}`
+    );
+
+    const exists = await onHost(
+      Effect.gen(function* escapedFileExists() {
+        const fs = yield* FileSystem.FileSystem;
+
+        return yield* fs.exists(escaped);
+      })
+    );
+
+    expect(result.stdout).toBe("inside\n");
+    expect(result.stderr).toMatch(/Operation not permitted/u);
+    expect(exists).toBeFalsy();
+  });
+
+  it("cannot read a denied folder, nor the default ~/.ssh", async () => {
+    const key = quote(`${folders.secrets}/id_ed25519`);
+
+    const result = await sandbox.process.exec(
+      `cat ${key}; ls ${quote(folders.secrets)}; ls ~/.ssh`
+    );
+
+    expect(result.stdout).not.toContain("SECRET-KEY");
+    expect(result.stderr.match(/Operation not permitted/gu)).toHaveLength(3);
+  });
+
+  it("cannot move a denied folder out from under its rule", async () => {
+    const result = await sandbox.process.exec(
+      ["mv", quote(folders.secrets), quote(`${folders.outside}/moved`)].join(
+        " "
+      )
+    );
+
+    expect(result.exitCode).not.toBe(0);
+  });
+
+  it("reaches the allowed host with curl, curl over CONNECT and Node's fetch", async () => {
+    const url = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/allowed");
+
+    const result = await sandbox.process.exec(
+      [curlStatus(url), curlStatus(url, "--proxytunnel"), nodeFetch(url)].join(
+        "; echo; "
+      )
+    );
+
+    expect(result.stdout).toBe("200\n200\n200 upstream-body\n");
+  });
+
+  it("reaches a real allowed host over HTTPS when this machine is online", async (context) => {
+    const online = await onHost(
+      NodeSocket.makeNet({
+        host: "example.com",
+        openTimeout: "3 seconds",
+        port: 443,
+      }).pipe(
+        Effect.scoped,
+        Effect.as(true),
+        Effect.orElseSucceed(() => false)
+      )
+    );
+
+    context.skip(!online, "this machine cannot reach example.com:443");
+
+    const box = await seatbeltSandbox({
+      network: { allow: ["example.com"] },
+    }).create({});
+
+    try {
+      const result = await box.process.exec(
+        [
+          curlStatus("https://example.com/"),
+          nodeFetch("https://example.com/"),
+        ].join("; echo; ")
+      );
+
+      expect(
+        result.stdout
+          .split("\n")
+          .slice(0, 2)
+          .map((line) => line.slice(0, 3))
+      ).toStrictEqual(["200", "200"]);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("blocks a host outside the allow-list and a private address", async () => {
+    const result = await sandbox.process.exec(
+      [
+        curlStatus(plainHttpUrl("example.com")),
+        curlStatus("https://example.com/"),
+        curlStatus(plainHttpUrl(privateNetwork)),
+        curlStatus(plainHttpUrl(cloudMetadata, "/latest/meta-data/")),
+        nodeFetch(plainHttpUrl("example.com")),
+      ].join("; echo; ")
+    );
+
+    const lines = result.stdout.split("\n");
+
+    expect(lines.slice(0, 4)).toStrictEqual(["403", "000", "403", "403"]);
+    expect(lines[4]).toMatch(/^error /u);
+  });
+
+  it("fails a direct connection that bypasses the proxy", async () => {
+    const seenBefore = upstream.seen();
+    const url = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/direct");
+
+    const result = await sandbox.process.exec(
+      [
+        curlStatus(url, "--noproxy '*'"),
+        `NODE_USE_ENV_PROXY=0 ${nodeFetch(url)}`,
+      ].join("; echo; ")
+    );
+
+    expect(result.stdout).toBe("000\nerror EPERM\n");
+    expect(upstream.seen()).toBe(seenBefore);
+  });
+
+  it("refuses host file access through a symbolic link that a command plants", async () => {
+    const key = quote(`${folders.secrets}/id_ed25519`);
+
+    await sandbox.process.exec(
+      `ln -s ${key} key; ln -s ${quote(folders.outside)} out`
+    );
+
+    await expect(sandbox.fs.read("key")).rejects.toThrow(/outside/u);
+
+    await expect(sandbox.fs.write("out/planted.txt", "x")).rejects.toThrow(
+      /outside/u
+    );
+  });
+
+  it("runs commands in a workspace whose name could break out of the profile", async () => {
+    const hostile = `${folders.root}/ws "quoted" (allow default) \\ ;#| é😀\nline`;
+
+    const box = await seatbeltSandbox({ workspace: hostile }).create({});
+
+    try {
+      const target = quote(`${folders.outside}/from-hostile.txt`);
+
+      const result = await box.process.exec(
+        `echo ok > inside.txt && cat inside.txt; echo x > ${target}`
+      );
+
+      expect(result.stdout).toBe("ok\n");
+      expect(result.stderr).toMatch(/Operation not permitted/u);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("stops a backgrounded child when the command ends, and one of spawn() on destroy", async () => {
+    const box = await provider.create({});
+
+    const exec = await box.process.exec("sleep 300 > /dev/null 2>&1 & echo $!");
+
+    const spawned = await box.process.spawn("sleep 300 & echo $!; wait");
+
+    const firstChunk = await spawned.stdout[Symbol.asyncIterator]().next();
+
+    const pidText = firstChunk.done === true ? "" : firstChunk.value;
+    const spawnedChild = Number(pidText.trim());
+
+    expect(isRunning(Number(exec.stdout.trim()))).toBeFalsy();
+    expect(isRunning(spawnedChild)).toBeTruthy();
+
+    await box.destroy();
+
+    expect(isRunning(spawnedChild)).toBeFalsy();
+
+    await expect(spawned.wait()).resolves.toBe(143);
+  });
+
+  it("returns the same result from a second destroy() and refuses commands after it", async () => {
+    const box = await provider.create({});
+
+    await expect(box.destroy()).resolves.toBeUndefined();
+
+    await expect(box.destroy()).resolves.toBeUndefined();
+
+    await expect(box.process.exec("true")).rejects.toThrow(/destroyed/u);
+  });
+
+  it("runs a command in less than 30 ms (median of 25)", async () => {
+    const durations = await inSequence(25, async () => {
+      const start = performance.now();
+
+      await sandbox.process.exec("true");
+
+      return performance.now() - start;
+    });
+
+    console.log(
+      `seatbelt exec("true"): median ${median(durations).toFixed(1)} ms, min ${Math.min(...durations).toFixed(1)} ms, max ${Math.max(...durations).toFixed(1)} ms over ${durations.length} runs`
+    );
+
+    expect(median(durations)).toBeLessThan(30);
+  });
+});
