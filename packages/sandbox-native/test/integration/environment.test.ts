@@ -63,12 +63,23 @@ describe("a command's environment", () => {
       const environment = commandEnvironment({ ...input, tempDirectory });
       const proxy = `http://127.0.0.1:${input.proxyPort}`;
 
-      const { NODE_USE_ENV_PROXY, NO_PROXY, TMPDIR, no_proxy } = environment;
+      const {
+        CLAUDE_CODE_TMPDIR,
+        NODE_USE_ENV_PROXY,
+        NO_PROXY,
+        TMPDIR,
+        no_proxy,
+      } = environment;
 
       return (
         proxyNames.every((name) => environment[name] === proxy) &&
-        [NODE_USE_ENV_PROXY, NO_PROXY, TMPDIR, no_proxy].join(",") ===
-          `1,,${tempDirectory},`
+        [
+          NODE_USE_ENV_PROXY,
+          NO_PROXY,
+          TMPDIR,
+          CLAUDE_CODE_TMPDIR,
+          no_proxy,
+        ].join(",") === `1,,${tempDirectory},${tempDirectory},`
       );
     }
   );

@@ -13,7 +13,8 @@ export const keptHostVariables = ["PATH", "HOME", "LANG", "LC_ALL"];
 /**
  * Builds the environment of one command: the passed host variables and the
  * given ones without any denied name, then the temp and proxy variables,
- * which nothing replaces.
+ * which nothing replaces. Claude Code takes its temp folder from
+ * `CLAUDE_CODE_TMPDIR`, not `TMPDIR`.
  *
  * @param input - The sources, the proxy port and the temp folder.
  * @returns The complete environment.
@@ -37,6 +38,7 @@ export const commandEnvironment = ({
         ...Object.entries(given),
       ].filter(([name]) => !denied.has(name))
     ),
+    CLAUDE_CODE_TMPDIR: tempDirectory,
     HTTPS_PROXY: proxy,
     HTTP_PROXY: proxy,
     NODE_USE_ENV_PROXY: "1",
