@@ -21,9 +21,12 @@ type Phase =
     | Disposing
     | Disposed
 
-// What execute() resolves with: the program's value, TimeoutError, or DisposedError.
+// What execute() resolves with.
 type Outcome =
+// The program returned a value of its own.
     | Value
+    // The program returned the result of this tool call.
+    | Returned(Call)
     | Timeout
     | DisposedError
 
@@ -38,8 +41,12 @@ type ToolCall =
     | Waiting(Run)
     // The binding runs, but the program got the disposal error instead.
     | Released(Run)
-    // The binding has returned.
+    // The binding has returned, and no program took its result.
     | Done
+    // The binding has returned, and its result reached the program before dispose().
+    | Delivered(Run)
+    // The binding has returned, and its result reached the program after dispose().
+    | Late(Run)
 
 fn release(call: ToolCall) -> ToolCall {
     match call {
@@ -47,6 +54,8 @@ fn release(call: ToolCall) -> ToolCall {
         Unused => Unused,
         Released(r) => Released(r),
         Done => Done,
+        Delivered(r) => Delivered(r),
+        Late(r) => Late(r),
     }
 }
 
@@ -58,8 +67,6 @@ struct State {
     reports: Map<Run, 0..=2>,
     // How often the caller called dispose(), counted up to 2.
     disposes: 0..=2,
-    // Not observable: a tool result reached a program after dispose() was called.
-    late: Bool,
 }
 
 impl State {
@@ -70,7 +77,6 @@ impl State {
             calls: {c -> Unused for c: Call},
             reports: {r -> 0 for r: Run},
             disposes: 0,
-            late: false,
         }
     }
 
@@ -108,14 +114,38 @@ impl State {
 
     // The binding returns. A waiting program that still runs gets the result.
     action finish_tool(self, c: Call) -> State {
-        require self.calls[c] != Unused && self.calls[c] != Done;
-        let delivered = exists r: Run {
-            self.calls[c] == Waiting(r) && self.runs[r] == Running
-        };
+        require self.binding_runs(c);
         Self {
             ..self,
-            calls: self.calls.update(c, Done),
-            late: self.late || (delivered && self.phase != Live),
+            calls: self.calls.update(c, self.answer(self.calls[c])),
+        }
+    }
+
+    fn binding_runs(self, c: Call) -> Bool {
+        match self.calls[c] {
+            Waiting(_r) => true,
+            Released(_r) => true,
+            Unused => false,
+            Done => false,
+            Delivered(_r) => false,
+            Late(_r) => false,
+        }
+    }
+
+    fn answer(self, call: ToolCall) -> ToolCall {
+        match call {
+            Waiting(r) => if self.runs[r] != Running {
+                Done
+            } else if self.phase == Live {
+                Delivered(r)
+            } else {
+                Late(r)
+            },
+            Released(_r) => Done,
+            Unused => Unused,
+            Done => Done,
+            Delivered(r) => Delivered(r),
+            Late(r) => Late(r),
         }
     }
 
@@ -127,11 +157,18 @@ impl State {
         }
     }
 
-    // The program returns while its VM still runs.
+    fn got(self, c: Call, r: Run) -> Bool {
+        self.calls[c] == Delivered(r) || self.calls[c] == Late(r)
+    }
+
+    // The program returns while its VM still runs: a value of its own, or the result of a
+    // tool call that reached it.
     action succeed(self, r: Run) -> State {
         require self.runs[r] == Running;
         require self.phase == Live || self.phase == Disposing;
-        self.report(r, Value)
+        let own: Set<Outcome> = {Value};
+        let o = one_of(own | {Returned(c) for c: Call if self.got(c, r)});
+        self.report(r, o)
     }
 
     // The program runs past the timeout. Its bindings keep running.
@@ -207,12 +244,18 @@ impl State {
             Unused => false,
             Released(_r) => false,
             Done => false,
+            Delivered(_r) => false,
+            Late(_r) => false,
         }
     }
 
-    // No tool result reaches a program after dispose() was called.
+    // execute() never resolves with a tool result that reached the program after dispose().
     fn no_result_after_dispose(self) -> Bool {
-        !self.late
+        all r: Run {
+            all c: Call {
+                self.runs[r] == Reported(Returned(c)) ==> self.calls[c] != Late(r)
+            }
+        }
     }
 
     // execute() resolves at most once for each run.
@@ -259,7 +302,7 @@ model disposes {
 }
 
 // Without the release, a binding that returns while the VM still runs the program hands
-// its result to the program. agentOS stops the program as soon as vm.dispose() starts, but
+// its result to the program, which can return it. agentOS stops the program as soon as vm.dispose() starts, but
 // the spec does not rely on that: the release alone keeps the result out.
 model no_release {
     ..driver;

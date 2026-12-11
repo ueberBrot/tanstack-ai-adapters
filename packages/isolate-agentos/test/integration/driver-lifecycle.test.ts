@@ -24,13 +24,20 @@ const failures = new Map([
   ["TimeoutError", { action: "time_out", outcome: "Timeout" }],
 ]);
 
-const outcomeOf = ({ error, success }: ExecutionResult) =>
-  success
-    ? { action: "succeed", outcome: "Value" }
-    : (failures.get(error?.name ?? "") ?? {
-        action: "fail",
-        outcome: error?.name,
-      });
+const outcomeOf = ({ error, success, value }: ExecutionResult) => {
+  if (success) {
+    const returned = callName.safeParse(value);
+
+    return {
+      action: "succeed",
+      outcome: returned.success ? { Returned: returned.data } : "Value",
+    };
+  }
+
+  return (
+    failures.get(error?.name ?? "") ?? { action: "fail", outcome: error?.name }
+  );
+};
 
 const traceOutcome = async (trace: Trace) => {
   const { outcome } = await runSpockTrace(
@@ -51,7 +58,7 @@ const observe = async ({ timeout = 10_000 } = {}) => {
   const calls = new Map<
     CallName,
     {
-      answer: PromiseWithResolvers<number>;
+      answer: PromiseWithResolvers<null>;
       finished: PromiseWithResolvers<null>;
       started: PromiseWithResolvers<null>;
     }
@@ -65,7 +72,7 @@ const observe = async ({ timeout = 10_000 } = {}) => {
     }
 
     const created = {
-      answer: Promise.withResolvers<number>(),
+      answer: Promise.withResolvers<null>(),
       finished: Promise.withResolvers<null>(),
       started: Promise.withResolvers<null>(),
     };
@@ -76,7 +83,7 @@ const observe = async ({ timeout = 10_000 } = {}) => {
   };
 
   const wait: ToolBinding = {
-    description: "Returns what the test answers",
+    description: "Returns the name of its call once the test answers it",
     execute: async (args) => {
       const { call, run } = toolArgs.parse(args);
       const pending = callOf(call);
@@ -85,13 +92,13 @@ const observe = async ({ timeout = 10_000 } = {}) => {
 
       pending.started.resolve(null);
 
-      const value = await pending.answer.promise;
+      await pending.answer.promise;
 
-      trace.step("finish_tool", [call], { [`calls[${call}]`]: "Done" });
+      trace.step("finish_tool", [call]);
 
       pending.finished.resolve(null);
 
-      return value;
+      return call;
     },
     inputSchema: { properties: {}, type: "object" },
     name: "wait",
@@ -109,8 +116,8 @@ const observe = async ({ timeout = 10_000 } = {}) => {
   let disposed = false;
 
   return {
-    answer: async (name: CallName, value: number) => {
-      callOf(name).answer.resolve(value);
+    answer: async (name: CallName) => {
+      callOf(name).answer.resolve(null);
 
       await callOf(name).finished.promise;
     },
@@ -155,30 +162,30 @@ const observe = async ({ timeout = 10_000 } = {}) => {
     started: async (name: CallName) => {
       await callOf(name).started.promise;
     },
+    tornDown: () => disposed,
     trace,
   };
 };
 
 describe.concurrent("driver lifecycle against spec/agentos-driver.spock", () => {
-  it("runs a program that calls two tools, then disposes", async () => {
+  it("runs a program that returns the result of its second tool call, then disposes", async () => {
     const driver = await observe();
 
     const run = driver.execute(
       "r1",
       `
-        const a = await wait({ run: "r1", call: "c1" });
-        const b = await wait({ run: "r1", call: "c2" });
-        return a + b;
+        await wait({ run: "r1", call: "c1" });
+        return await wait({ run: "r1", call: "c2" });
       `
     );
 
     await driver.started("c1");
 
-    await driver.answer("c1", 1);
+    await driver.answer("c1");
 
     await driver.started("c2");
 
-    await driver.answer("c2", 2);
+    await driver.answer("c2");
 
     await run;
 
@@ -203,7 +210,7 @@ describe.concurrent("driver lifecycle against spec/agentos-driver.spock", () => 
 
     await driver.dispose();
 
-    await driver.answer("c1", 1);
+    await driver.answer("c1");
 
     await expect(traceOutcome(driver.trace)).resolves.toStrictEqual({
       kind: "matches",
@@ -222,9 +229,32 @@ describe.concurrent("driver lifecycle against spec/agentos-driver.spock", () => 
 
     await driver.dispose();
 
-    await driver.answer("c1", 1);
+    await driver.answer("c1");
 
     await run;
+
+    await expect(traceOutcome(driver.trace)).resolves.toStrictEqual({
+      kind: "matches",
+    });
+  });
+
+  it("answers a tool call while dispose is still in flight", async () => {
+    const driver = await observe();
+
+    const run = driver.execute(
+      "r1",
+      'return await wait({ run: "r1", call: "c1" })'
+    );
+
+    await driver.started("c1");
+
+    const disposal = driver.dispose();
+
+    await driver.answer("c1");
+
+    expect(driver.tornDown()).toBeFalsy();
+
+    await Promise.all([run, disposal]);
 
     await expect(traceOutcome(driver.trace)).resolves.toStrictEqual({
       kind: "matches",
