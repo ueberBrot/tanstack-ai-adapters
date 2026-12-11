@@ -64,10 +64,12 @@ const runWorker = async ({ driver, execArgv = [], name, runtime }: Setup) =>
       const output = yield* Stream.mkString(Stream.decodeText(worker.stdout));
       const result = output.trimEnd().split("\n").at(-1) ?? "";
 
-      yield* worker.exitCode;
+      const exitCode = yield* worker.exitCode;
 
-      if (result === "") {
-        return yield* Effect.die(new Error(`${name} stopped without a result`));
+      if (exitCode !== 0 || result === "") {
+        return yield* Effect.die(
+          new Error(`${name} stopped without a result, exit code ${exitCode}`)
+        );
       }
 
       return resultSchema.parse(JSON.parse(result));
