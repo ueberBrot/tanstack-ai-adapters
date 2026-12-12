@@ -1,15 +1,24 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
-import { describe, expect, it } from "@effect/vitest";
+import { afterAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Socket from "effect/socket/Socket";
-import { createTrace } from "vitest-spock";
+import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
-import { onHost, plainHttpUrl, startUpstream } from "./seatbelt.test-utils.ts";
+import {
+  isRunning,
+  leaveTheGroup,
+  onHost,
+  plainHttpUrl,
+  quote,
+  startUpstream,
+  tunnelThrough,
+} from "./seatbelt.test-utils.ts";
 
 type Box = "b1" | "b2";
 
@@ -31,8 +40,23 @@ const secretName = "K1_SECRET";
 
 const secretValue = "real-k1-value";
 
+const looseRecord = JSON.stringify({
+  network: true,
+  workspaceRoot: "/workspace",
+  writeWorkspace: true,
+});
+
+const bugModelOnly = [
+  "follow_redirect",
+  "orphan_request",
+  "orphan_through",
+  "tamper_record",
+];
+
+const coverage = createCoverageTracker();
+
 const traceOutcome = async (trace: Trace) => {
-  const { outcome } = await runSpockTrace(
+  const report = await runSpockTrace(
     {
       model: "provider",
       ndjson: trace.toNdjson(),
@@ -41,7 +65,31 @@ const traceOutcome = async (trace: Trace) => {
     { rootDir: repository }
   );
 
-  return outcome;
+  if (report.outcome.kind === "matches") {
+    coverage.record(report, trace.lines());
+  }
+
+  return report.outcome;
+};
+
+const withStepAt = (
+  trace: Trace,
+  at: number,
+  action: string,
+  args: unknown[]
+) => {
+  const lines = trace.lines();
+  const changed = createTrace();
+
+  for (const line of [
+    ...lines.slice(0, at),
+    { action, args },
+    ...lines.slice(at),
+  ]) {
+    changed.push(line);
+  }
+
+  return changed;
 };
 
 const refusesConnections = async (proxyUrl: string) => {
@@ -59,7 +107,57 @@ const refusesConnections = async (proxyUrl: string) => {
   );
 };
 
-const observe = (upstreams: Readonly<Record<Host, Upstream>>) => {
+const makeKept = async () =>
+  await onHost(
+    Effect.gen(function* makeFolder() {
+      const fs = yield* FileSystem.FileSystem;
+
+      return yield* fs.realPath(
+        yield* fs.makeTempDirectory({ prefix: "seatbelt-lifecycle-" })
+      );
+    })
+  );
+
+const removeKept = async (kept: string) => {
+  await onHost(
+    Effect.gen(function* removeFolder() {
+      const fs = yield* FileSystem.FileSystem;
+
+      yield* fs.remove(kept, { force: true, recursive: true });
+    })
+  );
+};
+
+const viaProxyIn = (file: string) => `-x "$(cat ${quote(file)})"`;
+
+const readHostFile = async (file: string) =>
+  await onHost(
+    Effect.gen(function* read() {
+      const fs = yield* FileSystem.FileSystem;
+
+      return (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "";
+    })
+  );
+
+const writeHostFile = async (file: string, text: string) => {
+  await onHost(
+    Effect.gen(function* write() {
+      const fs = yield* FileSystem.FileSystem;
+
+      yield* fs.writeFileString(file, text);
+    })
+  );
+};
+
+const receivedPaths = async (upstream: Upstream) => {
+  const events = await Promise.all(
+    Array.from({ length: upstream.seen() }, async () => await upstream.next())
+  );
+
+  return events.map(({ path }) => path);
+};
+
+const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
   const trace = createTrace({
     "phase[b1]": "Absent",
     "phase[b2]": "Absent",
@@ -67,19 +165,26 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>) => {
   });
 
   const provider: SandboxProvider = seatbeltSandbox({
+    baseDir: `${kept}/boxes`,
+    filesystem: { allowWrite: [kept] },
     network: { allow: ["127.0.0.1"] },
     passEnv: [secretName],
+    removeOnDestroy: false,
     secrets: { deny: { env: [secretName] } },
   });
 
   const boxes = new Map<Box, SandboxHandle>();
   const destroys = new Map<Box, number>();
   const proxies = new Map<Box, string>();
+  const orphans: number[] = [];
+  let proxyUp = false;
 
   const urls: Record<Host, string> = {
     h1: plainHttpUrl(`127.0.0.1:${upstreams.h1.port}`),
     h2: plainHttpUrl(`[::1]:${upstreams.h2.port}`),
   };
+
+  const fileIn = (name: string) => [kept, name].join("/");
 
   const boxOf = (box: Box) => {
     const handle = boxes.get(box);
@@ -91,25 +196,86 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>) => {
     return handle;
   };
 
+  const channelOf = (box: Box) =>
+    `127.0.0.1:${new URL(proxies.get(box) ?? "").port}`;
+
   const curl = (host: Host, claim: Box, path = "/") =>
     `curl -s --max-time 10 -H 'X-Sandbox: ${claim}' '${urls[host]}${path.slice(1)}'`;
 
+  const lookAround = async (box: Box, handle: SandboxHandle) => {
+    const { stdout } = await handle.process.exec(
+      `env | grep -c ${secretName}=; echo "$HTTP_PROXY"`
+    );
+
+    const [secretCount, proxy = ""] = stdout.trim().split("\n");
+
+    expect(secretCount).toBe("0");
+
+    if (proxy === "") {
+      proxies.delete(box);
+    } else {
+      proxies.set(box, proxy);
+    }
+
+    return proxy === "" ? [] : ["h1"];
+  };
+
+  const recordKept = async (
+    box: Box,
+    target: Box,
+    record: string,
+    before: string
+  ) => {
+    const after = await readHostFile(record);
+
+    if (after !== before) {
+      trace.step("tamper_record", [box, target]);
+    }
+
+    expect(after).toBe(before);
+  };
+
+  const destroy = async (box: Box) => {
+    const count = Math.min((destroys.get(box) ?? 0) + 1, 2);
+
+    await boxOf(box).destroy();
+
+    destroys.set(box, count);
+
+    trace.step("destroy", [box], {
+      [`command[${box}]`]: "Idle",
+      [`destroys[${box}]`]: count,
+      [`phase[${box}]`]: "Destroyed",
+    });
+  };
+
   return {
-    create: async (box: Box) => {
-      if (boxes.size === 0) {
+    destroy,
+    fileIn,
+    trace,
+    create: async (box: Box, networkDenied = false) => {
+      if (!proxyUp) {
         trace.step("start_proxy", { proxy: "Up" });
+
+        proxyUp = true;
       }
 
       trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
 
-      const handle = await provider.create({
-        env: { [secretName]: secretValue },
-      });
+      const env = { [secretName]: secretValue };
+
+      const handle = await provider.create(
+        networkDenied
+          ? { env, policy: { capabilities: { network: "deny" } } }
+          : { env }
+      );
 
       boxes.set(box, handle);
 
+      const allowed = await lookAround(box, handle);
+
       trace.step("create", [box], {
-        [`allowed[${box}]`]: ["h1"],
+        [`allowed[${box}]`]: allowed,
         [`env[${box}]`]: [],
         [`phase[${box}]`]: "Live",
         [`secrets[${box}]`]: [["k1", "Denied"]],
@@ -117,31 +283,82 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>) => {
 
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      const { stdout } = await handle.process.exec(
-        `env | grep -c ${secretName}=; echo "$HTTP_PROXY"`
-      );
-
-      const [secretCount, proxy] = stdout.trim().split("\n");
-
-      expect(secretCount).toBe("0");
-
-      proxies.set(box, proxy ?? "");
-
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
-    destroy: async (box: Box) => {
-      const count = Math.min((destroys.get(box) ?? 0) + 1, 2);
-
-      await boxOf(box).destroy();
-
-      destroys.set(box, count);
-
-      trace.step("destroy", [box], {
-        [`command[${box}]`]: "Idle",
-        [`destroys[${box}]`]: count,
-        [`phase[${box}]`]: "Destroyed",
-      });
+    recordOf: async (box: Box) =>
+      await readHostFile(`${boxOf(box).id}/sandbox.json`),
+    killOrphans: () => {
+      for (const pid of orphans.filter(isRunning)) {
+        process.kill(pid, "SIGKILL");
+      }
     },
+    leaveGroup: async (box: Box, name: string, steps: readonly string[]) => {
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      const pidFile = fileIn(`${name}.pid`);
+      const goFile = fileIn(`${name}.go`);
+      const doneFile = fileIn(`${name}.done`);
+
+      await boxOf(box).process.exec(
+        leaveTheGroup(
+          [
+            `echo $$ > ${quote(pidFile)}`,
+            `while [ ! -e ${quote(goFile)} ]; do sleep 0.05; done`,
+            ...steps,
+            `echo done > ${quote(doneFile)}`,
+          ].join("; ")
+        )
+      );
+
+      trace.step("leave_group", [box], { [`escaped[${box}]`]: true });
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+
+      await expect.poll(async () => await readHostFile(pidFile)).not.toBe("");
+
+      const pid = Number(await readHostFile(pidFile));
+
+      orphans.push(pid);
+
+      return {
+        go: async () => {
+          await writeHostFile(goFile, "");
+
+          await expect
+            .poll(async () => await readHostFile(doneFile))
+            .toBe("done\n");
+        },
+        pid,
+      };
+    },
+    orphanTampered: async (box: Box, target: Box, before: string) => {
+      await recordKept(box, target, `${boxOf(target).id}/sandbox.json`, before);
+    },
+    orphanSent: async (
+      box: Box,
+      host: Host,
+      through: Box,
+      results: Readonly<Record<"own" | "through", string>>
+    ) => {
+      const paths = await receivedPaths(upstreams[host]);
+
+      if (paths.includes("/orphan-own")) {
+        trace.step("orphan_request", [box, host]);
+      }
+
+      if (paths.includes("/orphan-through")) {
+        trace.step("orphan_through", [box, through, host]);
+      }
+
+      expect(results).toStrictEqual({ own: "000", through: "000" });
+    },
+    proxyOf: (box: Box) => proxies.get(box) ?? "",
+    statusOf: (host: Host, path: string, flags = "") =>
+      [
+        "curl -s -o /dev/null -w '%{http_code}' --max-time 3",
+        flags,
+        quote(urls[host] + path),
+      ].join(" "),
     request: async (box: Box, host: Host, claim: Box) => {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
@@ -180,6 +397,31 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>) => {
 
       return pending;
     },
+    resume: async (box: Box) => {
+      const handle = await provider.resume({ id: boxOf(box).id });
+
+      expect(handle).not.toBeNull();
+
+      if (handle === null) {
+        return;
+      }
+
+      boxes.set(box, handle);
+
+      destroys.set(box, 0);
+
+      const allowed = await lookAround(box, handle);
+
+      trace.step("resume", [box], {
+        [`allowed[${box}]`]: allowed,
+        [`destroys[${box}]`]: 0,
+        [`phase[${box}]`]: "Live",
+      });
+
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+    },
     stopped: async () => {
       trace.step("stop_proxy", { proxy: "Stopped" });
 
@@ -189,21 +431,86 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>) => {
         )
       );
     },
-    trace,
+    tamper: async (box: Box, target: Box) => {
+      const record = `${boxOf(target).id}/sandbox.json`;
+
+      const before = await readHostFile(record);
+
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      await boxOf(box).process.exec(
+        `printf %s ${quote(looseRecord)} > ${quote(record)}`
+      );
+
+      await recordKept(box, target, record, before);
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+    },
+    tunnel: async (box: Box, host: Host, through: Box) => {
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      const { stdout } = await boxOf(box).process.exec(
+        tunnelThrough(
+          channelOf(through),
+          `${urls[host]}tunnel`,
+          `upstream-${host}`
+        )
+      );
+
+      trace.step("send_through", [box, host, through]);
+
+      if (stdout.endsWith(" reached\n")) {
+        trace.step("forward", [box], {
+          wire: { Some: { from: box, payload: "Plain", host } },
+        });
+      } else {
+        expect(stdout).toBe("HTTP/1.1 403 Forbidden blocked\n");
+
+        trace.step("block", [box], { [`command[${box}]`]: "Running" });
+      }
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+    },
   };
 };
+
+const bothUpstreams = async () => ({
+  h1: await startUpstream("127.0.0.1", "upstream-h1"),
+  h2: await startUpstream("::1", "upstream-h2"),
+});
+
+const closeUpstreams = async (upstreams: Readonly<Record<Host, Upstream>>) => {
+  await upstreams.h1.close();
+
+  await upstreams.h2.close();
+};
+
+const matches = { kind: "matches" };
 
 describe.skipIf(process.platform !== "darwin")(
   "sandbox lifecycle against spec/sandbox-native.spock",
   () => {
+    afterAll(() => {
+      const { leafActions } = coverage.snapshot();
+      const exempt = new Set(bugModelOnly.map((name) => `State::${name}`));
+      const unknown = [...exempt].filter((name) => !leafActions.includes(name));
+
+      if (unknown.length > 0) {
+        throw new Error(`not actions of the spec: ${unknown.join(", ")}`);
+      }
+
+      coverage.assertCoverage({
+        requireActions: leafActions.filter((name) => !exempt.has(name)),
+      });
+    });
+
     it("drives two sandboxes on one proxy through requests, a request in flight and double destroys", async () => {
-      const upstreams = {
-        h1: await startUpstream("127.0.0.1", "upstream-h1"),
-        h2: await startUpstream("::1", "upstream-h2"),
-      };
+      const upstreams = await bothUpstreams();
+
+      const kept = await makeKept();
 
       try {
-        const run = observe(upstreams);
+        const run = observe(upstreams, kept);
 
         await run.create("b1");
 
@@ -240,13 +547,111 @@ describe.skipIf(process.platform !== "darwin")(
 
         await expect(run.stopped()).resolves.toStrictEqual([true, true]);
 
-        await expect(traceOutcome(run.trace)).resolves.toStrictEqual({
-          kind: "matches",
-        });
+        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
       } finally {
-        await upstreams.h1.close();
+        await closeUpstreams(upstreams);
 
-        await upstreams.h2.close();
+        await removeKept(kept);
+      }
+    });
+
+    it("refuses a tunnel into another sandbox's channel or its own, and keeps a process that left its group off every channel after destroy()", async () => {
+      const upstreams = await bothUpstreams();
+
+      const kept = await makeKept();
+
+      const run = observe(upstreams, kept);
+
+      try {
+        await run.create("b1");
+
+        await run.create("b2");
+
+        await run.tunnel("b1", "h1", "b2");
+
+        await run.tunnel("b1", "h1", "b1");
+
+        const ownFile = run.fileIn("own.txt");
+        const throughFile = run.fileIn("through.txt");
+        const otherProxyFile = run.fileIn("other-proxy.txt");
+
+        const orphan = await run.leaveGroup("b1", "net", [
+          `${run.statusOf("h1", "orphan-own")} > ${quote(ownFile)}`,
+          `${run.statusOf("h1", "orphan-through", viaProxyIn(otherProxyFile))} > ${quote(throughFile)}`,
+        ]);
+
+        const oldProxy = run.proxyOf("b1");
+
+        await run.destroy("b1");
+
+        expect(isRunning(orphan.pid)).toBeTruthy();
+
+        expect(run.proxyOf("b2")).not.toBe(oldProxy);
+
+        await writeHostFile(otherProxyFile, run.proxyOf("b2"));
+
+        const before = run.trace.length;
+
+        await orphan.go();
+
+        await run.orphanSent("b1", "h1", "b2", {
+          own: await readHostFile(ownFile),
+          through: await readHostFile(throughFile),
+        });
+
+        await run.tunnel("b2", "h1", "b1");
+
+        await run.destroy("b2");
+
+        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+
+        await expect(
+          traceOutcome(withStepAt(run.trace, before, "forward", ["b1"]))
+        ).resolves.toMatchObject({ kind: "diverges", line: before + 1 });
+      } finally {
+        run.killOrphans();
+
+        await closeUpstreams(upstreams);
+
+        await removeKept(kept);
+      }
+    });
+
+    it("keeps the record of a sandbox without network from a command and from a process that left its group, so resume() gives no network", async () => {
+      const upstreams = await bothUpstreams();
+
+      const kept = await makeKept();
+
+      const run = observe(upstreams, kept);
+
+      try {
+        await run.create("b1", true);
+
+        const before = await run.recordOf("b1");
+
+        await run.tamper("b1", "b1");
+
+        const orphan = await run.leaveGroup("b1", "record", [
+          `printf %s ${quote(looseRecord)} > "$PWD/../sandbox.json"`,
+        ]);
+
+        await run.destroy("b1");
+
+        await orphan.go();
+
+        await run.orphanTampered("b1", "b1", before);
+
+        await run.resume("b1");
+
+        await run.destroy("b1");
+
+        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+      } finally {
+        run.killOrphans();
+
+        await closeUpstreams(upstreams);
+
+        await removeKept(kept);
       }
     });
   }
