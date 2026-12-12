@@ -3,8 +3,8 @@ import type { ExecutionResult, ToolBinding } from "@tanstack/ai-code-mode";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
-import { createTrace } from "vitest-spock";
+import { afterAll, describe, expect, it } from "vite-plus/test";
+import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
@@ -46,8 +46,10 @@ const outcomeOf = ({ error, success, value }: ExecutionResult) => {
   );
 };
 
+const coverage = createCoverageTracker();
+
 const traceOutcome = async (trace: Trace) => {
-  const { outcome } = await runSpockTrace(
+  const report = await runSpockTrace(
     {
       model: "driver",
       ndjson: trace.toNdjson(),
@@ -56,7 +58,11 @@ const traceOutcome = async (trace: Trace) => {
     { rootDir: repository }
   );
 
-  return outcome;
+  if (report.outcome.kind === "matches") {
+    coverage.record(report, trace.lines());
+  }
+
+  return report.outcome;
 };
 
 const observe = async ({ timeout = 10_000 } = {}) => {
@@ -180,6 +186,16 @@ const observe = async ({ timeout = 10_000 } = {}) => {
 };
 
 describe.concurrent("driver lifecycle against spec/agentos-driver.spock", () => {
+  afterAll(() => {
+    const { leafActions } = coverage.snapshot();
+
+    if (leafActions.length === 0) {
+      throw new Error("spock reported no action of the spec");
+    }
+
+    coverage.assertCoverage({ requireActions: leafActions });
+  });
+
   it("runs a program that returns the result of its second tool call, then disposes", async () => {
     const driver = await observe();
 
