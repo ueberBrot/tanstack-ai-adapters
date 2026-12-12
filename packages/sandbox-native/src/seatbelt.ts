@@ -36,19 +36,19 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import { unsupportedPlatform } from "./availability.ts";
-import { acceptBridges, runBridgeProvisioner } from "./bridges.ts";
-import { makeSandboxFs } from "./files.ts";
 import { decodeOptions } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
 import { makeSharedProxy } from "./proxy.ts";
 import type { SharedProxy } from "./proxy.ts";
+import { acceptBridges, runBridgeProvisioner } from "./sandbox/bridges.ts";
+import { makeSandboxFs } from "./sandbox/files.ts";
 import {
   collectText,
   exitCodeOf,
   makeSandbox,
   signalWithNumber,
-} from "./sandbox.ts";
-import type { Sandbox } from "./sandbox.ts";
+} from "./sandbox/sandbox.ts";
+import type { Sandbox } from "./sandbox/sandbox.ts";
 import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
 
 export { NativeSandboxUnavailableError } from "./unavailable-error.ts";

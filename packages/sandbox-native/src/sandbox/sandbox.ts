@@ -15,13 +15,13 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { missingSandboxExec, sandboxExec } from "./availability.ts";
-import { commandEnvironment, keptHostVariables } from "./environment.ts";
-import { expandHome } from "./options.ts";
-import type { SeatbeltConfig } from "./options.ts";
-import { seatbeltProfile } from "./profile.ts";
-import type { Network } from "./profile.ts";
-import type { SharedProxy } from "./proxy.ts";
+import { missingSandboxExec, sandboxExec } from "../availability.ts";
+import { commandEnvironment, keptHostVariables } from "../environment.ts";
+import { expandHome } from "../options.ts";
+import type { SeatbeltConfig } from "../options.ts";
+import { seatbeltProfile } from "../profile.ts";
+import type { Network } from "../profile.ts";
+import type { SharedProxy } from "../proxy.ts";
 import { canonicalPath, makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
