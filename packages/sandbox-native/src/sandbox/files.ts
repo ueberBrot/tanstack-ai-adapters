@@ -164,7 +164,7 @@ export const makeSandboxFs = (
         ),
         options?.signal
       ),
-    lstat: async (path, options) => {
+    lstat: async (path, options) =>
       await run(
         Effect.flatMap(
           Effect.flatMap(toHost(path), (host) => file(scripts.lstat, [host])),
@@ -179,8 +179,7 @@ export const makeSandboxFs = (
                 )
         ),
         options?.signal
-      );
-    },
+      ),
     mkdir: async (path, options) => {
       await run(operate("mkdir", [path]), options?.signal);
     },
