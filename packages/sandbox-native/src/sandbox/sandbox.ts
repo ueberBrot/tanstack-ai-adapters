@@ -29,11 +29,7 @@ import {
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
 import { makeFolderWatch } from "./watch.ts";
-import {
-  canonicalPath,
-  makeWorkspacePaths,
-  withCanonicalParent,
-} from "./workspace.ts";
+import { canonicalPath, makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
 
@@ -77,7 +73,12 @@ const prepareFolders = (
       : "";
 
     const prepareInRoot = fileCommandRunner(
-      fileProfile({ folders: [root], pinned: [], unreadable: [] }),
+      fileProfile({
+        folders: [root],
+        linkFree: [],
+        pinned: [],
+        unreadable: [],
+      }),
       "/"
     );
 
@@ -251,17 +252,20 @@ export const makeSandbox = (
         ]),
       ];
 
+      const listed = yield* Effect.all(config.allowWrite.map(canonicalPath));
+
       const writable = [
         ...(access.writeWorkspace ? [workspace] : []),
         home,
         temp,
-        ...(yield* Effect.all(config.allowWrite.map(withCanonicalParent))),
+        ...listed,
       ];
 
       const own = [workspace, home, temp];
 
       const profile = seatbeltProfile({
         keychain: config.keychain,
+        linkFree: listed,
         pinned: own,
         network,
         unreadable,
@@ -269,7 +273,12 @@ export const makeSandbox = (
       });
 
       const file = fileCommandRunner(
-        fileProfile({ folders: own, pinned: own, unreadable }),
+        fileProfile({
+          folders: own,
+          linkFree: listed,
+          pinned: own,
+          unreadable,
+        }),
         temp
       );
 

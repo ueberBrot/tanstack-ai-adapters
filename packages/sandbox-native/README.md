@@ -63,7 +63,7 @@ All options are optional. A path is absolute or starts with `~/`.
 | `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |
 | `secrets.deny.env` | Environment variables that never reach a command, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. |
 | `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`, `~/.kube`, `~/.netrc` and, unless `keychain` is `true`, `~/Library/Keychains`. |
-| `filesystem.allowWrite` | More folders and files that commands may write. A path that is a symbolic link opens only the link, not its target. |
+| `filesystem.allowWrite` | More folders and files that commands may write. Commands cannot put a symbolic link in place of an entry or of a folder above it. |
 | `keychain` | Lets commands use your login Keychain. Defaults to `false`. See the warning below. |
 
 > [!WARNING]

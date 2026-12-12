@@ -4,6 +4,7 @@ export type Network =
 
 export interface ProfileInput {
   readonly keychain: boolean;
+  readonly linkFree: readonly string[];
   readonly network: Network;
   readonly pinned: readonly string[];
   readonly writable: readonly string[];
@@ -83,6 +84,25 @@ const globalNames = (names: readonly string[]) =>
 const keepInPlace = (pinned: readonly string[]) =>
   rule("deny file-write-unlink file-write-create", literals(pinned));
 
+const noLinksAt = (paths: readonly string[]) => {
+  const places = [
+    ...new Set(
+      paths.flatMap((path) => [...ancestorsThatMustNotBeRenamed(path), path])
+    ),
+  ];
+
+  return places.length === 0
+    ? []
+    : [
+        "(deny file-write-create",
+        "  (require-all",
+        "    (vnode-type SYMLINK)",
+        "    (require-any",
+        ...literals(places).map((filter) => `      ${filter}`),
+        "    )))",
+      ];
+};
+
 const devices = [
   '(literal "/dev/null")',
   '(literal "/dev/zero")',
@@ -101,6 +121,7 @@ const outboundTo = (port: number) => {
 
 export const seatbeltProfile = ({
   keychain,
+  linkFree,
   network,
   pinned,
   unreadable,
@@ -117,6 +138,7 @@ export const seatbeltProfile = ({
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths(writable)),
     ...keepInPlace(pinned),
+    ...noLinksAt(linkFree),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(
@@ -129,6 +151,7 @@ export const seatbeltProfile = ({
 
 export interface FileProfileInput {
   readonly folders: readonly string[];
+  readonly linkFree: readonly string[];
   readonly pinned: readonly string[];
   readonly unreadable: readonly string[];
 }
@@ -143,6 +166,7 @@ const systemFiles = [
 
 export const fileProfile = ({
   folders,
+  linkFree,
   pinned,
   unreadable,
 }: FileProfileInput) =>
@@ -157,6 +181,7 @@ export const fileProfile = ({
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read* file-write*", subpaths(folders)),
     ...keepInPlace(pinned),
+    ...noLinksAt(linkFree),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(
       "deny file-write-unlink",

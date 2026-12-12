@@ -137,7 +137,7 @@ export const removeFolders = (folders: readonly string[]) =>
     const own = yield* Effect.all(folders.map(withCanonicalParent));
 
     const removeOwn = fileCommandRunner(
-      fileProfile({ folders: own, pinned: [], unreadable: [] }),
+      fileProfile({ folders: own, linkFree: [], pinned: [], unreadable: [] }),
       "/"
     );
 
