@@ -66,6 +66,9 @@ socket.on("close", () => {
   console.log(received.split("\\r\\n")[0] + (received.includes("only-the-other-allows") ? " reached" : " blocked"));
 });`;
 
+const listKeychains =
+  'ls -A "$HOME/Library"; security list-keychains -d user 2>&1';
+
 const proxyOf = async (box: SandboxHandle) => {
   const { stdout } = await box.process.exec('printf %s "$HTTP_PROXY"');
 
@@ -643,6 +646,12 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(isRunning(spawnedChild)).toBeFalsy();
 
     await expect(spawned.wait()).resolves.toBe(143);
+  });
+
+  it("keeps the login Keychain closed by default", async () => {
+    const { stdout } = await sandbox.process.exec(listKeychains);
+
+    expect(stdout).not.toMatch(/Keychains|login\.keychain/u);
   });
 
   it("refuses spawn() with an aborted signal and starts nothing", async () => {
