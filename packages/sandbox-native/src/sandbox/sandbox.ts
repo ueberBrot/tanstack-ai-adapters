@@ -263,10 +263,18 @@ export const makeSandbox = (
 
       const own = [workspace, home, temp];
 
+      const linkFree = [
+        ...new Set([
+          ...listed,
+          ...config.allowWrite,
+          ...Option.toArray(config.dir),
+        ]),
+      ];
+
       const profile = seatbeltProfile({
         keychain: config.keychain,
-        linkFree: listed,
         pinned: own,
+        linkFree,
         network,
         unreadable,
         writable,
@@ -275,8 +283,8 @@ export const makeSandbox = (
       const file = fileCommandRunner(
         fileProfile({
           folders: own,
-          linkFree: listed,
           pinned: own,
+          linkFree,
           unreadable,
         }),
         temp

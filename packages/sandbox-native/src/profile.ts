@@ -21,7 +21,7 @@ export const sbplString = (text: string) =>
     .replaceAll(quote, backslash + quote) +
   quote;
 
-const ancestorsThatMustNotBeRenamed = (path: string) => {
+const foldersAbove = (path: string) => {
   const parts = path.split("/").filter((part) => part.length > 0);
 
   return parts.map((_part, index) => `/${parts.slice(0, index).join("/")}`);
@@ -81,27 +81,28 @@ const keychainServices = ["com.apple.securityd.xpc"];
 const globalNames = (names: readonly string[]) =>
   names.map((name) => `(global-name ${sbplString(name)})`);
 
-const keepInPlace = (pinned: readonly string[]) =>
-  rule("deny file-write-unlink file-write-create", literals(pinned));
+const keepInPlace = (pinned: readonly string[], linkFree: readonly string[]) =>
+  rule(
+    "deny file-write-unlink file-write-create",
+    literals([
+      ...new Set([
+        ...pinned,
+        ...[...pinned, ...linkFree].flatMap(foldersAbove),
+      ]),
+    ])
+  );
 
-const noLinksAt = (paths: readonly string[]) => {
-  const places = [
-    ...new Set(
-      paths.flatMap((path) => [...ancestorsThatMustNotBeRenamed(path), path])
-    ),
-  ];
-
-  return places.length === 0
+const noLinksAt = (paths: readonly string[]) =>
+  paths.length === 0
     ? []
     : [
         "(deny file-write-create",
         "  (require-all",
         "    (vnode-type SYMLINK)",
         "    (require-any",
-        ...literals(places).map((filter) => `      ${filter}`),
+        ...literals([...new Set(paths)]).map((filter) => `      ${filter}`),
         "    )))",
       ];
-};
 
 const devices = [
   '(literal "/dev/null")',
@@ -137,13 +138,13 @@ export const seatbeltProfile = ({
     ),
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths(writable)),
-    ...keepInPlace(pinned),
+    ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(
       "deny file-write-unlink",
-      literals([...new Set(unreadable.flatMap(ancestorsThatMustNotBeRenamed))])
+      literals([...new Set(unreadable.flatMap(foldersAbove))])
     ),
     ...(network._tag === "Offline" ? [] : [outboundTo(network.port)]),
     "",
@@ -180,12 +181,12 @@ export const fileProfile = ({
     ...rule("allow file-read*", systemFiles),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read* file-write*", subpaths(folders)),
-    ...keepInPlace(pinned),
+    ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(
       "deny file-write-unlink",
-      literals([...new Set(unreadable.flatMap(ancestorsThatMustNotBeRenamed))])
+      literals([...new Set(unreadable.flatMap(foldersAbove))])
     ),
     "",
   ].join("\n");
