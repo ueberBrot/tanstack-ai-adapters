@@ -29,7 +29,11 @@ import {
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
 import { makeFolderWatch } from "./watch.ts";
-import { canonicalPath, makeWorkspacePaths } from "./workspace.ts";
+import {
+  canonicalPath,
+  makeWorkspacePaths,
+  withCanonicalParent,
+} from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
 
@@ -251,7 +255,7 @@ export const makeSandbox = (
         ...(access.writeWorkspace ? [workspace] : []),
         home,
         temp,
-        ...(yield* Effect.all(config.allowWrite.map(canonicalPath))),
+        ...(yield* Effect.all(config.allowWrite.map(withCanonicalParent))),
       ];
 
       const own = [workspace, home, temp];
