@@ -525,6 +525,28 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     await expect(spawned.wait()).resolves.toBe(143);
   });
 
+  it("refuses spawn() with an aborted signal and starts nothing", async () => {
+    const box = await provider.create({});
+
+    try {
+      const reason = new Error("aborted before spawn");
+
+      await expect(
+        box.process.spawn("touch started", {
+          signal: AbortSignal.abort(reason),
+        })
+      ).rejects.toBe(reason);
+
+      const result = await box.process.exec(
+        "sleep 0.3; test -e started && echo started || echo none"
+      );
+
+      expect(result.stdout).toBe("none\n");
+    } finally {
+      await box.destroy();
+    }
+  });
+
   it("returns the same result from a second destroy() and refuses commands after it", async () => {
     const box = await provider.create({});
 
