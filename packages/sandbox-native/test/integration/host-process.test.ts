@@ -95,3 +95,21 @@ describe.skipIf(process.platform !== "darwin").each(runtimes)(
     });
   }
 );
+
+describe.skipIf(process.platform !== "darwin").each(runtimes)(
+  "fs.watch on a case-insensitive volume in a $name host process",
+  ({ command }) => {
+    let output = "";
+
+    beforeAll(async () => {
+      output = await outputOf(command, "watch-case.fixture.ts", "20 seconds");
+    });
+
+    it("reports no name under a denied folder written in another case, and events of a folder named in another case", () => {
+      expect(JSON.parse(output)).toStrictEqual({
+        deniedName: false,
+        otherCase: true,
+      });
+    });
+  }
+);
