@@ -154,7 +154,6 @@ describe("the Seatbelt profile", () => {
 
       const forms = parseSbpl(
         seatbeltProfile({
-          bridgePorts: [],
           network: { _tag: "Proxy", port: proxyPort },
           unreadable,
           writable,
@@ -194,7 +193,6 @@ describe("the Seatbelt profile", () => {
     ([writableParts]) => {
       const forms = parseSbpl(
         seatbeltProfile({
-          bridgePorts: [],
           network: { _tag: "Offline" },
           unreadable: [],
           writable: writableParts.map(toPath),
@@ -208,12 +206,11 @@ describe("the Seatbelt profile", () => {
   );
 
   it.prop(
-    "allows connections only to the proxy and the bridge ports",
-    [Port, Schema.Array(Port)],
-    ([proxyPort, bridgePorts]) => {
+    "allows connections only to the proxy port",
+    [Port],
+    ([proxyPort]) => {
       const forms = parseSbpl(
         seatbeltProfile({
-          bridgePorts,
           network: { _tag: "Proxy", port: proxyPort },
           unreadable: [],
           writable: [],
@@ -224,17 +221,13 @@ describe("the Seatbelt profile", () => {
         .filter((form) => symbolsOf(form).join(" ").startsWith("allow network"))
         .flatMap(stringsIn);
 
-      return (
-        endpoints.join(",") ===
-        [proxyPort, ...bridgePorts].map((port) => `localhost:${port}`).join(",")
-      );
+      return endpoints.join(",") === `localhost:${proxyPort}`;
     }
   );
 
   it("denies by default and allows reads before it denies the secrets", () => {
     const forms = parseSbpl(
       seatbeltProfile({
-        bridgePorts: [],
         network: { _tag: "Proxy", port: 4000 },
         unreadable: ["/Users/me/.ssh"],
         writable: ["/work"],

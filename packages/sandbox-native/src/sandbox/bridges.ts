@@ -36,9 +36,9 @@ export const runBridgeProvisioner = (run: CapabilityContext) =>
       return {
         ...bridge,
         close: async () => {
-          ports.delete(port);
-
-          releasePort(port);
+          if (ports.delete(port)) {
+            releasePort(port);
+          }
 
           await bridge.close();
         },

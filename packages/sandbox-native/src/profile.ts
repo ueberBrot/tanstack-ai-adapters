@@ -3,7 +3,6 @@ export type Network =
   | { readonly _tag: "Proxy"; readonly port: number };
 
 export interface ProfileInput {
-  readonly bridgePorts: readonly number[];
   readonly network: Network;
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
@@ -89,13 +88,7 @@ const outboundTo = (port: number) => {
   return `(allow network-outbound (remote ip ${endpoint}))`;
 };
 
-const networkRules = (network: Network, bridgePorts: readonly number[]) => [
-  ...(network._tag === "Offline" ? [] : [outboundTo(network.port)]),
-  ...bridgePorts.map(outboundTo),
-];
-
 export const seatbeltProfile = ({
-  bridgePorts,
   network,
   unreadable,
   writable,
@@ -112,6 +105,6 @@ export const seatbeltProfile = ({
       "deny file-write-unlink",
       literals([...new Set(unreadable.flatMap(ancestorsThatMustNotBeRenamed))])
     ),
-    ...networkRules(network, bridgePorts),
+    ...(network._tag === "Offline" ? [] : [outboundTo(network.port)]),
     "",
   ].join("\n");

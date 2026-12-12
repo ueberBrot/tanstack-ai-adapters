@@ -93,13 +93,12 @@ const preparedConfig = (config: SeatbeltConfig) =>
   });
 
 interface CommandRunner {
-  readonly bridgePorts: ReadonlySet<number>;
   readonly commands: Scope.Closeable;
   readonly config: SeatbeltConfig;
   readonly home: string;
   readonly host: Readonly<Record<string, string>>;
   readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
-  readonly profile: (bridges: readonly number[]) => string;
+  readonly profile: string;
   readonly network: Network;
   readonly temp: string;
   readonly workspace: string;
@@ -126,7 +125,7 @@ const startCommand = (
 
     const handle = yield* ChildProcess.make(
       sandboxExec,
-      ["-p", runner.profile([...runner.bridgePorts]), "/bin/sh", "-c", command],
+      ["-p", runner.profile, "/bin/sh", "-c", command],
       {
         cwd,
         detached: true,
@@ -255,13 +254,7 @@ export const makeSandbox = (
         ...(yield* Effect.all(config.allowWrite.map(canonicalPath))),
       ];
 
-      const profile = (bridges: readonly number[]) =>
-        seatbeltProfile({
-          bridgePorts: bridges,
-          network,
-          unreadable,
-          writable,
-        });
+      const profile = seatbeltProfile({ network, unreadable, writable });
 
       const paths = yield* makeWorkspacePaths(
         access.workspaceRoot,
@@ -273,7 +266,6 @@ export const makeSandbox = (
       const commands = yield* Scope.fork(scope, "parallel");
 
       const runner: CommandRunner = {
-        bridgePorts,
         commands,
         config,
         home,
