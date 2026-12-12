@@ -18,6 +18,8 @@
 // offers no way to find the processes of one Seatbelt sandbox without native code, so the
 // provider cannot stop such a process. It keeps its Seatbelt rights. destroy() closes the
 // sandbox's proxy channel, and the profile allows no other connection, so it reaches no host.
+// Its profile still names the port of the closed channel, so no later channel in the process
+// may listen on that port: the process would enter that channel and run under its allow-list.
 //
 // Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
@@ -55,6 +57,9 @@ const STOP_WHILE_CREATING: Bool;
 const TUNNEL_TO_CHANNELS: Bool;
 // destroy() leaves the sandbox's proxy channel open. True only in a bug model.
 const KEEP_CHANNEL: Bool;
+// A new channel listens on the port of a channel that an earlier destroy() closed. True only
+// in a bug model.
+const REUSE_PORT: Bool;
 
 type Phase =
     | Absent
@@ -300,6 +305,21 @@ impl State {
         }
     }
 
+    // A process that left its group connects to the port of its closed channel. No channel
+    // listens there, so the connection fails, unless sandbox `t`'s channel took that port.
+    action orphan_through(self, b: Box, t: Box, h: Host) -> State {
+        require REUSE_PORT;
+        require b != t;
+        require self.phase[b] == Destroyed;
+        require self.escaped[b];
+        require self.phase[t] == Live;
+        require h in self.allowed[t];
+        Self {
+            ..self,
+            wire: Some(Delivery { from: b, host: h, payload: Plain }),
+        }
+    }
+
     // The command exits.
     action finish(self, b: Box) -> State {
         require self.command[b] == Running;
@@ -364,6 +384,11 @@ impl State {
             any b: Box,
             h: Host {
                 self.orphan_request(b, h)
+            },
+            any b: Box,
+            t: Box,
+            h: Host {
+                self.orphan_through(b, t, h)
             },
         }
     }
@@ -516,6 +541,7 @@ model provider {
     const STOP_WHILE_CREATING = false;
     const TUNNEL_TO_CHANNELS = false;
     const KEEP_CHANNEL = false;
+    const REUSE_PORT = false;
     init = State::init;
     next = State::next;
     invariants = [
@@ -612,6 +638,17 @@ model tunnel_to_channels {
 model keep_channel {
     ..provider;
     const KEEP_CHANNEL = true;
+    invariants = [];
+    step_properties = [State::only_live_sandboxes_reach_hosts];
+    expect = step_property(State::only_live_sandboxes_reach_hosts);
+}
+
+// A new sandbox's channel listens on the port of a destroyed sandbox's channel, and a process
+// that left the destroyed sandbox's group enters it and reaches a host on the new sandbox's
+// allow-list.
+model reuse_port {
+    ..provider;
+    const REUSE_PORT = true;
     invariants = [];
     step_properties = [State::only_live_sandboxes_reach_hosts];
     expect = step_property(State::only_live_sandboxes_reach_hosts);
