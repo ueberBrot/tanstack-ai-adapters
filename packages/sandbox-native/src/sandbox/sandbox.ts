@@ -29,7 +29,12 @@ import {
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
 import { makeFolderWatch } from "./watch.ts";
-import { canonicalPath, isWithin, makeWorkspacePaths } from "./workspace.ts";
+import {
+  addedWriteFolders,
+  canonicalPath,
+  isWithin,
+  makeWorkspacePaths,
+} from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
 
@@ -253,7 +258,11 @@ export const makeSandbox = (
         ]),
       ];
 
-      const listed = yield* Effect.all(config.allowWrite.map(canonicalPath));
+      const own = [workspace, home, temp];
+
+      const allowWrite = yield* addedWriteFolders(config.allowWrite, own);
+
+      const listed = yield* Effect.all(allowWrite.map(canonicalPath));
 
       const writable = [
         ...(access.writeWorkspace ? [workspace] : []),
@@ -261,14 +270,8 @@ export const makeSandbox = (
         temp,
       ];
 
-      const own = [workspace, home, temp];
-
       const linkFree = [
-        ...new Set([
-          ...listed,
-          ...config.allowWrite,
-          ...Option.toArray(config.dir),
-        ]),
+        ...new Set([...listed, ...allowWrite, ...Option.toArray(config.dir)]),
       ];
 
       const profile = seatbeltProfile({

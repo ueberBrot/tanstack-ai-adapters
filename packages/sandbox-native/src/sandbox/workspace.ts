@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -57,6 +58,109 @@ export const canonicalPath = (path: string) =>
 
       existing = parent;
     }
+  });
+
+const linkLimit = 32;
+
+interface Lookup {
+  readonly end: string;
+  readonly folders: readonly string[];
+}
+
+const lookupOf = (path: string) =>
+  Effect.gen(function* lookup() {
+    const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Path.Path;
+    const folders: string[] = [];
+    let names = path.split("/");
+    let current = "/";
+    let links = 0;
+
+    while (names.length > 0) {
+      const [name = "", ...rest] = names;
+
+      names = rest;
+
+      if (name === "..") {
+        current = paths.dirname(current);
+      } else if (name !== "" && name !== ".") {
+        folders.push(current);
+
+        const next = paths.join(current, name);
+
+        const info = yield* fs.lstat(next).pipe(
+          Effect.map(Option.some),
+          Effect.catchIf(isNotFound, () => Effect.succeed(Option.none()))
+        );
+
+        if (Option.isNone(info)) {
+          return Option.some<Lookup>({
+            end: paths.join(next, ...names),
+            folders,
+          });
+        }
+
+        if (info.value.type === "SymbolicLink") {
+          links += 1;
+
+          if (links > linkLimit) {
+            return Option.none<Lookup>();
+          }
+
+          const target = yield* fs.readLink(next);
+
+          names = [...target.split("/"), ...names];
+
+          current = target.startsWith("/") ? "/" : current;
+        } else {
+          current = next;
+        }
+      }
+    }
+
+    return Option.some<Lookup>({ end: current, folders });
+  });
+
+const reaches = (path: Path.Path, areas: readonly string[], lookup: Lookup) =>
+  [...lookup.folders, lookup.end].some((folder) =>
+    areas.some((area) => isWithinOnDisk(path, area, folder))
+  );
+
+export const addedWriteFolders = (
+  entries: readonly string[],
+  own: readonly string[]
+) =>
+  Effect.gen(function* added() {
+    const path = yield* Path.Path;
+
+    const found = Arr.getSomes(
+      yield* Effect.all(
+        entries.map((entry) =>
+          lookupOf(entry).pipe(
+            Effect.map(Option.map((lookup) => ({ ...lookup, entry })))
+          )
+        )
+      )
+    );
+
+    const unique = found.filter(
+      (lookup, at) =>
+        found.findIndex(
+          (other) => caseFolded(other.end) === caseFolded(lookup.end)
+        ) === at
+    );
+
+    return unique
+      .filter((lookup) => {
+        const others = unique.filter((other) => other !== lookup);
+
+        return !reaches(
+          path,
+          [...own, ...others.map(({ end }) => end)],
+          lookup
+        );
+      })
+      .map(({ entry }) => entry);
   });
 
 export const withCanonicalParent = (path: string) =>

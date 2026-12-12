@@ -288,6 +288,36 @@ describe.skipIf(!onMacos)(
       await expect(exists(`${cache}/written.txt`)).resolves.toBeTruthy();
     });
 
+    it("cannot point a filesystem.allowWrite entry that a link outside dir leads into dir elsewhere", async () => {
+      const { target, writable } = foldersFor("through-link");
+
+      const dir = `${writable}/work`;
+      const link = `${writable}/cache-link`;
+
+      await makeFolders(`${dir}/node_modules/.cache/tool`, `${target}/tool`);
+
+      await onHost(
+        Effect.gen(function* makeLink() {
+          const fs = yield* FileSystem.FileSystem;
+
+          yield* fs.symlink(`${dir}/node_modules/.cache`, link);
+        })
+      );
+
+      const options = { dir, filesystem: { allowWrite: [`${link}/tool`] } };
+
+      await inSandbox(
+        options,
+        `rm -rf node_modules/.cache && ln -s ${quote(target)} node_modules/.cache`
+      );
+
+      const planted = `${link}/tool/planted`;
+
+      await inSandbox(options, `echo x > ${quote(planted)}`);
+
+      await expect(exists(`${target}/tool/planted`)).resolves.toBeFalsy();
+    });
+
     it("cannot widen the policy of a sandbox it resumes by rewriting a sandbox.json", async () => {
       const { writable } = foldersFor("policy");
       const baseDir = `${writable}/boxes`;
