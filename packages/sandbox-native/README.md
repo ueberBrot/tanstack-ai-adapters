@@ -15,7 +15,7 @@ pnpm add @tanstack/ai @tanstack/ai-sandbox @ueberbrot/tanstack-ai-sandbox-native
 
 ## Usage
 
-This example also needs `@tanstack/ai-claude-code` and a logged-in `claude` CLI.
+This example also needs `@tanstack/ai-claude-code`, the `claude` CLI and a token from `claude setup-token` in `CLAUDE_CODE_OAUTH_TOKEN`.
 
 ```ts
 import { chat } from "@tanstack/ai";
@@ -31,7 +31,7 @@ const sandbox = defineSandbox({
   provider: seatbeltSandbox({
     dir: "~/code/my-project",
     network: { allow: ["api.anthropic.com", "registry.npmjs.org"] },
-    passEnv: ["USER"],
+    passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
   }),
   workspace: { source: { type: "none" } },
 });
@@ -45,9 +45,9 @@ const result = await chat({
 });
 ```
 
-`withSeatbeltBridge` lets the agent call your TanStack tools. Claude Code and Codex reach them through a tool bridge that TanStack starts on `127.0.0.1`, and the sandbox opens that bridge only for the run that started it. Without the middleware, the bridge stays closed to the sandbox: the agent cannot call your tools, and Claude Code cannot ask your `policy` for approval.
+`withSeatbeltBridge` lets the agent call your TanStack tools. Claude Code and Codex reach them through a tool bridge that TanStack starts on `127.0.0.1`. The sandbox's proxy forwards requests to that bridge only for the run that started it, and only until the bridge closes. Without the middleware, the bridge stays closed to the sandbox: the agent cannot call your tools, and Claude Code cannot ask your `policy` for approval.
 
-Commands get their own home folder, so Claude Code starts with a fresh `~/.claude` in it. It finds your macOS login in the Keychain. Codex runs need `sandboxMode: "danger-full-access"`, because Codex cannot start its own Seatbelt sandbox inside this one, and `network.allow` for `chatgpt.com`, `auth.openai.com` and `api.openai.com`. Tools that read settings from `~`, such as git, do not see yours. Point them at your files through the sandbox's `env`, for example `GIT_CONFIG_GLOBAL`.
+Commands get their own home folder, so Claude Code starts with a fresh `~/.claude` in it. Commands cannot use your login Keychain, so Claude Code needs its login from the environment, as in a container: `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`, which the adapter passes on with its default `authMode: "api-key"`. Codex runs need `sandboxMode: "danger-full-access"`, because Codex cannot start its own Seatbelt sandbox inside this one, and `network.allow` for `chatgpt.com`, `auth.openai.com` and `api.openai.com`. Tools that read settings from `~`, such as git, do not see yours. Point them at your files through the sandbox's `env`, for example `GIT_CONFIG_GLOBAL`.
 
 ## Options
 
@@ -64,6 +64,10 @@ All options are optional. A path is absolute or starts with `~/`.
 | `secrets.deny.env` | Environment variables that never reach a command, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. |
 | `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`, `~/.kube` and `~/.netrc`. |
 | `filesystem.allowWrite` | More folders and files that commands may write. |
+| `keychain` | Lets commands use your login Keychain. Defaults to `false`. See the warning below. |
+
+> [!WARNING]
+> With `keychain: true`, every command can ask macOS for any item in your login Keychain that a command line tool may read without a prompt. That includes the logins that `gh`, `git` or Claude Code keep there, not only the login of the agent you run. Use a token in the environment instead when you can.
 
 An invalid option, or one the provider does not know, throws a `TypeError` that names it. `dir`, `baseDir`, `removeOnDestroy`, `scrubEnv` and `passEnv` work as in `localProcessSandbox`. `sandbox.fs.watch` reports file events as there, so TanStack's `watchWorkspace` gets native events.
 
@@ -74,29 +78,34 @@ The provider takes the `SandboxCreateInput` that `withSandbox()` passes:
 - `policy.capabilities.network: "deny"` (or a `policy.default` of `"deny"` without a network rule) gives the sandbox no network at all: no proxy channel, no proxy variables, and a profile without any network rule. `"allow"` and `"ask"` keep the allow-list; the harness adapter asks.
 - `policy.capabilities.fileWrite: "deny"` makes the workspace read-only for commands. The temp folder stays writable, and TanStack's own setup still writes through `sandbox.fs`.
 - `policy.commands` is enforced by the harness adapter, as with `localProcessSandbox`, not by the provider.
-- `id`, `env`, `signal` and `workspace.root` are honored. TanStack itself sets up `workspace.source`, `setup` and `secrets` through the handle.
+- `env`, `signal` and `workspace.root` are honored. TanStack itself sets up `workspace.source`, `setup` and `secrets` through the handle.
+- `id` names one sandbox. `create()` with the `id` of a live sandbox destroys that sandbox first. TanStack does this when an instance record is older than `lifecycle.snapshotMaxAge`.
+
+As in `localProcessSandbox`, the handle's `id` is the sandbox's folder. `resume({ id })` and `destroy({ id })` also work in a new process, for example after a restart. They act only on a folder directly in `baseDir` whose name starts with `tanstack-seatbelt-`, and a resumed sandbox keeps the network and file write policy of its `create()`.
 
 Durable runs write their journals from inside the sandbox to `/tmp/tanstack-runs`, TanStack's default for `durability.journal`. Add that folder to `filesystem.allowWrite` when you use them. It is not writable by default because every sandbox on the machine shares it: a command could then append to another sandbox's journal, including a false end of run, and so change what that sandbox's client sees.
 
 ## What the sandbox protects
 
 - **Writes.** Commands can write only to the workspace, the sandbox's own home and temp folders (`HOME`, `TMPDIR`, also `CLAUDE_CODE_TMPDIR`) and `filesystem.allowWrite`.
-- **Your home folder.** `HOME` is a folder of the sandbox that `destroy()` removes, as in a container. A host login that TanStack lends to a run, such as Codex's `~/.codex/auth.json`, is copied into it and removed after the run. A refreshed token is copied back to your file. Its `Library/Keychains` links to yours, so a CLI can read its Keychain login.
+- **Your home folder.** `HOME` is a folder of the sandbox that `destroy()` removes, as in a container. A host login that TanStack lends to a run, such as Codex's `~/.codex/auth.json`, is copied into it and removed after the run. A refreshed token is copied back to your file.
+- **Your Keychain.** Commands cannot ask `securityd` for Keychain items, and the sandbox's home has no link to your Keychains, unless you set `keychain: true`.
 - **Secret files.** Commands cannot read, change or rename the denied files and folders.
-- **Network.** Commands can connect only to a proxy in your process. The proxy forwards a request only to a host on the allow-list, and refuses private and loopback addresses unless the allow-list names the address itself. Every sandbox has its own channel into the proxy, so a command cannot borrow another sandbox's allow-list. Commands get `HTTP_PROXY`, `HTTPS_PROXY`, the lowercase forms and `NODE_USE_ENV_PROXY=1`, so `curl`, `git` and Node's `fetch` use it.
-- **Host tool bridges.** With `withSeatbeltBridge`, the tool bridge that a run starts on `127.0.0.1` opens for the sandbox of that run: its commands may connect to the bridge's port, through the proxy or directly, until the bridge closes. Every other loopback port stays closed, and so does the bridge for other sandboxes. Only the bridge that the middleware starts for a run counts, so a command cannot open a port, and a bridge that TanStack's default provisioner starts stays closed.
+- **Network.** Commands can connect only to a proxy in your process. The proxy forwards a request only to a host on the allow-list, and refuses private and loopback addresses unless the allow-list names the address itself. Every sandbox has its own channel into the proxy, so a command cannot borrow another sandbox's allow-list. The proxy never connects to a port of its own channels, or of another sandbox's tool bridge, even when the allow-list names a loopback address. This holds across all providers in your process. Commands get `HTTP_PROXY`, `HTTPS_PROXY`, the lowercase forms and `NODE_USE_ENV_PROXY=1`, so `curl`, `git` and Node's `fetch` use it.
+- **Host tool bridges.** With `withSeatbeltBridge`, the tool bridge that a run starts on `127.0.0.1` opens for the sandbox of that run: the proxy forwards its commands' requests to the bridge's port until the bridge closes. Commands cannot connect to the port directly, so a command that outlives the bridge has no way to it. Every other loopback port stays closed, and so does the bridge for other sandboxes. Only the bridge that the middleware starts for a run counts, so a command cannot open a port, and a bridge that TanStack's default provisioner starts stays closed.
 - **Environment.** Commands get only the variables above, never a denied one.
-- **Leftover processes.** Each command leads its own process group. When the command exits, the rest of its group is stopped. `destroy()` stops every group, then closes the sandbox's proxy channel. Calling `destroy()` again returns the same result.
-- **Host file access.** `sandbox.fs` refuses paths outside the workspace and the sandbox's home, also through a symbolic link that a command created.
+- **Leftover processes.** Each command leads its own process group. When the command exits, the rest of its group is stopped. `destroy()` stops every group, then closes the sandbox's proxy channel. Calling `destroy()` again returns the same result. A process that leaves its group is the exception, see below.
+- **Host file access.** `sandbox.fs` refuses paths outside the workspace and the sandbox's home. Each call runs as a small command under its own Seatbelt profile, which may write only the sandbox's workspace, home and temp folders and read only them and the system files. So the kernel checks the path that the call really opens, also when a command swaps a folder for a symbolic link during the call. `fs.watch` watches the folder that the path resolves to when the watch starts.
 
-A command takes about 12 ms (median of 25 runs of `true` on an Apple Silicon Mac). Most of it is `sandbox-exec` itself.
+A command takes about 14 ms (median of 25 runs of `true` on an Apple Silicon Mac), and a `sandbox.fs` call 13 to 20 ms. Most of it is `sandbox-exec` itself.
 
 ## What it does not protect
 
 - **Reads.** Commands can read every file except the denied ones, including other projects and other sandboxes' workspaces. List every secret file in `secrets.deny.files`.
 - **Allowed hosts.** A command can send anything it can read to an allowed host. Allow only the hosts the agent needs.
 - **Your workspace.** A command can change everything in it, including `.git/hooks` and other files that your own tools run later.
-- **Processes that leave their group.** A command that starts a process with `setsid` escapes the group stop. It still has no network after `destroy()`, and it still cannot write outside the sandbox's folders.
+- **Processes that leave their group.** A process that calls `setsid()`, for example through Perl or Node's `spawn()` with `detached: true`, escapes the group stop and survives `destroy()`. macOS offers no way to find the processes of one Seatbelt sandbox without native code, so the provider cannot stop it. Such a process keeps the rights of its profile. It can read every file that is not denied, write the workspace when that stays (`dir`, or `removeOnDestroy: false`), write the `filesystem.allowWrite` folders, and use the Keychain with `keychain: true`. It has no network: `destroy()` closes its proxy channel, and its profile allows no other connection. If another program on your machine later listens on the same loopback port as that channel, the process can connect to it.
+- **launchd's list of services.** Commands can read the services that launchd runs, for example with `launchctl print system`. A Seatbelt profile cannot deny this: `launchctl` talks to launchd over the bootstrap port, not over a Mach lookup that a profile controls.
 - **Other tools than HTTP.** There is no SOCKS proxy, so `git` over SSH does not work. Use HTTPS.
 - **The macOS temp folder.** Programs that ignore `TMPDIR` and write to the per-user temp folder, such as `mktemp` without a template, fail.
 - **Masked secrets.** A secret can only be withheld for now. A later release adds `secrets.mask`, which lets the proxy put a real token into requests to the hosts that may receive it.

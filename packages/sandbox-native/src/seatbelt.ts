@@ -240,10 +240,11 @@ export const seatbeltSandbox: (
  * Chat middleware that lets the sandbox of a run reach the run's host tool
  * bridge. Harness adapters such as Claude Code and Codex serve TanStack tools
  * to the agent through a bridge on `127.0.0.1`, which a Seatbelt sandbox
- * cannot reach on its own. With this middleware, the bridge that a run
- * provisions opens for the sandbox that `withSandbox()` gives that run, on
- * the bridge's port alone and until the bridge closes. Other sandboxes and
- * other loopback ports stay closed. Add it after `withSandbox()`.
+ * cannot reach on its own. With this middleware, the sandbox's proxy forwards
+ * requests to the bridge that a run provisions, for the sandbox that
+ * `withSandbox()` gives that run, on the bridge's port alone and until the
+ * bridge closes. Other sandboxes and other loopback ports stay closed. Add it
+ * after `withSandbox()`.
  */
 export const withSeatbeltBridge = defineChatMiddleware({
   name: "seatbelt-bridge",
