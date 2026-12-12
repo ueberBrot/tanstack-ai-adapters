@@ -20,6 +20,12 @@
 // sandbox's proxy channel, and the profile allows no other connection, so it reaches no host.
 // Its profile still names the port of the closed channel, so no later channel in the process
 // may listen on that port: the process would enter that channel and run under its allow-list.
+// The provider keeps the ports of its last 64 closed channels bound; the models here never
+// close more channels than that.
+//
+// A sandbox can be resumed after destroy(), also from a new process. The provider reads the
+// rights its creator gave it from a record in the sandbox's folder. No command may write
+// that record, or the resumed sandbox would get more rights than its creator gave it.
 //
 // Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
@@ -60,6 +66,9 @@ const KEEP_CHANNEL: Bool;
 // A new channel listens on the port of a channel that an earlier destroy() closed. True only
 // in a bug model.
 const REUSE_PORT: Bool;
+// A command may rewrite the record that a resumed sandbox takes its rights from. True only in
+// a bug model.
+const TAMPER_RECORD: Bool;
 
 type Phase =
     | Absent
@@ -121,6 +130,10 @@ struct State {
     destroys: Map<Box, 0..=2>,
     // A process of the sandbox left its command's group, so destroy() does not stop it.
     escaped: Map<Box, Bool>,
+    // The hosts that the creator of the sandbox allowed.
+    granted: Map<Box, Set<Host>>,
+    // The hosts that the record in the sandbox's folder allows. resume() takes them.
+    record: Map<Box, Set<Host>>,
 }
 
 fn hosts() -> Set<Host> {
@@ -145,6 +158,8 @@ impl State {
             wire: None,
             destroys: {b -> 0 for b: Box},
             escaped: {b -> false for b: Box},
+            granted: {b -> {} for b: Box},
+            record: {b -> {} for b: Box},
         }
     }
 
@@ -190,6 +205,8 @@ impl State {
             ..self,
             phase: self.phase.update(b, Live),
             allowed: self.allowed.update(b, allowed),
+            granted: self.granted.update(b, allowed),
+            record: self.record.update(b, allowed),
             loopback: self.loopback.update(b, loopback),
             secrets: self.secrets.update(b, secrets),
             env: self.env.update(b, environment(secrets)),
@@ -320,6 +337,30 @@ impl State {
         }
     }
 
+    // A command, or a process that left its group, rewrites the record of sandbox `t` so that
+    // it allows every host. Possible only in a bug model.
+    action tamper_record(self, b: Box, t: Box) -> State {
+        require TAMPER_RECORD;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            record: self.record.update(t, hosts()),
+        }
+    }
+
+    // resume() opens a destroyed sandbox again with the rights from its record. It is a new
+    // handle, so destroy() counts from zero again.
+    action resume(self, b: Box) -> State {
+        require self.proxy == Up;
+        require self.phase[b] == Destroyed;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Live),
+            allowed: self.allowed.update(b, self.record[b]),
+            destroys: self.destroys.update(b, 0),
+        }
+    }
+
     // The command exits.
     action finish(self, b: Box) -> State {
         require self.command[b] == Running;
@@ -366,6 +407,11 @@ impl State {
                 self.finish(b),
                 self.leave_group(b),
                 self.destroy(b),
+                self.resume(b),
+            },
+            any b: Box,
+            t: Box {
+                self.tamper_record(b, t)
             },
             any b: Box,
             h: Host,
@@ -492,6 +538,13 @@ impl State {
         }
     }
 
+    // A sandbox never allows a host that its creator did not allow, also after resume().
+    fn rights_only_from_its_creator(self) -> Bool {
+        all b: Box {
+            self.allowed[b] <= self.granted[b]
+        }
+    }
+
     // Only a live sandbox gets a request to a host.
     fn only_live_sandboxes_reach_hosts(self, next: State) -> Bool {
         next.wire != self.wire
@@ -542,6 +595,7 @@ model provider {
     const TUNNEL_TO_CHANNELS = false;
     const KEEP_CHANNEL = false;
     const REUSE_PORT = false;
+    const TAMPER_RECORD = false;
     init = State::init;
     next = State::next;
     invariants = [
@@ -551,6 +605,7 @@ model provider {
         State::reaches_only_its_allow_list,
         State::no_real_secret_in_env,
         State::real_secret_only_to_its_hosts,
+        State::rights_only_from_its_creator,
     ];
     step_properties = [
         State::second_destroy_changes_nothing,
@@ -652,4 +707,14 @@ model reuse_port {
     invariants = [];
     step_properties = [State::only_live_sandboxes_reach_hosts];
     expect = step_property(State::only_live_sandboxes_reach_hosts);
+}
+
+// A command rewrites the record of a sandbox, and resume() gives that sandbox a host that its
+// creator did not allow.
+model tamper_record {
+    ..provider;
+    const TAMPER_RECORD = true;
+    invariants = [State::rights_only_from_its_creator];
+    step_properties = [];
+    expect = invariant(State::rights_only_from_its_creator);
 }
