@@ -27,10 +27,26 @@ export interface SharedProxy {
   ) => Effect.Effect<Channel, SocketServer.SocketServerError, Scope.Scope>;
 }
 
+export type Listen = (
+  listener: Listener
+) => Effect.Effect<
+  SocketServer.SocketServer["Service"],
+  SocketServer.SocketServerError,
+  Scope.Scope
+>;
+
 export interface SharedProxyOptions {
   readonly limits?: Partial<Limits>;
+  readonly listen?: Listen;
   readonly resolver?: Effect.Effect<Dns.Dns["Service"], never, Scope.Scope>;
 }
+
+const listenOnLoopback: Listen = (listener) =>
+  NodeSocketServer.make(
+    listener._tag === "Tcp"
+      ? { allowHalfOpen: true, host: "127.0.0.1", port: 0 }
+      : { allowHalfOpen: true, path: listener.path }
+  );
 
 const defaultLimits: Limits = {
   connectTimeout: "10 seconds",
@@ -52,6 +68,7 @@ const holdPort = (port: number) =>
 export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
   Effect.gen(function* startProxy() {
     const limits = { ...defaultLimits, ...options.limits };
+    const listen = options.listen ?? listenOnLoopback;
 
     const running = yield* RcRef.make({
       acquire: (options.resolver ?? Effect.orDie(NodeDns.make())).pipe(
@@ -64,11 +81,7 @@ export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
         Effect.gen(function* attach() {
           const { dns } = yield* RcRef.get(running);
 
-          const server = yield* NodeSocketServer.make(
-            listener._tag === "Tcp"
-              ? { allowHalfOpen: true, host: "127.0.0.1", port: 0 }
-              : { allowHalfOpen: true, path: listener.path }
-          );
+          const server = yield* listen(listener);
 
           const { address } = server;
 
