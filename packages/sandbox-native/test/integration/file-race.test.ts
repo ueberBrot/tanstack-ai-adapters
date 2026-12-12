@@ -19,6 +19,16 @@ perl -e 'while (1) { unlink "r"; symlink $ENV{SECRET_FILE}, "r"; unlink "r"; lin
 perl -e 'while (1) { rmdir "l"; unlink "l"; symlink $ENV{SECRETS}, "l"; unlink "l"; mkdir "l"; }' &
 wait`;
 
+const watchRounds = 20;
+
+const watchesPerRound = 10;
+
+const swapWatchedFolder = `
+mkdir RS
+ln -s "$OUTSIDE" LOUT
+ln -s "$SECRETS" LSEC
+exec perl -e 'while (1) { rename("RS", "w"); rename("w", "RS"); rename("LOUT", "w"); rename("w", "LOUT"); rename("LSEC", "w"); rename("w", "LSEC"); }'`;
+
 const swapTrials = 5;
 
 const linksPerTrial = 40;
@@ -155,6 +165,62 @@ describe.skipIf(!onMacos)(
       } finally {
         await swapper.kill("SIGKILL");
 
+        await box.destroy();
+      }
+    });
+
+    it("reports no file event from outside the sandbox through fs.watch while a command swaps the folder for a link", async () => {
+      const box = await seatbeltSandbox({
+        secrets: { deny: { files: [folders.secrets] } },
+      }).create({});
+
+      const events: string[] = [];
+
+      const swapper = await box.process.spawn(swapWatchedFolder, {
+        env: { OUTSIDE: folders.outside, SECRETS: folders.secrets },
+      });
+
+      const record = (event: { readonly path: string }) => {
+        events.push(event.path);
+      };
+
+      const watchOnce = async () =>
+        await settle(async () => await box.fs.watch?.("w", record));
+
+      try {
+        const watchers = await inSequence(
+          watchRounds,
+          async () =>
+            await Promise.all(
+              Array.from({ length: watchesPerRound }, watchOnce)
+            )
+        );
+
+        await swapper.kill("SIGKILL");
+
+        await onHost(
+          Effect.gen(function* touchOutside() {
+            const fs = yield* FileSystem.FileSystem;
+
+            yield* Effect.sleep(300);
+
+            yield* fs.writeFileString(`${folders.outside}/activity`, "x");
+
+            yield* fs.writeFileString(`${folders.secrets}/id_rsa`, "x");
+
+            yield* Effect.sleep(1000);
+          })
+        );
+
+        await Promise.all(
+          watchers.flat().map(async ({ value }) => await value?.stop())
+        );
+
+        expect({
+          accepted: watchers.flat().some(({ value }) => value !== undefined),
+          outside: events.filter((path) => /activity|id_rsa/u.test(path)),
+        }).toStrictEqual({ accepted: true, outside: [] });
+      } finally {
         await box.destroy();
       }
     });
