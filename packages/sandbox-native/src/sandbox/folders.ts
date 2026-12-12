@@ -30,7 +30,7 @@ const accessFile = "sandbox.json";
 const AccessJson = Schema.fromJsonString(
   Schema.Struct({
     network: Schema.Boolean,
-    workspaceRoot: Schema.String.check(Schema.isStartingWith("/")),
+    workspaceRoot: Schema.String,
     writeWorkspace: Schema.Boolean,
   })
 );
