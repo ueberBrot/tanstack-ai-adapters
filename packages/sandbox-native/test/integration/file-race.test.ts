@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
-import { inSequence, onHost } from "./seatbelt.test-utils.ts";
+import { inSequence, isRunning, onHost } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 
@@ -18,6 +18,31 @@ perl -e 'while (1) { system("rm", "-rf", "w") if -d "w" && !-l "w"; unlink "w"; 
 perl -e 'while (1) { unlink "r"; symlink $ENV{SECRET_FILE}, "r"; unlink "r"; link "inside.txt", "r"; }' &
 perl -e 'while (1) { rmdir "l"; unlink "l"; symlink $ENV{SECRETS}, "l"; unlink "l"; mkdir "l"; }' &
 wait`;
+
+const swapTrials = 5;
+
+const linksPerTrial = 40;
+
+const swapWithLinksAfterDestroy = (victim: string) => `perl -MPOSIX -e '
+my ($victim, $count) = @ARGV;
+my $pid = fork();
+if ($pid) { print "$pid\\n"; exit 0 }
+POSIX::setsid(); close STDOUT; close STDERR; close STDIN;
+my @names = map { "v_$_" } 0..29;
+sub fill { my $dir = shift; mkdir $dir; for my $name (@names) { open(my $f, ">", "$dir/$name") } }
+for my $i (0..$count - 1) { fill("d$i"); symlink($victim, "L$i"); }
+while (1) {
+  for my $i (0..$count - 1) {
+    fill("d$i") if !-e "d$i" && !-l "d$i";
+    symlink($victim, "L$i") if !-e "L$i" && !-l "L$i";
+    fill("L$i") if -d "L$i" && !-l "L$i";
+    syscall(488, -2, "d$i", -2, "L$i", 2);
+  }
+}' '${victim}' ${linksPerTrial}`;
+
+const pause = async (milliseconds: number) => {
+  await Effect.runPromise(Effect.sleep(milliseconds));
+};
 
 const hostFolders = onHost(
   Effect.gen(function* folders() {
@@ -132,6 +157,64 @@ describe.skipIf(!onMacos)(
 
         await box.destroy();
       }
+    });
+
+    it("removes only its own folders on destroy(), while a process that left its group swaps folders for links", async () => {
+      const victim = `${folders.root}/victim`;
+      const provider = seatbeltSandbox({ baseDir: `${folders.root}/boxes` });
+
+      const lost = await inSequence(swapTrials, async (trial) => {
+        const files = Array.from(
+          { length: 30 },
+          (_, index) => `${victim}/${trial}/keep-${index}`
+        );
+
+        await onHost(
+          Effect.gen(function* fillVictim() {
+            const fs = yield* FileSystem.FileSystem;
+
+            yield* fs.makeDirectory(`${victim}/${trial}`, {
+              recursive: true,
+            });
+
+            yield* Effect.all(
+              files.map((file) => fs.writeFileString(file, "keep"))
+            );
+          })
+        );
+
+        const box = await provider.create({});
+
+        const { stdout } = await box.process.exec(
+          swapWithLinksAfterDestroy(`${victim}/${trial}`)
+        );
+
+        const pid = Number(stdout.trim());
+
+        try {
+          await pause(300);
+
+          await box.destroy();
+
+          await pause(50);
+        } finally {
+          if (isRunning(pid)) {
+            process.kill(pid, "SIGKILL");
+          }
+        }
+
+        const left = await onHost(
+          Effect.gen(function* countVictim() {
+            const fs = yield* FileSystem.FileSystem;
+
+            return (yield* fs.readDirectory(`${victim}/${trial}`)).length;
+          })
+        );
+
+        return files.length - left;
+      });
+
+      expect(lost).toStrictEqual(lost.map(() => 0));
     });
   }
 );
