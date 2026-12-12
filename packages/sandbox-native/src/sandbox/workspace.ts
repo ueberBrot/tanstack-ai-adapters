@@ -52,6 +52,16 @@ export const canonicalPath = (path: string) =>
     }
   });
 
+export const withCanonicalParent = (path: string) =>
+  Effect.gen(function* canonicalParent() {
+    const paths = yield* Path.Path;
+
+    return paths.join(
+      yield* canonicalPath(paths.dirname(path)),
+      paths.basename(path)
+    );
+  });
+
 export const makeWorkspacePaths = (
   virtualRoot: string,
   root: string,

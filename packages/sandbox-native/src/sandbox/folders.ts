@@ -6,6 +6,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import type { SeatbeltConfig } from "../options.ts";
+import { fileProfile } from "../profile.ts";
+import { fileCommandRunner } from "./file-command.ts";
+import { withCanonicalParent } from "./workspace.ts";
 
 export interface SandboxAccess {
   readonly network: boolean;
@@ -131,12 +134,12 @@ export const existingRoot = (config: SeatbeltConfig, id: string) =>
 
 export const removeFolders = (folders: readonly string[]) =>
   Effect.gen(function* remove() {
-    const fs = yield* FileSystem.FileSystem;
+    const own = yield* Effect.all(folders.map(withCanonicalParent));
 
-    yield* Effect.all(
-      folders.map((folder) =>
-        fs.remove(folder, { force: true, recursive: true })
-      ),
-      { discard: true }
-    ).pipe(Effect.ignore);
-  });
+    const removeOwn = fileCommandRunner(
+      fileProfile({ folders: own, unreadable: [] }),
+      "/"
+    );
+
+    yield* removeOwn('exec rm -rf -- "$@"', own);
+  }).pipe(Effect.ignore);
