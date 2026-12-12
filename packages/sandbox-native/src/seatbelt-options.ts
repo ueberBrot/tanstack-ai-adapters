@@ -72,7 +72,8 @@ export interface SeatbeltSandboxOptions {
   readonly filesystem?: {
     /**
      * Folders and files that commands may write besides the workspace and
-     * the sandbox's temp folder, such as `~/.claude` for Claude Code.
+     * the sandbox's temp folder, such as `~/.claude` for Claude Code. A path
+     * that is a symbolic link opens only the link, not its target.
      */
     readonly allowWrite?: readonly string[];
   };
