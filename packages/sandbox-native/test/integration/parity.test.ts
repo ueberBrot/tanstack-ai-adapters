@@ -255,6 +255,42 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     ).resolves.toStrictEqual([true, true, true]);
   });
 
+  it("resumes a sandbox with keychain: true without following a link that a command planted in its home", async () => {
+    const options = {
+      baseDir: `${base}/keychain`,
+      keychain: true,
+      removeOnDestroy: false,
+    };
+
+    const victim = `${base}/keychain-victim`;
+
+    await onHost(
+      Effect.gen(function* makeVictim() {
+        const fs = yield* FileSystem.FileSystem;
+
+        yield* fs.makeDirectory(victim, { recursive: true });
+      })
+    );
+
+    const box = await seatbeltSandbox(options).create({});
+
+    await box.process.exec(
+      `rm -rf "$HOME/Library" && ln -s '${victim}' "$HOME/Library"`
+    );
+
+    const resumed = await seatbeltSandbox(options)
+      .resume({ id: box.id })
+      .catch(() => null);
+
+    const linked = await exists(`${victim}/Keychains`);
+
+    await resumed?.destroy();
+
+    await box.destroy();
+
+    expect(linked).toBeFalsy();
+  });
+
   it("maps a path in the sandbox home onto that home", async () => {
     const box = await seatbeltSandbox().create({});
 
