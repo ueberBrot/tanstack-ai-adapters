@@ -1,16 +1,21 @@
 import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import type * as Dns from "effect/net/Dns";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as RcRef from "effect/RcRef";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import type * as SocketServer from "effect/socket/SocketServer";
 
 import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
 import type { Policy } from "./policy.ts";
-import { releasePort, reservePort } from "./reserved-ports.ts";
+import {
+  claimChannelPort,
+  releasePort,
+  reservePort,
+} from "./reserved-ports.ts";
 
 export type Listener =
   | { readonly _tag: "Tcp" }
@@ -65,6 +70,29 @@ const holdPort = (port: number) =>
       })
   );
 
+const listenOnUnusedPort = (listen: Listen, listener: Listener) =>
+  Effect.gen(function* listenOnce() {
+    const scope = yield* Effect.scope;
+    const passedOver = yield* Scope.fork(scope, "sequential");
+
+    for (;;) {
+      const attempt = yield* Scope.fork(scope, "sequential");
+      const server = yield* listen(listener).pipe(Scope.provide(attempt));
+      const { address } = server;
+
+      if (
+        address._tag === "UnixPathAddress" ||
+        claimChannelPort(address.port)
+      ) {
+        yield* Scope.close(passedOver, Exit.void);
+
+        return server;
+      }
+
+      yield* Scope.addFinalizer(passedOver, Scope.close(attempt, Exit.void));
+    }
+  });
+
 export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
   Effect.gen(function* startProxy() {
     const limits = { ...defaultLimits, ...options.limits };
@@ -81,7 +109,7 @@ export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
         Effect.gen(function* attach() {
           const { dns } = yield* RcRef.get(running);
 
-          const server = yield* listen(listener);
+          const server = yield* listenOnUnusedPort(listen, listener);
 
           const { address } = server;
 
