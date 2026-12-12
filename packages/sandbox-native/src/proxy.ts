@@ -10,6 +10,7 @@ import type * as SocketServer from "effect/socket/SocketServer";
 import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
 import type { Policy } from "./policy.ts";
+import { releasePort, reservePort } from "./reserved-ports.ts";
 
 export type Listener =
   | { readonly _tag: "Tcp" }
@@ -37,6 +38,17 @@ const defaultLimits: Limits = {
   maxHeadBytes: 16_384,
 };
 
+const holdPort = (port: number) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      reservePort(port);
+    }),
+    () =>
+      Effect.sync(() => {
+        releasePort(port);
+      })
+  );
+
 export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
   Effect.gen(function* startProxy() {
     const limits = { ...defaultLimits, ...options.limits };
@@ -57,6 +69,12 @@ export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
               ? { allowHalfOpen: true, host: "127.0.0.1", port: 0 }
               : { allowHalfOpen: true, path: listener.path }
           );
+
+          const { address } = server;
+
+          if (address._tag !== "UnixPathAddress") {
+            yield* holdPort(address.port);
+          }
 
           yield* Effect.forkScoped(
             server.run(serveConnection({ dns, limits, policy }))
