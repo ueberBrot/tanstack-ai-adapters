@@ -94,6 +94,7 @@ describe("a command's environment", () => {
         NODE_USE_ENV_PROXY,
         NO_PROXY,
         TMPDIR,
+        XDG_RUNTIME_DIR,
         no_proxy,
       } = environment;
 
@@ -104,9 +105,11 @@ describe("a command's environment", () => {
           NO_PROXY,
           TMPDIR,
           CLAUDE_CODE_TMPDIR,
+          XDG_RUNTIME_DIR,
           HOME,
           no_proxy,
-        ].join(",") === `1,,${tempDirectory},${tempDirectory},${homeDirectory},`
+        ].join(",") ===
+          `1,,${tempDirectory},${tempDirectory},${tempDirectory},${homeDirectory},`
       );
     }
   );

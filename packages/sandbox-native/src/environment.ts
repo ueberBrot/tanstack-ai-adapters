@@ -55,5 +55,6 @@ export const commandEnvironment = ({
     TEMP: tempDirectory,
     TMP: tempDirectory,
     TMPDIR: tempDirectory,
+    XDG_RUNTIME_DIR: tempDirectory,
   } satisfies Record<string, string>;
 };
