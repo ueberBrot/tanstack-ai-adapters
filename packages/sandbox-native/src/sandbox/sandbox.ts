@@ -259,15 +259,18 @@ export const makeSandbox = (
         ...(yield* Effect.all(config.allowWrite.map(canonicalPath))),
       ];
 
+      const own = [workspace, home, temp];
+
       const profile = seatbeltProfile({
         keychain: config.keychain,
+        pinned: own,
         network,
         unreadable,
         writable,
       });
 
       const file = fileCommandRunner(
-        fileProfile({ folders: [workspace, home, temp], unreadable }),
+        fileProfile({ folders: own, pinned: own, unreadable }),
         temp
       );
 

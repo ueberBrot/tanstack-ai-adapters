@@ -132,6 +132,7 @@ const lookups = (keychain: boolean) =>
   parseSbpl(
     seatbeltProfile({
       network: { _tag: "Offline" },
+      pinned: [],
       unreadable: [],
       writable: [],
       keychain,
@@ -167,6 +168,7 @@ describe("the Seatbelt profile", () => {
       const forms = parseSbpl(
         seatbeltProfile({
           keychain: false,
+          pinned: [],
           network: { _tag: "Proxy", port: proxyPort },
           unreadable,
           writable,
@@ -207,6 +209,7 @@ describe("the Seatbelt profile", () => {
       const forms = parseSbpl(
         seatbeltProfile({
           keychain: false,
+          pinned: [],
           network: { _tag: "Offline" },
           unreadable: [],
           writable: writableParts.map(toPath),
@@ -226,6 +229,7 @@ describe("the Seatbelt profile", () => {
       const forms = parseSbpl(
         seatbeltProfile({
           keychain: false,
+          pinned: [],
           network: { _tag: "Proxy", port: proxyPort },
           unreadable: [],
           writable: [],
@@ -250,6 +254,7 @@ describe("the Seatbelt profile", () => {
     const forms = parseSbpl(
       seatbeltProfile({
         keychain: false,
+        pinned: [],
         network: { _tag: "Proxy", port: 4000 },
         unreadable: ["/Users/me/.ssh"],
         writable: ["/work"],

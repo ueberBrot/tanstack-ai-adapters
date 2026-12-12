@@ -5,6 +5,7 @@ export type Network =
 export interface ProfileInput {
   readonly keychain: boolean;
   readonly network: Network;
+  readonly pinned: readonly string[];
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
 }
@@ -79,6 +80,9 @@ const keychainServices = ["com.apple.securityd.xpc"];
 const globalNames = (names: readonly string[]) =>
   names.map((name) => `(global-name ${sbplString(name)})`);
 
+const keepInPlace = (pinned: readonly string[]) =>
+  rule("deny file-write-unlink file-write-create", literals(pinned));
+
 const devices = [
   '(literal "/dev/null")',
   '(literal "/dev/zero")',
@@ -98,6 +102,7 @@ const outboundTo = (port: number) => {
 export const seatbeltProfile = ({
   keychain,
   network,
+  pinned,
   unreadable,
   writable,
 }: ProfileInput) =>
@@ -111,6 +116,7 @@ export const seatbeltProfile = ({
     ),
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths(writable)),
+    ...keepInPlace(pinned),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(
@@ -123,6 +129,7 @@ export const seatbeltProfile = ({
 
 export interface FileProfileInput {
   readonly folders: readonly string[];
+  readonly pinned: readonly string[];
   readonly unreadable: readonly string[];
 }
 
@@ -134,7 +141,11 @@ const systemFiles = [
   '(subpath "/private/var/db/dyld")',
 ];
 
-export const fileProfile = ({ folders, unreadable }: FileProfileInput) =>
+export const fileProfile = ({
+  folders,
+  pinned,
+  unreadable,
+}: FileProfileInput) =>
   [
     "(version 1)",
     "(deny default)",
@@ -145,6 +156,7 @@ export const fileProfile = ({ folders, unreadable }: FileProfileInput) =>
     ...rule("allow file-read*", systemFiles),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read* file-write*", subpaths(folders)),
+    ...keepInPlace(pinned),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(
       "deny file-write-unlink",
