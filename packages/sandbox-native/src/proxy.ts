@@ -1,21 +1,21 @@
 import * as NodeDns from "@effect/platform-node-shared/NodeDns";
+import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as Dns from "effect/net/Dns";
 import type * as NetAddress from "effect/net/NetAddress";
+import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as Socket from "effect/socket/Socket";
 import type * as SocketServer from "effect/socket/SocketServer";
 
 import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
 import type { Policy } from "./policy.ts";
-import {
-  claimChannelPort,
-  releasePort,
-  reservePort,
-} from "./reserved-ports.ts";
+import { releasePort, reservePort } from "./reserved-ports.ts";
 
 export type Listener =
   | { readonly _tag: "Tcp" }
@@ -70,58 +70,110 @@ const holdPort = (port: number) =>
       })
   );
 
-const listenOnUnusedPort = (listen: Listen, listener: Listener) =>
-  Effect.gen(function* listenOnce() {
-    const scope = yield* Effect.scope;
-    const passedOver = yield* Scope.fork(scope, "sequential");
+const closedPortsKept = 64;
 
-    for (;;) {
-      const attempt = yield* Scope.fork(scope, "sequential");
-      const server = yield* listen(listener).pipe(Scope.provide(attempt));
-      const { address } = server;
+const letProcessExit = Effect.serviceOption(NodeSocket.NetSocket).pipe(
+  Effect.map(Option.map((connection) => connection.server?.unref()))
+);
 
-      if (
-        address._tag === "UnixPathAddress" ||
-        claimChannelPort(address.port)
-      ) {
-        yield* Scope.close(passedOver, Exit.void);
+const endEveryConnection = (connection: Socket.Socket) =>
+  letProcessExit.pipe(
+    Effect.andThen(Effect.scoped(Socket.readerBytes(connection)))
+  );
 
-        return server;
-      }
+const connectOnce = (port: number) =>
+  NodeSocket.makeNet({ host: "127.0.0.1", port }).pipe(
+    Effect.flatMap(Socket.readerBytes),
+    Effect.flatten,
+    Effect.scoped,
+    Effect.timeout("1 second"),
+    Effect.ignore
+  );
 
-      yield* Scope.addFinalizer(passedOver, Scope.close(attempt, Exit.void));
+const closeScope = (scope: Scope.Closeable) => Scope.close(scope, Exit.void);
+
+type KeptOpen = Ref.Ref<readonly Scope.Closeable[]>;
+
+const keepPortAfterClose = (
+  keptOpen: KeptOpen,
+  server: SocketServer.SocketServer["Service"],
+  socket: Scope.Closeable,
+  port: number
+) =>
+  Effect.gen(function* keepPort() {
+    yield* Effect.forkIn(server.run(endEveryConnection), socket);
+
+    yield* connectOnce(port);
+
+    const released = yield* Ref.modify(keptOpen, (kept) => {
+      const next = [...kept, socket];
+
+      return [
+        next.slice(0, -closedPortsKept),
+        next.slice(-closedPortsKept),
+      ] as const;
+    });
+
+    yield* Effect.all(released.map(closeScope));
+  });
+
+interface ProxyState {
+  readonly keptOpen: KeptOpen;
+  readonly limits: Limits;
+  readonly listen: Listen;
+  readonly proxyScope: Scope.Scope;
+  readonly running: RcRef.RcRef<{ readonly dns: Dns.Dns["Service"] }>;
+}
+
+const attachChannel = (
+  { keptOpen, limits, listen, proxyScope, running }: ProxyState,
+  policy: Policy,
+  listener: Listener
+) =>
+  Effect.gen(function* attach() {
+    const { dns } = yield* RcRef.get(running);
+
+    const socket = yield* Scope.fork(proxyScope, "sequential");
+
+    const server = yield* listen(listener).pipe(
+      Scope.provide(socket),
+      Effect.onError(() => closeScope(socket))
+    );
+
+    const { address } = server;
+
+    if (address._tag === "UnixPathAddress") {
+      yield* Effect.addFinalizer(() => closeScope(socket));
+    } else {
+      yield* holdPort(address.port);
+
+      yield* Effect.addFinalizer(() =>
+        keepPortAfterClose(keptOpen, server, socket, address.port)
+      );
     }
+
+    yield* Effect.forkScoped(
+      server.run(serveConnection({ dns, limits, policy }))
+    );
+
+    return { address };
   });
 
 export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
   Effect.gen(function* startProxy() {
-    const limits = { ...defaultLimits, ...options.limits };
-    const listen = options.listen ?? listenOnLoopback;
-
-    const running = yield* RcRef.make({
-      acquire: (options.resolver ?? Effect.orDie(NodeDns.make())).pipe(
-        Effect.map((dns) => ({ dns }))
-      ),
-    });
+    const state: ProxyState = {
+      keptOpen: yield* Ref.make<readonly Scope.Closeable[]>([]),
+      limits: { ...defaultLimits, ...options.limits },
+      listen: options.listen ?? listenOnLoopback,
+      proxyScope: yield* Effect.scope,
+      running: yield* RcRef.make({
+        acquire: (options.resolver ?? Effect.orDie(NodeDns.make())).pipe(
+          Effect.map((dns) => ({ dns }))
+        ),
+      }),
+    };
 
     return {
-      attach: (policy, listener) =>
-        Effect.gen(function* attach() {
-          const { dns } = yield* RcRef.get(running);
-
-          const server = yield* listenOnUnusedPort(listen, listener);
-
-          const { address } = server;
-
-          if (address._tag !== "UnixPathAddress") {
-            yield* holdPort(address.port);
-          }
-
-          yield* Effect.forkScoped(
-            server.run(serveConnection({ dns, limits, policy }))
-          );
-
-          return { address: server.address };
-        }),
+      attach: (policy, listener) => attachChannel(state, policy, listener),
     } satisfies SharedProxy;
   });

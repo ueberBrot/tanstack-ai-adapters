@@ -135,7 +135,7 @@ const devices = [
 const outboundTo = (port: number) => {
   const endpoint = sbplString(["localhost", port].join(":"));
 
-  return `(allow network-outbound (remote ip ${endpoint}))`;
+  return `(allow network-outbound (remote ip4 ${endpoint}))`;
 };
 
 export const seatbeltProfile = ({

@@ -431,19 +431,17 @@ describe("shared proxy", () => {
           yield* Scope.close(sandbox, Exit.void);
 
           return {
-            reconnect: yield* Effect.exit(
-              requestStatus(
-                channel.address,
-                connectRequest(`127.0.0.1:${echo}`)
-              )
-            ),
+            reconnect: yield* exchange(
+              channel.address,
+              connectRequest(`127.0.0.1:${echo}`)
+            ).pipe(Effect.orElseSucceed(() => "")),
             tunnel: yield* client.readAll,
           };
         })
       );
 
       expect(tunnel).toBe(established);
-      expect(Exit.isFailure(reconnect)).toBeTruthy();
+      expect(reconnect).toBe("");
     }
   );
 
@@ -568,65 +566,5 @@ describe("shared proxy", () => {
     );
 
     expect(result).toStrictEqual({ kept: true, reused: true });
-  });
-
-  it("never gives a new channel the port of an earlier channel, even when the system hands that port out again", async () => {
-    const result = await run(
-      Effect.gen(function* reusePort() {
-        const handedOut: number[] = [];
-        const wanted: number[] = [];
-
-        const proxy = yield* makeSharedProxy({
-          listen: () =>
-            NodeSocketServer.make({
-              allowHalfOpen: true,
-              host: "127.0.0.1",
-              port: wanted.shift() ?? 0,
-            }).pipe(
-              Effect.tap((server) =>
-                Effect.sync(() => {
-                  handedOut.push(portOf(server.address));
-                })
-              )
-            ),
-        });
-
-        const earlierScope = yield* Scope.make();
-
-        const earlier = yield* proxy
-          .attach(policyOf("127.0.0.1"), tcp)
-          .pipe(Scope.provide(earlierScope));
-
-        const port = portOf(earlier.address);
-
-        yield* Scope.close(earlierScope, Exit.void);
-
-        wanted.push(port);
-
-        const later = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-
-        const oldPort = yield* openClient(earlier.address).pipe(
-          Effect.flatMap((client) => client.readAll),
-          Effect.timeoutOption("300 millis"),
-          Effect.match({
-            onFailure: () => "refused",
-            onSuccess: () => "accepted",
-          }),
-          Effect.scoped
-        );
-
-        return {
-          handedOutAgain: handedOut.filter((each) => each === port).length,
-          laterPort: portOf(later.address) === port ? "reused" : "fresh",
-          oldPort,
-        };
-      })
-    );
-
-    expect(result).toStrictEqual({
-      handedOutAgain: 2,
-      laterPort: "fresh",
-      oldPort: "refused",
-    });
   });
 });

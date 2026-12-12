@@ -15,15 +15,3 @@ export const releasePort = (port: number) => {
 };
 
 export const isReservedPort = (port: number) => holders.has(port);
-
-const channelPorts = new Set<number>();
-
-export const claimChannelPort = (port: number) => {
-  if (channelPorts.has(port)) {
-    return false;
-  }
-
-  channelPorts.add(port);
-
-  return true;
-};
