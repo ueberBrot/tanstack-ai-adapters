@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 
 import type { SeatbeltConfig } from "../options.ts";
 import { collectText, exitCodeOf, signalWithNumber } from "./exit-status.ts";
-import { makeSandboxFs } from "./files.ts";
+import { makeSandboxFs, requireExisting } from "./files.ts";
 import { runWith } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
@@ -174,6 +174,7 @@ export const makeHandle = ({
 
     const { stop } = await run(
       sandbox.paths.follow(path).pipe(
+        Effect.flatMap(requireExisting(sandbox.file, path)),
         Effect.flatMap((folder) =>
           sandbox.watch(folder, (event) => {
             onEvent({

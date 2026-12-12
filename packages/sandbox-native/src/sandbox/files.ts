@@ -100,6 +100,22 @@ const succeeded =
       return result;
     });
 
+export const requireExisting =
+  (file: FileCommand, path: string) => (host: string) =>
+    file(scripts.exists, [host]).pipe(
+      Effect.flatMap(({ exitCode }) =>
+        exitCode === 0
+          ? Effect.succeed(host)
+          : Effect.fail(
+              new FileOperationFailed({
+                operation: "watch",
+                stderr: "No such file or directory",
+                path,
+              })
+            )
+      )
+    );
+
 const entriesOf = (base: string, output: Uint8Array) => {
   const names = decoder.decode(output).split("\0");
   const split = names.indexOf("");

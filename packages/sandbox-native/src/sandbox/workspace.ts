@@ -1,6 +1,7 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 export class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
@@ -94,21 +95,39 @@ export const makeWorkspacePaths = (
         : Effect.fail(new OutsideWorkspace({ path: input }));
     };
 
+    const isDenied = (host: string) =>
+      denied.some((secret) => isWithin(path, secret, host));
+
     const check = (input: string, resolved: string) =>
-      inSandbox(resolved) &&
-      !denied.some((secret) => isWithin(path, secret, resolved))
+      inSandbox(resolved) && !isDenied(resolved)
         ? Effect.void
         : Effect.fail(new OutsideWorkspace({ path: input }));
 
-    return {
-      follow: (input: string) =>
-        Effect.gen(function* follow() {
-          const resolved = yield* canonicalPath(yield* toHost(input));
+    const watchedFrom = (folder: string) => {
+      const watchRoot = isWithin(path, home, folder) ? home : root;
 
-          yield* check(input, resolved);
+      return {
+        inFolder: (relative: string) => {
+          const host = path.join(watchRoot, relative);
 
-          return resolved;
-        }),
-      toHost,
+          return host !== folder &&
+            isWithin(path, folder, host) &&
+            !isDenied(host)
+            ? Option.some(path.relative(folder, host))
+            : Option.none<string>();
+        },
+        watchRoot,
+      };
     };
+
+    const follow = (input: string) =>
+      Effect.gen(function* followPath() {
+        const resolved = yield* canonicalPath(yield* toHost(input));
+
+        yield* check(input, resolved);
+
+        return resolved;
+      });
+
+    return { follow, toHost, watchedFrom };
   });

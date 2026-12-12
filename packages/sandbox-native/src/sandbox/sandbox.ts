@@ -1,10 +1,8 @@
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
@@ -12,7 +10,6 @@ import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
 import { missingSandboxExec, sandboxExec } from "../availability.ts";
 import { commandEnvironment, keptHostVariables } from "../environment.ts";
@@ -30,6 +27,7 @@ import {
   removeFolders,
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
+import { makeFolderWatch } from "./watch.ts";
 import { canonicalPath, makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
@@ -157,36 +155,6 @@ const startCommand = (
     return { handle, stop: stopProcessGroup };
   });
 
-const watchFolder = (
-  commands: Scope.Scope,
-  folder: string,
-  onChange: (event: FileSystem.WatchEvent) => void
-) =>
-  Effect.gen(function* startWatching() {
-    const fs = yield* FileSystem.FileSystem;
-    const ready = yield* Deferred.make<boolean>();
-
-    const watching = yield* fs
-      .watch(folder, {
-        onReady: () => {
-          Deferred.doneUnsafe(ready, Effect.succeed(true));
-        },
-        recursive: true,
-      })
-      .pipe(
-        Stream.runForEach((event) =>
-          Effect.sync(() => {
-            onChange(event);
-          })
-        ),
-        Effect.forkIn(commands)
-      );
-
-    yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watching)));
-
-    return { stop: Fiber.interrupt(watching) };
-  });
-
 const offline = { _tag: "Offline" } satisfies Network;
 
 const proxyNetwork = (address: NetAddress.SocketAddress) =>
@@ -283,6 +251,8 @@ export const makeSandbox = (
 
       const commands = yield* Scope.fork(scope, "parallel");
 
+      const watch = yield* makeFolderWatch(commands, paths);
+
       const runner: CommandRunner = {
         commands,
         config,
@@ -299,10 +269,7 @@ export const makeSandbox = (
         destroy: Scope.close(scope, Exit.void),
         start: (command: string, settings: CommandSettings) =>
           startCommand(runner, command, settings),
-        watch: (
-          folder: string,
-          onChange: (event: FileSystem.WatchEvent) => void
-        ) => watchFolder(commands, folder, onChange),
+        watch,
         bridgePorts,
         file,
         network,
