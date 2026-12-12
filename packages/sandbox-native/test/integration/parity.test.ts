@@ -1,3 +1,4 @@
+import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
@@ -26,6 +27,27 @@ const output = async (sandbox: SandboxHandle, command: string) => {
 
 const unset = (name: string) => ["${", name, "-none}"].join("");
 
+const registry = "registry.npmjs.org";
+
+const reachesRegistry = async () =>
+  await onHost(
+    NodeSocket.makeNet({
+      host: registry,
+      openTimeout: "3 seconds",
+      port: 443,
+    }).pipe(
+      Effect.scoped,
+      Effect.as(true),
+      Effect.orElseSucceed(() => false)
+    )
+  );
+
+const probeManifest = JSON.stringify({
+  dependencies: { "is-number": "7.0.0" },
+  name: "probe",
+  version: "1.0.0",
+});
+
 describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   let base = "";
 
@@ -50,6 +72,38 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
       })
     );
   });
+
+  it.for(["pnpm", "bun"])(
+    "installs a dependency with %s install when the allow-list has the registry",
+    async (tool, context) => {
+      context.skip(
+        !(await reachesRegistry()),
+        `this machine cannot reach ${registry}:443`
+      );
+
+      const box = await seatbeltSandbox({
+        network: { allow: [registry] },
+      }).create({});
+
+      try {
+        const found = await box.process.exec(`command -v ${tool}`);
+
+        context.skip(found.exitCode !== 0, `${tool} is not on PATH`);
+
+        const result = await box.process.exec(
+          [
+            `printf %s '${probeManifest}' > package.json`,
+            `${tool} install >&2`,
+            "node -p 'require(\"./node_modules/is-number/package.json\").version'",
+          ].join(" && ")
+        );
+
+        expect(result.stdout).toBe("7.0.0\n");
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
 
   it("puts a new workspace in baseDir and removes it on destroy()", async () => {
     const box = await seatbeltSandbox({ baseDir: `${base}/boxes` }).create({});
