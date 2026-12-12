@@ -8,8 +8,6 @@ import {
   isRunning,
   leaveTheGroup,
   onHost,
-  plainHttpUrl,
-  quote,
   startUpstream,
 } from "./seatbelt.test-utils.ts";
 
@@ -50,75 +48,6 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
         yield* fs.remove(kept, { force: true, recursive: true });
       })
     );
-  });
-
-  it("outlives destroy() with setsid but reaches no proxy channel after it", async () => {
-    const upstream = await startUpstream("127.0.0.1", "reached");
-
-    const url = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/orphan");
-
-    const box = await seatbeltSandbox({
-      network: { allow: ["127.0.0.1"] },
-      dir: kept,
-    }).create({});
-
-    const curl = (flags: string) =>
-      `curl -s -o /dev/null -w '%{http_code}' --max-time 3 ${flags} ${quote(url)}`;
-
-    await box.process.exec(
-      leaveTheGroup(
-        [
-          "echo $$ > orphan.pid",
-          "while [ ! -e go ]; do sleep 0.05; done",
-          `${curl("")} > via-proxy.txt`,
-          `${curl("--noproxy '*'")} > direct.txt`,
-          "echo done > finished.txt",
-        ].join("; ")
-      )
-    );
-
-    await expect
-      .poll(async () => await readHostFile(`${kept}/orphan.pid`))
-      .not.toBe("");
-
-    const pid = Number(await readHostFile(`${kept}/orphan.pid`));
-
-    await box.destroy();
-
-    const aliveAfterDestroy = isRunning(pid);
-
-    await onHost(
-      Effect.gen(function* go() {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-
-        yield* fs.writeFileString(path.join(kept, "go"), "");
-      })
-    );
-
-    try {
-      await expect
-        .poll(async () => await readHostFile(`${kept}/finished.txt`))
-        .toBe("done\n");
-
-      expect({
-        aliveAfterDestroy,
-        direct: await readHostFile(`${kept}/direct.txt`),
-        reached: upstream.seen(),
-        viaProxy: await readHostFile(`${kept}/via-proxy.txt`),
-      }).toStrictEqual({
-        aliveAfterDestroy: true,
-        direct: "000",
-        reached: 0,
-        viaProxy: "000",
-      });
-    } finally {
-      if (isRunning(pid)) {
-        process.kill(pid, "SIGKILL");
-      }
-
-      await upstream.close();
-    }
   });
 
   it("leaves the port of its closed channel to no other listener, over IPv4 or IPv6", async () => {

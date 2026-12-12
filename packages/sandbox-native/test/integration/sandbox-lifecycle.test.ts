@@ -338,7 +338,7 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       box: Box,
       host: Host,
       through: Box,
-      results: Readonly<Record<"own" | "through", string>>
+      results: Readonly<Record<"direct" | "own" | "through", string>>
     ) => {
       const paths = await receivedPaths(upstreams[host]);
 
@@ -350,7 +350,11 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
         trace.step("orphan_through", [box, through, host]);
       }
 
-      expect(results).toStrictEqual({ own: "000", through: "000" });
+      expect(results).toStrictEqual({
+        direct: "000",
+        own: "000",
+        through: "000",
+      });
     },
     proxyOf: (box: Box) => proxies.get(box) ?? "",
     statusOf: (host: Host, path: string, flags = "") =>
@@ -571,12 +575,14 @@ describe.skipIf(process.platform !== "darwin")(
 
         await run.tunnel("b1", "h1", "b1");
 
+        const directFile = run.fileIn("direct.txt");
         const ownFile = run.fileIn("own.txt");
         const throughFile = run.fileIn("through.txt");
         const otherProxyFile = run.fileIn("other-proxy.txt");
 
         const orphan = await run.leaveGroup("b1", "net", [
           `${run.statusOf("h1", "orphan-own")} > ${quote(ownFile)}`,
+          `${run.statusOf("h1", "orphan-direct", "--noproxy '*'")} > ${quote(directFile)}`,
           `${run.statusOf("h1", "orphan-through", viaProxyIn(otherProxyFile))} > ${quote(throughFile)}`,
         ]);
 
@@ -595,6 +601,7 @@ describe.skipIf(process.platform !== "darwin")(
         await orphan.go();
 
         await run.orphanSent("b1", "h1", "b2", {
+          direct: await readHostFile(directFile),
           own: await readHostFile(ownFile),
           through: await readHostFile(throughFile),
         });
