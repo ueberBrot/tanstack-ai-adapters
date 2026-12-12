@@ -317,6 +317,50 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     }
   });
 
+  it("cannot widen filesystem.allowWrite for a later sandbox by swapping a listed folder for a link", async () => {
+    const listed = `${folders.root}/listed`;
+    const target = `${folders.outside}/through-listed.txt`;
+    const throughListed = `${listed}/through-listed.txt`;
+
+    await onHost(
+      Effect.gen(function* makeListed() {
+        const fs = yield* FileSystem.FileSystem;
+
+        yield* fs.makeDirectory(listed, { recursive: true });
+      })
+    );
+
+    const options = { filesystem: { allowWrite: [listed] } };
+
+    const first = await seatbeltSandbox(options).create({});
+
+    try {
+      await first.process.exec(
+        `rm -rf ${quote(listed)} && ln -s ${quote(folders.outside)} ${quote(listed)}`
+      );
+    } finally {
+      await first.destroy();
+    }
+
+    const later = await seatbeltSandbox(options).create({});
+
+    try {
+      await later.process.exec(`echo x > ${quote(throughListed)}`);
+    } finally {
+      await later.destroy();
+    }
+
+    const written = await onHost(
+      Effect.gen(function* writtenOutside() {
+        const fs = yield* FileSystem.FileSystem;
+
+        return yield* fs.exists(target);
+      })
+    );
+
+    expect(written).toBeFalsy();
+  });
+
   it("reaches the allowed host with curl, curl over CONNECT and Node's fetch", async () => {
     const url = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/allowed");
 
