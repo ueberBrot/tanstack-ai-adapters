@@ -292,6 +292,31 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(result.exitCode).not.toBe(0);
   });
 
+  it("cannot remove or replace its own workspace, home or temp folder, also through sandbox.fs", async () => {
+    const box = await provider.create({});
+
+    const replace = [
+      'cd /; for folder in "$1" "$HOME" "$TMPDIR"; do',
+      '  rm -rf "$folder" 2>/dev/null; mv "$folder" "$folder.moved" 2>/dev/null; ln -s / "$folder" 2>/dev/null',
+      '  if [ -d "$folder" ] && [ ! -L "$folder" ]; then echo kept; else echo replaced; fi',
+      "done",
+    ].join("\n");
+
+    try {
+      const workspace = box.workspaceRoot ?? "";
+
+      await box.fs.remove(workspace).catch(() => {});
+
+      const { stdout } = await box.process.exec(
+        `sh -c ${quote(replace)} sh ${quote(workspace)}`
+      );
+
+      expect(stdout).toBe("kept\nkept\nkept\n");
+    } finally {
+      await box.destroy();
+    }
+  });
+
   it("reaches the allowed host with curl, curl over CONNECT and Node's fetch", async () => {
     const url = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/allowed");
 
