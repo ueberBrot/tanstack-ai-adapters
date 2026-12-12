@@ -13,13 +13,6 @@ export interface SandboxAccess {
   readonly workspaceRoot: string;
 }
 
-interface SandboxFolders {
-  readonly home: string;
-  readonly root: string;
-  readonly temp: string;
-  readonly workspace: string;
-}
-
 const prefix = "tanstack-seatbelt-";
 
 const ownName = /^tanstack-seatbelt-[\dA-Za-z]{6}$/u;
@@ -61,12 +54,12 @@ export const foldersOf = (config: SeatbeltConfig, root: string) =>
         path.join(root, "workspace")
       ),
       root,
-    } satisfies SandboxFolders;
+    };
   });
 
 export const leftoversOf = (
   { dir, removeOnDestroy }: SeatbeltConfig,
-  { home, root, temp, workspace }: SandboxFolders
+  { home, root, temp, workspace }: Effect.Success<ReturnType<typeof foldersOf>>
 ) => {
   if (Option.isNone(dir)) {
     return removeOnDestroy ? [root] : [temp, home];

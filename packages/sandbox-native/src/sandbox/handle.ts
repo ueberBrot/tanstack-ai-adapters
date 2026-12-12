@@ -1,6 +1,3 @@
-import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
-import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
-import * as NodePath from "@effect/platform-node-shared/NodePath";
 import {
   createExecBackedGit,
   UnsupportedCapabilityError,
@@ -14,56 +11,20 @@ import type {
   SpawnHandle,
 } from "@tanstack/ai-sandbox";
 import type * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as ManagedRuntime from "effect/ManagedRuntime";
-import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import type { SeatbeltConfig } from "../options.ts";
-import { makeSharedProxy } from "../proxy.ts";
-import type { SharedProxy } from "../proxy.ts";
 import { collectText, exitCodeOf, signalWithNumber } from "./exit-status.ts";
 import { makeSandboxFs } from "./files.ts";
+import { runWith } from "./runtime.ts";
+import type { Runtime } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
 
 export const providerName = "seatbelt";
-
-export class ProxyService extends Context.Service<ProxyService, SharedProxy>()(
-  "@ueberbrot/tanstack-ai-sandbox-native/ProxyService"
-) {}
-
-const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
-
-const services = Layer.mergeAll(
-  platform,
-  UserDirectories.layer,
-  NodeChildProcessSpawner.layer.pipe(Layer.provide(platform)),
-  Layer.effect(ProxyService, makeSharedProxy())
-);
-
-type Services = Layer.Success<typeof services>;
-
-type Runtime = ManagedRuntime.ManagedRuntime<Services, never>;
-
-const runWith =
-  (runtime: Runtime) =>
-  async <A, E>(effect: Effect.Effect<A, E, Services>, signal?: AbortSignal) => {
-    signal?.throwIfAborted();
-
-    try {
-      return await runtime.runPromise(
-        effect,
-        signal === undefined ? undefined : { signal }
-      );
-    } catch (error) {
-      throw signal?.aborted === true ? signal.reason : error;
-    }
-  };
 
 const isSignal = (name: string | undefined): name is ChildProcess.Signal =>
   name?.startsWith("SIG") === true;
@@ -91,7 +52,7 @@ export const capabilitiesOf = (config: SeatbeltConfig) =>
     writableStdin: true,
   }) satisfies SandboxCapabilities;
 
-interface HandleInput {
+export interface HandleInput {
   readonly config: SeatbeltConfig;
   readonly createEnv: Readonly<Record<string, string>>;
   readonly id: string;
@@ -259,10 +220,4 @@ export const makeHandle = ({
     id,
     process,
   } satisfies SandboxHandle;
-};
-
-export const startRuntime = () => {
-  const runtime: Runtime = ManagedRuntime.make(services);
-
-  return { run: runWith(runtime), runtime };
 };

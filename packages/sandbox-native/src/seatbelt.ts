@@ -20,13 +20,8 @@ import { unsupportedPlatform } from "./availability.ts";
 import { decodeOptions } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
 import { acceptBridges, runBridgeProvisioner } from "./sandbox/bridges.ts";
-import {
-  capabilitiesOf,
-  makeHandle,
-  providerName,
-  ProxyService,
-  startRuntime,
-} from "./sandbox/handle.ts";
+import { capabilitiesOf, makeHandle, providerName } from "./sandbox/handle.ts";
+import { ProxyService, startRuntime } from "./sandbox/runtime.ts";
 import {
   makeSandbox,
   removeSandbox,
