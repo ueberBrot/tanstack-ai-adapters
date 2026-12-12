@@ -131,6 +131,7 @@ const toPath = (parts: readonly string[]) => `/${parts.join("")}`;
 const lookups = (keychain: boolean) =>
   parseSbpl(
     seatbeltProfile({
+      allowWrite: [],
       network: { _tag: "Offline" },
       linkFree: [],
       pinned: [],
@@ -168,6 +169,7 @@ describe("the Seatbelt profile", () => {
 
       const forms = parseSbpl(
         seatbeltProfile({
+          allowWrite: [],
           keychain: false,
           linkFree: [],
           pinned: [],
@@ -210,6 +212,7 @@ describe("the Seatbelt profile", () => {
     ([writableParts]) => {
       const forms = parseSbpl(
         seatbeltProfile({
+          allowWrite: [],
           keychain: false,
           linkFree: [],
           pinned: [],
@@ -231,6 +234,7 @@ describe("the Seatbelt profile", () => {
     ([proxyPort]) => {
       const forms = parseSbpl(
         seatbeltProfile({
+          allowWrite: [],
           keychain: false,
           linkFree: [],
           pinned: [],
@@ -257,6 +261,7 @@ describe("the Seatbelt profile", () => {
   it("denies by default and allows reads before it denies the secrets", () => {
     const forms = parseSbpl(
       seatbeltProfile({
+        allowWrite: [],
         keychain: false,
         linkFree: [],
         pinned: [],

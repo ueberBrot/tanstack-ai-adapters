@@ -7,6 +7,10 @@ import * as Schema from "effect/Schema";
 
 import type { SeatbeltConfig } from "../options.ts";
 import { fileProfile } from "../profile.ts";
+import {
+  sandboxFolderNameLength,
+  sandboxFolderPrefix,
+} from "../sandbox-folder-name.ts";
 import { fileCommandRunner } from "./file-command.ts";
 import { withCanonicalParent } from "./workspace.ts";
 
@@ -16,16 +20,17 @@ export interface SandboxAccess {
   readonly workspaceRoot: string;
 }
 
-const prefix = "tanstack-seatbelt-";
-
-const ownName = /^tanstack-seatbelt-[\dA-Za-z]{6}$/u;
+const ownName = new RegExp(
+  `^${sandboxFolderPrefix}[\\dA-Za-z]{${sandboxFolderNameLength}}$`,
+  "u"
+);
 
 const accessFile = "sandbox.json";
 
 const AccessJson = Schema.fromJsonString(
   Schema.Struct({
     network: Schema.Boolean,
-    workspaceRoot: Schema.String,
+    workspaceRoot: Schema.String.check(Schema.isStartingWith("/")),
     writeWorkspace: Schema.Boolean,
   })
 );
@@ -80,7 +85,10 @@ export const makeRoot = (config: SeatbeltConfig, access: SandboxAccess) =>
     yield* fs.makeDirectory(base, { recursive: true });
 
     const root = yield* fs.realPath(
-      yield* fs.makeTempDirectory({ directory: base, prefix })
+      yield* fs.makeTempDirectory({
+        directory: base,
+        prefix: sandboxFolderPrefix,
+      })
     );
 
     yield* fs.writeFileString(
@@ -124,12 +132,14 @@ export const existingRoot = (config: SeatbeltConfig, id: string) =>
       return Option.none<SandboxAccess>();
     }
 
-    return yield* fs
-      .readFileString(path.join(id, accessFile))
-      .pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(AccessJson)),
-        Effect.option
-      );
+    return yield* fs.readFileString(path.join(id, accessFile)).pipe(
+      Effect.flatMap((text) =>
+        Schema.decodeUnknownEffect(AccessJson)(text, {
+          onExcessProperty: "error",
+        })
+      ),
+      Effect.option
+    );
   });
 
 export const removeFolders = (folders: readonly string[]) =>

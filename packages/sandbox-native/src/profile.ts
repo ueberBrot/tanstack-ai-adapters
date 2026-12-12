@@ -1,8 +1,14 @@
+import {
+  sandboxFolderNameLength,
+  sandboxFolderPrefix,
+} from "./sandbox-folder-name.ts";
+
 export type Network =
   | { readonly _tag: "Offline" }
   | { readonly _tag: "Proxy"; readonly port: number };
 
 export interface ProfileInput {
+  readonly allowWrite: readonly string[];
   readonly keychain: boolean;
   readonly linkFree: readonly string[];
   readonly network: Network;
@@ -104,6 +110,18 @@ const noLinksAt = (paths: readonly string[]) =>
         "    )))",
       ];
 
+const nameCharacter = "[0-9A-Za-z]";
+
+const anySandboxFolder = `(regex #"/${sandboxFolderPrefix}${nameCharacter.repeat(sandboxFolderNameLength)}(/|$)")`;
+
+const otherSandboxFolders = (writable: readonly string[]) => [
+  "(deny file-write*",
+  "  (require-all",
+  `    ${anySandboxFolder}`,
+  ...subpaths(writable).map((filter) => `    (require-not ${filter})`),
+  "  ))",
+];
+
 const devices = [
   '(literal "/dev/null")',
   '(literal "/dev/zero")',
@@ -121,6 +139,7 @@ const outboundTo = (port: number) => {
 };
 
 export const seatbeltProfile = ({
+  allowWrite,
   keychain,
   linkFree,
   network,
@@ -137,7 +156,8 @@ export const seatbeltProfile = ({
       globalNames([...machServices, ...(keychain ? keychainServices : [])])
     ),
     "(allow file-read*)",
-    ...rule("allow file-write*", subpaths(writable)),
+    ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
+    ...otherSandboxFolders(writable),
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("allow file-read* file-write-data file-ioctl", devices),

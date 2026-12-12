@@ -258,7 +258,6 @@ export const makeSandbox = (
         ...(access.writeWorkspace ? [workspace] : []),
         home,
         temp,
-        ...listed,
       ];
 
       const own = [workspace, home, temp];
@@ -272,6 +271,7 @@ export const makeSandbox = (
       ];
 
       const profile = seatbeltProfile({
+        allowWrite: listed,
         keychain: config.keychain,
         pinned: own,
         linkFree,
