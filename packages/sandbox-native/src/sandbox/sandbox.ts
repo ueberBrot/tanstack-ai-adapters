@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -32,6 +33,15 @@ import { canonicalPath, makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
 
+class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
+  readonly root: string;
+  readonly stderr: string;
+}> {
+  override get message() {
+    return `seatbelt: cannot set up the folders of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
+  }
+}
+
 interface CommandSettings {
   readonly cwd?: string | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
@@ -39,8 +49,15 @@ interface CommandSettings {
   readonly stdin: ChildProcess.CommandInput;
 }
 
+const prepareScript = [
+  'target="$1"; link="$2"; shift 2',
+  'mkdir -p -- "$@" || exit 1',
+  'if [ -n "$target" ] && [ ! -e "$link" ] && [ ! -L "$link" ]; then ln -s -- "$target" "$link"; fi',
+  "exit 0",
+].join("\n");
+
 const prepareFolders = (
-  { home, temp, workspace }: Effect.Success<ReturnType<typeof foldersOf>>,
+  { home, root, temp, workspace }: Effect.Success<ReturnType<typeof foldersOf>>,
   keychain: boolean
 ) =>
   Effect.gen(function* prepare() {
@@ -48,25 +65,35 @@ const prepareFolders = (
     const path = yield* Path.Path;
     const directories = yield* UserDirectories.UserDirectories;
 
-    yield* fs.makeDirectory(temp, { recursive: true });
+    const library = path.join(home, "Library");
+    const inRoot = !path.relative(root, workspace).startsWith("..");
 
-    yield* fs.makeDirectory(path.join(home, "Library"), { recursive: true });
+    const keychains = keychain
+      ? path.join(yield* directories.home, "Library", "Keychains")
+      : "";
 
-    if (keychain) {
-      yield* fs
-        .symlink(
-          path.join(yield* directories.home, "Library", "Keychains"),
-          path.join(home, "Library", "Keychains")
-        )
-        .pipe(
-          Effect.catchIf(
-            (error) => error.reason._tag === "AlreadyExists",
-            () => Effect.void
-          )
-        );
+    const prepareInRoot = fileCommandRunner(
+      fileProfile({ folders: [root], pinned: [], unreadable: [] }),
+      "/"
+    );
+
+    const prepared = yield* prepareInRoot(prepareScript, [
+      keychains,
+      path.join(library, "Keychains"),
+      temp,
+      library,
+      ...(inRoot ? [workspace] : []),
+    ]);
+
+    if (prepared.exitCode !== 0) {
+      return yield* Effect.fail(
+        new FolderSetupFailed({ root, stderr: prepared.stderr })
+      );
     }
 
-    yield* fs.makeDirectory(workspace, { recursive: true });
+    if (!inRoot) {
+      yield* fs.makeDirectory(workspace, { recursive: true });
+    }
 
     return { home, temp, workspace: yield* fs.realPath(workspace) };
   });
