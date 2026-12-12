@@ -27,6 +27,7 @@ import {
   median,
   onHost,
   plainHttpUrl,
+  readAll,
   startUpstream,
 } from "./seatbelt.test-utils.ts";
 
@@ -410,12 +411,49 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
         {
           afterClose: "403",
           fromOther: "blocked\n\n403\n000",
-          fromOwner: "echo-ok\n\necho-ok\n\n403\n000",
+          fromOwner: "echo-ok\n\nblocked\n\n403\n000",
         },
       ]);
     } finally {
       await other.destroy();
     }
+  });
+
+  it("closes a tool bridge for a command that outlives it, even when another server takes its port", async () => {
+    const seen = await inRun(
+      seatbeltSandbox(),
+      { bridgeMiddleware: true },
+      async ({ bridge, sandbox: box }) => {
+        const waiting = await box.process.spawn(
+          [
+            "while [ ! -e go ]; do sleep 0.05; done",
+            curlStatus(bridge.url, "--noproxy '*'"),
+            "echo",
+            curlStatus(bridge.url),
+          ].join("; ")
+        );
+
+        await bridge.close();
+
+        const squatter = await startUpstream(
+          "127.0.0.1",
+          "squatter",
+          Number(new URL(bridge.url).port)
+        );
+
+        try {
+          await box.fs.write("go", "");
+
+          const output = await readAll(waiting.stdout);
+
+          return { output, reached: squatter.seen() };
+        } finally {
+          await squatter.close();
+        }
+      }
+    );
+
+    expect(seen).toStrictEqual([{ output: "000\n403", reached: 0 }]);
   });
 
   it("reaches the tool bridge of its own run from a command that names it, as Codex does", async () => {

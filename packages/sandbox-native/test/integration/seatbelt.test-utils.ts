@@ -67,7 +67,11 @@ const serve =
       })
     ).pipe(Effect.ignore);
 
-export const startUpstream = async (host: string, body: string) => {
+export const startUpstream = async (
+  host: string,
+  body: string,
+  wantedPort = 0
+) => {
   const scope = Effect.runSync(Scope.make());
 
   const started = Effect.gen(function* listen() {
@@ -75,16 +79,16 @@ export const startUpstream = async (host: string, body: string) => {
 
     const server = yield* NodeSocketServer.make({
       allowHalfOpen: true,
-      port: 0,
+      port: wantedPort,
       host,
     });
 
     yield* Effect.forkScoped(server.run(serve(body, events)));
 
-    const port =
-      server.address._tag === "UnixPathAddress" ? 0 : server.address.port;
-
-    return { events, port };
+    return {
+      events,
+      port: server.address._tag === "UnixPathAddress" ? 0 : server.address.port,
+    };
   });
 
   const { events, port } = await Effect.runPromise(
@@ -129,6 +133,16 @@ export const median = (values: readonly number[]) => {
 
 export const plainHttpUrl = (authority: string, path = "/") =>
   `${plainHttp}://${authority}${path}`;
+
+export const readAll = async (chunks: AsyncIterable<string>) => {
+  let text = "";
+
+  for await (const chunk of chunks) {
+    text += chunk;
+  }
+
+  return text;
+};
 
 export const inSequence = async <A>(
   times: number,
