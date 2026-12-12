@@ -176,6 +176,85 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     }
   });
 
+  it("resumes and removes a sandbox by its id in a new provider, as after a host restart", async () => {
+    const options = { baseDir: `${base}/restart` };
+
+    const box = await seatbeltSandbox(options).create({});
+
+    await box.process.exec("echo before > note.txt");
+
+    const resumed = await seatbeltSandbox(options).resume({ id: box.id });
+
+    const note =
+      resumed === null ? "not resumed" : await output(resumed, "cat note.txt");
+
+    await seatbeltSandbox(options).destroy({ id: box.id });
+
+    await resumed?.destroy();
+
+    await box.destroy();
+
+    expect(note).toBe("before\n");
+
+    await expect(exists(box.id)).resolves.toBeFalsy();
+  });
+
+  it("resumes a sandbox in the system temp folder by its id", async () => {
+    const box = await seatbeltSandbox().create({});
+
+    try {
+      const resumed = await seatbeltSandbox().resume({ id: box.id });
+
+      expect(resumed?.workspaceRoot).toBe(box.workspaceRoot);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("resumes and removes only its own folders in baseDir", async () => {
+    const baseDir = `${base}/owned`;
+    const provider = seatbeltSandbox({ baseDir });
+
+    const decoys = await onHost(
+      Effect.gen(function* makeDecoys() {
+        const fs = yield* FileSystem.FileSystem;
+        const elsewhere = `${base}/elsewhere/tanstack-seatbelt-AbC123`;
+        const foreign = `${baseDir}/keep-me`;
+        const linked = `${baseDir}/tanstack-seatbelt-Link01`;
+
+        yield* fs.makeDirectory(elsewhere, { recursive: true });
+
+        yield* fs.makeDirectory(foreign, { recursive: true });
+
+        yield* fs.symlink(foreign, linked);
+
+        return [
+          elsewhere,
+          foreign,
+          linked,
+          `${baseDir}/tanstack-seatbelt-AbC123/../keep-me`,
+          "tanstack-seatbelt-AbC123",
+        ];
+      })
+    );
+
+    const resumed = await Promise.all(
+      decoys.map(async (id) => await provider.resume({ id }))
+    );
+
+    await Promise.all(
+      decoys.map(async (id) => {
+        await provider.destroy({ id });
+      })
+    );
+
+    expect(resumed).toStrictEqual(decoys.map(() => null));
+
+    await expect(
+      Promise.all(decoys.slice(0, 3).map(exists))
+    ).resolves.toStrictEqual([true, true, true]);
+  });
+
   it("maps a path in the sandbox home onto that home", async () => {
     const box = await seatbeltSandbox().create({});
 
