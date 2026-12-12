@@ -36,6 +36,7 @@
     "@tanstack/ai": "catalog:",
     "@tanstack/ai-claude-code": "catalog:",
     "@tanstack/ai-codex": "catalog:",
+    "@tanstack/ai-harness": "^0.6.2",
     "@tanstack/ai-sandbox": "catalog:",
     "vitest-spock": "catalog:"
   },
