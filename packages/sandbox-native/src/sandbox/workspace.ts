@@ -22,6 +22,11 @@ export const isWithin = (path: Path.Path, parent: string, child: string) => {
   );
 };
 
+const caseFolded = (path: string) => path.normalize("NFD").toLowerCase();
+
+const isWithinOnDisk = (path: Path.Path, parent: string, child: string) =>
+  isWithin(path, caseFolded(parent), caseFolded(child));
+
 const isNotFound = (error: { readonly reason: { readonly _tag: string } }) =>
   error.reason._tag === "NotFound";
 
@@ -97,7 +102,7 @@ export const makeWorkspacePaths = (
     };
 
     const isDenied = (host: string) =>
-      denied.some((secret) => isWithin(path, secret, host));
+      denied.some((secret) => isWithinOnDisk(path, secret, host));
 
     const check = (input: string, resolved: string) =>
       inSandbox(resolved) && !isDenied(resolved)
@@ -111,10 +116,14 @@ export const makeWorkspacePaths = (
         inFolder: (relative: string) => {
           const host = path.join(watchRoot, relative);
 
-          return host !== folder &&
-            isWithin(path, folder, host) &&
+          const below = host
+            .split(path.sep)
+            .slice(folder.split(path.sep).length);
+
+          return below.length > 0 &&
+            isWithinOnDisk(path, folder, host) &&
             !isDenied(host)
-            ? Option.some(path.relative(folder, host))
+            ? Option.some(below.join(path.sep))
             : Option.none<string>();
         },
         watchRoot,
