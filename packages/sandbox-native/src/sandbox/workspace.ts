@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 
 export class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
@@ -67,59 +68,70 @@ interface Lookup {
   readonly folders: readonly string[];
 }
 
-const lookupOf = (path: string) =>
+const lstatIfThere = (path: string) =>
+  Effect.gen(function* lstat() {
+    const fs = yield* FileSystem.FileSystem;
+
+    return yield* fs.lstat(path).pipe(
+      Effect.map(Option.some),
+      Effect.catchIf(isNotFound, () => Effect.succeed(Option.none()))
+    );
+  });
+
+const lookupFrom = (
+  current: string,
+  names: readonly string[],
+  links: number,
+  folders: readonly string[]
+): Effect.Effect<
+  Option.Option<Lookup>,
+  PlatformError,
+  FileSystem.FileSystem | Path.Path
+> =>
   Effect.gen(function* lookup() {
     const fs = yield* FileSystem.FileSystem;
     const paths = yield* Path.Path;
-    const folders: string[] = [];
-    let names = path.split("/");
-    let current = "/";
-    let links = 0;
+    const [name, ...rest] = names;
 
-    while (names.length > 0) {
-      const [name = "", ...rest] = names;
-
-      names = rest;
-
-      if (name === "..") {
-        current = paths.dirname(current);
-      } else if (name !== "" && name !== ".") {
-        folders.push(current);
-
-        const next = paths.join(current, name);
-
-        const info = yield* fs.lstat(next).pipe(
-          Effect.map(Option.some),
-          Effect.catchIf(isNotFound, () => Effect.succeed(Option.none()))
-        );
-
-        if (Option.isNone(info)) {
-          return Option.some<Lookup>({
-            end: paths.join(next, ...names),
-            folders,
-          });
-        }
-
-        if (info.value.type === "SymbolicLink") {
-          links += 1;
-
-          if (links > linkLimit) {
-            return Option.none<Lookup>();
-          }
-
-          const target = yield* fs.readLink(next);
-
-          names = [...target.split("/"), ...names];
-
-          current = target.startsWith("/") ? "/" : current;
-        } else {
-          current = next;
-        }
-      }
+    if (name === undefined) {
+      return Option.some({ end: current, folders });
     }
 
-    return Option.some<Lookup>({ end: current, folders });
+    if (name === "" || name === ".") {
+      return yield* lookupFrom(current, rest, links, folders);
+    }
+
+    if (name === "..") {
+      return yield* lookupFrom(paths.dirname(current), rest, links, folders);
+    }
+
+    const next = paths.join(current, name);
+    const seen = [...folders, current];
+    const info = yield* lstatIfThere(next);
+
+    if (Option.isNone(info)) {
+      return Option.some({ end: paths.join(next, ...rest), folders: seen });
+    }
+
+    if (info.value.type !== "SymbolicLink") {
+      return yield* lookupFrom(next, rest, links, seen);
+    }
+
+    if (links >= linkLimit) {
+      return Option.none();
+    }
+
+    const target = yield* fs.readLink(next);
+
+    return yield* lookupFrom(
+      target.startsWith("/") ? "/" : current,
+      [...target.split("/"), ...rest],
+      links + 1,
+      seen
+    );
   });
+
+const lookupOf = (path: string) => lookupFrom("/", path.split("/"), 0, []);
 
 const reaches = (path: Path.Path, areas: readonly string[], lookup: Lookup) =>
   [...lookup.folders, lookup.end].some((folder) =>
