@@ -65,7 +65,10 @@ export const makeWorkspacePaths = (
       isWithin(path, root, host) || isWithin(path, home, host);
 
     const toHost = (input: string) => {
-      if (path.isAbsolute(input) && isWithin(path, home, input)) {
+      if (
+        path.isAbsolute(input) &&
+        (isWithin(path, root, input) || isWithin(path, home, input))
+      ) {
         return Effect.succeed(path.resolve(input));
       }
 
