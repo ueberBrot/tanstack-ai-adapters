@@ -9,6 +9,11 @@
 // every other request with an error. It hands a redirect back to the command and never
 // follows one itself, because the request may carry a real secret.
 //
+// An allow-list may name a loopback address. Every proxy channel and every tool bridge
+// also listens on loopback, so a request to such an address can name the channel or the
+// bridge of another sandbox. The proxy must refuse it: a request that enters another
+// sandbox's channel would run under that sandbox's allow-list.
+//
 // Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
 // in requests to the hosts that the sandbox lists for that secret. The spec assumes a
@@ -40,6 +45,9 @@ const TRUST_CLAIM: Bool;
 const FOLLOW_REDIRECTS: Bool;
 // The proxy stops while a sandbox is still being created. True only in a bug model.
 const STOP_WHILE_CREATING: Bool;
+// The proxy connects a request to a loopback address on to another sandbox's channel. True
+// only in a bug model.
+const TUNNEL_TO_CHANNELS: Bool;
 
 type Phase =
     | Absent
@@ -68,6 +76,9 @@ struct Request {
     payload: Payload,
     // The sandbox the request claims to come from. The command chooses it freely.
     claim: Box,
+    // The sandbox whose channel the request names through a loopback address, or None for
+    // a request straight to its host.
+    through: Option<Box>,
 }
 
 type Command =
@@ -87,6 +98,8 @@ struct State {
     proxy: ProxyPhase,
     phase: Map<Box, Phase>,
     allowed: Map<Box, Set<Host>>,
+    // The allow-list names a loopback address.
+    loopback: Map<Box, Bool>,
     secrets: Map<Box, Map<Secret, Rule>>,
     // The values a command in the sandbox can read from its environment.
     env: Map<Box, Set<Payload>>,
@@ -111,6 +124,7 @@ impl State {
             proxy: Stopped,
             phase: {b -> Absent for b: Box},
             allowed: {b -> {} for b: Box},
+            loopback: {b -> false for b: Box},
             secrets: {b -> {s -> Denied for s: Secret} for b: Box},
             env: {b -> {} for b: Box},
             command: {b -> Idle for b: Box},
@@ -155,11 +169,13 @@ impl State {
     action create(self, b: Box) -> State {
         require self.phase[b] == Creating;
         let allowed = one_of(hosts().subsets());
+        let loopback = one_of({true, false});
         let secrets = one_of(maps({s for s: Secret}, rules()));
         Self {
             ..self,
             phase: self.phase.update(b, Live),
             allowed: self.allowed.update(b, allowed),
+            loopback: self.loopback.update(b, loopback),
             secrets: self.secrets.update(b, secrets),
             env: self.env.update(b, environment(secrets)),
         }
@@ -186,7 +202,26 @@ impl State {
         };
         Self {
             ..self,
-            command: self.command.update(b, Waiting(Request { host: h, payload: p, claim: c })),
+            command:
+                self.command.update(
+                    b,
+                    Waiting(Request { host: h, payload: p, claim: c, through: None })
+                ),
+        }
+    }
+
+    // The command sends a request for `h` to a loopback address of its allow-list, at the
+    // port of sandbox `t`'s channel.
+    action send_through(self, b: Box, h: Host, t: Box) -> State {
+        require self.command[b] == Running;
+        require self.loopback[b];
+        Self {
+            ..self,
+            command:
+                self.command.update(
+                    b,
+                    Waiting(Request { host: h, payload: Plain, claim: b, through: Some(t) })
+                ),
         }
     }
 
@@ -194,15 +229,17 @@ impl State {
     action forward(self, b: Box) -> State {
         require self.proxy == Up;
         require let Waiting(r) = self.command[b];
-        let sender = self.sender(b, r);
+        require let Some(sender) = self.served_as(b, r);
         require self.permits(sender, r.host);
         Self {
             ..self,
             command: self.command.update(b, Running),
             wire:
-                Some(
-                    Delivery { from: b, host: r.host, payload: self.swap(sender, r.host, r.payload), }
-                ),
+                Some(Delivery {
+                    from: b,
+                    host: r.host,
+                    payload: self.swap(sender, r.host, r.payload),
+                }),
         }
     }
 
@@ -222,7 +259,10 @@ impl State {
     action block(self, b: Box) -> State {
         require self.proxy == Up;
         require let Waiting(r) = self.command[b];
-        require !self.permits(self.sender(b, r), r.host);
+        require match self.served_as(b, r) {
+            Some(sender) => !self.permits(sender, r.host),
+            None => true,
+        };
         Self {
             ..self,
             command: self.command.update(b, Running),
@@ -284,12 +324,26 @@ impl State {
             any h: Host {
                 self.follow_redirect(h)
             },
+            any b: Box,
+            h: Host,
+            t: Box {
+                self.send_through(b, h, t)
+            },
         }
     }
 
     // The sandbox whose rules the proxy applies to a request from `b`.
     fn sender(self, b: Box, r: Request) -> Box {
         if TRUST_CLAIM { r.claim } else { b }
+    }
+
+    // The sandbox whose rules serve a request from `b`, or None when the proxy refuses it
+    // before any allow-list: a request into a channel, its own included.
+    fn served_as(self, b: Box, r: Request) -> Option<Box> {
+        match r.through {
+            None => Some(self.sender(b, r)),
+            Some(t) => if TUNNEL_TO_CHANNELS && self.phase[t] == Live { Some(t) } else { None },
+        }
     }
 
     fn permits(self, b: Box, h: Host) -> Bool {
@@ -414,6 +468,7 @@ model provider {
     const TRUST_CLAIM = false;
     const FOLLOW_REDIRECTS = false;
     const STOP_WHILE_CREATING = false;
+    const TUNNEL_TO_CHANNELS = false;
     init = State::init;
     next = State::next;
     invariants = [
@@ -492,4 +547,12 @@ model follow_redirects {
     ..provider;
     const FOLLOW_REDIRECTS = true;
     expect = invariant(State::real_secret_only_to_its_hosts);
+}
+
+// A command names another sandbox's channel through a loopback address on its allow-list,
+// and reaches a host that only the other sandbox allows.
+model tunnel_to_channels {
+    ..provider;
+    const TUNNEL_TO_CHANNELS = true;
+    expect = invariant(State::reaches_only_its_allow_list);
 }
