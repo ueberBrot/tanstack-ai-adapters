@@ -7,16 +7,28 @@ import * as Config from "effect/Config";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { seatbeltSandbox, withSeatbeltBridge } from "../../src/seatbelt.ts";
 import { onHost } from "./seatbelt.test-utils.ts";
 
+const claudeToken = Effect.runSync(
+  Config.option(Config.String("CLAUDE_CODE_OAUTH_TOKEN"))
+);
+
 const harnesses = [
   {
-    adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
+    adapter: claudeCodeText("claude-sonnet-5-5", {
+      authMode: "host",
+      env: Option.match(claudeToken, {
+        onNone: () => ({}),
+        onSome: (token) => ({ CLAUDE_CODE_OAUTH_TOKEN: token }),
+      }),
+    }),
     allow: ["api.anthropic.com"],
     cli: "Claude Code",
+    keychain: Option.isNone(claudeToken),
   },
   {
     adapter: codexText("gpt-6.2-sol", {
@@ -25,6 +37,7 @@ const harnesses = [
     }),
     allow: ["chatgpt.com", "auth.openai.com", "api.openai.com"],
     cli: "Codex",
+    keychain: false,
   },
 ];
 
@@ -32,7 +45,7 @@ const live = Effect.runSync(Config.String("LIVE").pipe(Config.withDefault("")));
 
 describe.skipIf(live !== "1" || process.platform !== "darwin").each(harnesses)(
   "$cli in a Seatbelt sandbox",
-  ({ adapter, allow }) => {
+  ({ adapter, allow, keychain }) => {
     const marker = uuidV4Unsafe();
 
     const markerTool = toolDefinition({
@@ -67,6 +80,7 @@ Then reply with the output of: cat marker.txt`;
           network: { allow },
           passEnv: ["USER"],
           dir: workspace,
+          keychain,
         }),
         workspace: { source: { type: "none" } },
       });

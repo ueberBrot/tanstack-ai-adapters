@@ -654,6 +654,18 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(stdout).not.toMatch(/Keychains|login\.keychain/u);
   });
 
+  it("opens the login Keychain with keychain: true", async () => {
+    const box = await seatbeltSandbox({ keychain: true }).create({});
+
+    try {
+      const { stdout } = await box.process.exec(listKeychains);
+
+      expect(stdout).toMatch(/login\.keychain-db/u);
+    } finally {
+      await box.destroy();
+    }
+  });
+
   it("refuses spawn() with an aborted signal and starts nothing", async () => {
     const box = await provider.create({});
 

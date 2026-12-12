@@ -128,6 +128,18 @@ const Port = Schema.Int.check(
 
 const toPath = (parts: readonly string[]) => `/${parts.join("")}`;
 
+const lookups = (keychain: boolean) =>
+  parseSbpl(
+    seatbeltProfile({
+      network: { _tag: "Offline" },
+      unreadable: [],
+      writable: [],
+      keychain,
+    })
+  )
+    .filter((form) => symbolsOf(form).join(" ") === "allow mach-lookup")
+    .flatMap(stringsIn);
+
 describe("SBPL strings", () => {
   it.prop(
     "reading the literal back gives the text and ends at its closing quote",
@@ -154,6 +166,7 @@ describe("the Seatbelt profile", () => {
 
       const forms = parseSbpl(
         seatbeltProfile({
+          keychain: false,
           network: { _tag: "Proxy", port: proxyPort },
           unreadable,
           writable,
@@ -193,6 +206,7 @@ describe("the Seatbelt profile", () => {
     ([writableParts]) => {
       const forms = parseSbpl(
         seatbeltProfile({
+          keychain: false,
           network: { _tag: "Offline" },
           unreadable: [],
           writable: writableParts.map(toPath),
@@ -211,6 +225,7 @@ describe("the Seatbelt profile", () => {
     ([proxyPort]) => {
       const forms = parseSbpl(
         seatbeltProfile({
+          keychain: false,
           network: { _tag: "Proxy", port: proxyPort },
           unreadable: [],
           writable: [],
@@ -225,9 +240,18 @@ describe("the Seatbelt profile", () => {
     }
   );
 
+  it("lets commands look up securityd only with the keychain option", () => {
+    expect(lookups(false)).not.toContain("com.apple.SecurityServer");
+    expect(lookups(false)).not.toContain("com.apple.securityd.xpc");
+    expect(lookups(true)).toContain("com.apple.SecurityServer");
+    expect(lookups(true)).toContain("com.apple.securityd.xpc");
+    expect(lookups(false)).toContain("com.apple.trustd.agent");
+  });
+
   it("denies by default and allows reads before it denies the secrets", () => {
     const forms = parseSbpl(
       seatbeltProfile({
+        keychain: false,
         network: { _tag: "Proxy", port: 4000 },
         unreadable: ["/Users/me/.ssh"],
         writable: ["/work"],

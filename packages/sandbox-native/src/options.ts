@@ -18,6 +18,7 @@ export interface SeatbeltConfig {
   readonly denyEnv: readonly string[];
   readonly denyFiles: readonly string[];
   readonly allowWrite: readonly string[];
+  readonly keychain: boolean;
 }
 
 export const defaultDenyFiles = [
@@ -85,6 +86,7 @@ const list = <S extends Schema.Top>(item: S) =>
 
 const Options = Schema.Struct({
   filesystem: Schema.optionalKey(Schema.Struct({ allowWrite: list(HostPath) })),
+  keychain: Schema.optionalKey(Schema.Boolean),
   network: Schema.optionalKey(Schema.Struct({ allow: list(AllowEntry) })),
   passEnv: list(EnvName),
   removeOnDestroy: Schema.optionalKey(Schema.Boolean),
@@ -104,6 +106,7 @@ const withDefaults = ({
   baseDir,
   dir,
   filesystem = {},
+  keychain = false,
   network = {},
   passEnv = [],
   removeOnDestroy = dir === undefined,
@@ -119,6 +122,7 @@ const withDefaults = ({
     denyFiles: [...defaultDenyFiles, ...(deny.files ?? [])],
     dir: Option.fromUndefinedOr(dir),
     policy: { allow: network.allow ?? [] },
+    keychain,
     passEnv,
     removeOnDestroy,
   } satisfies SeatbeltConfig;

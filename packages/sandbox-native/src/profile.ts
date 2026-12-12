@@ -3,6 +3,7 @@ export type Network =
   | { readonly _tag: "Proxy"; readonly port: number };
 
 export interface ProfileInput {
+  readonly keychain: boolean;
   readonly network: Network;
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
@@ -42,23 +43,6 @@ const systemRulesFromAnthropicSandboxRuntime = [
   "(allow signal (target same-sandbox))",
   "(allow mach-priv-task-port (target same-sandbox))",
   "(allow user-preference-read)",
-  "(allow mach-lookup",
-  '  (global-name "com.apple.audio.systemsoundserver")',
-  '  (global-name "com.apple.distributed_notifications@Uv3")',
-  '  (global-name "com.apple.FontObjectsServer")',
-  '  (global-name "com.apple.fonts")',
-  '  (global-name "com.apple.logd")',
-  '  (global-name "com.apple.lsd.mapdb")',
-  '  (global-name "com.apple.PowerManagement.control")',
-  '  (global-name "com.apple.system.logger")',
-  '  (global-name "com.apple.system.notification_center")',
-  '  (global-name "com.apple.system.opendirectoryd.libinfo")',
-  '  (global-name "com.apple.system.opendirectoryd.membership")',
-  '  (global-name "com.apple.bsd.dirhelper")',
-  '  (global-name "com.apple.securityd.xpc")',
-  '  (global-name "com.apple.coreservices.launchservicesd")',
-  '  (global-name "com.apple.SecurityServer")',
-  '  (global-name "com.apple.trustd.agent"))',
   "(allow ipc-posix-shm)",
   "(allow ipc-posix-sem)",
   "(allow iokit-open",
@@ -71,6 +55,31 @@ const systemRulesFromAnthropicSandboxRuntime = [
   '(allow sysctl-write (sysctl-name "kern.tcsm_enable"))',
   "(allow distributed-notification-post)",
 ];
+
+const machServices = [
+  "com.apple.audio.systemsoundserver",
+  "com.apple.distributed_notifications@Uv3",
+  "com.apple.FontObjectsServer",
+  "com.apple.fonts",
+  "com.apple.logd",
+  "com.apple.lsd.mapdb",
+  "com.apple.PowerManagement.control",
+  "com.apple.system.logger",
+  "com.apple.system.notification_center",
+  "com.apple.system.opendirectoryd.libinfo",
+  "com.apple.system.opendirectoryd.membership",
+  "com.apple.bsd.dirhelper",
+  "com.apple.coreservices.launchservicesd",
+  "com.apple.trustd.agent",
+];
+
+const keychainServices = [
+  "com.apple.securityd.xpc",
+  "com.apple.SecurityServer",
+];
+
+const globalNames = (names: readonly string[]) =>
+  names.map((name) => `(global-name ${sbplString(name)})`);
 
 const devices = [
   '(literal "/dev/null")',
@@ -89,6 +98,7 @@ const outboundTo = (port: number) => {
 };
 
 export const seatbeltProfile = ({
+  keychain,
   network,
   unreadable,
   writable,
@@ -97,6 +107,10 @@ export const seatbeltProfile = ({
     "(version 1)",
     "(deny default)",
     ...systemRulesFromAnthropicSandboxRuntime,
+    ...rule(
+      "allow mach-lookup",
+      globalNames([...machServices, ...(keychain ? keychainServices : [])])
+    ),
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths(writable)),
     ...rule("allow file-read* file-write-data file-ioctl", devices),

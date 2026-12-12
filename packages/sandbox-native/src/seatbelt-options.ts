@@ -57,6 +57,17 @@ export interface SeatbeltSandboxOptions {
       readonly files?: readonly string[];
     };
   };
+  /**
+   * Lets commands use your login Keychain. Defaults to `false`.
+   *
+   * @remarks
+   * With `true`, every command can ask `securityd` for any item in your
+   * login Keychain that a command line tool may read without a prompt, such
+   * as the logins that `gh`, `git` or Claude Code keep there, and not only the
+   * login of the agent you run. Prefer a token in the sandbox's `env`, for
+   * example `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
+   */
+  readonly keychain?: boolean;
   readonly filesystem?: {
     /**
      * Folders and files that commands may write besides the workspace and

@@ -41,11 +41,10 @@ interface CommandSettings {
   readonly stdin: ChildProcess.CommandInput;
 }
 
-const prepareFolders = ({
-  home,
-  temp,
-  workspace,
-}: Effect.Success<ReturnType<typeof foldersOf>>) =>
+const prepareFolders = (
+  { home, temp, workspace }: Effect.Success<ReturnType<typeof foldersOf>>,
+  keychain: boolean
+) =>
   Effect.gen(function* prepare() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -55,17 +54,19 @@ const prepareFolders = ({
 
     yield* fs.makeDirectory(path.join(home, "Library"), { recursive: true });
 
-    yield* fs
-      .symlink(
-        path.join(yield* directories.home, "Library", "Keychains"),
-        path.join(home, "Library", "Keychains")
-      )
-      .pipe(
-        Effect.catchIf(
-          (error) => error.reason._tag === "AlreadyExists",
-          () => Effect.void
+    if (keychain) {
+      yield* fs
+        .symlink(
+          path.join(yield* directories.home, "Library", "Keychains"),
+          path.join(home, "Library", "Keychains")
         )
-      );
+        .pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "AlreadyExists",
+            () => Effect.void
+          )
+        );
+    }
 
     yield* fs.makeDirectory(workspace, { recursive: true });
 
@@ -234,7 +235,10 @@ export const makeSandbox = (
         removeFolders(leftoversOf(config, folders))
       );
 
-      const { home, temp, workspace } = yield* prepareFolders(folders);
+      const { home, temp, workspace } = yield* prepareFolders(
+        folders,
+        config.keychain
+      );
 
       const host = yield* hostVariables([
         ...keptHostVariables,
@@ -255,7 +259,12 @@ export const makeSandbox = (
         ...(yield* Effect.all(config.allowWrite.map(canonicalPath))),
       ];
 
-      const profile = seatbeltProfile({ network, unreadable, writable });
+      const profile = seatbeltProfile({
+        keychain: config.keychain,
+        network,
+        unreadable,
+        writable,
+      });
 
       const file = fileCommandRunner(
         fileProfile({ folders: [workspace, home, temp], unreadable }),
