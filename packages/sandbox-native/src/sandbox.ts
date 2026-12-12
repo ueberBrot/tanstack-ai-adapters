@@ -48,24 +48,11 @@ type NumberedSignal = keyof typeof signalNumbersSharedByMacosAndLinux;
 const isNumberedSignal = (signal: string): signal is NumberedSignal =>
   Object.hasOwn(signalNumbersSharedByMacosAndLinux, signal);
 
-/**
- * Finds the name of a signal number that macOS and Linux share.
- *
- * @param number - A signal number.
- * @returns The name, or `undefined`.
- */
 export const signalWithNumber = (number: number) =>
   Object.keys(signalNumbersSharedByMacosAndLinux)
     .filter(isNumberedSignal)
     .find((signal) => signalNumbersSharedByMacosAndLinux[signal] === number);
 
-/**
- * Gives the exit code of a command, or 128 plus the signal number for a
- * command that a signal ended, as a shell does.
- *
- * @param status - How the command ended.
- * @returns The exit code.
- */
 export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
   if (status._tag === "Exited") {
     return Number(status.code);
@@ -79,12 +66,6 @@ export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
   );
 };
 
-/**
- * Collects command output as UTF-8 text.
- *
- * @param stream - The output.
- * @returns The text.
- */
 export const collectText = <E>(stream: Stream.Stream<Uint8Array, E>) =>
   Stream.mkString(Stream.decodeText(stream));
 
@@ -286,7 +267,6 @@ const watchFolder = (
     return { stop: Fiber.interrupt(watching) };
   });
 
-/** What the caller's `SandboxPolicy` grants a sandbox. */
 export interface SandboxAccess {
   readonly network: boolean;
   readonly writeWorkspace: boolean;
@@ -300,17 +280,6 @@ const proxyNetwork = (address: NetAddress.SocketAddress) =>
     ? offline
     : { _tag: "Proxy", port: address.port }) satisfies Network;
 
-/**
- * Attaches to the shared proxy first when the policy grants network, so the
- * sandbox counts as a proxy user from the start of `create()`, then builds
- * the sandbox in a scope that `destroy` closes. Without network the sandbox
- * gets no channel and its profile allows no connection.
- *
- * @param options - The validated provider options.
- * @param proxy - The shared proxy.
- * @param access - What the caller's `SandboxPolicy` grants.
- * @returns The sandbox.
- */
 export const makeSandbox = (
   options: SeatbeltConfig,
   proxy: SharedProxy,
@@ -405,5 +374,4 @@ export const makeSandbox = (
     );
   });
 
-/** A sandbox as `makeSandbox` builds it. */
 export type Sandbox = Effect.Success<ReturnType<typeof makeSandbox>>;

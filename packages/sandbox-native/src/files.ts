@@ -6,12 +6,10 @@ import type * as PlatformError from "effect/PlatformError";
 
 import type { makeWorkspacePaths } from "./workspace.ts";
 
-/** The path checks of one sandbox's workspace. */
 export type WorkspacePaths = Effect.Success<
   ReturnType<typeof makeWorkspacePaths>
 >;
 
-/** Runs a file operation as a Promise that rejects once the signal aborts. */
 export type Runner = <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
   signal?: AbortSignal
@@ -41,14 +39,6 @@ const toStat = (info: FileSystem.File.Info) => {
     : { mode: info.mode, type };
 };
 
-/**
- * Builds the `SandboxFs` of a sandbox. The host reads and writes the files,
- * so every path is checked against the workspace first.
- *
- * @param paths - The sandbox's workspace paths.
- * @param run - Runs an operation as a Promise.
- * @returns The file operations.
- */
 export const makeSandboxFs = (paths: WorkspacePaths, run: Runner) => {
   const { follow, noFollow } = paths;
 

@@ -1,9 +1,7 @@
-/** How a sandbox reaches the network: through its proxy channel, or not at all. */
 export type Network =
   | { readonly _tag: "Offline" }
   | { readonly _tag: "Proxy"; readonly port: number };
 
-/** The network, the bridges and the paths that a profile allows and denies. */
 export interface ProfileInput {
   readonly bridgePorts: readonly number[];
   readonly network: Network;
@@ -14,14 +12,6 @@ export interface ProfileInput {
 const backslash = "\\";
 const quote = '"';
 
-/**
- * Writes text as an SBPL string literal. Only the backslash and the double
- * quote have a meaning inside the quotes, so escaping those two keeps every
- * other character inside the string.
- *
- * @param text - Any text, such as a path.
- * @returns The quoted literal.
- */
 export const sbplString = (text: string) =>
   quote +
   text
@@ -104,13 +94,6 @@ const networkRules = (network: Network, bridgePorts: readonly number[]) => [
   ...bridgePorts.map(outboundTo),
 ];
 
-/**
- * Builds the Seatbelt profile of one sandbox, which denies what it does not
- * allow.
- *
- * @param input - The network, the bridge ports and the paths.
- * @returns The profile text for `sandbox-exec -p`.
- */
 export const seatbeltProfile = ({
   bridgePorts,
   network,

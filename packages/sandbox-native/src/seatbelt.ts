@@ -47,7 +47,7 @@ import {
 import type { Sandbox } from "./sandbox.ts";
 import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
 
-export { NativeSandboxUnavailableError } from "./availability.ts";
+export { NativeSandboxUnavailableError } from "./unavailable-error.ts";
 
 export type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
 
@@ -324,7 +324,7 @@ const createSandbox = (config: SeatbeltConfig, input: SandboxCreateInput) =>
 export const seatbeltSandbox: (
   options?: SeatbeltSandboxOptions
 ) => SandboxProvider = (options = {}) => {
-  const unavailable = unsupportedPlatform(globalThis.process.platform);
+  const unavailable = unsupportedPlatform(process.platform);
 
   if (unavailable !== undefined) {
     throw unavailable;

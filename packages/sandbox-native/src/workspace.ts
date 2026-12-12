@@ -23,13 +23,6 @@ const isWithin = (path: Path.Path, parent: string, child: string) => {
 const isNotFound = (error: { readonly reason: { readonly _tag: string } }) =>
   error.reason._tag === "NotFound";
 
-/**
- * Resolves every symbolic link on the way to a path. Parts that do not exist
- * keep their names.
- *
- * @param path - An absolute host path.
- * @returns The canonical path.
- */
 export const canonicalPath = (path: string) =>
   Effect.gen(function* canonical() {
     const fs = yield* FileSystem.FileSystem;
@@ -59,18 +52,6 @@ export const canonicalPath = (path: string) =>
     }
   });
 
-/**
- * Maps `SandboxFs` paths onto the workspace folder, and an absolute path in
- * the sandbox's home folder onto itself. Refuses a path that leaves both or
- * enters a denied path, also through a symbolic link.
- *
- * @param virtualRoot - The path at which the sandbox sees its workspace.
- * @param root - The canonical workspace folder.
- * @param home - The canonical home folder of the sandbox's commands.
- * @param denied - Canonical paths that the sandbox may not read.
- * @returns `follow` for operations that follow a final link, and `noFollow`
- * for those that act on the link itself.
- */
 export const makeWorkspacePaths = (
   virtualRoot: string,
   root: string,

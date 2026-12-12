@@ -89,15 +89,6 @@ export const allowsAddress = (
   );
 };
 
-/**
- * Tells whether a request goes to a host tool bridge that the sandbox was
- * handed. Such a bridge listens on the loopback address of
- * `hostForSandbox("seatbelt")`, and no other loopback port qualifies.
- *
- * @param policy - The sandbox's rules.
- * @param destination - Where the request goes.
- * @returns `true` for one of the sandbox's bridges.
- */
 export const allowsBridge = (policy: Policy, { host, port }: Destination) =>
   host._tag === "Address" &&
   NetAddress.formatIp(canonicalAddress(host.address)) ===

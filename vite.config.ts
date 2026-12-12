@@ -49,6 +49,9 @@ const processEnvWriters = [
 const publicApiFiles = [
   "packages/isolate-agentos/src/code-mode.ts",
   "packages/isolate-agentos/src/isolate-driver.ts",
+  "packages/sandbox-native/src/seatbelt-options.ts",
+  "packages/sandbox-native/src/seatbelt.ts",
+  "packages/sandbox-native/src/unavailable-error.ts",
 ];
 
 const quality = selectJsPlugins(["sonarjs", "tsdoc"]);

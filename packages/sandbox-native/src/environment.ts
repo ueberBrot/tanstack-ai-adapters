@@ -1,6 +1,5 @@
 import type { Network } from "./profile.ts";
 
-/** What a command's environment is built from. */
 export interface EnvironmentInput {
   readonly host: Readonly<Record<string, string>>;
   readonly passEnv: readonly string[];
@@ -31,15 +30,6 @@ const proxyVariables = (network: Network) => {
   };
 };
 
-/**
- * Builds the environment of one command: the passed host variables and the
- * given ones without any denied name, then the home, temp and proxy
- * variables, which nothing replaces. Claude Code takes its temp folder from
- * `CLAUDE_CODE_TMPDIR`, not `TMPDIR`.
- *
- * @param input - The sources, the network, the home and the temp folder.
- * @returns The complete environment.
- */
 export const commandEnvironment = ({
   denyEnv,
   given,

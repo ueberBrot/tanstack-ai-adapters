@@ -9,7 +9,6 @@ import { parseHostPattern } from "./policy.ts";
 import type { HostPattern, Policy } from "./policy.ts";
 import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
 
-/** The validated options with the defaults added. */
 export interface SeatbeltConfig {
   readonly baseDir: Option.Option<string>;
   readonly dir: Option.Option<string>;
@@ -125,12 +124,6 @@ const withDefaults = ({
   } satisfies SeatbeltConfig;
 };
 
-/**
- * Validates the options of `seatbeltSandbox()` and adds the defaults.
- *
- * @param input - The options as the caller wrote them.
- * @returns The configuration, or a `TypeError` that names every invalid option.
- */
 export const decodeOptions = (input: SeatbeltSandboxOptions) =>
   Schema.decodeUnknownResult(Options)(input, {
     errors: "all",
@@ -144,13 +137,6 @@ ${message}`)
     Result.map(withDefaults)
   );
 
-/**
- * Replaces a leading `~/` in every path with the home folder.
- *
- * @param config - The validated options.
- * @param home - The home folder.
- * @returns The options with absolute paths.
- */
 export const expandHome = (config: SeatbeltConfig, home: string) => {
   const expand = (path: string) =>
     path.startsWith("~/") ? `${home}${path.slice(1)}` : path;

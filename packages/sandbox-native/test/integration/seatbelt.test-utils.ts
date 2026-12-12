@@ -67,14 +67,6 @@ const serve =
       })
     ).pipe(Effect.ignore);
 
-/**
- * Starts an HTTP server that answers every request with `body`, except a
- * path ending in `/hold`, which it never answers.
- *
- * @param host - `127.0.0.1` or `::1`.
- * @param body - The response body.
- * @returns Its port, what it saw, and a function that stops it.
- */
 export const startUpstream = async (host: string, body: string) => {
   const scope = Effect.runSync(Scope.make());
 
@@ -113,22 +105,10 @@ const plainHttp = "http";
 
 const hostLayer = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 
-/**
- * Runs a file or path operation of the test itself, outside any sandbox.
- *
- * @param effect - The operation.
- * @returns Its result.
- */
 export const onHost = async <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>
 ) => await Effect.runPromise(effect.pipe(Effect.provide(hostLayer)));
 
-/**
- * Tells whether a process still runs, by sending it signal 0.
- *
- * @param pid - The process ID.
- * @returns `true` while it runs.
- */
 export const isRunning = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -139,12 +119,6 @@ export const isRunning = (pid: number) => {
   }
 };
 
-/**
- * Takes the median of a list of numbers.
- *
- * @param values - At least one number.
- * @returns The median.
- */
 export const median = (values: readonly number[]) => {
   const sorted = values.toSorted((left, right) => left - right);
   const lower = sorted[Math.floor((sorted.length - 1) / 2)] ?? 0;
@@ -153,24 +127,9 @@ export const median = (values: readonly number[]) => {
   return (lower + upper) / 2;
 };
 
-/**
- * Builds a plain HTTP URL. The sandbox tests use plain HTTP on purpose: the
- * proxy forwards it itself, while HTTPS goes through a CONNECT tunnel.
- *
- * @param authority - The host and port.
- * @param path - The path, starting with `/`.
- * @returns The URL.
- */
 export const plainHttpUrl = (authority: string, path = "/") =>
   `${plainHttp}://${authority}${path}`;
 
-/**
- * Runs an async step a number of times, one after the other.
- *
- * @param times - How often.
- * @param step - The step, which gets the run number.
- * @returns What every run returned, in order.
- */
 export const inSequence = async <A>(
   times: number,
   step: (run: number) => Promise<A>
