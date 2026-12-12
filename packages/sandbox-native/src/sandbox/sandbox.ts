@@ -29,7 +29,7 @@ import {
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
 import { makeFolderWatch } from "./watch.ts";
-import { canonicalPath, makeWorkspacePaths } from "./workspace.ts";
+import { canonicalPath, isWithin, makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
 
@@ -66,7 +66,7 @@ const prepareFolders = (
     const directories = yield* UserDirectories.UserDirectories;
 
     const library = path.join(home, "Library");
-    const inRoot = !path.relative(root, workspace).startsWith("..");
+    const inRoot = isWithin(path, root, workspace);
 
     const keychains = keychain
       ? path.join(yield* directories.home, "Library", "Keychains")

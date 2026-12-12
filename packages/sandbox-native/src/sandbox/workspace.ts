@@ -12,12 +12,13 @@ export class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   }
 }
 
-const isWithin = (path: Path.Path, parent: string, child: string) => {
+export const isWithin = (path: Path.Path, parent: string, child: string) => {
   const relative = path.relative(parent, child);
 
   return (
-    relative === "" ||
-    (!relative.startsWith("..") && !path.isAbsolute(relative))
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
   );
 };
 
