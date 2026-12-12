@@ -5,13 +5,9 @@ import * as FileSystem from "effect/FileSystem";
 
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt-options.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
-import { onHost } from "./seatbelt.test-utils.ts";
+import { onHost, quote } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
-
-const escapedQuote = String.raw`'\''`;
-
-const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
 
 const writeThenSay = (file: string, word: string) =>
   `echo x > ${quote(file)} 2>/dev/null && echo ${word}`;

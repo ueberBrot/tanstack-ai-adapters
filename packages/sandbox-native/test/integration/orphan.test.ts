@@ -6,19 +6,14 @@ import * as Path from "effect/Path";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import {
   isRunning,
+  leaveTheGroup,
   onHost,
   plainHttpUrl,
+  quote,
   startUpstream,
 } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
-
-const escapedQuote = String.raw`'\''`;
-
-const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
-
-const leaveTheGroup = (script: string) =>
-  `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); exit if fork; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null > /dev/null 2>&1`;
 
 const throughProxy = (host: string, port: string) =>
   `curl -s -o /dev/null -w '%{http_code}' --max-time 3 -x http://${host}:${port} http://example.invalid/`;

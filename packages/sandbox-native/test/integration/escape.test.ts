@@ -27,8 +27,10 @@ import {
   median,
   onHost,
   plainHttpUrl,
+  quote,
   readAll,
   startUpstream,
+  tunnelThrough,
 } from "./seatbelt.test-utils.ts";
 
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
@@ -39,10 +41,6 @@ const privateNetwork = [10, 0, 0, 1].join(".");
 
 const cloudMetadata = [169, 254, 169, 254].join(".");
 
-const escapedQuote = String.raw`'\''`;
-
-const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
-
 const curlStatus = (url: string, flags = "") =>
   `curl -s -o /dev/null -w '%{http_code}' --max-time 5 ${flags} ${quote(url)}`;
 
@@ -51,20 +49,6 @@ const nodeFetch = (url: string) => {
 
   return `node -e ${quote(script)}`;
 };
-
-const tunnelScript = `
-const [proxy, through, url] = process.argv.slice(1);
-const { hostname, port } = new URL(proxy);
-const socket = require("net").connect(Number(port), hostname, () => {
-  socket.write("CONNECT " + through + " HTTP/1.1\\r\\nHost: " + through + "\\r\\n\\r\\n" +
-    "GET " + url + " HTTP/1.1\\r\\nHost: " + new URL(url).host + "\\r\\nConnection: close\\r\\n\\r\\n");
-});
-let received = "";
-socket.on("data", (chunk) => { received += chunk; });
-socket.on("error", (error) => { console.log("error", error.code); });
-socket.on("close", () => {
-  console.log(received.split("\\r\\n")[0] + (received.includes("only-the-other-allows") ? " reached" : " blocked"));
-});`;
 
 const loginKeychain = (home: string) => {
   const keychain = quote(`${home}/Library/Keychains/login.keychain-db`);
@@ -563,13 +547,11 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     const target = plainHttpUrl(`[::1]:${onlyOther.port}`, "/borrowed");
 
     const tunnel = (through: URL) =>
-      [
-        "node -e",
-        quote(tunnelScript),
-        '"$HTTP_PROXY"',
-        quote(`127.0.0.1:${through.port}`),
-        quote(target),
-      ].join(" ");
+      tunnelThrough(
+        `127.0.0.1:${through.port}`,
+        target,
+        "only-the-other-allows"
+      );
 
     try {
       const otherProxy = await proxyOf(other);

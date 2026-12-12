@@ -107,6 +107,38 @@ export const startUpstream = async (
 
 const plainHttp = "http";
 
+const escapedQuote = String.raw`'\''`;
+
+export const quote = (text: string) =>
+  `'${text.replaceAll("'", escapedQuote)}'`;
+
+export const leaveTheGroup = (script: string) =>
+  `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); exit if fork; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null > /dev/null 2>&1`;
+
+const tunnelScript = `
+const [proxy, through, url, marker] = process.argv.slice(1);
+const { hostname, port } = new URL(proxy);
+const socket = require("net").connect(Number(port), hostname, () => {
+  socket.write("CONNECT " + through + " HTTP/1.1\\r\\nHost: " + through + "\\r\\n\\r\\n" +
+    "GET " + url + " HTTP/1.1\\r\\nHost: " + new URL(url).host + "\\r\\nConnection: close\\r\\n\\r\\n");
+});
+let received = "";
+socket.on("data", (chunk) => { received += chunk; });
+socket.on("error", (error) => { console.log("error", error.code); });
+socket.on("close", () => {
+  console.log(received.split("\\r\\n")[0] + (received.includes(marker) ? " reached" : " blocked"));
+});`;
+
+export const tunnelThrough = (through: string, url: string, marker: string) =>
+  [
+    "node -e",
+    quote(tunnelScript),
+    '"$HTTP_PROXY"',
+    quote(through),
+    quote(url),
+    quote(marker),
+  ].join(" ");
+
 const hostLayer = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 
 export const onHost = async <A, E>(
