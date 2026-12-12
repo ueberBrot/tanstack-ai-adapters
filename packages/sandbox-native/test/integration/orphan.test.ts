@@ -18,7 +18,7 @@ const escapedQuote = String.raw`'\''`;
 const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
 
 const leaveTheGroup = (script: string) =>
-  `perl -MPOSIX -e 'exit if fork; POSIX::setsid(); exit if fork; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null > /dev/null 2>&1`;
+  `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); exit if fork; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null > /dev/null 2>&1`;
 
 const readHostFile = async (file: string) =>
   await onHost(
