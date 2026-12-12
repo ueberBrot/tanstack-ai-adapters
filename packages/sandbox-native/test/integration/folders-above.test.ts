@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
@@ -41,6 +42,14 @@ const inSandbox = async (options: SeatbeltSandboxOptions, command: string) => {
   } finally {
     await box.destroy();
   }
+};
+
+const access = async (box: SandboxHandle) => {
+  const { stdout } = await box.process.exec(
+    'printf "proxy=%s " "$HTTP_PROXY"; echo x > written.txt 2>/dev/null && printf writable || printf read-only'
+  );
+
+  return stdout;
 };
 
 describe.skipIf(!onMacos)(
@@ -167,6 +176,121 @@ describe.skipIf(!onMacos)(
       }
 
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
+    });
+
+    it("cannot swap the folder or workspace of another sandbox in the same baseDir", async () => {
+      const { target, writable } = foldersFor("other");
+
+      const baseDir = `${writable}/boxes`;
+
+      await makeFolders(baseDir, target);
+
+      const options = {
+        baseDir,
+        filesystem: { allowWrite: [writable] },
+        removeOnDestroy: false,
+      };
+
+      const provider = seatbeltSandbox(options);
+
+      const own = await provider.create({});
+
+      const other = await provider.create({});
+
+      const victim = quote(other.id);
+
+      try {
+        await own.process.exec(
+          [
+            `mv ${victim}/workspace ${victim}/workspace.old`,
+            `ln -s ${quote(target)} ${victim}/workspace`,
+            `mv ${victim} ${victim}.old`,
+            `mkdir ${victim}.new`,
+            `cp ${victim}.old/sandbox.json ${victim}.new/`,
+            `ln -s ${quote(target)} ${victim}.new/workspace`,
+            `mv ${victim}.new ${victim}`,
+          ].join("; ")
+        );
+      } finally {
+        await own.destroy();
+
+        await other.destroy();
+      }
+
+      const resumed = await seatbeltSandbox(options).resume({ id: other.id });
+
+      try {
+        await resumed?.process.exec("echo x > planted");
+      } finally {
+        await resumed?.destroy();
+      }
+
+      await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
+    });
+
+    it("cannot widen the policy of a sandbox it resumes by rewriting a sandbox.json", async () => {
+      const { writable } = foldersFor("policy");
+      const baseDir = `${writable}/boxes`;
+
+      await makeFolders(baseDir);
+
+      const options = {
+        baseDir,
+        filesystem: { allowWrite: [writable] },
+        removeOnDestroy: false,
+      };
+
+      const provider = seatbeltSandbox(options);
+
+      const policy = {
+        capabilities: { fileWrite: "deny", network: "deny" },
+      } as const;
+
+      const own = await provider.create({ policy });
+
+      const other = await provider.create({ policy });
+
+      const before = [await access(own), await access(other)];
+
+      const loose = JSON.stringify({
+        network: true,
+        workspaceRoot: "/workspace",
+        writeWorkspace: true,
+      });
+
+      try {
+        await own.process.exec(
+          [own.id, other.id]
+            .map(
+              (id) => `printf %s ${quote(loose)} > ${quote(id)}/sandbox.json`
+            )
+            .join("; ")
+        );
+      } finally {
+        await own.destroy();
+
+        await other.destroy();
+      }
+
+      const later = seatbeltSandbox(options);
+
+      const resumed = await Promise.all(
+        [own.id, other.id].map(async (id) => await later.resume({ id }))
+      );
+
+      try {
+        const after = await Promise.all(
+          resumed.map(async (box) =>
+            box === null ? "not resumed" : await access(box)
+          )
+        );
+
+        expect(after).toStrictEqual(before);
+
+        expect(before).toStrictEqual(["proxy= read-only", "proxy= read-only"]);
+      } finally {
+        await Promise.all(resumed.map(async (box) => await box?.destroy()));
+      }
     });
   }
 );
