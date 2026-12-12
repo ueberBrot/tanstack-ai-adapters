@@ -59,15 +59,18 @@ const defaultLimits: Limits = {
   maxHeadBytes: 16_384,
 };
 
-const holdPort = (port: number) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      reservePort(port);
-    }),
-    () =>
-      Effect.sync(() => {
-        releasePort(port);
-      })
+const holdPort = (port: number, socket: Scope.Closeable) =>
+  Effect.sync(() => {
+    reservePort(port);
+  }).pipe(
+    Effect.andThen(
+      Scope.addFinalizer(
+        socket,
+        Effect.sync(() => {
+          releasePort(port);
+        })
+      )
+    )
   );
 
 const closedPortsKept = 64;
@@ -145,7 +148,7 @@ const attachChannel = (
     if (address._tag === "UnixPathAddress") {
       yield* Effect.addFinalizer(() => closeScope(socket));
     } else {
-      yield* holdPort(address.port);
+      yield* holdPort(address.port, socket);
 
       yield* Effect.addFinalizer(() =>
         keepPortAfterClose(keptOpen, server, socket, address.port)
