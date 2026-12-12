@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import {
   decodeOptions,
   defaultDenyFiles,
+  keychainFolder,
   expandHome,
 } from "../../src/options.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
@@ -62,15 +63,19 @@ describe("seatbeltSandbox() options", () => {
   });
 
   it.prop(
-    "always denies the default secret files, and adds the caller's",
-    [Schema.Array(Segments)],
-    ([files]) => {
+    "always denies the default secret files and, without keychain, the Keychains folder, and adds the caller's",
+    [Schema.Array(Segments), Schema.Boolean],
+    ([files, keychain]) => {
       const paths = files.map((segments) => `~/${segments.join("/")}`);
-      const config = decoded({ secrets: { deny: { files: paths } } });
+      const config = decoded({ keychain, secrets: { deny: { files: paths } } });
 
       return (
         config.denyFiles.join("\n") ===
-        [...defaultDenyFiles, ...paths].join("\n")
+        [
+          ...defaultDenyFiles,
+          ...(keychain ? [] : [keychainFolder]),
+          ...paths,
+        ].join("\n")
       );
     }
   );

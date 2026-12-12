@@ -66,8 +66,15 @@ socket.on("close", () => {
   console.log(received.split("\\r\\n")[0] + (received.includes("only-the-other-allows") ? " reached" : " blocked"));
 });`;
 
-const listKeychains =
-  'ls -A "$HOME/Library"; security list-keychains -d user 2>&1';
+const loginKeychain = (home: string) => {
+  const keychain = quote(`${home}/Library/Keychains/login.keychain-db`);
+
+  return [
+    'ls -A "$HOME/Library"',
+    `security show-keychain-info ${keychain} 2>&1`,
+    "security dump-trust-settings -s 2>&1 | head -1",
+  ].join("; ");
+};
 
 const proxyOf = async (box: SandboxHandle) => {
   const { stdout } = await box.process.exec('printf %s "$HTTP_PROXY"');
@@ -649,18 +656,20 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
   });
 
   it("keeps the login Keychain closed by default", async () => {
-    const { stdout } = await sandbox.process.exec(listKeychains);
+    const { stdout } = await sandbox.process.exec(loginKeychain(hostHome));
 
-    expect(stdout).not.toMatch(/Keychains|login\.keychain/u);
+    expect(stdout).toMatch(
+      /^security: .*login\.keychain-db: UNIX\[Operation not permitted\]\nNumber of trusted certs = \d+\n$/u
+    );
   });
 
   it("opens the login Keychain with keychain: true", async () => {
     const box = await seatbeltSandbox({ keychain: true }).create({});
 
     try {
-      const { stdout } = await box.process.exec(listKeychains);
+      const { stdout } = await box.process.exec(loginKeychain(hostHome));
 
-      expect(stdout).toMatch(/login\.keychain-db/u);
+      expect(stdout).toMatch(/^Keychains\nKeychain ".*login\.keychain-db"/u);
     } finally {
       await box.destroy();
     }

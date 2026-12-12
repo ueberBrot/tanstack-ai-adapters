@@ -34,6 +34,8 @@ export const defaultDenyFiles = [
   "~/.netrc",
 ];
 
+export const keychainFolder = "~/Library/Keychains";
+
 const EnvName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u, {
     message: "an environment variable name has only letters, digits and _",
@@ -119,7 +121,11 @@ const withDefaults = ({
     allowWrite: filesystem.allowWrite ?? [],
     baseDir: Option.fromUndefinedOr(baseDir),
     denyEnv: [...(deny.env ?? []), ...scrubEnv],
-    denyFiles: [...defaultDenyFiles, ...(deny.files ?? [])],
+    denyFiles: [
+      ...defaultDenyFiles,
+      ...(keychain ? [] : [keychainFolder]),
+      ...(deny.files ?? []),
+    ],
     dir: Option.fromUndefinedOr(dir),
     policy: { allow: network.allow ?? [] },
     keychain,

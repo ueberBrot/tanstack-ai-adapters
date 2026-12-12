@@ -52,7 +52,8 @@ export interface SeatbeltSandboxOptions {
        * Files and folders that commands can neither read nor change, on top
        * of the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`,
        * `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`,
-       * `~/.kube` and `~/.netrc`.
+       * `~/.kube`, `~/.netrc` and, unless `keychain` is `true`,
+       * `~/Library/Keychains`.
        */
       readonly files?: readonly string[];
     };

@@ -240,10 +240,8 @@ describe("the Seatbelt profile", () => {
     }
   );
 
-  it("lets commands look up securityd only with the keychain option", () => {
-    expect(lookups(false)).not.toContain("com.apple.SecurityServer");
+  it("lets commands reach the data protection Keychain only with the keychain option", () => {
     expect(lookups(false)).not.toContain("com.apple.securityd.xpc");
-    expect(lookups(true)).toContain("com.apple.SecurityServer");
     expect(lookups(true)).toContain("com.apple.securityd.xpc");
     expect(lookups(false)).toContain("com.apple.trustd.agent");
   });

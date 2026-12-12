@@ -70,13 +70,11 @@ const machServices = [
   "com.apple.system.opendirectoryd.membership",
   "com.apple.bsd.dirhelper",
   "com.apple.coreservices.launchservicesd",
+  "com.apple.SecurityServer",
   "com.apple.trustd.agent",
 ];
 
-const keychainServices = [
-  "com.apple.securityd.xpc",
-  "com.apple.SecurityServer",
-];
+const keychainServices = ["com.apple.securityd.xpc"];
 
 const globalNames = (names: readonly string[]) =>
   names.map((name) => `(global-name ${sbplString(name)})`);
