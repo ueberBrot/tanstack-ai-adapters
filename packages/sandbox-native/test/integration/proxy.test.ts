@@ -28,6 +28,12 @@ const tcp: Listener = { _tag: "Tcp" };
 const portOf = (address: NetAddress.SocketAddress) =>
   address._tag === "UnixPathAddress" ? 0 : address.port;
 
+const listenOn = (port: number) =>
+  NodeSocketServer.make({ host: "127.0.0.1", port }).pipe(
+    Effect.scoped,
+    Effect.match({ onFailure: () => "refused", onSuccess: () => "taken" })
+  );
+
 const established = "HTTP/1.1 200 Connection Established\r\n\r\n";
 
 const run = async <A, E>(
@@ -491,6 +497,77 @@ describe("shared proxy", () => {
       again: ["start", "stop", "start"],
       status: 200,
     });
+  });
+
+  it("keeps the port of a closed channel, so no other listener takes it", async () => {
+    const taken = await run(
+      Effect.gen(function* takeClosedPort() {
+        const proxy = yield* makeSharedProxy();
+        const sandbox = yield* Scope.make();
+
+        const channel = yield* Scope.provide(
+          proxy.attach(policyOf("127.0.0.1"), tcp),
+          sandbox
+        );
+
+        yield* Scope.close(sandbox, Exit.void);
+
+        return yield* listenOn(portOf(channel.address));
+      })
+    );
+
+    expect(taken).toBe("refused");
+  });
+
+  it("keeps the ports of only the most recent closed channels, so a later channel may take an older one", async () => {
+    const result = await run(
+      Effect.gen(function* releaseOldPorts() {
+        const wanted: number[] = [];
+
+        const proxy = yield* makeSharedProxy({
+          listen: () =>
+            NodeSocketServer.make({
+              allowHalfOpen: true,
+              host: "127.0.0.1",
+              port: wanted.shift() ?? 0,
+            }),
+        });
+
+        const attachThenClose = Effect.gen(function* attachOnce() {
+          const sandbox = yield* Scope.make();
+
+          const channel = yield* Scope.provide(
+            proxy.attach(policyOf("127.0.0.1"), tcp),
+            sandbox
+          );
+
+          yield* Scope.close(sandbox, Exit.void);
+
+          return portOf(channel.address);
+        });
+
+        const first = yield* attachThenClose;
+
+        let laterChannels = 0;
+
+        while (laterChannels < 1000 && (yield* listenOn(first)) === "refused") {
+          yield* attachThenClose;
+
+          laterChannels += 1;
+        }
+
+        wanted.push(first);
+
+        const later = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+        return {
+          kept: laterChannels > 0 && laterChannels < 1000,
+          reused: portOf(later.address) === first,
+        };
+      })
+    );
+
+    expect(result).toStrictEqual({ kept: true, reused: true });
   });
 
   it("never gives a new channel the port of an earlier channel, even when the system hands that port out again", async () => {
