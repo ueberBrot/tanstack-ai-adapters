@@ -81,6 +81,11 @@ const endOfHead = (bytes: Uint8Array, from: number) => {
   return -1;
 };
 
+const splitAtHead = (bytes: Uint8Array, end: number) => ({
+  head: decodeLatin1(bytes.subarray(0, end)),
+  rest: bytes.subarray(end + 4),
+});
+
 const readMore: (
   pull: Pull,
   maxHeadBytes: number,
@@ -109,14 +114,20 @@ const readMore: (
 
           return end === -1
             ? readMore(pull, maxHeadBytes, bytes)
-            : Effect.succeedSome({
-                head: decodeLatin1(bytes.subarray(0, end)),
-                rest: bytes.subarray(end + 4),
-              });
+            : Effect.succeedSome(splitAtHead(bytes, end));
         },
       })
     )
   );
 
-export const readHead = (pull: Pull, maxHeadBytes: number) =>
-  readMore(pull, maxHeadBytes, new Uint8Array());
+export const readHead = (
+  pull: Pull,
+  maxHeadBytes: number,
+  received: Uint8Array = new Uint8Array()
+) => {
+  const end = endOfHead(received, 0);
+
+  return end === -1
+    ? readMore(pull, maxHeadBytes, received)
+    : Effect.succeedSome(splitAtHead(received, end));
+};

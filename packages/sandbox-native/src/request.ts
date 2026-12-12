@@ -261,11 +261,9 @@ export const formatAuthority = (
   return port === defaultPort ? name : `${name}:${port}`;
 };
 
-export const forwardHead = (
-  request: Extract<ProxyRequest, { readonly _tag: "Forward" }>
-) => {
-  const connectionTokens = new Set(
-    request.headers
+const connectionTokensOf = (headers: Headers) =>
+  new Set(
+    headers
       .filter(([name]) => name.toLowerCase() === "connection")
       .flatMap(([, value]) =>
         value.split(",").map((token) => token.trim().toLowerCase())
@@ -273,11 +271,22 @@ export const forwardHead = (
       .filter((token) => !framing.has(token))
   );
 
-  const headers = request.headers.filter(([name]) => {
+const isEndToEnd = (headers: Headers) => {
+  const connectionTokens = connectionTokensOf(headers);
+
+  return (name: string) => {
     const lower = name.toLowerCase();
 
     return !hopByHop.has(lower) && !connectionTokens.has(lower);
-  });
+  };
+};
+
+export const forwardHead = (
+  request: Extract<ProxyRequest, { readonly _tag: "Forward" }>
+) => {
+  const endToEnd = isEndToEnd(request.headers);
+
+  const headers = request.headers.filter(([name]) => endToEnd(name));
 
   return [
     `${request.method} ${request.path} ${request.version}`,
@@ -287,4 +296,34 @@ export const forwardHead = (
     "",
     "",
   ].join("\r\n");
+};
+
+const interimStatusLine = /^HTTP\/1\.[01] 1\d\d(?: |$)/u;
+
+const headerOf = (line: string) => {
+  const colon = line.indexOf(":");
+
+  return colon === -1
+    ? ([line, ""] as const)
+    : ([line.slice(0, colon).trim(), line.slice(colon + 1).trim()] as const);
+};
+
+export const clientResponseHead = (head: string) => {
+  if (interimStatusLine.test(head)) {
+    return { final: false, text: `${head}\r\n\r\n` };
+  }
+
+  const [statusLine = "", ...lines] = head.split("\r\n");
+  const endToEnd = isEndToEnd(lines.map(headerOf));
+
+  return {
+    final: true,
+    text: [
+      statusLine,
+      ...lines.filter((line) => endToEnd(headerOf(line)[0])),
+      "Connection: close",
+      "",
+      "",
+    ].join("\r\n"),
+  };
 };

@@ -97,6 +97,41 @@ describe("shared proxy", () => {
     );
   });
 
+  it.each([
+    {
+      expected:
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+      name: "a keep-alive response",
+      response:
+        "HTTP/1.1 200 OK\r\nConnection: keep-alive, X-Hop\r\nKeep-Alive: timeout=5\r\nX-Hop: 1\r\nContent-Length: 2\r\n\r\nok",
+    },
+    {
+      expected:
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+      name: "an interim response before the final one",
+      response:
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok",
+    },
+  ])(
+    "tells the client that the connection closes after $name",
+    async ({ expected, response }) => {
+      const received = await run(
+        Effect.gen(function* forwardKeepAliveResponse() {
+          const upstream = yield* httpServer(response);
+          const proxy = yield* makeSharedProxy();
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+          return yield* exchange(
+            channel.address,
+            `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\nConnection: keep-alive\r\n\r\n`
+          );
+        })
+      );
+
+      expect(received).toBe(expected);
+    }
+  );
+
   it("answers a client that closes its sending side after a plain request", async () => {
     const response =
       "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";

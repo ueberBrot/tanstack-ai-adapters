@@ -13,7 +13,12 @@ import type { BodyFraming, BodyProgress } from "./body.ts";
 import { allowsAddress, allowsBridge, allowsHost } from "./policy.ts";
 import type { Policy } from "./policy.ts";
 import { Refusal, refusalResponse } from "./refusal.ts";
-import { formatAuthority, forwardHead, parseRequestHead } from "./request.ts";
+import {
+  clientResponseHead,
+  formatAuthority,
+  forwardHead,
+  parseRequestHead,
+} from "./request.ts";
 import type { Destination, ProxyRequest } from "./request.ts";
 import {
   concatBytes,
@@ -53,6 +58,48 @@ const relay = (pull: Pull, to: Socket.Socket, first: Uint8Array) =>
 
       yield* copyAll(pull, writer);
     })
+  );
+
+const relayResponse: (
+  upstream: Pull,
+  writer: Socket.Writer,
+  maxHeadBytes: number,
+  pending: Uint8Array
+) => Effect.Effect<void, Refusal | Socket.SocketError> = (
+  upstream,
+  writer,
+  maxHeadBytes,
+  pending
+) =>
+  readHead(upstream, maxHeadBytes, pending).pipe(
+    Effect.catchTag("Refusal", () =>
+      Effect.fail(
+        new Refusal({
+          reason: `The response head is larger than ${maxHeadBytes} bytes`,
+          status: 502,
+        })
+      )
+    ),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: ({ head, rest }) => {
+          const { final, text } = clientResponseHead(head);
+
+          return final
+            ? writer
+                .write(concatBytes([encodeLatin1(text), rest]))
+                .pipe(Effect.andThen(copyAll(upstream, writer)))
+            : writer
+                .write(encodeLatin1(text))
+                .pipe(
+                  Effect.andThen(
+                    relayResponse(upstream, writer, maxHeadBytes, rest)
+                  )
+                );
+        },
+      })
+    )
   );
 
 const describe = (destination: Destination) =>
@@ -262,7 +309,20 @@ const handle = Effect.fnUntraced(function* handle(
   }
 
   yield* sendRequest(pull, upstream.socket, request, rest).pipe(
-    Effect.raceFirst(relay(upstream.pull, client, new Uint8Array()))
+    Effect.raceFirst(
+      Effect.scoped(
+        client.writer.pipe(
+          Effect.flatMap((writer) =>
+            relayResponse(
+              upstream.pull,
+              writer,
+              context.limits.maxHeadBytes,
+              new Uint8Array()
+            )
+          )
+        )
+      )
+    )
   );
 });
 
