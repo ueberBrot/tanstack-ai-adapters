@@ -49,6 +49,18 @@ describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
     expect(results[0]).toMatchObject({ size: 5, type: "file" });
   });
 
+  it("reads and writes a file whose name starts with two dots, and refuses a path above the workspace", async () => {
+    await box.fs.write("..env", "KEY=value");
+
+    await expect(box.fs.read("..env")).resolves.toBe("KEY=value");
+
+    await expect(box.fs.read("sub/..hidden/../a.txt")).resolves.toBe("12345");
+
+    await expect(box.fs.read("../x")).rejects.toThrow(/outside/u);
+
+    await expect(box.fs.write("sub/../../x", "x")).rejects.toThrow(/outside/u);
+  });
+
   it("gives stat and realpath of files and links", async () => {
     const backend = sandboxWorkspaceBackend(box);
 
