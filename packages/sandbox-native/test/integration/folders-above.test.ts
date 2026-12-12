@@ -265,6 +265,29 @@ describe.skipIf(!onMacos)(
       }
     });
 
+    it("renames and removes node_modules in dir when filesystem.allowWrite names a folder inside it", async () => {
+      const dir = `${root}/inside/work`;
+      const cache = `${dir}/node_modules/.cache/tool`;
+
+      await makeFolders(cache);
+
+      const result = await inSandbox(
+        { dir, filesystem: { allowWrite: [cache] } },
+        [
+          "mv node_modules modules.old",
+          "mv modules.old node_modules",
+          "rm -rf node_modules",
+          "mkdir -p node_modules/.cache/tool",
+          "echo x > node_modules/.cache/tool/written.txt",
+          "echo done",
+        ].join(" && ")
+      );
+
+      expect(result.stdout).toBe("done\n");
+
+      await expect(exists(`${cache}/written.txt`)).resolves.toBeTruthy();
+    });
+
     it("cannot widen the policy of a sandbox it resumes by rewriting a sandbox.json", async () => {
       const { writable } = foldersFor("policy");
       const baseDir = `${writable}/boxes`;
