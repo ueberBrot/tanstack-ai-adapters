@@ -51,6 +51,26 @@ const nodeFetch = (url: string) => {
   return `node -e ${quote(script)}`;
 };
 
+const tunnelScript = `
+const [proxy, through, url] = process.argv.slice(1);
+const { hostname, port } = new URL(proxy);
+const socket = require("net").connect(Number(port), hostname, () => {
+  socket.write("CONNECT " + through + " HTTP/1.1\\r\\nHost: " + through + "\\r\\n\\r\\n" +
+    "GET " + url + " HTTP/1.1\\r\\nHost: " + new URL(url).host + "\\r\\nConnection: close\\r\\n\\r\\n");
+});
+let received = "";
+socket.on("data", (chunk) => { received += chunk; });
+socket.on("error", (error) => { console.log("error", error.code); });
+socket.on("close", () => {
+  console.log(received.split("\\r\\n")[0] + (received.includes("only-the-other-allows") ? " reached" : " blocked"));
+});`;
+
+const proxyOf = async (box: SandboxHandle) => {
+  const { stdout } = await box.process.exec('printf %s "$HTTP_PROXY"');
+
+  return new URL(stdout);
+};
+
 const hostHome = await Effect.runPromise(
   UserDirectories.UserDirectories.pipe(
     Effect.flatMap((directories) => directories.home),
@@ -410,6 +430,68 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     );
 
     expect(seen).toStrictEqual(["echo-ok\n"]);
+  });
+
+  it("cannot borrow another sandbox's proxy channel or tool bridge through a loopback allow-list entry", async () => {
+    const onlyOther = await startUpstream("::1", "only-the-other-allows");
+
+    const loopback = seatbeltSandbox({ network: { allow: ["127.0.0.1"] } });
+
+    const borrower = await loopback.create({});
+
+    const other = await seatbeltSandbox({
+      network: { allow: ["::1"] },
+    }).create({});
+
+    const target = plainHttpUrl(`[::1]:${onlyOther.port}`, "/borrowed");
+
+    const tunnel = (through: URL) =>
+      [
+        "node -e",
+        quote(tunnelScript),
+        '"$HTTP_PROXY"',
+        quote(`127.0.0.1:${through.port}`),
+        quote(target),
+      ].join(" ");
+
+    try {
+      const otherProxy = await proxyOf(other);
+
+      const ownProxy = await proxyOf(borrower);
+
+      const seen = await borrower.process.exec(
+        [curlStatus(target), tunnel(otherProxy), tunnel(ownProxy)].join(
+          "; echo; "
+        )
+      );
+
+      const bridged = await inRun(
+        seatbeltSandbox(),
+        { bridgeMiddleware: true },
+        async ({ bridge }) => {
+          const result = await borrower.process.exec(toolCall(bridge));
+
+          return result.stdout;
+        }
+      );
+
+      expect(seen.stdout.split("\n")).toStrictEqual([
+        "403",
+        "HTTP/1.1 403 Forbidden blocked",
+        "",
+        "HTTP/1.1 403 Forbidden blocked",
+        "",
+      ]);
+
+      expect(bridged).toStrictEqual(["blocked\n"]);
+      expect(onlyOther.seen()).toBe(0);
+    } finally {
+      await borrower.destroy();
+
+      await other.destroy();
+
+      await onlyOther.close();
+    }
   });
 
   it("cannot reach a tool bridge that TanStack's default provisioner starts, even when handed it", async () => {
