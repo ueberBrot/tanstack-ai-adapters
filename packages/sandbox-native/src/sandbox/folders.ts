@@ -1,0 +1,149 @@
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import type { SeatbeltConfig } from "../options.ts";
+
+export interface SandboxAccess {
+  readonly network: boolean;
+  readonly writeWorkspace: boolean;
+  readonly workspaceRoot: string;
+}
+
+interface SandboxFolders {
+  readonly home: string;
+  readonly root: string;
+  readonly temp: string;
+  readonly workspace: string;
+}
+
+const prefix = "tanstack-seatbelt-";
+
+const ownName = /^tanstack-seatbelt-[\dA-Za-z]{6}$/u;
+
+const accessFile = "sandbox.json";
+
+const AccessJson = Schema.fromJsonString(
+  Schema.Struct({
+    network: Schema.Boolean,
+    workspaceRoot: Schema.String,
+    writeWorkspace: Schema.Boolean,
+  })
+);
+
+const systemTemp = Config.String("TMPDIR").pipe(
+  Config.orElse(() => Config.String("TMP")),
+  Config.orElse(() => Config.String("TEMP")),
+  Config.withDefault("/tmp"),
+  Config.map((folder) =>
+    folder.length > 1 && folder.endsWith("/") ? folder.slice(0, -1) : folder
+  )
+);
+
+const baseFolder = (config: SeatbeltConfig) =>
+  Effect.gen(function* base() {
+    return Option.isSome(config.baseDir)
+      ? config.baseDir.value
+      : yield* systemTemp;
+  });
+
+export const foldersOf = (config: SeatbeltConfig, root: string) =>
+  Effect.gen(function* folders() {
+    const path = yield* Path.Path;
+
+    return {
+      home: path.join(root, "home"),
+      temp: path.join(root, "tmp"),
+      workspace: Option.getOrElse(config.dir, () =>
+        path.join(root, "workspace")
+      ),
+      root,
+    } satisfies SandboxFolders;
+  });
+
+export const leftoversOf = (
+  { dir, removeOnDestroy }: SeatbeltConfig,
+  { home, root, temp, workspace }: SandboxFolders
+) => {
+  if (Option.isNone(dir)) {
+    return removeOnDestroy ? [root] : [temp, home];
+  }
+
+  return removeOnDestroy ? [root, workspace] : [root];
+};
+
+export const makeRoot = (config: SeatbeltConfig, access: SandboxAccess) =>
+  Effect.gen(function* makeRootFolder() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* baseFolder(config);
+
+    yield* fs.makeDirectory(base, { recursive: true });
+
+    const root = yield* fs.realPath(
+      yield* fs.makeTempDirectory({ directory: base, prefix })
+    );
+
+    yield* fs.writeFileString(
+      path.join(root, accessFile),
+      yield* Schema.encodeEffect(AccessJson)(access)
+    );
+
+    return root;
+  });
+
+const ownedRoot = (config: SeatbeltConfig, id: string) =>
+  Effect.gen(function* findOwnedRoot() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    const base = yield* fs
+      .realPath(yield* baseFolder(config))
+      .pipe(Effect.option);
+
+    const named =
+      Option.isSome(base) &&
+      path.isAbsolute(id) &&
+      path.dirname(id) === base.value &&
+      ownName.test(path.basename(id));
+
+    if (!named) {
+      return false;
+    }
+
+    const info = yield* fs.lstat(id).pipe(Effect.option);
+
+    return Option.isSome(info) && info.value.type === "Directory";
+  });
+
+export const existingRoot = (config: SeatbeltConfig, id: string) =>
+  Effect.gen(function* findExistingRoot() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    if (!(yield* ownedRoot(config, id))) {
+      return Option.none<SandboxAccess>();
+    }
+
+    return yield* fs
+      .readFileString(path.join(id, accessFile))
+      .pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(AccessJson)),
+        Effect.option
+      );
+  });
+
+export const removeFolders = (folders: readonly string[]) =>
+  Effect.gen(function* remove() {
+    const fs = yield* FileSystem.FileSystem;
+
+    yield* Effect.all(
+      folders.map((folder) =>
+        fs.remove(folder, { force: true, recursive: true })
+      ),
+      { discard: true }
+    ).pipe(Effect.ignore);
+  });

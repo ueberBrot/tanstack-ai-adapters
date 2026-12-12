@@ -24,10 +24,10 @@ import type {
 } from "@tanstack/ai-sandbox";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Option from "effect/Option";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
@@ -41,12 +41,16 @@ import type { SeatbeltConfig } from "./options.ts";
 import { makeSharedProxy } from "./proxy.ts";
 import type { SharedProxy } from "./proxy.ts";
 import { acceptBridges, runBridgeProvisioner } from "./sandbox/bridges.ts";
-import { makeSandboxFs } from "./sandbox/files.ts";
 import {
   collectText,
   exitCodeOf,
-  makeSandbox,
   signalWithNumber,
+} from "./sandbox/exit-status.ts";
+import { makeSandboxFs } from "./sandbox/files.ts";
+import {
+  makeSandbox,
+  removeSandbox,
+  resumeSandbox,
 } from "./sandbox/sandbox.ts";
 import type { Sandbox } from "./sandbox/sandbox.ts";
 import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
@@ -300,10 +304,20 @@ const createSandbox = (config: SeatbeltConfig, input: SandboxCreateInput) =>
     const proxy = yield* ProxyService;
 
     return yield* makeSandbox(config, proxy, {
-      network: !isDenied(input.policy, "network"),
-      workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
-      writeWorkspace: !isDenied(input.policy, "fileWrite"),
+      _tag: "New",
+      access: {
+        network: !isDenied(input.policy, "network"),
+        workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
+        writeWorkspace: !isDenied(input.policy, "fileWrite"),
+      },
     });
+  });
+
+const reopenSandbox = (config: SeatbeltConfig, id: string) =>
+  Effect.gen(function* reopenWithSharedProxy() {
+    const proxy = yield* ProxyService;
+
+    return Option.getOrUndefined(yield* resumeSandbox(config, proxy, id));
   });
 
 /**
@@ -335,46 +349,87 @@ export const seatbeltSandbox: (
 
   const runtime: Runtime = ManagedRuntime.make(services);
   const run = runWith(runtime);
-  const live = new Map<string, SandboxHandle>();
+  const handles = new Map<string, Promise<SandboxHandle | undefined>>();
 
-  const create = async (input: SandboxCreateInput) => {
-    const { env = {}, id, signal } = input;
-    const sandboxId = id ?? uuidV4Unsafe();
-
-    if (live.has(sandboxId)) {
-      throw new Error(`seatbelt: a sandbox with id ${sandboxId} is live`);
-    }
-
-    const sandbox = await run(createSandbox(config, input), signal);
-
+  const track = (
+    sandbox: Sandbox,
+    createEnv: Readonly<Record<string, string>>
+  ) => {
     const handle = makeHandle({
-      createEnv: env,
-      id: sandboxId,
+      id: sandbox.root,
       onDestroyed: () => {
-        live.delete(sandboxId);
+        handles.delete(sandbox.root);
       },
       config,
+      createEnv,
       runtime,
       sandbox,
     });
 
     acceptBridges(handle, sandbox.bridgePorts);
 
-    live.set(sandboxId, handle);
+    return handle;
+  };
+
+  const settle = async (
+    id: string,
+    opening: Promise<SandboxHandle | undefined>
+  ) => {
+    handles.set(id, opening);
+
+    try {
+      const handle = await opening;
+
+      if (handle === undefined) {
+        handles.delete(id);
+      }
+
+      return handle;
+    } catch (error) {
+      handles.delete(id);
+
+      throw error;
+    }
+  };
+
+  const create = async (input: SandboxCreateInput) => {
+    const sandbox = await run(createSandbox(config, input), input.signal);
+
+    const handle = track(sandbox, input.env ?? {});
+
+    handles.set(handle.id, Promise.resolve(handle));
 
     return handle;
   };
 
   return {
     capabilities: () => capabilitiesOf(config),
-    destroy: async ({ id }) => {
-      await live.get(id)?.destroy();
+    destroy: async ({ id, signal }) => {
+      const known = handles.get(id);
+
+      if (known === undefined) {
+        await run(removeSandbox(config, id), signal);
+
+        return;
+      }
+
+      const handle = await known;
+
+      await handle?.destroy();
     },
     name: providerName,
-    resume: async ({ id }) => {
-      await Promise.resolve();
+    resume: async ({ id, signal }) => {
+      const known = handles.get(id);
 
-      return live.get(id) ?? null;
+      if (known !== undefined) {
+        return (await known) ?? null;
+      }
+
+      const opening = run(reopenSandbox(config, id), signal).then((sandbox) =>
+        sandbox === undefined ? undefined : track(sandbox, {})
+      );
+
+      return (await settle(id, opening)) ?? null;
     },
     create,
   } satisfies SandboxProvider;

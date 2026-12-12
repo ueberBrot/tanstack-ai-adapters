@@ -11,7 +11,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -22,50 +21,17 @@ import type { SeatbeltConfig } from "../options.ts";
 import { seatbeltProfile } from "../profile.ts";
 import type { Network } from "../profile.ts";
 import type { SharedProxy } from "../proxy.ts";
+import {
+  existingRoot,
+  foldersOf,
+  leftoversOf,
+  makeRoot,
+  removeFolders,
+} from "./folders.ts";
+import type { SandboxAccess } from "./folders.ts";
 import { canonicalPath, makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
-
-const signalNumbersSharedByMacosAndLinux = {
-  SIGABRT: 6,
-  SIGALRM: 14,
-  SIGFPE: 8,
-  SIGHUP: 1,
-  SIGILL: 4,
-  SIGINT: 2,
-  SIGKILL: 9,
-  SIGPIPE: 13,
-  SIGQUIT: 3,
-  SIGSEGV: 11,
-  SIGTERM: 15,
-  SIGTRAP: 5,
-} as const satisfies Partial<Record<ChildProcess.Signal, number>>;
-
-type NumberedSignal = keyof typeof signalNumbersSharedByMacosAndLinux;
-
-const isNumberedSignal = (signal: string): signal is NumberedSignal =>
-  Object.hasOwn(signalNumbersSharedByMacosAndLinux, signal);
-
-export const signalWithNumber = (number: number) =>
-  Object.keys(signalNumbersSharedByMacosAndLinux)
-    .filter(isNumberedSignal)
-    .find((signal) => signalNumbersSharedByMacosAndLinux[signal] === number);
-
-export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
-  if (status._tag === "Exited") {
-    return Number(status.code);
-  }
-
-  return (
-    128 +
-    (isNumberedSignal(status.signal)
-      ? signalNumbersSharedByMacosAndLinux[status.signal]
-      : 0)
-  );
-};
-
-export const collectText = <E>(stream: Stream.Stream<Uint8Array, E>) =>
-  Stream.mkString(Stream.decodeText(stream));
 
 interface CommandSettings {
   readonly cwd?: string | undefined;
@@ -74,68 +40,31 @@ interface CommandSettings {
   readonly stdin: ChildProcess.CommandInput;
 }
 
-interface SandboxFolders {
-  readonly home: string;
-  readonly root: string;
-  readonly temp: string;
-  readonly workspace: string;
-}
-
-const foldersToRemove = (
-  { dir, removeOnDestroy }: SeatbeltConfig,
-  { home, root, temp, workspace }: SandboxFolders
-) => {
-  if (Option.isNone(dir)) {
-    return removeOnDestroy ? [root] : [temp, home];
-  }
-
-  return removeOnDestroy ? [root, workspace] : [root];
-};
-
-const sandboxFolders = (config: SeatbeltConfig) =>
-  Effect.gen(function* folders() {
+const prepareFolders = ({
+  home,
+  temp,
+  workspace,
+}: Effect.Success<ReturnType<typeof foldersOf>>) =>
+  Effect.gen(function* prepare() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directories = yield* UserDirectories.UserDirectories;
-    const baseDir = Option.getOrUndefined(config.baseDir);
 
-    if (baseDir !== undefined) {
-      yield* fs.makeDirectory(baseDir, { recursive: true });
-    }
-
-    const root = yield* fs.realPath(
-      yield* fs.makeTempDirectory({
-        directory: baseDir,
-        prefix: "tanstack-seatbelt-",
-      })
-    );
-
-    const temp = path.join(root, "tmp");
-    const home = path.join(root, "home");
-
-    const workspace = Option.getOrElse(config.dir, () =>
-      path.join(root, "workspace")
-    );
-
-    const leftovers = foldersToRemove(config, { home, root, temp, workspace });
-
-    yield* Effect.addFinalizer(() =>
-      Effect.all(
-        leftovers.map((folder) =>
-          fs.remove(folder, { force: true, recursive: true })
-        ),
-        { discard: true }
-      ).pipe(Effect.ignore)
-    );
-
-    yield* fs.makeDirectory(temp);
+    yield* fs.makeDirectory(temp, { recursive: true });
 
     yield* fs.makeDirectory(path.join(home, "Library"), { recursive: true });
 
-    yield* fs.symlink(
-      path.join(yield* directories.home, "Library", "Keychains"),
-      path.join(home, "Library", "Keychains")
-    );
+    yield* fs
+      .symlink(
+        path.join(yield* directories.home, "Library", "Keychains"),
+        path.join(home, "Library", "Keychains")
+      )
+      .pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.void
+        )
+      );
 
     yield* fs.makeDirectory(workspace, { recursive: true });
 
@@ -257,12 +186,6 @@ const watchFolder = (
     return { stop: Fiber.interrupt(watching) };
   });
 
-export interface SandboxAccess {
-  readonly network: boolean;
-  readonly writeWorkspace: boolean;
-  readonly workspaceRoot: string;
-}
-
 const offline = { _tag: "Offline" } satisfies Network;
 
 const proxyNetwork = (address: NetAddress.SocketAddress) =>
@@ -270,10 +193,18 @@ const proxyNetwork = (address: NetAddress.SocketAddress) =>
     ? offline
     : { _tag: "Proxy", port: address.port }) satisfies Network;
 
+export type Place =
+  | { readonly _tag: "New"; readonly access: SandboxAccess }
+  | {
+      readonly _tag: "Existing";
+      readonly access: SandboxAccess;
+      readonly root: string;
+    };
+
 export const makeSandbox = (
   options: SeatbeltConfig,
   proxy: SharedProxy,
-  access: SandboxAccess
+  place: Place
 ) =>
   Effect.gen(function* createSandbox() {
     const scope = yield* Scope.make("sequential");
@@ -281,6 +212,8 @@ export const makeSandbox = (
     const bridgePorts = new Set<number>();
 
     return yield* Effect.gen(function* attachThenBuild() {
+      const { access } = place;
+
       const network = access.network
         ? yield* proxy
             .attach(
@@ -292,7 +225,16 @@ export const makeSandbox = (
 
       const config = yield* preparedConfig(options);
 
-      const { home, temp, workspace } = yield* sandboxFolders(config);
+      const root =
+        place._tag === "New" ? yield* makeRoot(config, access) : place.root;
+
+      const folders = yield* foldersOf(config, root);
+
+      yield* Effect.addFinalizer(() =>
+        removeFolders(leftoversOf(config, folders))
+      );
+
+      const { home, temp, workspace } = yield* prepareFolders(folders);
 
       const host = yield* hostVariables([
         ...keptHostVariables,
@@ -354,6 +296,7 @@ export const makeSandbox = (
         bridgePorts,
         network,
         paths,
+        root,
         workspace,
       };
     }).pipe(
@@ -363,3 +306,41 @@ export const makeSandbox = (
   });
 
 export type Sandbox = Effect.Success<ReturnType<typeof makeSandbox>>;
+
+const expanded = (config: SeatbeltConfig) =>
+  Effect.gen(function* expandConfig() {
+    const directories = yield* UserDirectories.UserDirectories;
+
+    return expandHome(config, yield* directories.home);
+  });
+
+export const resumeSandbox = (
+  options: SeatbeltConfig,
+  proxy: SharedProxy,
+  id: string
+) =>
+  Effect.gen(function* resume() {
+    const access = yield* existingRoot(yield* expanded(options), id);
+
+    if (Option.isNone(access)) {
+      return Option.none<Sandbox>();
+    }
+
+    return Option.some(
+      yield* makeSandbox(options, proxy, {
+        _tag: "Existing",
+        access: access.value,
+        root: id,
+      })
+    );
+  });
+
+export const removeSandbox = (options: SeatbeltConfig, id: string) =>
+  Effect.gen(function* remove() {
+    const config = yield* expanded(options);
+    const access = yield* existingRoot(config, id);
+
+    if (Option.isSome(access)) {
+      yield* removeFolders(leftoversOf(config, yield* foldersOf(config, id)));
+    }
+  });
