@@ -16,8 +16,6 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { missingSandboxExec, sandboxExec } from "./availability.ts";
-import { bridgePorts, claimBridges } from "./bridges.ts";
-import type { BridgeOwner } from "./bridges.ts";
 import { commandEnvironment, keptHostVariables } from "./environment.ts";
 import { expandHome } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
@@ -166,11 +164,11 @@ const preparedConfig = (config: SeatbeltConfig) =>
   });
 
 interface CommandRunner {
+  readonly bridgePorts: ReadonlySet<number>;
   readonly commands: Scope.Closeable;
   readonly config: SeatbeltConfig;
   readonly home: string;
   readonly host: Readonly<Record<string, string>>;
-  readonly owner: BridgeOwner;
   readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
   readonly profile: (bridges: readonly number[]) => string;
   readonly network: Network;
@@ -191,8 +189,6 @@ const startCommand = (
         ? runner.workspace
         : yield* runner.paths.follow(settings.cwd);
 
-    claimBridges(runner.owner, command);
-
     const commandScope = yield* Scope.fork(commands, "sequential");
 
     const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
@@ -201,13 +197,7 @@ const startCommand = (
 
     const handle = yield* ChildProcess.make(
       sandboxExec,
-      [
-        "-p",
-        runner.profile(bridgePorts(runner.owner)),
-        "/bin/sh",
-        "-c",
-        command,
-      ],
+      ["-p", runner.profile([...runner.bridgePorts]), "/bin/sh", "-c", command],
       {
         cwd,
         detached: true,
@@ -288,13 +278,13 @@ export const makeSandbox = (
   Effect.gen(function* createSandbox() {
     const scope = yield* Scope.make("sequential");
 
-    const owner: BridgeOwner = { _tag: "BridgeOwner" };
+    const bridgePorts = new Set<number>();
 
     return yield* Effect.gen(function* attachThenBuild() {
       const network = access.network
         ? yield* proxy
             .attach(
-              { ...options.policy, bridgePorts: () => bridgePorts(owner) },
+              { ...options.policy, bridgePorts: () => [...bridgePorts] },
               { _tag: "Tcp" }
             )
             .pipe(Effect.map((channel) => proxyNetwork(channel.address)))
@@ -341,22 +331,19 @@ export const makeSandbox = (
       const commands = yield* Scope.fork(scope, "parallel");
 
       const runner: CommandRunner = {
+        bridgePorts,
         commands,
         config,
         home,
         host,
         paths,
         network,
-        owner,
         profile,
         temp,
         workspace,
       };
 
       return {
-        claimBridges: (handed: string | Uint8Array) => {
-          claimBridges(owner, handed);
-        },
         destroy: Scope.close(scope, Exit.void),
         start: (command: string, settings: CommandSettings) =>
           startCommand(runner, command, settings),
@@ -364,6 +351,7 @@ export const makeSandbox = (
           folder: string,
           onChange: (event: FileSystem.WatchEvent) => void
         ) => watchFolder(commands, folder, onChange),
+        bridgePorts,
         network,
         paths,
         workspace,

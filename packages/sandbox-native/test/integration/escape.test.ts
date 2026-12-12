@@ -1,18 +1,26 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { toolDefinition } from "@tanstack/ai";
-import { nodeHttpBridgeProvisioner } from "@tanstack/ai-sandbox";
+import { chat, toolDefinition } from "@tanstack/ai";
+import {
+  defineSandbox,
+  getSandbox,
+  getToolBridgeProvisioner,
+  nodeHttpBridgeProvisioner,
+  withSandbox,
+} from "@tanstack/ai-sandbox";
 import type {
   ProvisionedBridge,
   SandboxHandle,
   SandboxProvider,
 } from "@tanstack/ai-sandbox";
+import { fakeText } from "@tanstack/ai/testing";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 
-import { seatbeltSandbox } from "../../src/seatbelt.ts";
+import { seatbeltSandbox, withSeatbeltBridge } from "../../src/seatbelt.ts";
 import {
   inSequence,
   isRunning,
@@ -93,6 +101,68 @@ const toolCall = (bridge: ProvisionedBridge, flags = "") => {
     quote(bridge.url),
     "| grep -o echo-ok || echo blocked",
   ].join(" ");
+};
+
+interface BridgeRun {
+  readonly bridge: ProvisionedBridge;
+  readonly sandbox: SandboxHandle;
+}
+
+const inRun = async <A>(
+  provider: SandboxProvider,
+  { bridgeMiddleware }: { readonly bridgeMiddleware: boolean },
+  body: (run: BridgeRun) => Promise<A>
+) => {
+  const results: A[] = [];
+
+  const adapter = fakeText();
+
+  adapter.setResponses([
+    async ({ request: { capabilities } }) => {
+      if (capabilities === undefined) {
+        return { error: "chat() gave the adapter no capabilities" };
+      }
+
+      const sandbox = getSandbox(capabilities);
+
+      const provisioner =
+        getToolBridgeProvisioner(capabilities, { optional: true }) ??
+        nodeHttpBridgeProvisioner;
+
+      const bridge = await provisioner.provision([echoTool], {
+        provider: sandbox.provider,
+        threadId: "escape",
+      });
+
+      try {
+        results.push(await body({ bridge, sandbox }));
+      } finally {
+        await bridge.close();
+      }
+
+      return { text: "done" };
+    },
+  ]);
+
+  const sandbox = withSandbox(
+    defineSandbox({
+      fileEvents: false,
+      id: "seatbelt-escape",
+      lifecycle: { destroyOnComplete: true, reuse: "none", snapshot: "none" },
+      workspace: { source: { type: "none" } },
+      provider,
+    })
+  );
+
+  await chat({
+    adapter,
+    messages: [{ content: "Use the tool bridge.", role: "user" }],
+    middleware: bridgeMiddleware ? [sandbox, withSeatbeltBridge] : [sandbox],
+    stream: false,
+    threadId: uuidV4Unsafe(),
+  });
+
+  return results;
 };
 
 const hostFolders = onHost(
@@ -273,74 +343,91 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(upstream.seen()).toBe(seenBefore);
   });
 
-  it("reaches a tool bridge that the host handed it, and no other loopback port", async () => {
+  it("reaches the tool bridge of its own run, and no other loopback port", async () => {
     const bridged = seatbeltSandbox();
 
-    const owner = await bridged.create({});
-
     const other = await bridged.create({});
-
-    const bridge = await nodeHttpBridgeProvisioner.provision([echoTool], {
-      provider: owner.provider,
-      threadId: "escape",
-    });
 
     const upstreamUrl = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/bridge");
 
     try {
-      await owner.fs.write(".tanstack-mcp-bridge.json", mcpConfig(bridge));
+      const seen = await inRun(
+        bridged,
+        { bridgeMiddleware: true },
+        async ({ bridge, sandbox: owner }) => {
+          await owner.fs.write(".tanstack-mcp-bridge.json", mcpConfig(bridge));
 
-      const fromOwner = await owner.process.exec(
-        [
-          toolCall(bridge),
-          toolCall(bridge, "--noproxy '*'"),
-          curlStatus(upstreamUrl),
-          curlStatus(upstreamUrl, "--noproxy '*'"),
-        ].join("; echo; ")
+          const fromOwner = await owner.process.exec(
+            [
+              toolCall(bridge),
+              toolCall(bridge, "--noproxy '*'"),
+              curlStatus(upstreamUrl),
+              curlStatus(upstreamUrl, "--noproxy '*'"),
+            ].join("; echo; ")
+          );
+
+          const fromOther = await other.process.exec(
+            [
+              toolCall(bridge),
+              curlStatus(bridge.url),
+              curlStatus(bridge.url, "--noproxy '*'"),
+            ].join("; echo; ")
+          );
+
+          await bridge.close();
+
+          const afterClose = await owner.process.exec(curlStatus(bridge.url));
+
+          return {
+            afterClose: afterClose.stdout,
+            fromOther: fromOther.stdout,
+            fromOwner: fromOwner.stdout,
+          };
+        }
       );
 
-      const fromOther = await other.process.exec(
-        [
-          toolCall(bridge),
-          curlStatus(bridge.url),
-          curlStatus(bridge.url, "--noproxy '*'"),
-        ].join("; echo; ")
-      );
-
-      expect(fromOwner.stdout).toBe("echo-ok\n\necho-ok\n\n403\n000");
-      expect(fromOther.stdout).toBe("blocked\n\n403\n000");
+      expect(seen).toStrictEqual([
+        {
+          afterClose: "403",
+          fromOther: "blocked\n\n403\n000",
+          fromOwner: "echo-ok\n\necho-ok\n\n403\n000",
+        },
+      ]);
     } finally {
-      await bridge.close();
-    }
-
-    try {
-      const afterClose = await owner.process.exec(curlStatus(bridge.url));
-
-      expect(afterClose.stdout).toBe("403");
-    } finally {
-      await owner.destroy();
-
       await other.destroy();
     }
   });
 
-  it("reaches a tool bridge that the host names in a command, as Codex does", async () => {
-    const box = await seatbeltSandbox().create({});
+  it("reaches the tool bridge of its own run from a command that names it, as Codex does", async () => {
+    const seen = await inRun(
+      seatbeltSandbox(),
+      { bridgeMiddleware: true },
+      async ({ bridge, sandbox: box }) => {
+        const result = await box.process.exec(toolCall(bridge));
 
-    const bridge = await nodeHttpBridgeProvisioner.provision([echoTool], {
-      provider: box.provider,
-      threadId: "escape-command",
-    });
+        return result.stdout;
+      }
+    );
 
-    try {
-      const result = await box.process.exec(toolCall(bridge));
+    expect(seen).toStrictEqual(["echo-ok\n"]);
+  });
 
-      expect(result.stdout).toBe("echo-ok\n");
-    } finally {
-      await bridge.close();
+  it("cannot reach a tool bridge that TanStack's default provisioner starts, even when handed it", async () => {
+    const seen = await inRun(
+      seatbeltSandbox(),
+      { bridgeMiddleware: false },
+      async ({ bridge, sandbox: box }) => {
+        await box.fs.write(".tanstack-mcp-bridge.json", mcpConfig(bridge));
 
-      await box.destroy();
-    }
+        const result = await box.process.exec(
+          [toolCall(bridge), toolCall(bridge, "--noproxy '*'")].join("; echo; ")
+        );
+
+        return result.stdout;
+      }
+    );
+
+    expect(seen).toStrictEqual(["blocked\n\nblocked\n"]);
   });
 
   it("refuses host file access through a symbolic link that a command plants", async () => {

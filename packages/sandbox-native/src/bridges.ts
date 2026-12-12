@@ -1,74 +1,41 @@
-import { nodeHttpBridgeProvisioner } from "@tanstack/ai-sandbox";
-import type { ToolBridgeProvisioner } from "@tanstack/ai-sandbox";
-import * as Predicate from "effect/Predicate";
+import type { CapabilityContext } from "@tanstack/ai";
+import { getSandbox, nodeHttpBridgeProvisioner } from "@tanstack/ai-sandbox";
+import type {
+  SandboxHandle,
+  ToolBridgeProvisioner,
+} from "@tanstack/ai-sandbox";
 
-export interface BridgeOwner {
-  readonly _tag: "BridgeOwner";
-}
+const bridgePortsOf = new WeakMap<SandboxHandle, Set<number>>();
 
-interface LiveBridge {
-  readonly token: string;
-  readonly url: string;
-  owner?: BridgeOwner;
-}
-
-const live = new Map<number, LiveBridge>();
-
-const watched = new WeakSet<ToolBridgeProvisioner>();
-
-const decoder = new TextDecoder();
-
-export const watchBridges = (provider: string) => {
-  if (watched.has(nodeHttpBridgeProvisioner)) {
-    return;
-  }
-
-  watched.add(nodeHttpBridgeProvisioner);
-
-  const provision = nodeHttpBridgeProvisioner.provision.bind(
-    nodeHttpBridgeProvisioner
-  );
-
-  nodeHttpBridgeProvisioner.provision = async (tools, options) => {
-    const bridge = await provision(tools, options);
-
-    if (options.provider !== provider) {
-      return bridge;
-    }
-
-    const port = Number(new URL(bridge.url).port);
-
-    live.set(port, { token: bridge.token, url: bridge.url });
-
-    return {
-      ...bridge,
-      close: async () => {
-        live.delete(port);
-
-        await bridge.close();
-      },
-    };
-  };
+export const acceptBridges = (handle: SandboxHandle, ports: Set<number>) => {
+  bridgePortsOf.set(handle, ports);
 };
 
-export const claimBridges = (
-  owner: BridgeOwner,
-  handed: string | Uint8Array
-) => {
-  const text = Predicate.isUint8Array(handed) ? decoder.decode(handed) : handed;
+export const runBridgeProvisioner = (run: CapabilityContext) =>
+  ({
+    provision: async (tools, options) => {
+      const bridge = await nodeHttpBridgeProvisioner.provision(tools, options);
 
-  for (const bridge of live.values()) {
-    if (
-      bridge.owner === undefined &&
-      text.includes(bridge.url) &&
-      text.includes(bridge.token)
-    ) {
-      bridge.owner = owner;
-    }
-  }
-};
+      const handle = getSandbox(run, { optional: true });
 
-export const bridgePorts = (owner: BridgeOwner) =>
-  [...live.entries()].flatMap(([port, bridge]) =>
-    bridge.owner === owner ? [port] : []
-  );
+      const ports =
+        handle === undefined ? undefined : bridgePortsOf.get(handle);
+
+      if (ports === undefined) {
+        return bridge;
+      }
+
+      const port = Number(new URL(bridge.url).port);
+
+      ports.add(port);
+
+      return {
+        ...bridge,
+        close: async () => {
+          ports.delete(port);
+
+          await bridge.close();
+        },
+      };
+    },
+  }) satisfies ToolBridgeProvisioner;

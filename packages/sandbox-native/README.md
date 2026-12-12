@@ -21,7 +21,10 @@ This example also needs `@tanstack/ai-claude-code` and a logged-in `claude` CLI.
 import { chat } from "@tanstack/ai";
 import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
-import { seatbeltSandbox } from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt";
+import {
+  seatbeltSandbox,
+  withSeatbeltBridge,
+} from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt";
 
 const sandbox = defineSandbox({
   id: "my-project",
@@ -36,11 +39,13 @@ const sandbox = defineSandbox({
 const result = await chat({
   adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
   messages: [{ role: "user", content: "Run the tests and fix what fails." }],
-  middleware: [withSandbox(sandbox)],
+  middleware: [withSandbox(sandbox), withSeatbeltBridge],
   stream: false,
   threadId: "my-project",
 });
 ```
+
+`withSeatbeltBridge` lets the agent call your TanStack tools. Claude Code and Codex reach them through a tool bridge that TanStack starts on `127.0.0.1`, and the sandbox opens that bridge only for the run that started it. Without the middleware, the bridge stays closed to the sandbox: the agent cannot call your tools, and Claude Code cannot ask your `policy` for approval.
 
 Commands get their own home folder, so Claude Code starts with a fresh `~/.claude` in it. It finds your macOS login in the Keychain. Codex runs need `sandboxMode: "danger-full-access"`, because Codex cannot start its own Seatbelt sandbox inside this one, and `network.allow` for `chatgpt.com`, `auth.openai.com` and `api.openai.com`. Tools that read settings from `~`, such as git, do not see yours. Point them at your files through the sandbox's `env`, for example `GIT_CONFIG_GLOBAL`.
 
@@ -79,7 +84,7 @@ Durable runs write their journals from inside the sandbox to `/tmp/tanstack-runs
 - **Your home folder.** `HOME` is a folder of the sandbox that `destroy()` removes, as in a container. A host login that TanStack lends to a run, such as Codex's `~/.codex/auth.json`, is copied into it and removed after the run. A refreshed token is copied back to your file. Its `Library/Keychains` links to yours, so a CLI can read its Keychain login.
 - **Secret files.** Commands cannot read, change or rename the denied files and folders.
 - **Network.** Commands can connect only to a proxy in your process. The proxy forwards a request only to a host on the allow-list, and refuses private and loopback addresses unless the allow-list names the address itself. Every sandbox has its own channel into the proxy, so a command cannot borrow another sandbox's allow-list. Commands get `HTTP_PROXY`, `HTTPS_PROXY`, the lowercase forms and `NODE_USE_ENV_PROXY=1`, so `curl`, `git` and Node's `fetch` use it.
-- **Host tool bridges.** When a harness adapter starts TanStack's tool bridge on `127.0.0.1` and hands its URL and token to a sandbox, in a file or a command, that sandbox may connect to the bridge's port, through the proxy or directly, until the bridge closes. Every other loopback port stays closed, and so does the bridge for other sandboxes. Only a bridge that TanStack's default provisioner started in your process counts, so a command cannot open a port this way.
+- **Host tool bridges.** With `withSeatbeltBridge`, the tool bridge that a run starts on `127.0.0.1` opens for the sandbox of that run: its commands may connect to the bridge's port, through the proxy or directly, until the bridge closes. Every other loopback port stays closed, and so does the bridge for other sandboxes. Only the bridge that the middleware starts for a run counts, so a command cannot open a port, and a bridge that TanStack's default provisioner starts stays closed.
 - **Environment.** Commands get only the variables above, never a denied one.
 - **Leftover processes.** Each command leads its own process group. When the command exits, the rest of its group is stopped. `destroy()` stops every group, then closes the sandbox's proxy channel. Calling `destroy()` again returns the same result.
 - **Host file access.** `sandbox.fs` refuses paths outside the workspace and the sandbox's home, also through a symbolic link that a command created.

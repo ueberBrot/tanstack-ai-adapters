@@ -40,6 +40,7 @@
     "vitest-spock": "catalog:"
   },
   "peerDependencies": {
+    "@tanstack/ai": "catalog:",
     "@tanstack/ai-sandbox": "catalog:"
   },
   "devEngines": {

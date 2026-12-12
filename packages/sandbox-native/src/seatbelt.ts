@@ -1,10 +1,14 @@
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
+import { defineChatMiddleware } from "@tanstack/ai";
 import {
   createExecBackedGit,
   DEFAULT_WORKSPACE_ROOT,
+  provideToolBridgeProvisioner,
   resolveApproval,
+  SandboxCapability,
+  ToolBridgeProvisionerCapability,
   UnsupportedCapabilityError,
 } from "@tanstack/ai-sandbox";
 import type {
@@ -32,7 +36,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import { unsupportedPlatform } from "./availability.ts";
-import { watchBridges } from "./bridges.ts";
+import { acceptBridges, runBridgeProvisioner } from "./bridges.ts";
 import { makeSandboxFs } from "./files.ts";
 import { decodeOptions } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
@@ -256,15 +260,7 @@ const makeHandle = ({
         await Promise.resolve();
       },
     },
-    fs: {
-      ...fs,
-      write: async (path, data, options) => {
-        sandbox.claimBridges(data);
-
-        await fs.write(path, data, options);
-      },
-      watch,
-    },
+    fs: { ...fs, watch },
     git: createExecBackedGit(process, sandbox.workspace),
     ports: {
       connect: async () => {
@@ -332,8 +328,6 @@ export const seatbeltSandbox: (
 
   const config = Result.getOrThrow(decodeOptions(options));
 
-  watchBridges(providerName);
-
   const runtime: Runtime = ManagedRuntime.make(services);
   const run = runWith(runtime);
   const live = new Map<string, SandboxHandle>();
@@ -359,6 +353,8 @@ export const seatbeltSandbox: (
       sandbox,
     });
 
+    acceptBridges(handle, sandbox.bridgePorts);
+
     live.set(sandboxId, handle);
 
     return handle;
@@ -378,3 +374,21 @@ export const seatbeltSandbox: (
     create,
   } satisfies SandboxProvider;
 };
+
+/**
+ * Chat middleware that lets the sandbox of a run reach the run's host tool
+ * bridge. Harness adapters such as Claude Code and Codex serve TanStack tools
+ * to the agent through a bridge on `127.0.0.1`, which a Seatbelt sandbox
+ * cannot reach on its own. With this middleware, the bridge that a run
+ * provisions opens for the sandbox that `withSandbox()` gives that run, on
+ * the bridge's port alone and until the bridge closes. Other sandboxes and
+ * other loopback ports stay closed. Add it after `withSandbox()`.
+ */
+export const withSeatbeltBridge = defineChatMiddleware({
+  name: "seatbelt-bridge",
+  provides: [ToolBridgeProvisionerCapability],
+  requires: [SandboxCapability],
+  setup: (run) => {
+    provideToolBridgeProvisioner(run, runBridgeProvisioner(run));
+  },
+});
