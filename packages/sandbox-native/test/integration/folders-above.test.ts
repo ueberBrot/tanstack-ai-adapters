@@ -13,6 +13,9 @@ const escapedQuote = String.raw`'\''`;
 
 const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
 
+const writeThenSay = (file: string, word: string) =>
+  `echo x > ${quote(file)} 2>/dev/null && echo ${word}`;
+
 const makeFolders = async (...folders: readonly string[]) => {
   await onHost(
     Effect.gen(function* makeAll() {
@@ -226,6 +229,40 @@ describe.skipIf(!onMacos)(
       }
 
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
+    });
+
+    it("writes a filesystem.allowWrite folder named like a sandbox folder, but not another sandbox's folder in baseDir", async () => {
+      const { writable } = foldersFor("named");
+
+      const baseDir = `${writable}/boxes`;
+      const plugin = `${root}/named/code/tanstack-seatbelt-plugin`;
+
+      await makeFolders(baseDir, plugin);
+
+      const provider = seatbeltSandbox({
+        baseDir,
+        filesystem: { allowWrite: [writable, plugin] },
+      });
+
+      const own = await provider.create({});
+
+      const other = await provider.create({});
+
+      try {
+        const result = await own.process.exec(
+          [
+            writeThenSay(`${plugin}/written.txt`, "plugin-written"),
+            writeThenSay(`${other.id}/workspace/written.txt`, "other-written"),
+            writeThenSay(`${other.id}/sandbox.json`, "record-written"),
+          ].join("; ")
+        );
+
+        expect(result.stdout).toBe("plugin-written\n");
+      } finally {
+        await own.destroy();
+
+        await other.destroy();
+      }
     });
 
     it("cannot widen the policy of a sandbox it resumes by rewriting a sandbox.json", async () => {
