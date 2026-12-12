@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { chat } from "@tanstack/ai";
+import { chat, toolDefinition } from "@tanstack/ai";
 import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { codexText } from "@tanstack/ai-codex";
 import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { seatbeltSandbox } from "../../src/seatbelt.ts";
+import { seatbeltSandbox, withSeatbeltBridge } from "../../src/seatbelt.ts";
 import { onHost } from "./seatbelt.test-utils.ts";
 
 const harnesses = [
@@ -35,7 +35,13 @@ describe.skipIf(live !== "1" || process.platform !== "darwin").each(harnesses)(
   ({ adapter, allow }) => {
     const marker = uuidV4Unsafe();
 
-    const task = `Run exactly this shell command in the current folder: printf ${marker} > marker.txt
+    const markerTool = toolDefinition({
+      description: "Returns the marker to write.",
+      inputSchema: { properties: {}, type: "object" },
+      name: "get_marker",
+    }).server(() => marker);
+
+    const task = `Call the get_marker tool. Then run exactly this shell command in the current folder, with MARKER replaced by the marker it returned: printf MARKER > marker.txt
 Then reply with the output of: cat marker.txt`;
 
     let workspace = "";
@@ -68,9 +74,10 @@ Then reply with the output of: cat marker.txt`;
       const result = await chat({
         adapter,
         messages: [{ content: task, role: "user" }],
-        middleware: [withSandbox(sandbox)],
+        middleware: [withSandbox(sandbox), withSeatbeltBridge],
         stream: false,
         threadId: uuidV4Unsafe(),
+        tools: [markerTool],
       });
 
       answer = result.text;
@@ -95,7 +102,7 @@ Then reply with the output of: cat marker.txt`;
       );
     });
 
-    it("runs a command that writes into the workspace and answers", () => {
+    it("gets the marker from a host tool, writes it into the workspace and answers", () => {
       expect(written).toBe(marker);
       expect(answer).toContain(marker);
     });
