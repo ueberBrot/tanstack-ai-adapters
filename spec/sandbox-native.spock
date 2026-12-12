@@ -14,6 +14,11 @@
 // bridge of another sandbox. The proxy must refuse it: a request that enters another
 // sandbox's channel would run under that sandbox's allow-list.
 //
+// A process can leave its command's process group with setsid() and outlive destroy(). macOS
+// offers no way to find the processes of one Seatbelt sandbox without native code, so the
+// provider cannot stop such a process. It keeps its Seatbelt rights. destroy() closes the
+// sandbox's proxy channel, and the profile allows no other connection, so it reaches no host.
+//
 // Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
 // in requests to the hosts that the sandbox lists for that secret. The spec assumes a
@@ -48,6 +53,8 @@ const STOP_WHILE_CREATING: Bool;
 // The proxy connects a request to a loopback address on to another sandbox's channel. True
 // only in a bug model.
 const TUNNEL_TO_CHANNELS: Bool;
+// destroy() leaves the sandbox's proxy channel open. True only in a bug model.
+const KEEP_CHANNEL: Bool;
 
 type Phase =
     | Absent
@@ -107,6 +114,8 @@ struct State {
     wire: Option<Delivery>,
     // How often the caller called destroy() for each sandbox, counted up to 2.
     destroys: Map<Box, 0..=2>,
+    // A process of the sandbox left its command's group, so destroy() does not stop it.
+    escaped: Map<Box, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -130,6 +139,7 @@ impl State {
             command: {b -> Idle for b: Box},
             wire: None,
             destroys: {b -> 0 for b: Box},
+            escaped: {b -> false for b: Box},
         }
     }
 
@@ -269,6 +279,27 @@ impl State {
         }
     }
 
+    // A process of the command calls setsid() and leaves the command's group.
+    action leave_group(self, b: Box) -> State {
+        require self.command[b] == Running;
+        Self {
+            ..self,
+            escaped: self.escaped.update(b, true),
+        }
+    }
+
+    // A process that left its group sends a request after destroy(). The proxy channel is
+    // closed, so the request fails, unless the channel stays open.
+    action orphan_request(self, b: Box, h: Host) -> State {
+        require self.phase[b] == Destroyed;
+        require self.escaped[b];
+        require KEEP_CHANNEL && h in self.allowed[b];
+        Self {
+            ..self,
+            wire: Some(Delivery { from: b, host: h, payload: Plain }),
+        }
+    }
+
     // The command exits.
     action finish(self, b: Box) -> State {
         require self.command[b] == Running;
@@ -313,6 +344,7 @@ impl State {
                 self.forward(b),
                 self.block(b),
                 self.finish(b),
+                self.leave_group(b),
                 self.destroy(b),
             },
             any b: Box,
@@ -328,6 +360,10 @@ impl State {
             h: Host,
             t: Box {
                 self.send_through(b, h, t)
+            },
+            any b: Box,
+            h: Host {
+                self.orphan_request(b, h)
             },
         }
     }
@@ -391,7 +427,8 @@ impl State {
         }
     }
 
-    // A sandbox that is not live runs nothing.
+    // A sandbox that is not live runs no command. A process that left its command's group
+    // may still run; `escaped` tracks it.
     fn destroyed_runs_nothing(self) -> Bool {
         all b: Box {
             self.phase[b] != Live ==> self.command[b] == Idle
@@ -426,6 +463,15 @@ impl State {
                 Plain => true,
                 Placeholder(_s) => true,
             },
+            None => true,
+        }
+    }
+
+    // Only a live sandbox gets a request to a host.
+    fn only_live_sandboxes_reach_hosts(self, next: State) -> Bool {
+        next.wire != self.wire
+        ==> match next.wire {
+            Some(d) => self.phase[d.from] == Live,
             None => true,
         }
     }
@@ -469,6 +515,7 @@ model provider {
     const FOLLOW_REDIRECTS = false;
     const STOP_WHILE_CREATING = false;
     const TUNNEL_TO_CHANNELS = false;
+    const KEEP_CHANNEL = false;
     init = State::init;
     next = State::next;
     invariants = [
@@ -479,7 +526,10 @@ model provider {
         State::no_real_secret_in_env,
         State::real_secret_only_to_its_hosts,
     ];
-    step_properties = [State::second_destroy_changes_nothing];
+    step_properties = [
+        State::second_destroy_changes_nothing,
+        State::only_live_sandboxes_reach_hosts,
+    ];
     symmetry = [
         Box,
         Host,
@@ -555,4 +605,14 @@ model tunnel_to_channels {
     ..provider;
     const TUNNEL_TO_CHANNELS = true;
     expect = invariant(State::reaches_only_its_allow_list);
+}
+
+// destroy() leaves the proxy channel open, and a process that left its group reaches an
+// allowed host after the sandbox is gone.
+model keep_channel {
+    ..provider;
+    const KEEP_CHANNEL = true;
+    invariants = [];
+    step_properties = [State::only_live_sandboxes_reach_hosts];
+    expect = step_property(State::only_live_sandboxes_reach_hosts);
 }
