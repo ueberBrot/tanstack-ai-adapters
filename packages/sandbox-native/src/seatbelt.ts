@@ -174,22 +174,27 @@ const makeHandle = ({
   const spawn: SandboxProcess["spawn"] = async (command, options) => {
     ensureLive();
 
-    const input = await run(Queue.unbounded<Uint8Array, Cause.Done>());
+    const abort = options?.signal;
+
+    const input = await run(Queue.unbounded<Uint8Array, Cause.Done>(), abort);
 
     const { handle, stop } = await run(
       sandbox.start(command, {
         ...settingsOf(options),
         stdin: Stream.fromQueue(input),
-      })
+      }),
+      abort
     );
 
-    options?.signal?.addEventListener(
-      "abort",
-      () => {
-        runtime.runFork(stop);
-      },
-      { once: true }
-    );
+    const onAbort = () => {
+      runtime.runFork(stop);
+    };
+
+    abort?.addEventListener("abort", onAbort, { once: true });
+
+    if (abort?.aborted === true) {
+      onAbort();
+    }
 
     return {
       kill: async (signal) => {
