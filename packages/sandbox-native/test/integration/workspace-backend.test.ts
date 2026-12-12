@@ -1,10 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import {
+  captureSandboxCheckpoint,
+  InMemorySandboxCheckpointStore,
+  resolveHarnessCwd,
+} from "@tanstack/ai-sandbox";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import { sandboxWorkspaceBackend } from "@tanstack/ai-sandbox/harness";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 
 const onMacos = process.platform === "darwin";
+
+const rootOf = (handle: SandboxHandle) => handle.workspaceRoot ?? "/workspace";
 
 describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
   let box: SandboxHandle;
@@ -60,5 +67,55 @@ describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
       undefined,
       "/workspace/sub/a.txt",
     ]);
+  });
+
+  it("maps a path in the real workspace onto itself, as handle.workspaceRoot gives it", async () => {
+    await box.fs.write(`${box.workspaceRoot}/c.txt`, "at the root");
+
+    const [read, cwd, subCwd] = await Promise.all([
+      box.process.exec("cat c.txt"),
+      box.process.exec("pwd -P", { cwd: resolveHarnessCwd(box) }),
+      box.process.exec("pwd -P", {
+        cwd: resolveHarnessCwd(box, "/workspace/sub"),
+      }),
+    ]);
+
+    expect([read.stdout, cwd.stdout, subCwd.stdout]).toStrictEqual([
+      "at the root",
+      `${box.workspaceRoot}\n`,
+      `${box.workspaceRoot}/sub\n`,
+    ]);
+  });
+
+  it("captures a checkpoint at handle.workspaceRoot with TanStack's checkpoint helper", async () => {
+    const blobs = {
+      get: async () => await Promise.resolve(null),
+      head: async () => await Promise.resolve(null),
+      put: async () => {
+        await Promise.resolve();
+      },
+    };
+
+    const source = await seatbeltSandbox().create({});
+
+    try {
+      await source.process.exec(
+        "mkdir sub; echo a > sub/a.txt; ln -s sub/a.txt link"
+      );
+
+      const checkpoint = await captureSandboxCheckpoint({
+        blobs,
+        checkpoints: new InMemorySandboxCheckpointStore(),
+        handle: source,
+        threadId: "thread",
+        workspaceRoot: rootOf(source),
+      });
+
+      expect(
+        checkpoint.files.map(({ kind, path }) => `${kind} ${path}`).toSorted()
+      ).toStrictEqual(["file sub/a.txt", "symlink link"]);
+    } finally {
+      await source.destroy();
+    }
   });
 });
