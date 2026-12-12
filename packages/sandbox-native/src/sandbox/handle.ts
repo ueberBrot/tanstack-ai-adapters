@@ -196,11 +196,15 @@ export const makeHandle = ({
 
   const process = { exec, spawn } satisfies SandboxProcess;
 
-  const fs = makeSandboxFs(sandbox.paths, async (effect, signal) => {
-    ensureLive();
+  const fs = makeSandboxFs(
+    sandbox.paths,
+    sandbox.file,
+    async (effect, signal) => {
+      ensureLive();
 
-    return await run(effect, signal);
-  });
+      return await run(effect, signal);
+    }
+  );
 
   const watch: NonNullable<SandboxFs["watch"]> = async (path, onEvent) => {
     ensureLive();

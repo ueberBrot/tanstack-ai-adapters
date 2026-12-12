@@ -18,9 +18,10 @@ import { missingSandboxExec, sandboxExec } from "../availability.ts";
 import { commandEnvironment, keptHostVariables } from "../environment.ts";
 import { expandHome } from "../options.ts";
 import type { SeatbeltConfig } from "../options.ts";
-import { seatbeltProfile } from "../profile.ts";
+import { fileProfile, seatbeltProfile } from "../profile.ts";
 import type { Network } from "../profile.ts";
 import type { SharedProxy } from "../proxy.ts";
+import { fileCommandRunner } from "./file-command.ts";
 import {
   existingRoot,
   foldersOf,
@@ -256,6 +257,11 @@ export const makeSandbox = (
 
       const profile = seatbeltProfile({ network, unreadable, writable });
 
+      const file = fileCommandRunner(
+        fileProfile({ folders: [workspace, home, temp], unreadable }),
+        temp
+      );
+
       const paths = yield* makeWorkspacePaths(
         access.workspaceRoot,
         workspace,
@@ -286,6 +292,7 @@ export const makeSandbox = (
           onChange: (event: FileSystem.WatchEvent) => void
         ) => watchFolder(commands, folder, onChange),
         bridgePorts,
+        file,
         network,
         paths,
         root,

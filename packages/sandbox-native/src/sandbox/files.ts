@@ -1,9 +1,10 @@
-import type { SandboxFs } from "@tanstack/ai-sandbox";
+import type { SandboxFs, SandboxFsStat } from "@tanstack/ai-sandbox";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
-import type * as PlatformError from "effect/PlatformError";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import type { FileCommand } from "./file-command.ts";
+import { OutsideWorkspace } from "./workspace.ts";
 import type { makeWorkspacePaths } from "./workspace.ts";
 
 export type WorkspacePaths = Effect.Success<
@@ -11,141 +12,194 @@ export type WorkspacePaths = Effect.Success<
 >;
 
 export type Runner = <A, E>(
-  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
+  effect: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
   signal?: AbortSignal
 ) => Promise<A>;
 
-const statTypes = {
-  BlockDevice: "other",
-  CharacterDevice: "other",
-  Directory: "dir",
-  FIFO: "other",
-  File: "file",
-  Socket: "other",
-  SymbolicLink: "symlink",
-  Unknown: "other",
-} as const satisfies Record<FileSystem.File.Type, string>;
+class FileOperationFailed extends Data.TaggedError("FileOperationFailed")<{
+  readonly operation: string;
+  readonly path: string;
+  readonly stderr: string;
+}> {
+  override get message() {
+    return `seatbelt: ${this.operation} ${JSON.stringify(this.path)} failed: ${this.stderr.trim()}`;
+  }
+}
 
-const isNotFound = (error: PlatformError.PlatformError) =>
-  error.reason._tag === "NotFound";
+type FileResult = Effect.Success<ReturnType<FileCommand>>;
 
-const encoder = new TextEncoder();
-
-const toStat = (info: FileSystem.File.Info) => {
-  const type = statTypes[info.type];
-
-  return type === "file"
-    ? { mode: info.mode, size: Number(info.size), type }
-    : { mode: info.mode, type };
+const scripts = {
+  exists: 'test -e "$1"',
+  list: [
+    'cd -- "$1" || exit 1',
+    "find . -mindepth 1 -maxdepth 1 -type d -print0",
+    String.raw`printf '\0'`,
+    "find . -mindepth 1 -maxdepth 1 ! -type d -print0",
+  ].join("\n"),
+  lstat: String.raw`exec stat -f '%HT%t%p%t%z' -- "$1"`,
+  mkdir: 'exec mkdir -p -- "$1"',
+  read: 'exec cat -- "$1"',
+  remove: 'exec rm -rf -- "$1"',
+  rename: [
+    'if [ -d "$2" ] && [ ! -L "$2" ]; then rmdir -- "$2" || exit 1; fi',
+    'exec mv -fh -- "$1" "$2"',
+  ].join("\n"),
+  write: 'mkdir -p -- "$(dirname -- "$1")" && exec cat > "$1"',
 };
 
-export const makeSandboxFs = (paths: WorkspacePaths, run: Runner) => {
-  const { follow, noFollow } = paths;
+const statType = (kind: string) => {
+  switch (kind) {
+    case "Directory": {
+      return "dir";
+    }
+
+    case "Regular File": {
+      return "file";
+    }
+
+    case "Symbolic Link": {
+      return "symlink";
+    }
+
+    default: {
+      return "other";
+    }
+  }
+};
+
+const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+
+const toStat = (output: string) => {
+  const [kind = "", mode = "0", size = "0"] = output.trim().split("\t");
+  const type = statType(kind);
+  const bits = Number.parseInt(mode, 8);
+
+  return (
+    type === "file"
+      ? { mode: bits, size: Number(size), type }
+      : { mode: bits, type }
+  ) satisfies SandboxFsStat;
+};
+
+const missing = ({ stderr }: FileResult) =>
+  stderr.includes("No such file or directory");
+
+const failure = (operation: string, path: string, result: FileResult) =>
+  result.stderr.includes("Operation not permitted")
+    ? new OutsideWorkspace({ path })
+    : new FileOperationFailed({ operation, path, stderr: result.stderr });
+
+const succeeded =
+  (operation: keyof typeof scripts, path: string) => (result: FileResult) =>
+    Effect.gen(function* checkExit() {
+      if (result.exitCode !== 0) {
+        return yield* Effect.fail(failure(operation, path, result));
+      }
+
+      return result;
+    });
+
+const entriesOf = (base: string, output: Uint8Array) => {
+  const names = decoder.decode(output).split("\0");
+  const split = names.indexOf("");
+
+  const entry = (type: "dir" | "file") => (name: string) => {
+    const bare = name.slice(2);
+
+    return { name: bare, path: `${base}/${bare}`, type };
+  };
+
+  return [
+    ...names.slice(0, split).map(entry("dir")),
+    ...names
+      .slice(split + 1)
+      .filter((name) => name !== "")
+      .map(entry("file")),
+  ];
+};
+
+export const makeSandboxFs = (
+  { toHost }: WorkspacePaths,
+  file: FileCommand,
+  run: Runner
+) => {
+  const operate = (
+    operation: keyof typeof scripts,
+    paths: readonly string[],
+    input?: Uint8Array
+  ) =>
+    Effect.gen(function* operateOnHost() {
+      const hosts = yield* Effect.all(paths.map(toHost));
+      const result = yield* file(scripts[operation], hosts, input);
+
+      return yield* succeeded(operation, paths.join(" -> "))(result);
+    });
+
+  const bytes = async (path: string, signal?: AbortSignal) =>
+    await run(
+      operate("read", [path]).pipe(Effect.map(({ stdout }) => stdout)),
+      signal
+    );
 
   return {
     exists: async (path, options) =>
       await run(
         Effect.gen(function* exists() {
-          const fs = yield* FileSystem.FileSystem;
+          const host = yield* toHost(path);
+          const { exitCode } = yield* file(scripts.exists, [host]);
 
-          return yield* follow(path).pipe(
-            Effect.flatMap((host) => fs.exists(host)),
-            Effect.catchTag("OutsideWorkspace", () => Effect.succeed(false))
-          );
-        }),
+          return exitCode === 0;
+        }).pipe(
+          Effect.catchTag("OutsideWorkspace", () => Effect.succeed(false))
+        ),
         options?.signal
       ),
     list: async (path, options) =>
       await run(
-        Effect.gen(function* list() {
-          const fs = yield* FileSystem.FileSystem;
-          const entries = yield* fs.readDirectoryEntries(yield* follow(path));
-          const base = path.replace(/\/$/u, "");
-
-          return entries.map(({ name, type }) => ({
-            name,
-            path: `${base}/${name}`,
-            type: type === "Directory" ? ("dir" as const) : ("file" as const),
-          }));
-        }),
+        operate("list", [path]).pipe(
+          Effect.map(({ stdout }) =>
+            entriesOf(path.replace(/\/$/u, ""), stdout)
+          )
+        ),
         options?.signal
       ),
-    lstat: async (path, options) =>
+    lstat: async (path, options) => {
       await run(
-        Effect.gen(function* lstat() {
-          const fs = yield* FileSystem.FileSystem;
-
-          return yield* fs.lstat(yield* noFollow(path)).pipe(
-            Effect.map(toStat),
-            Effect.catchIf(isNotFound, () => Effect.succeed(undefined))
-          );
-        }),
-        options?.signal
-      ),
-    mkdir: async (path, options) => {
-      await run(
-        Effect.gen(function* mkdir() {
-          const fs = yield* FileSystem.FileSystem;
-
-          yield* fs.makeDirectory(yield* follow(path), { recursive: true });
-        }),
+        Effect.flatMap(
+          Effect.flatMap(toHost(path), (host) => file(scripts.lstat, [host])),
+          (result) =>
+            result.exitCode !== 0 && missing(result)
+              ? Effect.succeed(undefined)
+              : succeeded(
+                  "lstat",
+                  path
+                )(result).pipe(
+                  Effect.map(({ stdout }) => toStat(decoder.decode(stdout)))
+                )
+        ),
         options?.signal
       );
+    },
+    mkdir: async (path, options) => {
+      await run(operate("mkdir", [path]), options?.signal);
     },
     read: async (path, options) =>
-      await run(
-        Effect.gen(function* read() {
-          const fs = yield* FileSystem.FileSystem;
-
-          return yield* fs.readFileString(yield* follow(path));
-        }),
-        options?.signal
-      ),
-    readBytes: async (path, options) =>
-      await run(
-        Effect.gen(function* readBytes() {
-          const fs = yield* FileSystem.FileSystem;
-
-          return yield* fs.readFile(yield* follow(path));
-        }),
-        options?.signal
-      ),
+      decoder.decode(await bytes(path, options?.signal)),
+    readBytes: async (path, options) => await bytes(path, options?.signal),
     remove: async (path, options) => {
-      await run(
-        Effect.gen(function* remove() {
-          const fs = yield* FileSystem.FileSystem;
-
-          yield* fs.remove(yield* noFollow(path), {
-            force: true,
-            recursive: true,
-          });
-        }),
-        options?.signal
-      );
+      await run(operate("remove", [path]), options?.signal);
     },
     rename: async (from, to, options) => {
-      await run(
-        Effect.gen(function* rename() {
-          const fs = yield* FileSystem.FileSystem;
-
-          yield* fs.rename(yield* noFollow(from), yield* noFollow(to));
-        }),
-        options?.signal
-      );
+      await run(operate("rename", [from, to]), options?.signal);
     },
     write: async (path, data, options) => {
       await run(
-        Effect.gen(function* write() {
-          const fs = yield* FileSystem.FileSystem;
-          const host = yield* follow(path);
-
-          yield* fs.makeDirectory(paths.dirname(host), { recursive: true });
-
-          yield* fs.writeFile(
-            host,
-            data instanceof Uint8Array ? data : encoder.encode(data)
-          );
-        }),
+        operate(
+          "write",
+          [path],
+          data instanceof Uint8Array ? data : encoder.encode(data)
+        ),
         options?.signal
       );
     },

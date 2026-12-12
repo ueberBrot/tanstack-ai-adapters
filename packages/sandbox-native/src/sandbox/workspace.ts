@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
+export class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
 }> {
   override get message() {
@@ -88,23 +88,14 @@ export const makeWorkspacePaths = (
         : Effect.fail(new OutsideWorkspace({ path: input }));
 
     return {
-      dirname: (host: string) => path.dirname(host),
       follow: (input: string) =>
         Effect.gen(function* follow() {
-          const host = yield* toHost(input);
+          const resolved = yield* canonicalPath(yield* toHost(input));
 
-          yield* check(input, yield* canonicalPath(host));
+          yield* check(input, resolved);
 
-          return host;
+          return resolved;
         }),
-      noFollow: (input: string) =>
-        Effect.gen(function* noFollow() {
-          const host = yield* toHost(input);
-          const parent = yield* canonicalPath(path.dirname(host));
-
-          yield* check(input, path.join(parent, path.basename(host)));
-
-          return host;
-        }),
+      toHost,
     };
   });

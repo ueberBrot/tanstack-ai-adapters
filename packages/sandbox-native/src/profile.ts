@@ -108,3 +108,35 @@ export const seatbeltProfile = ({
     ...(network._tag === "Offline" ? [] : [outboundTo(network.port)]),
     "",
   ].join("\n");
+
+export interface FileProfileInput {
+  readonly folders: readonly string[];
+  readonly unreadable: readonly string[];
+}
+
+const systemFiles = [
+  '(literal "/")',
+  '(subpath "/bin")',
+  '(subpath "/usr")',
+  '(subpath "/System")',
+  '(subpath "/private/var/db/dyld")',
+];
+
+export const fileProfile = ({ folders, unreadable }: FileProfileInput) =>
+  [
+    "(version 1)",
+    "(deny default)",
+    '(allow process-exec (subpath "/bin") (subpath "/usr/bin"))',
+    "(allow process-fork)",
+    "(allow sysctl-read)",
+    "(allow file-read-metadata)",
+    ...rule("allow file-read*", systemFiles),
+    ...rule("allow file-read* file-write-data file-ioctl", devices),
+    ...rule("allow file-read* file-write*", subpaths(folders)),
+    ...rule("deny file-read* file-write*", subpaths(unreadable)),
+    ...rule(
+      "deny file-write-unlink",
+      literals([...new Set(unreadable.flatMap(ancestorsThatMustNotBeRenamed))])
+    ),
+    "",
+  ].join("\n");
