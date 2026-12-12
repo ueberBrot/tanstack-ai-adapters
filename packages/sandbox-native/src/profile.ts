@@ -13,6 +13,7 @@ export interface ProfileInput {
   readonly linkFree: readonly string[];
   readonly network: Network;
   readonly pinned: readonly string[];
+  readonly sandboxBase: string;
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
 }
@@ -112,12 +113,17 @@ const noLinksAt = (paths: readonly string[]) =>
 
 const nameCharacter = "[0-9A-Za-z]";
 
-const anySandboxFolder = `(regex #"/${sandboxFolderPrefix}${nameCharacter.repeat(sandboxFolderNameLength)}(/|$)")`;
+const folderCount = (path: string) =>
+  path.split("/").filter((part) => part.length > 0).length;
 
-const otherSandboxFolders = (writable: readonly string[]) => [
+const sandboxFolderIn = (base: string) =>
+  `(regex #"^${"/[^/]+".repeat(folderCount(base))}/${sandboxFolderPrefix}${nameCharacter.repeat(sandboxFolderNameLength)}(/|$)")`;
+
+const otherSandboxFolders = (base: string, writable: readonly string[]) => [
   "(deny file-write*",
   "  (require-all",
-  `    ${anySandboxFolder}`,
+  `    (subpath ${sbplString(base)})`,
+  `    ${sandboxFolderIn(base)}`,
   ...subpaths(writable).map((filter) => `    (require-not ${filter})`),
   "  ))",
 ];
@@ -144,6 +150,7 @@ export const seatbeltProfile = ({
   linkFree,
   network,
   pinned,
+  sandboxBase,
   unreadable,
   writable,
 }: ProfileInput) =>
@@ -157,7 +164,7 @@ export const seatbeltProfile = ({
     ),
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
-    ...otherSandboxFolders(writable),
+    ...otherSandboxFolders(sandboxBase, writable),
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
