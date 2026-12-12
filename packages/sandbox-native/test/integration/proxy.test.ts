@@ -1,9 +1,11 @@
 import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import type * as NetAddress from "effect/net/NetAddress";
 import * as Scope from "effect/Scope";
 
 import { makeSharedProxy } from "../../src/proxy.ts";
@@ -22,6 +24,9 @@ import {
 } from "./proxy.test-utils.ts";
 
 const tcp: Listener = { _tag: "Tcp" };
+
+const portOf = (address: NetAddress.SocketAddress) =>
+  address._tag === "UnixPathAddress" ? 0 : address.port;
 
 const established = "HTTP/1.1 200 Connection Established\r\n\r\n";
 
@@ -485,6 +490,66 @@ describe("shared proxy", () => {
       afterLast: ["start", "stop"],
       again: ["start", "stop", "start"],
       status: 200,
+    });
+  });
+
+  it("never gives a new channel the port of an earlier channel, even when the system hands that port out again", async () => {
+    const result = await run(
+      Effect.gen(function* reusePort() {
+        const handedOut: number[] = [];
+        const wanted: number[] = [];
+
+        const proxy = yield* makeSharedProxy({
+          listen: () =>
+            NodeSocketServer.make({
+              allowHalfOpen: true,
+              host: "127.0.0.1",
+              port: wanted.shift() ?? 0,
+            }).pipe(
+              Effect.tap((server) =>
+                Effect.sync(() => {
+                  handedOut.push(portOf(server.address));
+                })
+              )
+            ),
+        });
+
+        const earlierScope = yield* Scope.make();
+
+        const earlier = yield* proxy
+          .attach(policyOf("127.0.0.1"), tcp)
+          .pipe(Scope.provide(earlierScope));
+
+        const port = portOf(earlier.address);
+
+        yield* Scope.close(earlierScope, Exit.void);
+
+        wanted.push(port);
+
+        const later = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+        const oldPort = yield* openClient(earlier.address).pipe(
+          Effect.flatMap((client) => client.readAll),
+          Effect.timeoutOption("300 millis"),
+          Effect.match({
+            onFailure: () => "refused",
+            onSuccess: () => "accepted",
+          }),
+          Effect.scoped
+        );
+
+        return {
+          handedOutAgain: handedOut.filter((each) => each === port).length,
+          laterPort: portOf(later.address) === port ? "reused" : "fresh",
+          oldPort,
+        };
+      })
+    );
+
+    expect(result).toStrictEqual({
+      handedOutAgain: 2,
+      laterPort: "fresh",
+      oldPort: "refused",
     });
   });
 });
