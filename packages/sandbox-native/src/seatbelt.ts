@@ -27,6 +27,7 @@ import { capabilitiesOf, makeHandle, providerName } from "./sandbox/handle.ts";
 import { oneAtATime } from "./sandbox/locks.ts";
 import { ProxyService, startRuntime } from "./sandbox/runtime.ts";
 import {
+  isResumable,
   makeSandbox,
   removeSandbox,
   resumeSandbox,
@@ -239,12 +240,14 @@ export const seatbeltSandbox: (
 
   const resumeRoot = (id: string) =>
     oneAtATime(id)(
-      Effect.suspend(() => {
+      Effect.gen(function* reopenOrCheckHeld() {
         const entry = live.get(id);
 
-        return entry === undefined || entry.closed
-          ? reopen(id)
-          : Effect.succeed(entry.handle);
+        if (entry === undefined || entry.closed) {
+          return yield* reopen(id);
+        }
+
+        return (yield* isResumable(config, base, id)) ? entry.handle : null;
       })
     );
 

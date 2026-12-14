@@ -465,6 +465,16 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
   );
 });
 
+export const isResumable = Effect.fnUntraced(function* recordStillOpens(
+  options: SeatbeltConfig,
+  base: BaseFolder,
+  id: string
+) {
+  return Option.isSome(
+    yield* resumableRecord(yield* expanded(options), base, id)
+  );
+});
+
 export const removeSandbox = Effect.fnUntraced(function* remove(
   options: SeatbeltConfig,
   base: BaseFolder,
