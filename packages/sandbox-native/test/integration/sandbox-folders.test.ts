@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
@@ -61,6 +62,7 @@ const Op = Schema.Union([
   Schema.TaggedStruct("destroyThenResume", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("destroyOld", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("destroyGone", { b: BoxName, p: ProvName }),
+  Schema.TaggedStruct("destroyRestored", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("move", { b: BoxName }),
   Schema.TaggedStruct("replaceDir", {}),
   Schema.TaggedStruct("lock", { b: BoxName, p: ProvName }),
@@ -80,6 +82,7 @@ const RecordOnDisk = Schema.fromJsonString(
   Schema.Struct({
     mount: Schema.Literals(["Clone", "Direct"]),
     removeOnDestroy: Schema.Boolean,
+    rootFolder: Schema.String,
     workspace: Schema.String,
     workspaceFolder: Schema.String,
   })
@@ -94,6 +97,8 @@ type MountName = typeof Mount.Type;
 type Recorded = typeof RecordOnDisk.Type;
 
 const boxes = ["b1", "b2"] as const;
+
+const filesInDir = 2000;
 
 const recOf = (mount: MountName) => ({
   mount: mount.startsWith("dir") ? { Direct: "d1" } : "Clone",
@@ -286,16 +291,29 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     return read;
   };
 
-  const recorded = async (b: Box) =>
-    (await exists(ids.get(b) ?? "")) && Option.isSome(await recordOfBox(b));
+  const ownRecord = async (b: Box) => {
+    const record = await recordOfBox(b);
+
+    const folder = await identityOf(ids.get(b) ?? "");
+
+    return record.pipe(
+      Option.filter(({ rootFolder }) => rootFolder === folder)
+    );
+  };
+
+  const recorded = async (b: Box) => Option.isSome(await ownRecord(b));
 
   const folderOf = async (b: Box) => {
     if (!(await exists(ids.get(b) ?? ""))) {
       return "Gone";
     }
 
-    return Option.match(await recordOfBox(b), {
-      onNone: () => "Bare",
+    if (Option.isNone(await recordOfBox(b))) {
+      return "Bare";
+    }
+
+    return Option.match(await ownRecord(b), {
+      onNone: () => "Gone",
       onSome: (record) => ({ Recorded: recOfRecord(record) }),
     });
   };
@@ -381,9 +399,9 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       : (await identityOf(record.workspace)) === record.workspaceFolder;
 
   const opens = async (p: Prov, b: Box) => {
-    const record = await recordOfBox(b);
+    const record = await ownRecord(b);
 
-    if (Option.isNone(record) || !(await exists(ids.get(b) ?? ""))) {
+    if (Option.isNone(record)) {
       return false;
     }
 
@@ -793,6 +811,68 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         await expect(earlier.handle.destroy()).resolves.toBeUndefined();
 
         trace.step("destroy_removed_handle", [p, b]);
+      },
+      destroyRestored: async ({ b, p }) => {
+        const id = ids.get(b) ?? "";
+        const handle = held.get(key(p, b));
+
+        const removesDir = Option.exists(
+          await ownRecord(b),
+          ({ mount, removeOnDestroy }) => mount === "Direct" && removeOnDestroy
+        );
+
+        if (
+          handle === undefined ||
+          !removesDir ||
+          !(await opens(p, b)) ||
+          (await cannotRemove(p, b))
+        ) {
+          return;
+        }
+
+        const copy = `${root}/copy-${b}`;
+
+        await onBox(
+          b,
+          `i=0; while [ "$i" -lt ${filesInDir} ]; do : > "$2/d1/many-$i"; i=$((i + 1)); done; cp -pR "$1" "$2/copy-$3" && echo theirs > "$2/copy-$3/restored"`
+        );
+
+        const restoring = onHost(
+          Effect.gen(function* restoreWhileDirGoes() {
+            const fs = yield* FileSystem.FileSystem;
+
+            const listDir = fs.readDirectory(`${root}/d1`);
+
+            const full = (yield* listDir).length;
+
+            yield* listDir.pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("1 millis"),
+                until: (names) => names.length < full,
+              })
+            );
+
+            yield* fs.rename(id, `${root}/aside-${b}`);
+
+            yield* fs.rename(copy, id);
+          })
+        );
+
+        await expect(
+          Promise.all([restoring, handle.destroy()])
+        ).resolves.toBeDefined();
+
+        await expect(exists(`${id}/restored`)).resolves.toBeTruthy();
+
+        closeHeld(p, b);
+
+        if (owners.get(p) === b) {
+          owners.delete(p);
+        }
+
+        trace.step("begin_destroy", [p, b]);
+
+        trace.step("destroy_restored", [p, b]);
       },
       destroyWaiters: async ({ b, p }) => {
         const id = ids.get(b) ?? "";
@@ -1214,6 +1294,21 @@ describe.skipIf(!onMacos)(
             { _tag: "destroyGone", b: "b1", p: "p1" },
           ],
           options: { p1: "clone-remove", p2: "dir-keep" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("leaves a copy of the sandbox folder that the user puts at its path while destroy() removes dir", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "destroyRestored", b: "b1", p: "p1" },
+            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+            { _tag: "destroyGone", b: "b1", p: "p1" },
+          ],
+          options: { p1: "dir-remove", p2: "dir-remove" },
         })
       ).resolves.toStrictEqual(matches);
     });

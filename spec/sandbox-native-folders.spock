@@ -78,6 +78,10 @@ const ROOT_BEFORE_DIR: Bool;
 // destroy() of a handle whose earlier destroy() failed returns that failure also once a later
 // destroy() removed the sandbox's folders. True only in a bug model.
 const REPLAY_FAILURE: Bool;
+// destroy() checks that the sandbox folder is the one the record names only before it removes
+// dir, so it removes a copy that the user put at the folder's path meanwhile. True only in a bug
+// model.
+const ONE_IDENTITY_CHECK: Bool;
 
 type Mount =
     | Clone
@@ -156,6 +160,8 @@ struct Life {
     old_failed: Map<Box, Bool>,
     // destroy() of an old handle rejected although the sandbox's folders are gone.
     replayed_failure: Bool,
+    // destroy() removed a copy of a sandbox folder that the user put at the folder's path.
+    lost_copy: Bool,
     // resume() handed back a sandbox whose record does not open.
     handed_unopened: Bool,
     // A call with an aborted signal destroyed or handed back a sandbox.
@@ -199,6 +205,7 @@ impl Life {
             old_acted: false,
             old_failed: {b -> false for b: Box},
             replayed_failure: false,
+            lost_copy: false,
             handed_unopened: false,
             aborted_acted: false,
             left_behind: {b -> false for b: Box},
@@ -598,6 +605,22 @@ impl Life {
         }
     }
 
+    // destroy() of a handle removes dir, and meanwhile the user puts a copy of the sandbox folder
+    // at its path, for example from a backup. destroy() checks the folder again before it removes
+    // it, so it leaves the copy, and the sandbox folder is gone from the path.
+    action destroy_restored(self, p: Prov, b: Box) -> Life {
+        require let Closing(r) = self.slot[p][b];
+        require !self.blocked(p, b);
+        require let Recorded(rec) = self.folder[b];
+        require let Direct(_d) = rec.mount;
+        require rec.remove && self.agrees(p, rec) && self.intact(b, rec);
+        let done = self.with_slot(p, b, Free).forget_owner(p, b).destroy_folders(p, b, r);
+        Life {
+            ..done,
+            lost_copy: self.lost_copy || ONE_IDENTITY_CHECK,
+        }
+    }
+
     // destroy() of a handle fails on a file it cannot remove. The handle stays closed, and a
     // later destroy() tries again.
     action fail_destroy(self, p: Prov, b: Box) -> Life {
@@ -799,6 +822,7 @@ impl Life {
                 self.destroy_old_handle(p, b),
                 self.destroy_removed_handle(p, b),
                 self.finish_destroy(p, b),
+                self.destroy_restored(p, b),
                 self.fail_destroy(p, b),
                 self.destroy_by_id(p, b),
                 self.fail_destroy_by_id(p, b),
@@ -856,6 +880,11 @@ impl Life {
     // A handle's destroy() acts only while the provider holds that very handle.
     fn old_handles_act_on_nothing(self) -> Bool {
         !self.old_acted
+    }
+
+    // destroy() leaves a folder at the sandbox folder's path that is not the one the record names.
+    fn copies_kept(self) -> Bool {
+        !self.lost_copy
     }
 
     // A handle's destroy() resolves once the sandbox's folders are gone.
@@ -930,6 +959,7 @@ model folders {
     const HELD_WITHOUT_CHECK = false;
     const ROOT_BEFORE_DIR = false;
     const REPLAY_FAILURE = false;
+    const ONE_IDENTITY_CHECK = false;
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -940,6 +970,7 @@ model folders {
         Life::no_dead_handle,
         Life::old_handles_act_on_nothing,
         Life::removed_handles_resolve,
+        Life::copies_kept,
         Life::resume_opens_its_record,
         Life::aborted_calls_act_on_nothing,
         Life::destroy_removes_its_folders,
@@ -1077,4 +1108,12 @@ model replay_failure {
     ..folders;
     const REPLAY_FAILURE = true;
     expect = invariant(Life::removed_handles_resolve);
+}
+
+// destroy() removes a copy of the sandbox folder that the user restored at its path while
+// destroy() removed dir.
+model one_identity_check {
+    ..folders;
+    const ONE_IDENTITY_CHECK = true;
+    expect = invariant(Life::copies_kept);
 }
