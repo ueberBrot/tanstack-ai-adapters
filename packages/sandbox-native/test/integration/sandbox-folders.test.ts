@@ -135,6 +135,14 @@ const withSignal = <A extends object>(input: A, signal?: AbortSignal) =>
 const rejects = async (call: Promise<unknown>) =>
   await call.then(() => false).catch(() => true);
 
+const settle = async <A>(call: Promise<A>, signal?: AbortSignal) => {
+  const value = await call
+    .then((result) => Option.some(result))
+    .catch(() => Option.none<A>());
+
+  return { aborted: signal?.aborted === true, value };
+};
+
 const isLive = async (handle: SandboxHandle) =>
   await handle.process
     .exec("true")
@@ -857,20 +865,35 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           return;
         }
 
-        const outcome = await providers[p]
-          .resume(withSignal({ id }, signal))
-          .then((again) => ({ again }))
-          .catch(() => {});
+        const expected = (await opens(p, b)) ? handle : null;
 
-        if (handle !== undefined) {
-          expect(outcome?.again ?? handle).toBe(handle);
+        const { aborted, value } = await settle(
+          providers[p].resume(withSignal({ id }, signal)),
+          signal
+        );
+
+        expect(Option.isNone(value)).toBe(aborted);
+
+        if (handle === undefined) {
+          if (Option.isSome(value)) {
+            resumed(p, b, value.value);
+          }
 
           return;
         }
 
-        if (outcome !== undefined) {
-          resumed(p, b, outcome.again);
+        if (Option.isNone(value)) {
+          trace.step("aborted_resume", [p, b]);
+
+          return;
         }
+
+        expect(value.value).toBe(expected);
+
+        trace.step(expected === null ? "resume_held_null" : "resume_held", [
+          p,
+          b,
+        ]);
       },
       resumeFailing: async ({ b, p }) => {
         const id = ids.get(b);
@@ -1065,6 +1088,21 @@ describe.skipIf(!onMacos)(
             { _tag: "destroyWaiters", b: "b2", p: "p1" },
           ],
           options: { p1: "clone-keep", p2: "dir-keep" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("resolves resume() with null for a held sandbox once the user replaced dir, as a resume() in a new process does", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
+            { _tag: "replaceDir" },
+            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
+            { _tag: "resume", abort: "none", b: "b1", p: "p2" },
+          ],
+          options: { p1: "dir-keep", p2: "dir-keep" },
         })
       ).resolves.toStrictEqual(matches);
     });

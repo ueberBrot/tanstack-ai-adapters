@@ -67,6 +67,10 @@ const CHMOD_FILES: Bool;
 // second destroy() of a handle that a destroy() closed closes the handle that resume() handed
 // back since. True only in a bug model.
 const OLD_HANDLE_ACTS: Bool;
+// resume() of a sandbox this process holds hands back its handle without checking the record
+// against the disk, so it hands back a sandbox whose dir the user replaced. True only in a bug
+// model.
+const HELD_WITHOUT_CHECK: Bool;
 
 type Mount =
     | Clone
@@ -137,6 +141,8 @@ struct Life {
     old: Map<Prov, Map<Box, Bool>>,
     // destroy() of such an old handle closed a newer handle of the sandbox.
     old_acted: Bool,
+    // resume() handed back a sandbox whose record does not open.
+    handed_unopened: Bool,
     // A call with an aborted signal destroyed or handed back a sandbox.
     aborted_acted: Bool,
     // destroy() resolved, but a folder it removes is still there.
@@ -174,6 +180,7 @@ impl Life {
             dead: false,
             old: {p -> {b -> false for b: Box} for p: Prov},
             old_acted: false,
+            handed_unopened: false,
             aborted_acted: false,
             left_behind: {b -> false for b: Box},
             lost_clone: {b -> false for b: Box},
@@ -468,6 +475,25 @@ impl Life {
         self.with_slot(p, b, Live(r))
     }
 
+    // resume() of a sandbox this process holds hands back its handle while the record opens.
+    action resume_held(self, p: Prov, b: Box) -> Life {
+        require let Live(_r) = self.slot[p][b];
+        require self.opens(p, b) || HELD_WITHOUT_CHECK;
+        Life {
+            ..self,
+            handed_unopened: self.handed_unopened || !self.opens(p, b),
+        }
+    }
+
+    // resume() of a sandbox this process holds resolves with null once the record no longer
+    // opens, for example after the user replaced dir. The handle stays live.
+    action resume_held_null(self, p: Prov, b: Box) -> Life {
+        require !HELD_WITHOUT_CHECK;
+        require let Live(_r) = self.slot[p][b];
+        require !self.opens(p, b);
+        self
+    }
+
     // resume() fails or its signal aborts. It removes nothing.
     action fail_resume(self, p: Prov, b: Box) -> Life {
         require let Resuming(r) = self.slot[p][b];
@@ -676,6 +702,8 @@ impl Life {
                 self.begin_resume(p, b),
                 self.resume_null(p, b),
                 self.finish_resume(p, b),
+                self.resume_held(p, b),
+                self.resume_held_null(p, b),
                 self.fail_resume(p, b),
                 self.begin_destroy(p, b),
                 self.destroy_old_handle(p, b),
@@ -726,6 +754,12 @@ impl Life {
 
     fn no_dead_handle(self) -> Bool {
         !self.dead
+    }
+
+    // resume() hands back only a sandbox whose record matches the provider's options and the
+    // folders on disk, also when this process holds it.
+    fn resume_opens_its_record(self) -> Bool {
+        !self.handed_unopened
     }
 
     // A handle's destroy() acts only while the provider holds that very handle.
@@ -783,6 +817,7 @@ model folders {
     const JOIN_WITHOUT_RESULT = false;
     const CHMOD_FILES = false;
     const OLD_HANDLE_ACTS = false;
+    const HELD_WITHOUT_CHECK = false;
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -792,6 +827,7 @@ model folders {
         Life::no_recreated_workspace,
         Life::no_dead_handle,
         Life::old_handles_act_on_nothing,
+        Life::resume_opens_its_record,
         Life::aborted_calls_act_on_nothing,
         Life::destroy_removes_its_folders,
         Life::outside_modes_kept,
@@ -903,4 +939,12 @@ model old_handle_acts {
     ..folders;
     const OLD_HANDLE_ACTS = true;
     expect = invariant(Life::old_handles_act_on_nothing);
+}
+
+// resume() hands back the handle that this process holds after the user replaced dir, where a
+// resume() in a new process resolves with null.
+model held_without_check {
+    ..folders;
+    const HELD_WITHOUT_CHECK = true;
+    expect = invariant(Life::resume_opens_its_record);
 }
