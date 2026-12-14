@@ -95,19 +95,15 @@ export interface SeatbeltSandboxOptions {
      * Files and folders that commands may not write, inside `dir` and inside
      * each `allowWrite` entry, such as `.envrc`, `.vscode`, `.husky` or
      * `.github/workflows`. Commands can neither create, change, remove,
-     * rename nor link them, nor rename a folder above them, except a folder
-     * above a match of `**`.
+     * rename nor link them, nor remove or rename a folder above them.
      *
      * @remarks
-     * An entry that starts with `/` or `~/` is a path. Any other entry is a
-     * pattern relative to `dir` and to each `allowWrite` entry: `*` stands
-     * for any part of one name, `?` for one character, and `**` for any
-     * number of folders, so `**\/.envrc` names `.envrc` in every folder.
-     * Matching ignores case, as macOS does. The part of a pattern from its
-     * last `**` before a name holds in every folder that commands write, the
-     * sandbox's home and temp folders included, because a command may move a
-     * folder above a match there. `destroy()` keeps a match in the sandbox's
-     * own folders and rejects with an error that names it.
+     * An entry that starts with `/` or `~/` is a path that applies as given.
+     * Any other entry is a path relative to `dir` and to each `allowWrite`
+     * entry, in which `*` stands for any part of one name and `?` for one
+     * character. Neither matches `/`, and `**` is refused: `*\/.envrc` names
+     * `.envrc` one folder down, and keeps every folder directly in `dir` in
+     * place. Matching ignores case, as macOS does.
      */
     readonly denyWrite?: readonly string[];
   };

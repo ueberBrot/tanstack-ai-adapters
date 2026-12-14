@@ -4,7 +4,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import type { SeatbeltConfig } from "../options.ts";
-import type { FileProfileInput } from "../profile.ts";
 import {
   sandboxFolderNameLength,
   sandboxFolderPrefix,
@@ -113,8 +112,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   config: SeatbeltConfig,
   base: BaseFolder,
   known: Option.Option<SandboxRecord>,
-  id: string,
-  kept?: FileProfileInput["kept"]
+  id: string
 ) {
   const found = Option.isSome(known) ? known : yield* recordAt(base, id);
 
@@ -139,7 +137,6 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   yield* removeFolders(
     record.mount === "Clone" && !record.removeOnDestroy
       ? [temp, home]
-      : [root, ...(dropsDir ? [workspace] : [])],
-    kept
+      : [root, ...(dropsDir ? [workspace] : [])]
   );
 });

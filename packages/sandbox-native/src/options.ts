@@ -73,8 +73,8 @@ const patternRules = (pattern: string) => {
     return "a pattern names folders below dir or an allowWrite entry, without empty parts, . or ..";
   }
 
-  if (parts.some((part) => part.includes("**") && part !== "**")) {
-    return "** stands for whole folder names only, as in **/.envrc";
+  if (pattern.includes("**")) {
+    return "** is not supported: * and ? match within one name, so name each folder, as in .github/workflows or */.envrc";
   }
 
   return (

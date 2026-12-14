@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { seatbeltProfile } from "../../src/profile.ts";
@@ -76,15 +75,7 @@ const throughTemp = (folder: string, file: string) =>
 
 const Name = Schema.Literals(["a", "B", ".envrc", "x1", "xy"]);
 
-const PatternPart = Schema.Literals([
-  "a",
-  "b",
-  ".ENVRC",
-  "*",
-  "?1",
-  "x*",
-  "**",
-]);
+const PatternPart = Schema.Literals(["a", "b", ".ENVRC", "*", "?1", "x*"]);
 
 const WriteCase = Schema.Tuple([
   Schema.Array(PatternPart).check(Schema.isMinLength(1), Schema.isMaxLength(3)),
@@ -124,14 +115,6 @@ const pathMatches = (
     return names.length === 0;
   }
 
-  if (head === "**") {
-    const least = rest.length === 0 ? 1 : 0;
-
-    return [...Array.from({ length: names.length + 1 }).keys()].some(
-      (skip) => skip >= least && pathMatches(rest, names.slice(skip))
-    );
-  }
-
   const [name, ...below] = names;
 
   return (
@@ -141,17 +124,8 @@ const pathMatches = (
   );
 };
 
-const matchesAbove = (pattern: readonly string[], names: readonly string[]) =>
+const isDenied = (pattern: readonly string[], names: readonly string[]) =>
   names.some((_name, index) => pathMatches(pattern, names.slice(0, index + 1)));
-
-const isDenied = (pattern: readonly string[], names: readonly string[]) => {
-  const last = pattern.slice(0, -1).lastIndexOf("**");
-
-  return (
-    matchesAbove(pattern, names) ||
-    (last !== -1 && matchesAbove(pattern.slice(last), names))
-  );
-};
 
 const detourScript = [
   'root="$1"; other="$2"; echo x > "$root/$3" && exit 0; shift 3',
@@ -246,7 +220,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
   });
 
   it.effect.prop(
-    "denies a write exactly where a filesystem.denyWrite pattern or its part from the last ** before a name matches the path or a folder above it, in any case, also after a move of a folder above it to another writable folder",
+    "denies a write exactly where a filesystem.denyWrite pattern matches the path or a folder above it, in any case, also through a move of a folder above it to another writable folder",
     [
       Schema.Array(WriteCase).check(
         Schema.isMinLength(casesPerRun),
@@ -263,46 +237,6 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
     { arbitrary: { runs: 5 } }
   );
 
-  it("keeps a filesystem.denyWrite match that a command moved to the sandbox's home or temp folder on destroy(), and names it in the error", async () => {
-    const dir = `${root}/kept/dir`;
-
-    await writeHost({
-      [`${dir}/src/a/key.pem`]: "keep",
-      [`${dir}/src/b/key.pem`]: "keep",
-    });
-
-    const box = await seatbeltSandbox({
-      dir,
-      baseDir: `${root}/kept/boxes`,
-      filesystem: { denyWrite: ["src/**/key.pem"] },
-    }).create({});
-
-    const { exitCode } = await box.process.exec(
-      'mv src/a "$HOME/a" && mv src/b "$TMPDIR/b"'
-    );
-
-    const [destroyed] = await Promise.allSettled([box.destroy()]);
-
-    const moved = [`${box.id}/home/a/key.pem`, `${box.id}/tmp/b/key.pem`];
-
-    const message =
-      destroyed?.status === "rejected" &&
-      destroyed.reason instanceof Error &&
-      Predicate.isTagged(destroyed.reason, "FoldersNotRemoved")
-        ? destroyed.reason.message
-        : "";
-
-    expect({
-      exitCode,
-      kept: await snapshot(moved),
-      named: moved.filter((file) => message.includes(file)),
-    }).toStrictEqual({
-      exitCode: 0,
-      kept: moved.map((file) => `${file}=keep`),
-      named: moved,
-    });
-  });
-
   it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link", async () => {
     const dir = `${root}/deny/dir`;
     const entry = `${root}/deny/entry`;
@@ -312,6 +246,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
       [`${dir}/.envrc`]: "keep",
       [`${dir}/.github/workflows/ci.yml`]: "keep",
       [`${dir}/a/b/.vscode/settings.json`]: "keep",
+      [`${dir}/a/c/keep`]: "keep",
       [`${dir}/x/q/b/y/c`]: "keep",
       [`${entry}/.envrc`]: "keep",
       [`${entry}/secret/key`]: "keep",
@@ -340,8 +275,8 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
           denyWrite: [
             ".envrc",
             ".github/workflows",
-            "**/.vscode",
-            "x/**/b/**/c",
+            "a/*/.vscode",
+            "x/*/b/*/c",
             `${entry}/secret`,
             `${entry}/deep/secret`,
           ],
@@ -357,7 +292,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
         "mkdir .github/workflows/new",
         "mv .github g",
         "mv a/b/.vscode a/b/v",
-        "mkdir -p c/.VSCode",
+        "mkdir a/c/.VSCode",
         "echo x > a/b/.vscode/settings.json",
         'echo x > "$ENTRY/secret/key"',
         'mv "$ENTRY/secret" "$ENTRY/moved"',
@@ -372,7 +307,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
     const after = await snapshot(watched);
 
     const others =
-      "echo x > envrc && mkdir -p .github/ISSUE_TEMPLATE && mv a/b a/c && mv a/c a/b";
+      "echo x > envrc && mkdir -p .github/ISSUE_TEMPLATE && mv a/b a/d && mv a/d a/b";
 
     const allowed = await runAll(
       { dir, filesystem: { denyWrite: [".envrc", ".github/workflows"] } },

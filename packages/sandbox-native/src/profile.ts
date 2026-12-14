@@ -3,7 +3,7 @@ import {
   sandboxFolderNameLength,
   sandboxFolderPrefix,
 } from "./sandbox-folder-name.ts";
-import { patternRegex, prefixesOf, tailOf } from "./write-deny.ts";
+import { patternRegex, prefixesOf } from "./write-deny.ts";
 
 export type Network =
   | { readonly _tag: "Offline" }
@@ -186,21 +186,17 @@ const patternRules = (
   ];
 };
 
-const writeDeniedRules = (
-  { except, paths, patterns, roots }: ProfileInput["writeDenied"],
-  everyRoot: readonly string[]
-) => {
+const writeDeniedRules = ({
+  except,
+  paths,
+  patterns,
+  roots,
+}: ProfileInput["writeDenied"]) => {
   const outside = subpaths(except).map((filter) => `(require-not ${filter})`);
-  const tails = [...new Set(patterns.flatMap(tailOf))];
 
   return [
     ...roots.flatMap((root) =>
-      patterns
-        .filter((pattern) => !tails.includes(pattern))
-        .flatMap((pattern) => patternRules(root, pattern, outside))
-    ),
-    ...[...new Set([...everyRoot, ...roots])].flatMap((root) =>
-      tails.flatMap((tail) => patternRules(root, tail, []))
+      patterns.flatMap((pattern) => patternRules(root, pattern, outside))
     ),
     ...rule(denyUnlink, literals(patterns.length === 0 ? [] : roots)),
     ...rule(denyWrites, subpaths(paths)),
@@ -275,7 +271,7 @@ export const seatbeltProfile = ({
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
     ...sandboxFoldersBelow(allowWrite, writable),
-    ...writeDeniedRules(writeDenied, [...writable, ...allowWrite]),
+    ...writeDeniedRules(writeDenied),
     `(deny file-write-xattr (xattr ${sbplString(recordAttribute)}))`,
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
@@ -292,24 +288,10 @@ export const seatbeltProfile = ({
 
 export interface FileProfileInput {
   readonly folders: readonly string[];
-  readonly kept?:
-    | {
-        readonly patterns: readonly string[];
-        readonly root: string;
-      }
-    | undefined;
   readonly linkFree: readonly string[];
   readonly pinned: readonly string[];
   readonly unreadable: readonly string[];
 }
-
-const keptMatches = ({
-  patterns,
-  root,
-}: NonNullable<FileProfileInput["kept"]>) =>
-  [...new Set(patterns.flatMap(tailOf))].flatMap((tail) =>
-    patternRules(root, tail, [])
-  );
 
 const systemFiles = [
   '(literal "/")',
@@ -321,7 +303,6 @@ const systemFiles = [
 
 export const fileProfile = ({
   folders,
-  kept,
   linkFree,
   pinned,
   unreadable,
@@ -336,7 +317,6 @@ export const fileProfile = ({
     ...rule("allow file-read*", systemFiles),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read* file-write*", subpaths(folders)),
-    ...(kept === undefined ? [] : keptMatches(kept)),
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),

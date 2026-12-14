@@ -5,7 +5,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { fileProfile } from "../profile.ts";
-import type { FileProfileInput } from "../profile.ts";
 import { sandboxFolderPrefix } from "../sandbox-folder-name.ts";
 import { fileCommandRunner, shell } from "./file-command.ts";
 import { withCanonicalParent } from "./workspace.ts";
@@ -68,19 +67,12 @@ export const makeRoot = Effect.fnUntraced(function* makeRootFolder(
 });
 
 export const removeFolders = Effect.fnUntraced(function* remove(
-  folders: readonly string[],
-  kept?: FileProfileInput["kept"]
+  folders: readonly string[]
 ) {
   const own = yield* Effect.all(folders.map(withCanonicalParent));
 
   const removeOwn = fileCommandRunner(
-    fileProfile({
-      kept,
-      folders: own,
-      linkFree: [],
-      pinned: [],
-      unreadable: [],
-    }),
+    fileProfile({ folders: own, linkFree: [], pinned: [], unreadable: [] }),
     "/"
   );
 

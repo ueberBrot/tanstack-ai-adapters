@@ -225,11 +225,6 @@ export type Place =
       readonly record: SandboxRecord;
     };
 
-const keptIn = (config: SeatbeltConfig, root: string) => ({
-  patterns: config.denyWrite.filter(isRelativePattern),
-  root,
-});
-
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? Effect.ignore(removeFolders([root])) : Effect.void;
 
@@ -476,5 +471,5 @@ export const removeSandbox = Effect.fnUntraced(function* remove(
 ) {
   const config = yield* expanded(options);
 
-  yield* removeRecorded(config, base, known, id, keptIn(config, id));
+  yield* removeRecorded(config, base, known, id);
 });
