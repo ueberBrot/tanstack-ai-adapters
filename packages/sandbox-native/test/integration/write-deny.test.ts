@@ -237,6 +237,61 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
     { arbitrary: { runs: 5 } }
   );
 
+  it("denies filesystem.denyWrite in dir to sandbox.fs, also through a rename or a removal of a folder above it", async () => {
+    const dir = `${root}/fs/dir`;
+
+    await writeHost({
+      [`${dir}/.envrc`]: "keep",
+      [`${dir}/.husky/pre-commit`]: "keep",
+      [`${dir}/.github/workflows/ci.yml`]: "keep",
+    });
+
+    const watched = [`${dir}/.envrc`, `${dir}/.husky`, `${dir}/.github`];
+
+    const before = await snapshot(watched);
+
+    const box = await seatbeltSandbox({
+      dir,
+      baseDir: `${root}/fs/boxes`,
+      filesystem: { denyWrite: [".envrc", ".husky", ".github/workflows"] },
+    }).create({});
+
+    const calls = [
+      async () => {
+        await box.fs.write(".envrc", "x");
+      },
+      async () => {
+        await box.fs.write(".husky/pre-commit", "x");
+      },
+      async () => {
+        await box.fs.write(".github/workflows/new.yml", "x");
+      },
+      async () => {
+        await box.fs.rename(".github", "g");
+      },
+      async () => {
+        await box.fs.remove(".github");
+      },
+      async () => {
+        await box.fs.remove(".husky");
+      },
+    ];
+
+    try {
+      const settled = await inSequence(
+        calls.length,
+        async (index) => await Promise.allSettled([calls[index]?.()])
+      );
+
+      expect({
+        after: await snapshot(watched),
+        done: settled.flat().filter(({ status }) => status === "fulfilled"),
+      }).toStrictEqual({ after: before, done: [] });
+    } finally {
+      await box.destroy();
+    }
+  });
+
   it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link", async () => {
     const dir = `${root}/deny/dir`;
     const entry = `${root}/deny/entry`;

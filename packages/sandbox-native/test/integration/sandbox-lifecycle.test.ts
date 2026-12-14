@@ -55,6 +55,7 @@ const secretValue = "real-k1-value";
 const bugModelOnly = [
   "connect_channel",
   "follow_redirect",
+  "fs_write_denied",
   "move_denied_out",
   "orphan_request",
   "orphan_through",
@@ -170,15 +171,19 @@ const receivedPaths = async (upstream: Upstream) => {
   return events.map(({ path }) => path);
 };
 
-const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
+const observe = (
+  upstreams: Readonly<Record<Host, Upstream>>,
+  kept: string,
+  dir?: string
+) => {
   const trace = createTrace({
     "phase[b1]": "Absent",
     "phase[b2]": "Absent",
     proxy: "Stopped",
   });
 
-  const providerIn = (baseDir: string) =>
-    seatbeltSandbox({
+  const providerIn = (baseDir: string) => {
+    const options = {
       baseDir,
       filesystem: {
         allowWrite: [kept],
@@ -188,7 +193,10 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       passEnv: [secretName],
       removeOnDestroy: false,
       secrets: { deny: { env: [secretName] } },
-    });
+    };
+
+    return seatbeltSandbox(dir === undefined ? options : { ...options, dir });
+  };
 
   const bases: Readonly<Record<Prov, string>> = {
     p1: `${kept}/boxes`,
@@ -512,6 +520,19 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
         )
       );
     },
+    fsWriteDenied: async (box: Box) => {
+      const file = [dir, deniedName].join("/");
+
+      await Promise.allSettled([boxOf(box).fs.write(deniedName, "changed\n")]);
+
+      const text = await readHostFile(file);
+
+      if (text !== "kept\n") {
+        trace.step("fs_write_denied", [box]);
+      }
+
+      expect(text).toBe("kept\n");
+    },
     deniedFile: () => fileIn(deniedName),
     deniedBelow: () => fileIn(`below/${deniedName}`),
     writeDenied: async (box: Box) => {
@@ -789,6 +810,32 @@ describe.skipIf(process.platform !== "darwin")(
         await run.deniedKept("b1");
 
         await run.resume("b1");
+
+        await run.destroy("b1");
+
+        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+      } finally {
+        await closeUpstreams(upstreams);
+
+        await removeKept(kept);
+      }
+    });
+
+    it("keeps a filesystem.denyWrite file in dir from sandbox.fs", async () => {
+      const upstreams = await bothUpstreams();
+
+      const kept = await makeKept();
+
+      const dir = `${kept}/dir`;
+
+      const run = observe(upstreams, kept, dir);
+
+      try {
+        await writeHostFile(`${dir}/${deniedName}`, "kept\n");
+
+        await run.create("b1", true);
+
+        await run.fsWriteDenied("b1");
 
         await run.destroy("b1");
 
