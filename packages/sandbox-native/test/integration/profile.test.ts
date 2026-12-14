@@ -296,52 +296,68 @@ const FolderName = Schema.Literals([
 const isSandboxFolderName = (name: string) =>
   /^tanstack-seatbelt-[\da-z]{6}$/iu.test(name);
 
+const NamesCase = Schema.Tuple([
+  Schema.Array(FolderName).check(Schema.isMaxLength(2)),
+  Schema.Array(FolderName).check(Schema.isMinLength(1), Schema.isMaxLength(3)),
+]);
+
+const casesPerRun = 8;
+
+const writesBelowEntry = ([entryNames, belowNames]: typeof NamesCase.Type) =>
+  Effect.scoped(
+    Effect.gen(function* writeBelowEntry() {
+      const fs = yield* FileSystem.FileSystem;
+
+      const run = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-names-" })
+      );
+
+      const entry = [run, ...entryNames].join("/");
+
+      yield* fs.makeDirectory(entry, { recursive: true });
+
+      const profile = seatbeltProfile({
+        allowWrite: [entry],
+        keychain: false,
+        linkFree: [],
+        network: { _tag: "Offline" },
+        pinned: [],
+        unreadable: [],
+        writable: [],
+      });
+
+      const { exitCode } = yield* fileCommandRunner(
+        profile,
+        "/"
+      )(
+        shell('mkdir -p -- "$1" && echo x > "$1/written"', [
+          [entry, ...belowNames].join("/"),
+        ])
+      );
+
+      return (exitCode === 0) === !belowNames.some(isSandboxFolderName);
+    })
+  );
+
 describe.skipIf(process.platform !== "darwin")(
   "the Seatbelt profile under sandbox-exec",
   () => {
     it.effect.prop(
       "denies writes to every folder named like a sandbox folder below a filesystem.allowWrite entry, but not to the entry or the folders above it",
       [
-        Schema.Array(FolderName).check(Schema.isMaxLength(2)),
-        Schema.Array(FolderName).check(
-          Schema.isMinLength(1),
-          Schema.isMaxLength(3)
+        Schema.Array(NamesCase).check(
+          Schema.isMinLength(casesPerRun),
+          Schema.isMaxLength(casesPerRun)
         ),
       ],
-      ([entryNames, belowNames]) =>
-        Effect.gen(function* writeBelowEntry() {
-          const fs = yield* FileSystem.FileSystem;
-
-          const run = yield* fs.realPath(
-            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-names-" })
-          );
-
-          const entry = [run, ...entryNames].join("/");
-
-          yield* fs.makeDirectory(entry, { recursive: true });
-
-          const profile = seatbeltProfile({
-            allowWrite: [entry],
-            keychain: false,
-            linkFree: [],
-            network: { _tag: "Offline" },
-            pinned: [],
-            unreadable: [],
-            writable: [],
-          });
-
-          const { exitCode } = yield* fileCommandRunner(
-            profile,
-            "/"
-          )(
-            shell('mkdir -p -- "$1" && echo x > "$1/written"', [
-              [entry, ...belowNames].join("/"),
-            ])
-          );
-
-          return (exitCode === 0) === !belowNames.some(isSandboxFolderName);
-        }).pipe(Effect.provide(hostWithCommands)),
-      { arbitrary: { runs: 40 } }
+      ([cases]) =>
+        Effect.all(cases.map(writesBelowEntry), {
+          concurrency: casesPerRun,
+        }).pipe(
+          Effect.map((held) => held.every(Boolean)),
+          Effect.provide(hostWithCommands)
+        ),
+      { arbitrary: { runs: 5 } }
     );
   }
 );
