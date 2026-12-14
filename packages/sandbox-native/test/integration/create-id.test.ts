@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { chat } from "@tanstack/ai";
 import { defineSandbox, getSandbox, withSandbox } from "@tanstack/ai-sandbox";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
@@ -101,5 +101,69 @@ describe.skipIf(!onMacos)("the id that create() takes", () => {
     expect([first.text, second.text]).toStrictEqual(["ran\n", "ran\n"]);
     expect(seen).toHaveLength(2);
     expect(live).toStrictEqual([false, true]);
+  });
+
+  it("keeps the sandbox of an id when a create() with that id aborts before or while it waits", async () => {
+    const provider = seatbeltSandbox();
+
+    const kept = await provider.create({ id: "kept" });
+
+    const waiting = new AbortController();
+
+    const aborted = [
+      provider.create({ id: "kept", signal: AbortSignal.abort() }),
+      provider.create({ id: "kept", signal: waiting.signal }),
+    ];
+
+    waiting.abort();
+
+    const outcomes = await Promise.allSettled(aborted);
+
+    const liveAfterAborts = await isLive(kept);
+
+    const replacement = await provider.create({ id: "kept" });
+
+    const liveAfterReplace = await isLive(kept);
+
+    await replacement.destroy();
+
+    expect(outcomes.map(({ status }) => status)).toStrictEqual([
+      "rejected",
+      "rejected",
+    ]);
+
+    expect([liveAfterAborts, liveAfterReplace]).toStrictEqual([true, false]);
+  });
+
+  it("removes the abort listener of spawn() once the process exits", async () => {
+    const box = await seatbeltSandbox().create({});
+
+    const { signal } = new AbortController();
+    const added = vi.spyOn(signal, "addEventListener");
+    const removed = vi.spyOn(signal, "removeEventListener");
+
+    try {
+      await Promise.all(
+        Array.from({ length: 4 }, async () => {
+          const child = await box.process.spawn("true", { signal });
+
+          await child.wait();
+        })
+      );
+
+      const listening = () => {
+        const gone = new Set(
+          removed.mock.calls.map(([, listener]) => listener)
+        );
+
+        return added.mock.calls.filter(([, listener]) => !gone.has(listener));
+      };
+
+      expect(added.mock.calls.length).toBeGreaterThanOrEqual(4);
+
+      await expect.poll(listening).toStrictEqual([]);
+    } finally {
+      await box.destroy();
+    }
   });
 });
