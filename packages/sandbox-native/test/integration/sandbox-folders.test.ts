@@ -59,6 +59,7 @@ const Op = Schema.Union([
   Schema.TaggedStruct("destroy", { abort: Abort, b: BoxName, p: ProvName }),
   Schema.TaggedStruct("destroyWaiters", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("destroyThenResume", { b: BoxName, p: ProvName }),
+  Schema.TaggedStruct("destroyOld", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("move", { b: BoxName }),
   Schema.TaggedStruct("replaceDir", {}),
   Schema.TaggedStruct("lock", { b: BoxName, p: ProvName }),
@@ -227,6 +228,12 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   const ids = new Map<Box, string>();
   const creators = new Map<Box, Prov>();
   const held = new Map<string, SandboxHandle>();
+
+  const old = new Map<
+    string,
+    { readonly failed: boolean; readonly handle: SandboxHandle }
+  >();
+
   const owners = new Map<Prov, Box>();
   const moved = new Set<Box>();
   const stuck = new Set<Box>();
@@ -235,6 +242,16 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   let replaced = 0;
 
   const key = (p: Prov, b: Box) => `${p} ${b}`;
+
+  const closeHeld = (p: Prov, b: Box, failed = false) => {
+    const handle = held.get(key(p, b));
+
+    if (handle !== undefined) {
+      old.set(key(p, b), { failed, handle });
+    }
+
+    held.delete(key(p, b));
+  };
 
   const freeBox = () => boxes.find((box) => !creators.has(box));
 
@@ -429,7 +446,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       return true;
     }
 
-    held.delete(key(p, owner));
+    closeHeld(p, owner);
 
     const cannot = stuck.has(owner) && (await recorded(owner));
 
@@ -482,7 +499,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     b: Box,
     cannot: boolean,
     call: Promise<void>,
-    mayAbort = false
+    { byHandle = false, mayAbort = false } = {}
   ) => {
     const failed = await rejects(call);
 
@@ -498,7 +515,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       return failed;
     }
 
-    held.delete(key(p, b));
+    closeHeld(p, b, byHandle && failed);
 
     trace.step("begin_destroy", [p, b]);
 
@@ -693,7 +710,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           b,
           cannot,
           providers[p].destroy(withSignal({ id }, signal)),
-          mayAbort
+          { mayAbort }
         );
       },
       destroyThenResume: async ({ b, p }) => {
@@ -705,13 +722,31 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         }
 
         const [, again] = await Promise.all([
-          destroyHandle(p, b, false, handle.destroy()),
+          destroyHandle(p, b, false, handle.destroy(), { byHandle: true }),
           providers[p].resume({ id }),
         ]);
 
         expect(again).not.toBe(handle);
 
         resumed(p, b, again);
+      },
+      destroyOld: async ({ b, p }) => {
+        const earlier = old.get(key(p, b));
+        const newer = held.get(key(p, b));
+
+        if (earlier === undefined || newer === undefined) {
+          return;
+        }
+
+        const wasLive = await isLive(newer);
+
+        await expect(rejects(earlier.handle.destroy())).resolves.toBe(
+          earlier.failed
+        );
+
+        await expect(isLive(newer)).resolves.toBe(wasLive);
+
+        trace.step("destroy_old_handle", [p, b]);
       },
       destroyWaiters: async ({ b, p }) => {
         const id = ids.get(b) ?? "";
@@ -730,7 +765,9 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         ];
 
         const outcomes = [
-          await destroyHandle(p, b, cannot, first ?? Promise.resolve()),
+          await destroyHandle(p, b, cannot, first ?? Promise.resolve(), {
+            byHandle: true,
+          }),
         ];
 
         const there = await recorded(b);
@@ -1026,6 +1063,20 @@ describe.skipIf(!onMacos)(
             { _tag: "unstick", b: "b1" },
             { _tag: "createNamed", abort: "none", p: "p1" },
             { _tag: "destroyWaiters", b: "b2", p: "p1" },
+          ],
+          options: { p1: "clone-keep", p2: "dir-keep" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("leaves the handle that resume() handed back alive when an old handle of the sandbox is destroyed again", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "destroyThenResume", b: "b1", p: "p1" },
+            { _tag: "destroyOld", b: "b1", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
           ],
           options: { p1: "clone-keep", p2: "dir-keep" },
         })

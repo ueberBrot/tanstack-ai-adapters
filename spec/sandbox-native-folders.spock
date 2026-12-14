@@ -63,6 +63,10 @@ const JOIN_WITHOUT_RESULT: Bool;
 // destroy() makes the files in the folders it removes writable, so a file of the user that is
 // hard-linked into the sandbox changes its mode. True only in a bug model.
 const CHMOD_FILES: Bool;
+// destroy() of a handle acts on the sandbox that the provider holds under the handle's id, so a
+// second destroy() of a handle that a destroy() closed closes the handle that resume() handed
+// back since. True only in a bug model.
+const OLD_HANDLE_ACTS: Bool;
 
 type Mount =
     | Clone
@@ -129,6 +133,10 @@ struct Life {
     failed: Map<Box, Bool>,
     // resume() handed back a handle that destroy() closes.
     dead: Bool,
+    // The user holds a handle of the sandbox from this provider that a destroy() closed.
+    old: Map<Prov, Map<Box, Bool>>,
+    // destroy() of such an old handle closed a newer handle of the sandbox.
+    old_acted: Bool,
     // A call with an aborted signal destroyed or handed back a sandbox.
     aborted_acted: Bool,
     // destroy() resolved, but a folder it removes is still there.
@@ -164,6 +172,8 @@ impl Life {
             named: {b -> None for b: Box},
             failed: {b -> false for b: Box},
             dead: false,
+            old: {p -> {b -> false for b: Box} for p: Prov},
+            old_acted: false,
             aborted_acted: false,
             left_behind: {b -> false for b: Box},
             lost_clone: {b -> false for b: Box},
@@ -176,6 +186,21 @@ impl Life {
         Life {
             ..self,
             slot: self.slot.update(p, self.slot[p].update(b, s)),
+        }
+    }
+
+    // A destroy() closes the handle of the sandbox that the provider holds, and the user keeps
+    // that handle.
+    fn close_held(self, p: Prov, b: Box) -> Life {
+        match self.slot[p][b] {
+            Live(_r) => Life {
+                ..self,
+                old: self.old.update(p, self.old[p].update(b, true)),
+            },
+            Free => self,
+            Creating => self,
+            Resuming(_r) => self,
+            Closing(_r) => self,
         }
     }
 
@@ -384,7 +409,7 @@ impl Life {
         require let Some(b) = self.owner[p];
         require self.slot[p][b] == Free || self.slot[p][b] == Live(self.options[p]);
         require !self.stuck[b];
-        let next = self.with_slot(p, b, Free).forget_owner(p, b);
+        let next = self.close_held(p, b).with_slot(p, b, Free).forget_owner(p, b);
         match self.folder[b] {
             Recorded(r) => next.destroy_folders(p, b, r),
             Unused => next,
@@ -400,7 +425,7 @@ impl Life {
         require self.slot[p][b] == Free || self.slot[p][b] == Live(self.options[p]);
         require self.stuck[b];
         require let Recorded(r) = self.folder[b];
-        self.with_slot(p, b, Free).fail_folders(p, b, r)
+        self.close_held(p, b).with_slot(p, b, Free).fail_folders(p, b, r)
     }
 
     // resume() reads the record of a sandbox that this process does not hold.
@@ -453,7 +478,22 @@ impl Life {
     // destroy() of a handle starts. It closes the handle at once.
     action begin_destroy(self, p: Prov, b: Box) -> Life {
         require let Live(r) = self.slot[p][b];
-        self.with_slot(p, b, Closing(r))
+        self.close_held(p, b).with_slot(p, b, Closing(r))
+    }
+
+    // destroy() of an old handle while the provider holds a newer handle of the sandbox, which
+    // resume() handed back. It returns the old handle's earlier result and acts on nothing.
+    action destroy_old_handle(self, p: Prov, b: Box) -> Life {
+        require self.old[p][b];
+        require let Live(_r) = self.slot[p][b];
+        if OLD_HANDLE_ACTS {
+            Life {
+                ..self.with_slot(p, b, Free),
+                old_acted: true,
+            }
+        } else {
+            self
+        }
     }
 
     action finish_destroy(self, p: Prov, b: Box) -> Life {
@@ -638,6 +678,7 @@ impl Life {
                 self.finish_resume(p, b),
                 self.fail_resume(p, b),
                 self.begin_destroy(p, b),
+                self.destroy_old_handle(p, b),
                 self.finish_destroy(p, b),
                 self.fail_destroy(p, b),
                 self.destroy_by_id(p, b),
@@ -685,6 +726,11 @@ impl Life {
 
     fn no_dead_handle(self) -> Bool {
         !self.dead
+    }
+
+    // A handle's destroy() acts only while the provider holds that very handle.
+    fn old_handles_act_on_nothing(self) -> Bool {
+        !self.old_acted
     }
 
     fn aborted_calls_act_on_nothing(self) -> Bool {
@@ -736,6 +782,7 @@ model folders {
     const CACHE_FAILURE = false;
     const JOIN_WITHOUT_RESULT = false;
     const CHMOD_FILES = false;
+    const OLD_HANDLE_ACTS = false;
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -744,6 +791,7 @@ model folders {
         Life::no_stray_folder,
         Life::no_recreated_workspace,
         Life::no_dead_handle,
+        Life::old_handles_act_on_nothing,
         Life::aborted_calls_act_on_nothing,
         Life::destroy_removes_its_folders,
         Life::outside_modes_kept,
@@ -847,4 +895,12 @@ model chmod_files {
     ..folders;
     const CHMOD_FILES = true;
     expect = invariant(Life::outside_modes_kept);
+}
+
+// A second destroy() of a handle that a destroy() closed closes the handle that resume() handed
+// back since, and destroys its sandbox.
+model old_handle_acts {
+    ..folders;
+    const OLD_HANDLE_ACTS = true;
+    expect = invariant(Life::old_handles_act_on_nothing);
 }
