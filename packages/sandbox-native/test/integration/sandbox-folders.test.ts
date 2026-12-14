@@ -1173,9 +1173,7 @@ describe.skipIf(!onMacos)(
       coverage.assertCoverage({
         requireActions: leafActions.filter(
           (name) =>
-            name !== "Life::resume_closing" &&
-            name !== "Life::join_destroy" &&
-            name !== "Life::create_in_dir"
+            name !== "Life::resume_closing" && name !== "Life::join_destroy"
         ),
       });
     });

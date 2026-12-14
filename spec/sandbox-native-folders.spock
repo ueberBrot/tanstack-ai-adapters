@@ -83,7 +83,8 @@ const REPLAY_FAILURE: Bool;
 // model.
 const ONE_IDENTITY_CHECK: Bool;
 // create() accepts a baseDir that is dir or lies in it while the record says removeOnDestroy for
-// dir, so removing dir removes the sandbox folder and its record too. True only in a bug model.
+// dir, so removing dir removes the sandbox folder and its record too. Every provider whose record
+// says so has such a baseDir. True only in a bug model.
 const BASE_IN_DIR: Bool;
 
 type Mount =
@@ -415,10 +416,12 @@ impl Life {
             self.named[c] == Some(p) && self.slot[p][c] == Creating
         };
         let next = self.with_slot(p, b, Creating);
+        let o = self.options[p];
         Life {
             ..next,
             folder: self.folder.update(b, Bare),
             named: if n { self.named.update(b, Some(p)) } else { self.named },
+            in_dir: self.in_dir.update(b, BASE_IN_DIR && o.remove && o.mount != Clone),
         }
     }
 
@@ -428,18 +431,6 @@ impl Life {
         require self.options[p].remove;
         require let Direct(_d) = self.options[p].mount;
         self
-    }
-
-    // create() makes such a sandbox folder in dir. Possible only in a bug model.
-    action create_in_dir(self, p: Prov, b: Box) -> Life {
-        require BASE_IN_DIR;
-        require self.options[p].remove;
-        require let Direct(_d) = self.options[p].mount;
-        let made = self.begin_create(p, b, false);
-        Life {
-            ..made,
-            in_dir: self.in_dir.update(b, true),
-        }
     }
 
     // create() writes the record, and makes the clone workspace or dir.
@@ -840,7 +831,6 @@ impl Life {
             n: Bool { self.begin_create(p, b, n), },
             any p: Prov,
             b: Box {
-                self.create_in_dir(p, b),
                 self.write_record(p, b),
                 self.finish_create(p, b),
                 self.fail_create(p, b),
