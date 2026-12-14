@@ -116,7 +116,7 @@ const escapedQuote = String.raw`'\''`;
 export const quote = (text: string) =>
   `'${text.replaceAll("'", escapedQuote)}'`;
 
-export const looseRecord = JSON.stringify({
+const looseRecord = JSON.stringify({
   network: true,
   workspaceRoot: "/workspace",
   writeWorkspace: true,
