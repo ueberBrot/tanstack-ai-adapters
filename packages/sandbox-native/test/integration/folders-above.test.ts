@@ -3,20 +3,37 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import { createCoverageTracker, createTrace } from "vitest-spock";
+import { runSpockTrace } from "vitest-spock/node";
 
-import { addedWriteFolders } from "../../src/sandbox/workspace.ts";
+import { addedWriteFolders, isWithin } from "../../src/sandbox/workspace.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt-options.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import {
   caseSensitiveVolume,
   copyRecord,
+  hostWithCommands,
   onHost,
   quote,
   rewriteRecord,
 } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
+
+const repository = await onHost(
+  Effect.gen(function* repositoryRoot() {
+    const path = yield* Path.Path;
+
+    return path.resolve(
+      yield* path.fromFileUrl(new URL("../../../..", import.meta.url))
+    );
+  })
+);
 
 const writeThenSay = (file: string, word: string) =>
   `echo x > ${quote(file)} 2>/dev/null && echo ${word}`;
@@ -505,6 +522,135 @@ describe.skipIf(!onMacos)(
   }
 );
 
+const entryCoverage = createCoverageTracker();
+
+const EntryPath = Schema.Array(
+  Schema.Struct({
+    step: Schema.Literals([
+      "folder",
+      "missing folder",
+      "link",
+      "relative link",
+    ]),
+    up: Schema.Boolean,
+  })
+).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(6),
+  Schema.makeFilter((steps) => steps.filter(({ up }) => up).length <= 3)
+);
+
+const entriesPerRun = 8;
+
+const entryAlong = (steps: typeof EntryPath.Type) =>
+  Effect.gen(function* makeWorld() {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    const world = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-entry-" })
+    );
+
+    const start = `${world}/s/t/u`;
+
+    const targets = {
+      link: `${world}/p/q/r`,
+      "relative link": `${world}/v/w/x`,
+    };
+
+    yield* fs.makeDirectory(start, { recursive: true });
+
+    yield* fs.makeDirectory(targets.link, { recursive: true });
+
+    yield* fs.makeDirectory(targets["relative link"], { recursive: true });
+
+    const names: string[] = [];
+    let here = start;
+
+    for (const [at, { step, up }] of steps.entries()) {
+      const name = `${step.at(0)}${at}`;
+      const next = path.join(here, name);
+      const there = yield* fs.exists(here);
+
+      names.push(name);
+
+      if (step === "folder" && there) {
+        yield* fs.makeDirectory(next);
+      }
+
+      if ((step === "link" || step === "relative link") && there) {
+        const target = targets[step];
+
+        yield* fs.symlink(
+          step === "link" ? target : path.relative(here, target) || ".",
+          next
+        );
+
+        here = target;
+      } else {
+        here = next;
+      }
+
+      if (up) {
+        names.push("..");
+
+        here = path.dirname(here);
+      }
+    }
+
+    return { entry: [start, ...names].join("/"), world };
+  });
+
+const leadsTo = (entry: string) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.string(
+        ChildProcess.make("/bin/sh", [
+          "-c",
+          'mkdir -p -- "$1" && cd -P -- "$1" && pwd -P',
+          "sh",
+          entry,
+        ])
+      )
+    ),
+    Effect.map((stdout) => stdout.trim())
+  );
+
+const grantsWhereItLeads = (steps: typeof EntryPath.Type) =>
+  Effect.scoped(
+    Effect.gen(function* grantOf() {
+      const path = yield* Path.Path;
+      const { entry, world } = yield* entryAlong(steps);
+
+      const box = yield* Effect.acquireRelease(
+        Effect.promise(
+          async () =>
+            await seatbeltSandbox({
+              filesystem: { allowWrite: [entry] },
+            }).create({ policy: { capabilities: { network: "deny" } } })
+        ),
+        (made) =>
+          Effect.promise(async () => {
+            await made.destroy();
+          })
+      );
+
+      const folder = yield* leadsTo(entry);
+
+      const { stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            [
+              writeThenSay(`${folder}/probe.txt`, "folder"),
+              writeThenSay(`${path.dirname(folder)}/probe-above.txt`, "above"),
+            ].join("; ")
+          )
+      );
+
+      return isWithin(path, world, folder) && stdout === "folder\n";
+    })
+  );
+
 describe.skipIf(!onMacos)(
   "the filesystem.allowWrite entries of a sandbox",
   () => {
@@ -530,6 +676,14 @@ describe.skipIf(!onMacos)(
     });
 
     afterAll(async () => {
+      const { leafActions } = entryCoverage.snapshot();
+
+      entryCoverage.assertCoverage({
+        requireActions: leafActions.filter((name) =>
+          name.startsWith("Entry::")
+        ),
+      });
+
       await Effect.runPromise(Scope.close(volumeScope, Exit.void));
 
       await onHost(
@@ -586,6 +740,126 @@ describe.skipIf(!onMacos)(
         [],
       ]);
     });
+
+    it("grants the folder that the lookup reached at create, also after a link on the entry's path points elsewhere, as spec/sandbox-native.spock says", async () => {
+      const folders = {
+        f1: `${root}/relink/one/target`,
+        f2: `${root}/relink/two/target`,
+      };
+
+      const via = `${root}/relink/via`;
+
+      await makeFolders(
+        `${root}/relink/one/deep`,
+        folders.f1,
+        `${root}/relink/two/deep`,
+        folders.f2
+      );
+
+      await linkTo(`${root}/relink/one/deep`, via);
+
+      const provider = seatbeltSandbox({
+        filesystem: { allowWrite: [`${via}/../target`] },
+      });
+
+      const trace = createTrace({
+        leads_to: "f1",
+        "phase[b1]": "Absent",
+        "phase[b2]": "Absent",
+      });
+
+      const boxes: SandboxHandle[] = [];
+
+      const grantedTo = async (box: SandboxHandle) => {
+        const { stdout } = await box.process.exec(
+          Object.entries(folders)
+            .map(([name, folder]) => writeThenSay(`${folder}/probe.txt`, name))
+            .join("; ")
+        );
+
+        const [name, ...more] = stdout.split("\n").filter(Boolean);
+
+        expect(more).toStrictEqual([]);
+
+        return name === undefined ? null : { Some: name };
+      };
+
+      const create = async (name: string) => {
+        trace.step("begin_create", [name], { [`phase[${name}]`]: "Creating" });
+
+        const box = await provider.create({});
+
+        boxes.push(box);
+
+        trace.step("look_up", [name]);
+
+        trace.step("create", [name], {
+          [`granted[${name}]`]: await grantedTo(box),
+          [`phase[${name}]`]: "Live",
+        });
+
+        return box;
+      };
+
+      try {
+        const first = await create("b1");
+
+        await linkTo(`${root}/relink/two/deep`, via);
+
+        trace.step("relink", ["f2"], { leads_to: "f2" });
+
+        trace.saw({ "granted[b1]": await grantedTo(first) });
+
+        await create("b2");
+
+        await Promise.all(
+          boxes.map(async (box) => {
+            await box.destroy();
+          })
+        );
+
+        for (const name of ["b1", "b2"]) {
+          trace.step("destroy", [name], { [`phase[${name}]`]: "Destroyed" });
+        }
+
+        const report = await runSpockTrace(
+          {
+            model: "allow_write",
+            ndjson: trace.toNdjson(),
+            spec: "spec/sandbox-native.spock",
+          },
+          { rootDir: repository }
+        );
+
+        entryCoverage.record(report, trace.lines());
+
+        expect(report.outcome).toStrictEqual({ kind: "matches" });
+      } finally {
+        await Promise.all(
+          boxes.map(async (box) => {
+            await box.destroy();
+          })
+        );
+      }
+    });
+
+    it.live.prop(
+      "grants the folder that an entry leads to through links, .. and missing folders, and not the folder above it",
+      [
+        Schema.Array(EntryPath).check(
+          Schema.isMinLength(entriesPerRun),
+          Schema.isMaxLength(entriesPerRun)
+        ),
+      ],
+      ([entries]) =>
+        Effect.all(entries.map(grantsWhereItLeads), {
+          concurrency: entriesPerRun,
+        }).pipe(
+          Effect.map((held) => held.every(Boolean)),
+          Effect.provide(hostWithCommands)
+        ),
+      { arbitrary: { runs: 5 } }
+    );
 
     it("keeps dir read-only under a file write deny when an entry differs from it only in case, also on a case-sensitive volume, where Seatbelt still matches paths without case", async () => {
       await makeFolders(`${volume}/Work`, `${volume}/work`);
