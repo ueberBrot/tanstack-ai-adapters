@@ -178,9 +178,14 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       secrets: { deny: { env: [secretName] } },
     });
 
+  const bases: Readonly<Record<Prov, string>> = {
+    p1: `${kept}/boxes`,
+    p2: `${kept}/other-boxes`,
+  };
+
   const providers: Readonly<Record<Prov, SandboxProvider>> = {
-    p1: providerIn(`${kept}/boxes`),
-    p2: providerIn(`${kept}/other-boxes`),
+    p1: providerIn(bases.p1),
+    p2: providerIn(bases.p2),
   };
 
   const providerOf = new Map<Box, Prov>();
@@ -305,7 +310,29 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
+    createRefused: async (box: Box, prov: Prov) => {
+      trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
+
+      await expect(providers[prov].create({})).rejects.toMatchObject({
+        _tag: "BaseFolderMoved",
+      });
+
+      trace.step("fail_create", [box], { [`phase[${box}]`]: "Absent" });
+    },
     idOf: (box: Box) => boxOf(box).id,
+    moveBase: async (box: Box, prov: Prov) => {
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      const { exitCode } = await boxOf(box).process.exec(
+        `ln -s "$PWD" ${quote(bases[prov])}`
+      );
+
+      expect(exitCode).toBe(0);
+
+      trace.step("move_base", [box, prov], { [`base_moved[${prov}]`]: true });
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+    },
     recordOf: async (box: Box) => await recordOf(boxOf(box).id),
     leaveGroup: async (box: Box, name: string, steps: readonly string[]) => {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
@@ -725,6 +752,30 @@ describe.skipIf(process.platform !== "darwin")(
         await run.resume("b2");
 
         await run.destroy("b2");
+
+        await run.destroy("b1");
+
+        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+      } finally {
+        await closeUpstreams(upstreams);
+
+        await removeKept(kept);
+      }
+    });
+
+    it("refuses a create() whose baseDir a command of another provider's sandbox replaced with a link to its workspace", async () => {
+      const upstreams = await bothUpstreams();
+
+      const kept = await makeKept();
+
+      const run = observe(upstreams, kept);
+
+      try {
+        await run.create("b1");
+
+        await run.moveBase("b1", "p2");
+
+        await run.createRefused("b2", "p2");
 
         await run.destroy("b1");
 
