@@ -51,6 +51,18 @@ const nodeFetch = (url: string) => {
   return `node -e ${quote(script)}`;
 };
 
+const powerManagement = [
+  "import ctypes, ctypes.util",
+  'iokit = ctypes.CDLL(ctypes.util.find_library("IOKit")); libc = ctypes.CDLL(None)',
+  "iokit.IOServiceMatching.restype = ctypes.c_void_p",
+  "iokit.IOServiceGetMatchingService.argtypes = [ctypes.c_uint, ctypes.c_void_p]",
+  'service = iokit.IOServiceGetMatchingService(0, iokit.IOServiceMatching(b"IOPMrootDomain"))',
+  "port = ctypes.c_uint(0)",
+  'opened = iokit.IOServiceOpen(service, ctypes.c_uint.in_dll(libc, "mach_task_self_"), 0, ctypes.byref(port))',
+  'found = libc.bootstrap_look_up(ctypes.c_uint.in_dll(libc, "bootstrap_port"), b"com.apple.PowerManagement.control", ctypes.byref(port))',
+  'print("opened" if opened == 0 else "refused", "found" if found == 0 else "unknown")',
+].join("\n");
+
 const loginKeychain = (home: string) => {
   const keychain = quote(`${home}/Library/Keychains/login.keychain-db`);
 
@@ -710,6 +722,24 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(isRunning(spawnedChild)).toBeFalsy();
 
     await expect(spawned.wait()).resolves.toBe(143);
+  });
+
+  it("cannot open the power management of the Mac, so it cannot put the Mac to sleep", async (context) => {
+    const box = await provider.create({});
+
+    try {
+      const python = await box.process.exec("xcode-select -p");
+
+      context.skip(python.exitCode !== 0, "python3 needs the Xcode tools");
+
+      const { stdout } = await box.process.exec(
+        `/usr/bin/python3 -c ${quote(powerManagement)}`
+      );
+
+      expect(stdout).toBe("refused unknown\n");
+    } finally {
+      await box.destroy();
+    }
   });
 
   it("keeps the login Keychain closed by default", async () => {
