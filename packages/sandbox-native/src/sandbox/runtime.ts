@@ -9,6 +9,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 
 import { makeSharedProxy } from "../proxy.ts";
 import type { SharedProxy } from "../proxy.ts";
+import { locksLayer } from "./locks.ts";
 
 export class ProxyService extends Context.Service<ProxyService, SharedProxy>()(
   "@ueberbrot/tanstack-ai-sandbox-native/ProxyService"
@@ -20,7 +21,8 @@ const services = Layer.mergeAll(
   platform,
   UserDirectories.layer,
   NodeChildProcessSpawner.layer.pipe(Layer.provide(platform)),
-  Layer.effect(ProxyService, makeSharedProxy())
+  Layer.effect(ProxyService, makeSharedProxy()),
+  locksLayer
 );
 
 export type Services = Layer.Success<typeof services>;

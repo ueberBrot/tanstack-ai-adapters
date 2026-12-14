@@ -24,14 +24,15 @@ import { BaseFolderMoved } from "./base-folder.ts";
 import type { BaseFolder } from "./base-folder.ts";
 import { fileCommandRunner, shell } from "./file-command.ts";
 import {
-  existingRoot,
+  folderIdentity,
   foldersOf,
-  leftoversOf,
   makeRoot,
   removeFolders,
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
 import { writeRecord } from "./record.ts";
+import type { SandboxRecord } from "./record.ts";
+import { removeRecorded, resumableRecord } from "./recorded.ts";
 import { makeFolderWatch } from "./watch.ts";
 import {
   addedWriteFolders,
@@ -221,8 +222,7 @@ export type Place =
     }
   | {
       readonly _tag: "Existing";
-      readonly access: SandboxAccess;
-      readonly root: string;
+      readonly record: SandboxRecord;
     };
 
 const keptIn = (config: SeatbeltConfig, root: string) => ({
@@ -246,6 +246,35 @@ const newRoot = Effect.fnUntraced(function* makeRootInBase(base: BaseFolder) {
   return root;
 });
 
+const recordOf = Effect.fnUntraced(function* recordNew(
+  config: SeatbeltConfig,
+  access: SandboxAccess,
+  root: string,
+  workspace: string
+) {
+  const [rootFolder, workspaceFolder] = yield* Effect.all([
+    folderIdentity(root),
+    folderIdentity(workspace),
+  ]);
+
+  if (Option.isNone(rootFolder) || Option.isNone(workspaceFolder)) {
+    return yield* new FolderSetupFailed({
+      root,
+      stderr: `${JSON.stringify(workspace)} is not a folder`,
+    });
+  }
+
+  return {
+    ...access,
+    mount: Option.isSome(config.dir) ? "Direct" : "Clone",
+    removeOnDestroy: config.removeOnDestroy,
+    root,
+    rootFolder: rootFolder.value,
+    workspace,
+    workspaceFolder: workspaceFolder.value,
+  } satisfies SandboxRecord;
+});
+
 export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   options: SeatbeltConfig,
   proxy: SharedProxy,
@@ -256,7 +285,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   const bridgePorts = new Set<number>();
 
   return yield* Effect.gen(function* attachThenBuild() {
-    const { access } = place;
+    const access = place._tag === "New" ? place.access : place.record;
 
     const network = access.network
       ? yield* proxy
@@ -273,9 +302,13 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const config = yield* preparedConfig(options);
 
-    const root = place._tag === "New" ? yield* newRoot(place.base) : place.root;
+    const root =
+      place._tag === "New" ? yield* newRoot(place.base) : place.record.root;
 
-    const folders = yield* foldersOf(config, root);
+    const folders = yield* foldersOf(
+      root,
+      place._tag === "New" ? config.dir : Option.some(place.record.workspace)
+    );
 
     const { home, temp, workspace } = yield* prepareFolders(
       folders,
@@ -283,12 +316,13 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       place._tag === "New"
     );
 
+    const record =
+      place._tag === "New"
+        ? yield* recordOf(config, access, root, workspace)
+        : place.record;
+
     if (place._tag === "New") {
-      yield* writeRecord(root, {
-        ...access,
-        removeOnDestroy: config.removeOnDestroy,
-        workspace,
-      });
+      yield* writeRecord(record);
     }
 
     const host = yield* hostVariables([
@@ -389,11 +423,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     };
 
     return {
-      destroy: Scope.close(scope, Exit.void).pipe(
-        Effect.andThen(
-          removeFolders(leftoversOf(config, folders), keptIn(config, root))
-        )
-      ),
+      close: Scope.close(scope, Exit.void),
       start: (command: string, settings: CommandSettings) =>
         startCommand(runner, command, settings),
       watch,
@@ -401,6 +431,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       file,
       network,
       paths,
+      record,
       root,
       workspace,
     };
@@ -412,12 +443,13 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
 export type Sandbox = Effect.Success<ReturnType<typeof makeSandbox>>;
 
-const expanded = (config: SeatbeltConfig) =>
-  Effect.gen(function* expandConfig() {
-    const directories = yield* UserDirectories.UserDirectories;
+const expanded = Effect.fnUntraced(function* expandConfig(
+  config: SeatbeltConfig
+) {
+  const directories = yield* UserDirectories.UserDirectories;
 
-    return expandHome(config, yield* directories.home);
-  });
+  return expandHome(config, yield* directories.home);
+});
 
 export const resumeSandbox = Effect.fnUntraced(function* resume(
   options: SeatbeltConfig,
@@ -425,7 +457,7 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
   proxy: SharedProxy,
   id: string
 ) {
-  const record = yield* existingRoot(yield* expanded(options), base, id);
+  const record = yield* resumableRecord(yield* expanded(options), base, id);
 
   if (Option.isNone(record)) {
     return Option.none<Sandbox>();
@@ -434,8 +466,7 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
   return Option.some(
     yield* makeSandbox(options, proxy, {
       _tag: "Existing",
-      access: record.value,
-      root: id,
+      record: record.value,
     })
   );
 });
@@ -443,15 +474,10 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
 export const removeSandbox = Effect.fnUntraced(function* remove(
   options: SeatbeltConfig,
   base: BaseFolder,
+  known: Option.Option<SandboxRecord>,
   id: string
 ) {
   const config = yield* expanded(options);
-  const record = yield* existingRoot(config, base, id);
 
-  if (Option.isSome(record)) {
-    yield* removeFolders(
-      leftoversOf(config, yield* foldersOf(config, id)),
-      keptIn(config, id)
-    );
-  }
+  yield* removeRecorded(config, base, known, id, keptIn(config, id));
 });

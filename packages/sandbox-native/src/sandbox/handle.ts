@@ -55,8 +55,8 @@ export const capabilitiesOf = (config: SeatbeltConfig) =>
 export interface HandleInput {
   readonly config: SeatbeltConfig;
   readonly createEnv: Readonly<Record<string, string>>;
-  readonly id: string;
-  readonly onDestroy: (destroying: Promise<void>) => void;
+  readonly destroy: () => Promise<void>;
+  readonly isLive: () => boolean;
   readonly runtime: Runtime;
   readonly sandbox: Sandbox;
 }
@@ -64,17 +64,17 @@ export interface HandleInput {
 export const makeHandle = ({
   config,
   createEnv,
-  id,
-  onDestroy,
+  destroy,
+  isLive,
   runtime,
   sandbox,
 }: HandleInput) => {
   const run = runWith(runtime);
+  const id = sandbox.root;
   let sandboxEnv = createEnv;
-  let destroying: Promise<void> | undefined;
 
   const ensureLive = () => {
-    if (destroying !== undefined) {
+    if (!isLive()) {
       throw new Error(`seatbelt: sandbox ${id} was destroyed`);
     }
   };
@@ -205,15 +205,6 @@ export const makeHandle = ({
 
   return {
     capabilities: capabilitiesOf(config),
-    destroy: async () => {
-      if (destroying === undefined) {
-        destroying = run(sandbox.destroy);
-
-        onDestroy(destroying);
-      }
-
-      await destroying;
-    },
     env: {
       set: async (vars) => {
         sandboxEnv = { ...sandboxEnv, ...vars };
@@ -232,6 +223,7 @@ export const makeHandle = ({
     },
     provider: providerName,
     workspaceRoot: sandbox.workspace,
+    destroy,
     id,
     process,
   } satisfies SandboxHandle;

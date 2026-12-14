@@ -103,36 +103,46 @@ describe.skipIf(!onMacos)("the id that create() takes", () => {
     expect(live).toStrictEqual([false, true]);
   });
 
-  it("keeps the sandbox of an id when a create() with that id aborts before or while it waits", async () => {
+  it("keeps one live sandbox for an id when a create() with that id aborts before it runs, while it runs or while it waits", async () => {
     const provider = seatbeltSandbox();
 
     const kept = await provider.create({ id: "kept" });
 
+    const early = await provider
+      .create({ id: "kept", signal: AbortSignal.abort() })
+      .then(() => "resolved")
+      .catch(() => "rejected");
+
+    const liveAfterEarly = await isLive(kept);
+
+    const running = new AbortController();
     const waiting = new AbortController();
 
-    const aborted = [
-      provider.create({ id: "kept", signal: AbortSignal.abort() }),
-      provider.create({ id: "kept", signal: waiting.signal }),
-    ];
+    const aborted = [provider.create({ id: "kept", signal: running.signal })];
+    const next = provider.create({ id: "kept" });
+
+    aborted.push(provider.create({ id: "kept", signal: waiting.signal }));
+
+    running.abort();
 
     waiting.abort();
 
     const outcomes = await Promise.allSettled(aborted);
 
-    const liveAfterAborts = await isLive(kept);
+    const replacement = await next;
 
-    const replacement = await provider.create({ id: "kept" });
-
-    const liveAfterReplace = await isLive(kept);
+    const live = await Promise.all([kept, replacement].map(isLive));
 
     await replacement.destroy();
+
+    expect([early, liveAfterEarly]).toStrictEqual(["rejected", true]);
 
     expect(outcomes.map(({ status }) => status)).toStrictEqual([
       "rejected",
       "rejected",
     ]);
 
-    expect([liveAfterAborts, liveAfterReplace]).toStrictEqual([true, false]);
+    expect(live).toStrictEqual([false, true]);
   });
 
   it("removes the abort listener of spawn() once the process exits", async () => {

@@ -3,10 +3,19 @@
 //
 // A sandbox lives in a folder that create() makes in baseDir. Its workspace is a clone folder
 // in it, or the host folder that dir names. create() writes a record into the sandbox folder:
-// the mount and whether destroy() removes it. resume() and destroy() by id read that record.
-// The user's files in dir and in a clone workspace must survive every call except a
-// destroy() whose record says removeOnDestroy. A call can fail or see its signal abort at any
-// step, and several providers with their own options may share one baseDir.
+// whether the workspace is a clone or dir, which folder that is, and whether destroy() removes
+// it. resume() and destroy() decide from that record and from what is on disk, never from the
+// provider's current options: those can only make resume() resolve with null and keep
+// destroy() inside the sandbox folder. The user's files in dir and in a clone workspace must
+// survive every call except a destroy() whose record says removeOnDestroy for that very folder.
+//
+// The calls of one provider on one sandbox run one at a time: create() with an id, resume(),
+// handle.destroy() and provider.destroy() of one sandbox wait for each other. So a provider's
+// slot for a sandbox is busy (Creating, Resuming, Closing) only while one call runs, and no
+// other call of that provider acts on the sandbox until the slot is free or live again.
+// Several providers with their own options may share one baseDir, and their calls interleave.
+// A call can fail, or see its signal abort while it waits, at any step. destroy() itself runs
+// to its end once it started, and the call then rejects with the abort.
 
 type Box;
 
@@ -23,9 +32,17 @@ const LATE_ROLLBACK: Bool;
 // resume() and destroy() by id take the mount and removeOnDestroy from the provider's current
 // options, not from the record. True only in a bug model.
 const OPTIONS_OVER_RECORD: Bool;
+// The record does not say whether the workspace is a clone or dir, so a provider whose dir is
+// the clone workspace of a sandbox resumes it as dir, and destroy() removes the sandbox folder
+// with that workspace in it. True only in a bug model.
+const NO_MOUNT_KIND: Bool;
+// resume() and destroy() trust the path of dir and do not check that it still holds the
+// folder that the record names. True only in a bug model.
+const NO_FOLDER_IDENTITY: Bool;
 // resume() makes a clone workspace again when the user moved it away. True only in a bug model.
 const RECREATE_WORKSPACE: Bool;
-// resume() hands back a handle that destroy() is closing. True only in a bug model.
+// resume() does not wait for a destroy() of the same sandbox, so it hands back a handle that
+// destroy() closes or whose folders it removes. True only in a bug model.
 const HAND_BACK_CLOSING: Bool;
 // A call whose signal has aborted still destroys or hands back a sandbox. True only in a bug
 // model.
@@ -33,6 +50,19 @@ const IGNORE_ABORT: Bool;
 // destroy() resolves although a folder that a command made read-only is still there. True
 // only in a bug model.
 const KEEP_LOCKED: Bool;
+// A create() with an id takes its predecessor from the call queued before it. When that call
+// aborted, it finds none and leaves the live sandbox of the id running. True only in a bug
+// model.
+const OWNER_FROM_QUEUE: Bool;
+// A destroy() that failed hands the same failure to every later destroy() of the sandbox, also
+// once the user removed the cause. True only in a bug model.
+const CACHE_FAILURE: Bool;
+// A destroy() that waits for a running destroy() of the same sandbox resolves when that one
+// ends, whatever its result. True only in a bug model.
+const JOIN_WITHOUT_RESULT: Bool;
+// destroy() makes the files in the folders it removes writable, so a file of the user that is
+// hard-linked into the sandbox changes its mode. True only in a bug model.
+const CHMOD_FILES: Bool;
 
 type Mount =
     | Clone
@@ -52,6 +82,8 @@ type Folder =
 
 type DirState =
     | Kept
+    // The user put another folder where dir was.
+    | Replaced
     // destroy() removed dir, and a later create() made it again without the user's files.
     | Empty
     | Removed
@@ -64,7 +96,8 @@ type Workspace =
     // resume() made an empty clone workspace where the user's files were.
     | Recreated
 
-// What one provider's process knows of a sandbox.
+// What one provider's process knows of a sandbox. Creating, Resuming and Closing last while a
+// call of that provider runs on the sandbox.
 type Slot =
     | Free
     | Creating
@@ -76,18 +109,36 @@ struct Life {
     options: Map<Prov, Rec>,
     folder: Map<Box, Folder>,
     workspace: Map<Box, Workspace>,
-    // A command made a folder of the sandbox read-only.
+    // dir holds the very folder that the sandbox's record names.
+    same_dir: Map<Box, Bool>,
+    // A command made a folder of the sandbox read-only. Kept only in a bug model.
     locked: Map<Box, Bool>,
+    // The sandbox holds a file that nobody can remove, such as one with the immutable flag.
+    stuck: Map<Box, Bool>,
+    // A read-only file of the user is hard-linked into the sandbox. Kept only in a bug model.
+    linked: Map<Box, Bool>,
     dirs: Map<Dir, DirState>,
-    // A destroy() removed dir under a record that says removeOnDestroy.
+    // A destroy() removed dir under a record that says removeOnDestroy for that folder.
     consented: Map<Dir, Bool>,
     slot: Map<Prov, Map<Box, Slot>>,
+    // The sandbox that each provider's one create() id names.
+    owner: Map<Prov, Option<Box>>,
+    // The provider whose create() id the sandbox was made for.
+    named: Map<Box, Option<Prov>>,
+    // A destroy() of the sandbox failed. Kept only in a bug model.
+    failed: Map<Box, Bool>,
     // resume() handed back a handle that destroy() closes.
     dead: Bool,
     // A call with an aborted signal destroyed or handed back a sandbox.
     aborted_acted: Bool,
     // destroy() resolved, but a folder it removes is still there.
     left_behind: Map<Box, Bool>,
+    // A clone workspace lost the user's files although its record keeps it.
+    lost_clone: Map<Box, Bool>,
+    // A file outside the sandbox changed its mode.
+    mode_changed: Bool,
+    // A destroy() failed although nothing in the sandbox kept it from removing the folders.
+    failed_without_cause: Bool,
 }
 
 fn records() -> Set<Rec> {
@@ -102,13 +153,22 @@ impl Life {
             options,
             folder: {b -> Unused for b: Box},
             workspace: {b -> NoFiles for b: Box},
+            same_dir: {b -> false for b: Box},
             locked: {b -> false for b: Box},
+            stuck: {b -> false for b: Box},
+            linked: {b -> false for b: Box},
             dirs: {d -> Kept for d: Dir},
             consented: {d -> false for d: Dir},
             slot: {p -> {b -> Free for b: Box} for p: Prov},
+            owner: {p -> None for p: Prov},
+            named: {b -> None for b: Box},
+            failed: {b -> false for b: Box},
             dead: false,
             aborted_acted: false,
             left_behind: {b -> false for b: Box},
+            lost_clone: {b -> false for b: Box},
+            mode_changed: false,
+            failed_without_cause: false,
         }
     }
 
@@ -126,72 +186,132 @@ impl Life {
         }
     }
 
-    // The record matches the provider's options, and the workspace it names is there.
+    // The workspace that the record names is on disk as it was.
+    fn intact(self, b: Box, r: Rec) -> Bool {
+        match r.mount {
+            Clone => self.workspace[b] == Files,
+            Direct(d) => if NO_FOLDER_IDENTITY {
+                self.dirs[d] != Removed
+            } else {
+                self.same_dir[b]
+            },
+        }
+    }
+
+    // The provider's options describe the sandbox that the record describes.
+    fn agrees(self, p: Prov, r: Rec) -> Bool {
+        let o = self.options[p];
+        r == o || NO_MOUNT_KIND && r.mount == Clone && o.mount != Clone && r.remove == o.remove
+    }
+
+    // resume() opens the sandbox: the record matches the provider's options, and the
+    // workspace it names is there.
     fn opens(self, p: Prov, b: Box) -> Bool {
         match self.folder[b] {
-            Recorded(r) => r == self.options[p]
-            && match r.mount {
-                Clone => self.workspace[b] == Files,
-                Direct(d) => self.dirs[d] != Removed,
-            },
+            Recorded(r) => self.agrees(p, r) && self.intact(b, r),
             Unused => false,
             Bare => false,
             Gone => false,
         }
     }
 
-    // A destroy() of sandbox `b`: the user agreed to lose dir if the record on disk says
-    // removeOnDestroy for it.
-    fn consent(self, b: Box) -> Life {
-        match self.folder[b] {
-            Recorded(r) => match r.mount {
-                Direct(d) => Life {
-                    ..self,
-                    consented: self.consented.update(d, self.consented[d] || r.remove),
-                },
-                Clone => self,
-            },
-            Unused => self,
-            Bare => self,
-            Gone => self,
-        }
-    }
-
     // What destroy() removes under `r`: the sandbox folder, and with removeOnDestroy the
-    // workspace too. Without removeOnDestroy a clone keeps its folder and workspace.
-    fn remove(self, b: Box, r: Rec) -> Life {
+    // workspace too. Without removeOnDestroy a clone keeps its folder and workspace. Only with
+    // `whole` does it remove dir, which lies outside the sandbox folder.
+    fn remove(self, b: Box, r: Rec, whole: Bool) -> Life {
         let gone = r.remove || r.mount != Clone;
+        let kept_by_record = match self.folder[b] {
+            Recorded(rec) => rec.mount == Clone && !rec.remove,
+            Unused => false,
+            Bare => false,
+            Gone => false,
+        };
         if gone && KEEP_LOCKED && self.locked[b] {
             Life {
                 ..self,
                 left_behind: self.left_behind.update(b, true),
             }
         } else {
-            let dirs = match r.mount {
-                Direct(d) => if r.remove { self.dirs.update(d, Removed) } else { self.dirs },
-                Clone => self.dirs,
+            let next = match r.mount {
+                Direct(d) => if r.remove && whole {
+                    Life {
+                        ..self,
+                        dirs: self.dirs.update(d, Removed),
+                        consented: self.consented.update(d, self.consented[d] || self.same_dir[b]),
+                        same_dir: {c -> false for c: Box},
+                    }
+                } else {
+                    self
+                },
+                Clone => self,
             };
-            let workspace = if r.remove && self.workspace[b] == Files {
-                self.workspace.update(b, NoFiles)
-            } else {
-                self.workspace
-            };
+            let losing = gone && self.workspace[b] == Files;
             Life {
-                ..self,
-                dirs,
-                workspace,
+                ..next,
+                workspace: if losing { self.workspace.update(b, NoFiles) } else { self.workspace },
+                lost_clone:
+                    self.lost_clone.update(b, self.lost_clone[b] || losing && kept_by_record),
+                mode_changed: self.mode_changed || CHMOD_FILES && self.linked[b],
                 folder: if gone { self.folder.update(b, Gone) } else { self.folder },
             }
         }
     }
 
-    // create() makes a new sandbox folder in baseDir.
-    action begin_create(self, p: Prov, b: Box) -> Life {
+    // A destroy() that fails on a file it cannot remove: it removes the rest, and the sandbox
+    // folder stays.
+    fn fail_removal(self, b: Box, r: Rec, whole: Bool) -> Life {
+        Life {
+            ..self.remove(b, r, whole),
+            folder: self.folder,
+            left_behind: self.left_behind,
+            failed: if CACHE_FAILURE { self.failed.update(b, true) } else { self.failed },
+        }
+    }
+
+    // The destroy() of provider `p` removes what the record says, and dir only if the record
+    // matches the options of `p` and dir is still the folder that the record names.
+    fn destroy_folders(self, p: Prov, b: Box, r: Rec) -> Life {
+        let whole = self.agrees(p, r) && self.intact(b, r);
+        if OPTIONS_OVER_RECORD {
+            self.remove(b, self.options[p], true)
+        } else if NO_MOUNT_KIND && whole {
+            self.remove(b, self.options[p], true)
+        } else {
+            self.remove(b, r, whole)
+        }
+    }
+
+    fn fail_folders(self, p: Prov, b: Box, r: Rec) -> Life {
+        self.fail_removal(b, r, self.agrees(p, r) && self.intact(b, r))
+    }
+
+    // A destroy() that removed the sandbox's folders frees the create() id that named it.
+    fn forget_owner(self, p: Prov, b: Box) -> Life {
+        if self.owner[p] == Some(b) {
+            Life {
+                ..self,
+                owner: self.owner.update(p, None),
+                named: self.named.update(b, None),
+            }
+        } else {
+            self
+        }
+    }
+
+    // create() makes a new sandbox folder in baseDir. With an id (`n`) it first waits for the
+    // destroy() of the sandbox that the id named.
+    action begin_create(self, p: Prov, b: Box, n: Bool) -> Life {
         require self.folder[b] == Unused;
+        require !n || OWNER_FROM_QUEUE || self.owner[p] == None;
+        require !n
+        || !exists c: Box {
+            self.named[c] == Some(p) && self.slot[p][c] == Creating
+        };
         let next = self.with_slot(p, b, Creating);
         Life {
             ..next,
             folder: self.folder.update(b, Bare),
+            named: if n { self.named.update(b, Some(p)) } else { self.named },
         }
     }
 
@@ -200,27 +320,44 @@ impl Life {
         require self.slot[p][b] == Creating;
         require self.folder[b] == Bare;
         let r = self.options[p];
-        Life {
+        let next = Life {
             ..self,
             folder: self.folder.update(b, Recorded(r)),
-            workspace:
-                if r.mount == Clone { self.workspace.update(b, Files) } else { self.workspace },
+        };
+        match r.mount {
+            Clone => Life {
+                ..next,
+                workspace: self.workspace.update(b, Files),
+            },
+            Direct(d) => Life {
+                ..next,
+                same_dir: self.same_dir.update(b, true),
+                dirs: if self.dirs[d] == Removed { self.dirs.update(d, Empty) } else { self.dirs },
+            },
         }
     }
 
     action finish_create(self, p: Prov, b: Box) -> Life {
         require self.slot[p][b] == Creating;
         require let Recorded(r) = self.folder[b];
-        self.with_slot(p, b, Live(r))
+        let next = self.with_slot(p, b, Live(r));
+        Life {
+            ..next,
+            owner:
+                if self.named[b] == Some(p) { self.owner.update(p, Some(b)) } else { self.owner },
+        }
     }
 
     // create() fails or its signal aborts. It removes the folder it made.
     action fail_create(self, p: Prov, b: Box) -> Life {
         require self.slot[p][b] == Creating;
-        let next = self.with_slot(p, b, Free);
+        let next = Life {
+            ..self.with_slot(p, b, Free),
+            named: self.named.update(b, None),
+        };
         match self.folder[b] {
             Recorded(r) => if ROLL_BACK_LIKE_DESTROY {
-                next.remove(b, r)
+                next.remove(b, r, true)
             } else {
                 Life {
                     ..next,
@@ -239,6 +376,31 @@ impl Life {
             Unused => next,
             Gone => next,
         }
+    }
+
+    // A create() with an id destroys the sandbox that the id named, by its handle or by its
+    // id, before it makes a new one.
+    action drop_owner(self, p: Prov) -> Life {
+        require let Some(b) = self.owner[p];
+        require self.slot[p][b] == Free || self.slot[p][b] == Live(self.options[p]);
+        require !self.stuck[b];
+        let next = self.with_slot(p, b, Free).forget_owner(p, b);
+        match self.folder[b] {
+            Recorded(r) => next.destroy_folders(p, b, r),
+            Unused => next,
+            Bare => next,
+            Gone => next,
+        }
+    }
+
+    // The destroy() of the sandbox that the id named fails, so create() rejects, and the id
+    // still names that sandbox.
+    action fail_drop_owner(self, p: Prov) -> Life {
+        require let Some(b) = self.owner[p];
+        require self.slot[p][b] == Free || self.slot[p][b] == Live(self.options[p]);
+        require self.stuck[b];
+        require let Recorded(r) = self.folder[b];
+        self.with_slot(p, b, Free).fail_folders(p, b, r)
     }
 
     // resume() reads the record of a sandbox that this process does not hold.
@@ -285,10 +447,10 @@ impl Life {
     action fail_resume(self, p: Prov, b: Box) -> Life {
         require let Resuming(r) = self.slot[p][b];
         let next = self.with_slot(p, b, Free);
-        if ROLL_BACK_LIKE_DESTROY { next.remove(b, r) } else { next }
+        if ROLL_BACK_LIKE_DESTROY { next.remove(b, r, true) } else { next }
     }
 
-    // destroy() starts. From now on resume() waits for it.
+    // destroy() of a handle starts. It closes the handle at once.
     action begin_destroy(self, p: Prov, b: Box) -> Life {
         require let Live(r) = self.slot[p][b];
         self.with_slot(p, b, Closing(r))
@@ -296,22 +458,59 @@ impl Life {
 
     action finish_destroy(self, p: Prov, b: Box) -> Life {
         require let Closing(r) = self.slot[p][b];
-        self.with_slot(p, b, Free).consent(b).remove(b, r)
+        require !self.stuck[b] || self.folder[b] == Gone;
+        let next = self.with_slot(p, b, Free).forget_owner(p, b);
+        if CACHE_FAILURE && self.failed[b] {
+            Life {
+                ..self.with_slot(p, b, Free),
+                failed_without_cause: true,
+            }
+        } else {
+            match self.folder[b] {
+                Recorded(_rec) => next.destroy_folders(p, b, r),
+                Unused => next,
+                Bare => next,
+                Gone => next,
+            }
+        }
+    }
+
+    // destroy() of a handle fails on a file it cannot remove. The handle stays closed, and a
+    // later destroy() tries again.
+    action fail_destroy(self, p: Prov, b: Box) -> Life {
+        require let Closing(r) = self.slot[p][b];
+        require self.stuck[b];
+        require let Recorded(_rec) = self.folder[b];
+        self.with_slot(p, b, Free).fail_folders(p, b, r)
     }
 
     // provider.destroy() of an id that this process does not hold removes what the record
-    // says, if the record matches the provider's options.
+    // says: dir only if the record matches the provider's options and dir is the folder the
+    // record names, the sandbox's own folders always.
     action destroy_by_id(self, p: Prov, b: Box) -> Life {
+        require self.slot[p][b] == Free || HAND_BACK_CLOSING && self.slot[p][b] != Creating;
+        require self.known(b);
+        require !self.stuck[b];
+        require let Recorded(r) = self.folder[b];
+        if CACHE_FAILURE && self.failed[b] {
+            Life {
+                ..self,
+                failed_without_cause: true,
+            }
+        } else {
+            Life {
+                ..self.destroy_folders(p, b, r),
+                dead: self.dead || self.slot[p][b] != Free,
+            }
+        }
+    }
+
+    action fail_destroy_by_id(self, p: Prov, b: Box) -> Life {
         require self.slot[p][b] == Free;
         require self.known(b);
+        require self.stuck[b];
         require let Recorded(r) = self.folder[b];
-        if OPTIONS_OVER_RECORD {
-            self.consent(b).remove(b, self.options[p])
-        } else if self.opens(p, b) {
-            self.consent(b).remove(b, r)
-        } else {
-            self
-        }
+        self.fail_folders(p, b, r)
     }
 
     // The user moves a clone workspace out of its sandbox folder.
@@ -323,12 +522,51 @@ impl Life {
         }
     }
 
-    // A command makes a folder in its workspace or home read-only.
+    // The user moves dir away and puts another folder of theirs at its path.
+    action replace_dir(self, d: Dir) -> Life {
+        require self.dirs[d] == Kept;
+        Life {
+            ..self,
+            dirs: self.dirs.update(d, Replaced),
+            same_dir: {c -> false for c: Box},
+        }
+    }
+
+    // A command makes a folder in its workspace or home read-only. Only a bug model looks at
+    // that.
     action lock(self, p: Prov, b: Box) -> Life {
         require let Live(_r) = self.slot[p][b];
         Life {
             ..self,
-            locked: self.locked.update(b, true),
+            locked: self.locked.update(b, KEEP_LOCKED),
+        }
+    }
+
+    // The user puts a file that nobody can remove into the sandbox's home folder.
+    action stick(self, b: Box) -> Life {
+        require let Recorded(_r) = self.folder[b];
+        Life {
+            ..self,
+            stuck: self.stuck.update(b, true),
+        }
+    }
+
+    // The user makes that file removable again.
+    action unstick(self, b: Box) -> Life {
+        require self.stuck[b];
+        Life {
+            ..self,
+            stuck: self.stuck.update(b, false),
+        }
+    }
+
+    // The user hard-links a read-only file of theirs into the sandbox's home folder. Only a
+    // bug model looks at that.
+    action link_file(self, b: Box) -> Life {
+        require let Recorded(_r) = self.folder[b];
+        Life {
+            ..self,
+            linked: self.linked.update(b, CHMOD_FILES),
         }
     }
 
@@ -365,32 +603,67 @@ impl Life {
         }
     }
 
-    action next(self) -> Life {
-        any p: Prov,
-        b: Box {
-            self.begin_create(p, b),
-            self.write_record(p, b),
-            self.finish_create(p, b),
-            self.fail_create(p, b),
-            self.begin_resume(p, b),
-            self.resume_null(p, b),
-            self.finish_resume(p, b),
-            self.fail_resume(p, b),
-            self.begin_destroy(p, b),
-            self.finish_destroy(p, b),
-            self.destroy_by_id(p, b),
-            self.move_workspace(b),
-            self.lock(p, b),
-            self.aborted_destroy(p, b),
-            self.aborted_resume(p, b),
-            self.resume_closing(p, b),
+    // A destroy() that waited for a destroy() that fails resolves. Possible only in a bug
+    // model.
+    action join_destroy(self, p: Prov, b: Box) -> Life {
+        require JOIN_WITHOUT_RESULT;
+        require let Closing(_r) = self.slot[p][b];
+        require self.stuck[b];
+        Life {
+            ..self,
+            left_behind: self.left_behind.update(b, true),
         }
     }
 
-    // dir loses the user's files only through a destroy() whose record says removeOnDestroy.
+    action next(self) -> Life {
+        any {
+            any p: Prov { self.drop_owner(p), self.fail_drop_owner(p), },
+            any d: Dir { self.replace_dir(d), },
+            any b: Box {
+                self.move_workspace(b),
+                self.stick(b),
+                self.unstick(b),
+                self.link_file(b),
+            },
+            any p: Prov,
+            b: Box,
+            n: Bool { self.begin_create(p, b, n), },
+            any p: Prov,
+            b: Box {
+                self.write_record(p, b),
+                self.finish_create(p, b),
+                self.fail_create(p, b),
+                self.begin_resume(p, b),
+                self.resume_null(p, b),
+                self.finish_resume(p, b),
+                self.fail_resume(p, b),
+                self.begin_destroy(p, b),
+                self.finish_destroy(p, b),
+                self.fail_destroy(p, b),
+                self.destroy_by_id(p, b),
+                self.fail_destroy_by_id(p, b),
+                self.lock(p, b),
+                self.aborted_destroy(p, b),
+                self.aborted_resume(p, b),
+                self.resume_closing(p, b),
+                self.join_destroy(p, b),
+            },
+        }
+    }
+
+    // dir loses the user's files only through a destroy() whose record says removeOnDestroy
+    // for that folder.
     fn user_files_kept(self) -> Bool {
         all d: Dir {
-            self.dirs[d] == Kept || self.consented[d]
+            self.dirs[d] == Kept || self.dirs[d] == Replaced || self.consented[d]
+        }
+    }
+
+    // A clone workspace loses the user's files only through a destroy() whose record says
+    // removeOnDestroy.
+    fn clone_files_kept(self) -> Bool {
+        all b: Box {
+            !self.lost_clone[b]
         }
     }
 
@@ -423,6 +696,27 @@ impl Life {
             !self.left_behind[b]
         }
     }
+
+    // destroy() never changes the mode of a file outside the sandbox.
+    fn outside_modes_kept(self) -> Bool {
+        !self.mode_changed
+    }
+
+    // destroy() fails only while a file in the sandbox keeps it from removing the folders.
+    fn fails_only_for_a_cause(self) -> Bool {
+        !self.failed_without_cause
+    }
+
+    // At most one live sandbox of a provider holds that provider's create() id.
+    fn one_live_per_id(self) -> Bool {
+        all p: Prov {
+            {
+                b for b: Box if self.named[b] == Some(p)
+                && self.slot[p][b] != Free
+                && self.slot[p][b] != Creating
+            }.len() <= 1
+        }
+    }
 }
 
 model folders {
@@ -432,19 +726,29 @@ model folders {
     const ROLL_BACK_LIKE_DESTROY = false;
     const LATE_ROLLBACK = false;
     const OPTIONS_OVER_RECORD = false;
+    const NO_MOUNT_KIND = false;
+    const NO_FOLDER_IDENTITY = false;
     const RECREATE_WORKSPACE = false;
     const HAND_BACK_CLOSING = false;
     const IGNORE_ABORT = false;
     const KEEP_LOCKED = false;
+    const OWNER_FROM_QUEUE = false;
+    const CACHE_FAILURE = false;
+    const JOIN_WITHOUT_RESULT = false;
+    const CHMOD_FILES = false;
     init = Life::init;
     next = Life::next;
     invariants = [
         Life::user_files_kept,
+        Life::clone_files_kept,
         Life::no_stray_folder,
         Life::no_recreated_workspace,
         Life::no_dead_handle,
         Life::aborted_calls_act_on_nothing,
         Life::destroy_removes_its_folders,
+        Life::outside_modes_kept,
+        Life::fails_only_for_a_cause,
+        Life::one_live_per_id,
     ];
     hidden = [Life::write_record];
     symmetry = [Box];
@@ -465,10 +769,27 @@ model late_rollback {
     expect = invariant(Life::no_stray_folder);
 }
 
-// A provider whose dir names another project resumes and removes that project.
+// A provider with other options removes what its options say, not what the record says, such
+// as a clone workspace that the record keeps.
 model options_over_record {
     ..folders;
     const OPTIONS_OVER_RECORD = true;
+    expect = invariant(Life::clone_files_kept);
+}
+
+// A provider whose dir is the clone workspace of a sandbox that keeps it resumes it as dir,
+// and destroy() removes the sandbox folder with that workspace in it (R1).
+model no_mount_kind {
+    ..folders;
+    const NO_MOUNT_KIND = true;
+    expect = invariant(Life::clone_files_kept);
+}
+
+// The user puts another folder where dir was, and destroy() of a sandbox whose record says
+// removeOnDestroy for the old one removes it (R2).
+model no_folder_identity {
+    ..folders;
+    const NO_FOLDER_IDENTITY = true;
     expect = invariant(Life::user_files_kept);
 }
 
@@ -479,6 +800,7 @@ model recreate_workspace {
     expect = invariant(Life::no_recreated_workspace);
 }
 
+// resume() runs while destroy() of the same sandbox closes it or removes its folders (R4).
 model hand_back_closing {
     ..folders;
     const HAND_BACK_CLOSING = true;
@@ -495,4 +817,34 @@ model keep_locked {
     ..folders;
     const KEEP_LOCKED = true;
     expect = invariant(Life::destroy_removes_its_folders);
+}
+
+// A create() with an id, queued behind one that aborted, leaves the live sandbox of the id
+// running next to its own (R6).
+model owner_from_queue {
+    ..folders;
+    const OWNER_FROM_QUEUE = true;
+    expect = invariant(Life::one_live_per_id);
+}
+
+// A destroy() that failed keeps failing after the user removed the cause, so the id can never
+// name a new sandbox (R6).
+model cache_failure {
+    ..folders;
+    const CACHE_FAILURE = true;
+    expect = invariant(Life::fails_only_for_a_cause);
+}
+
+// provider.destroy() resolves while the handle.destroy() it waited for rejects (R7).
+model join_without_result {
+    ..folders;
+    const JOIN_WITHOUT_RESULT = true;
+    expect = invariant(Life::destroy_removes_its_folders);
+}
+
+// destroy() makes a hard-linked file of the user writable (R5).
+model chmod_files {
+    ..folders;
+    const CHMOD_FILES = true;
+    expect = invariant(Life::outside_modes_kept);
 }

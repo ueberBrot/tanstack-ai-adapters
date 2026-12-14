@@ -3,16 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Schema from "effect/Schema";
-import * as Struct from "effect/Struct";
 
 import { recordAttribute } from "../sandbox-folder-name.ts";
 import { collectText, exitCodeOf } from "./exit-status.ts";
-import type { SandboxAccess } from "./folders.ts";
-
-export interface SandboxRecord extends SandboxAccess {
-  readonly removeOnDestroy: boolean;
-  readonly workspace: string;
-}
 
 class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
   readonly root: string;
@@ -23,16 +16,21 @@ class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
   }
 }
 
-const RecordJson = Schema.fromJsonString(
-  Schema.Struct({
-    network: Schema.Boolean,
-    removeOnDestroy: Schema.Boolean,
-    root: Schema.String,
-    workspace: Schema.String,
-    workspaceRoot: Schema.String,
-    writeWorkspace: Schema.Boolean,
-  })
-);
+const RecordFields = Schema.Struct({
+  mount: Schema.Literals(["Clone", "Direct"]),
+  network: Schema.Boolean,
+  removeOnDestroy: Schema.Boolean,
+  root: Schema.String,
+  rootFolder: Schema.String,
+  workspace: Schema.String,
+  workspaceFolder: Schema.String,
+  workspaceRoot: Schema.String,
+  writeWorkspace: Schema.Boolean,
+});
+
+export type SandboxRecord = typeof RecordFields.Type;
+
+const RecordJson = Schema.fromJsonString(RecordFields);
 
 const xattr = (args: readonly string[]) =>
   Effect.scoped(
@@ -54,15 +52,15 @@ const xattr = (args: readonly string[]) =>
     })
   );
 
-export const writeRecord = (root: string, record: SandboxRecord) =>
-  Schema.encodeEffect(RecordJson)({ ...record, root }).pipe(
+export const writeRecord = (record: SandboxRecord) =>
+  Schema.encodeEffect(RecordJson)(record).pipe(
     Effect.flatMap((encoded) =>
-      xattr(["-w", "-s", recordAttribute, encoded, root])
+      xattr(["-w", "-s", recordAttribute, encoded, record.root])
     ),
     Effect.flatMap(({ exitCode, stderr }) =>
       exitCode === 0
         ? Effect.void
-        : Effect.fail(new RecordNotWritten({ root, stderr }))
+        : Effect.fail(new RecordNotWritten({ root: record.root, stderr }))
     )
   );
 
@@ -82,8 +80,5 @@ export const readRecord = Effect.fnUntraced(function* read(root: string) {
         ).pipe(Effect.option)
       : Option.none();
 
-  return record.pipe(
-    Option.filter(({ root: recorded }) => recorded === root),
-    Option.map(Struct.omit(["root"]))
-  );
+  return record.pipe(Option.filter(({ root: recorded }) => recorded === root));
 });

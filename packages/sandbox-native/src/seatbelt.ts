@@ -13,7 +13,6 @@ import type {
   SandboxProvider,
 } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
-import { constUndefined } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
@@ -24,6 +23,8 @@ import { pinnedBaseFolder } from "./sandbox/base-folder.ts";
 import type { BaseFolder } from "./sandbox/base-folder.ts";
 import { acceptBridges, runBridgeProvisioner } from "./sandbox/bridges.ts";
 import { capabilitiesOf, makeHandle, providerName } from "./sandbox/handle.ts";
+import { oneAtATime } from "./sandbox/locks.ts";
+import type { SandboxRecord } from "./sandbox/record.ts";
 import { ProxyService, startRuntime } from "./sandbox/runtime.ts";
 import {
   makeSandbox,
@@ -74,8 +75,14 @@ const reopenSandbox = (config: SeatbeltConfig, base: BaseFolder, id: string) =>
   Effect.gen(function* reopenWithSharedProxy() {
     const proxy = yield* ProxyService;
 
-    return Option.getOrUndefined(yield* resumeSandbox(config, base, proxy, id));
+    return yield* resumeSandbox(config, base, proxy, id);
   });
+
+interface Live {
+  readonly handle: SandboxHandle;
+  readonly name: string | undefined;
+  readonly sandbox: Sandbox;
+}
 
 /**
  * Creates a `@tanstack/ai-sandbox` provider that runs every command under a
@@ -106,168 +113,119 @@ export const seatbeltSandbox: (
   const base = pinnedBaseFolder(config);
 
   const { run, runtime } = startRuntime();
-  const handles = new Map<string, Promise<SandboxHandle | undefined>>();
+  const live = new Map<string, Live>();
+  const named = new Map<string, string>();
 
-  const track = (
-    sandbox: Sandbox,
-    createEnv: Readonly<Record<string, string>>,
-    onDestroyed?: () => void
-  ) => {
-    const handle = makeHandle({
-      id: sandbox.root,
-      onDestroy: (destroying) => {
-        const closing = Promise.allSettled([destroying]).then(constUndefined);
+  const destroyRoot = (id: string, known: Option.Option<SandboxRecord>) =>
+    oneAtATime(id)(
+      Effect.uninterruptible(
+        Effect.gen(function* closeThenRemove() {
+          const entry = live.get(id);
 
-        handles.set(sandbox.root, closing);
+          if (entry !== undefined) {
+            live.delete(id);
 
-        void closing.finally(() => {
-          if (handles.get(sandbox.root) === closing) {
-            handles.delete(sandbox.root);
+            yield* entry.sandbox.close;
           }
 
-          onDestroyed?.();
-        });
-      },
-      config,
-      createEnv,
-      runtime,
-      sandbox,
-    });
+          yield* removeSandbox(
+            config,
+            base,
+            entry === undefined ? known : Option.some(entry.sandbox.record),
+            id
+          );
 
-    acceptBridges(handle, sandbox.bridgePorts);
+          if (entry?.name !== undefined && named.get(entry.name) === id) {
+            named.delete(entry.name);
+          }
+        })
+      )
+    );
 
-    return handle;
-  };
+  const adopt = (
+    sandbox: Sandbox,
+    env: Readonly<Record<string, string>>,
+    name: string | undefined
+  ) =>
+    Effect.sync(() => {
+      const handle = makeHandle({
+        createEnv: env,
+        destroy: async () => {
+          await run(destroyRoot(sandbox.root, Option.some(sandbox.record)));
+        },
+        isLive: () => live.get(sandbox.root)?.sandbox === sandbox,
+        config,
+        runtime,
+        sandbox,
+      });
 
-  const settle = async (
-    id: string,
-    opening: Promise<SandboxHandle | undefined>
-  ) => {
-    handles.set(id, opening);
+      acceptBridges(handle, sandbox.bridgePorts);
 
-    try {
-      const handle = await opening;
+      live.set(sandbox.root, { handle, name, sandbox });
 
-      if (handle === undefined) {
-        handles.delete(id);
+      if (name !== undefined) {
+        named.set(name, sandbox.root);
       }
 
       return handle;
-    } catch (error) {
-      handles.delete(id);
+    });
 
-      throw error;
-    }
-  };
-
-  const named = new Map<string, Promise<SandboxHandle>>();
-
-  const createNew = async (
-    input: SandboxCreateInput,
-    onDestroyed?: () => void
-  ) => {
-    const sandbox = await run(createSandbox(config, base, input), input.signal);
-
-    const handle = track(sandbox, input.env ?? {}, onDestroyed);
-
-    handles.set(handle.id, Promise.resolve(handle));
-
-    return handle;
-  };
-
-  const replace = async (
-    previous: Promise<SandboxHandle> | undefined,
-    input: SandboxCreateInput,
-    forget: () => void
-  ) => {
-    const [stale] = await Promise.allSettled([previous]);
-
-    input.signal?.throwIfAborted();
-
-    if (stale?.status === "fulfilled") {
-      await stale.value?.destroy();
-    }
-
-    return await createNew(input, forget);
-  };
-
-  const create = async (input: SandboxCreateInput) => {
-    const { id: name, signal } = input;
-
-    signal?.throwIfAborted();
-
-    if (name === undefined) {
-      return await createNew(input);
-    }
-
-    const forget = () => {
-      if (named.get(name) === creating) {
-        named.delete(name);
-      }
-    };
-
-    const previous = named.get(name);
-    const creating = replace(previous, input, forget);
-
-    named.set(name, creating);
-
-    try {
-      return await creating;
-    } catch (error) {
-      if (named.get(name) === creating && previous !== undefined) {
-        named.set(name, previous);
-      }
-
-      forget();
-
-      throw error;
-    }
-  };
-
-  const resume: SandboxProvider["resume"] = async (input) => {
-    const { id, signal } = input;
-
-    signal?.throwIfAborted();
-
-    const known = handles.get(id);
-
-    if (known !== undefined) {
-      const handle = await known;
-
-      signal?.throwIfAborted();
-
-      return handle ?? (handles.get(id) === known ? null : await resume(input));
-    }
-
-    const opening = run(reopenSandbox(config, base, id), signal).then(
-      (sandbox) => (sandbox === undefined ? undefined : track(sandbox, {}))
+  const createNew = (input: SandboxCreateInput, name: string | undefined) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.flatMap(restore(createSandbox(config, base, input)), (sandbox) =>
+        adopt(sandbox, input.env ?? {}, name)
+      )
     );
 
-    return (await settle(id, opening)) ?? null;
-  };
+  const replace = (name: string, input: SandboxCreateInput) =>
+    oneAtATime(`name ${name}`)(
+      Effect.gen(function* destroyThenCreate() {
+        const previous = named.get(name);
+
+        if (previous !== undefined) {
+          yield* destroyRoot(previous, Option.none());
+
+          named.delete(name);
+        }
+
+        return yield* createNew(input, name);
+      })
+    );
+
+  const reopen = (id: string) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.flatMap(
+        restore(reopenSandbox(config, base, id)),
+        Option.match({
+          onNone: () => Effect.succeed(null),
+          onSome: (sandbox) => adopt(sandbox, {}, undefined),
+        })
+      )
+    );
+
+  const resumeRoot = (id: string) =>
+    oneAtATime(id)(
+      Effect.suspend(() => {
+        const entry = live.get(id);
+
+        return entry === undefined ? reopen(id) : Effect.succeed(entry.handle);
+      })
+    );
 
   return {
     capabilities: () => capabilitiesOf(config),
+    create: async (input) =>
+      await run(
+        input.id === undefined
+          ? createNew(input, undefined)
+          : replace(input.id, input),
+        input.signal
+      ),
     destroy: async ({ id, signal }) => {
-      signal?.throwIfAborted();
-
-      const known = handles.get(id);
-
-      if (known === undefined) {
-        await run(removeSandbox(config, base, id), signal);
-
-        return;
-      }
-
-      const handle = await known;
-
-      signal?.throwIfAborted();
-
-      await handle?.destroy();
+      await run(destroyRoot(id, Option.none()), signal);
     },
     name: providerName,
-    resume,
-    create,
+    resume: async ({ id, signal }) => await run(resumeRoot(id), signal),
   } satisfies SandboxProvider;
 };
 
