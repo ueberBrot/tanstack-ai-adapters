@@ -246,34 +246,8 @@ const newRoot = Effect.fnUntraced(function* makeRootInBase(base: BaseFolder) {
   return root;
 });
 
-const recordOf = Effect.fnUntraced(function* recordNew(
-  config: SeatbeltConfig,
-  access: SandboxAccess,
-  root: string,
-  workspace: string
-) {
-  const [rootFolder, workspaceFolder] = yield* Effect.all([
-    folderIdentity(root),
-    folderIdentity(workspace),
-  ]);
-
-  if (Option.isNone(rootFolder) || Option.isNone(workspaceFolder)) {
-    return yield* new FolderSetupFailed({
-      root,
-      stderr: `${JSON.stringify(workspace)} is not a folder`,
-    });
-  }
-
-  return {
-    ...access,
-    mount: Option.isSome(config.dir) ? "Direct" : "Clone",
-    removeOnDestroy: config.removeOnDestroy,
-    root,
-    rootFolder: rootFolder.value,
-    workspace,
-    workspaceFolder: workspaceFolder.value,
-  } satisfies SandboxRecord;
-});
+const identityOf = (folder: string) =>
+  Effect.flatMap(folderIdentity(folder), Effect.fromOption);
 
 export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   options: SeatbeltConfig,
@@ -318,7 +292,15 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const record =
       place._tag === "New"
-        ? yield* recordOf(config, access, root, workspace)
+        ? ({
+            ...access,
+            mount: Option.isSome(config.dir) ? "Direct" : "Clone",
+            removeOnDestroy: config.removeOnDestroy,
+            root,
+            rootFolder: yield* identityOf(root),
+            workspace,
+            workspaceFolder: yield* identityOf(workspace),
+          } satisfies SandboxRecord)
         : place.record;
 
     if (place._tag === "New") {
