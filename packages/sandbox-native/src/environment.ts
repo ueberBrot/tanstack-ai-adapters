@@ -12,6 +12,9 @@ export interface EnvironmentInput {
 
 export const keptHostVariables = ["PATH", "LANG", "LC_ALL"];
 
+const isProxyVariable = (name: string) =>
+  /^(?:all|https?|no)_proxy$|^NODE_USE_ENV_PROXY$/iu.test(name);
+
 const proxyVariables = (network: Network) => {
   if (network._tag === "Offline") {
     return {};
@@ -47,7 +50,7 @@ export const commandEnvironment = ({
       [
         ...Object.entries(host).filter(([name]) => passed.has(name)),
         ...Object.entries(given),
-      ].filter(([name]) => !denied.has(name))
+      ].filter(([name]) => !denied.has(name) && !isProxyVariable(name))
     ),
     ...proxyVariables(network),
     CLAUDE_CODE_TMPDIR: tempDirectory,

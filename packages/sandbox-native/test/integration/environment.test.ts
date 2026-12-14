@@ -11,6 +11,14 @@ const Name = Schema.Literals([
   "ANTHROPIC_API_KEY",
   "GITHUB_TOKEN",
   "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "ALL_PROXY",
+  "all_proxy",
+  "NO_PROXY",
+  "no_proxy",
+  "NODE_USE_ENV_PROXY",
   "TMPDIR",
   "EDITOR",
 ]);
@@ -49,6 +57,9 @@ const proxyNames = [
   "https_proxy",
 ] as const;
 
+const anyProxyName = (name: string) =>
+  /^(?:all|https?|no)_proxy$|^NODE_USE_ENV_PROXY$/iu.test(name);
+
 describe("a command's environment", () => {
   it.prop(
     "has no proxy variable when the sandbox has no network",
@@ -59,9 +70,7 @@ describe("a command's environment", () => {
         network: { _tag: "Offline" },
       });
 
-      return [...proxyNames, "NODE_USE_ENV_PROXY", "NO_PROXY"].every(
-        (name) => !Object.hasOwn(environment, name) || name === "HTTP_PROXY"
-      );
+      return Object.keys(environment).every((name) => !anyProxyName(name));
     }
   );
 
@@ -74,7 +83,7 @@ describe("a command's environment", () => {
       return input.denyEnv.every(
         (name) =>
           !Object.hasOwn(environment, name) ||
-          name === "HTTP_PROXY" ||
+          anyProxyName(name) ||
           name === "HOME" ||
           name === "TMPDIR"
       );
@@ -98,7 +107,16 @@ describe("a command's environment", () => {
         no_proxy,
       } = environment;
 
+      const ownProxyNames = [
+        ...proxyNames,
+        "NODE_USE_ENV_PROXY",
+        "NO_PROXY",
+        "no_proxy",
+      ];
+
       return (
+        Object.keys(environment).filter(anyProxyName).toSorted().join(",") ===
+          ownProxyNames.toSorted().join(",") &&
         proxyNames.every((name) => environment[name] === proxy) &&
         [
           NODE_USE_ENV_PROXY,
@@ -121,7 +139,7 @@ describe("a command's environment", () => {
       const environment = commandEnvironment(withNetwork(input));
       const passed = new Set(["PATH", "LANG", ...input.passEnv]);
 
-      const overridden = new Set(["HOME", "HTTP_PROXY", "TMPDIR"]);
+      const overridden = new Set(["HOME", "TMPDIR"]);
       const environmentValues = new Map(Object.entries(environment));
 
       return Object.entries(input.host).every(([name, value]) => {
@@ -133,6 +151,7 @@ describe("a command's environment", () => {
         return (
           !fromHost ||
           overridden.has(name) ||
+          anyProxyName(name) ||
           environmentValues.get(name) === value
         );
       });
