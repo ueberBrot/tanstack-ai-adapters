@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 
-export class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
+class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
 }> {
   override get message() {
