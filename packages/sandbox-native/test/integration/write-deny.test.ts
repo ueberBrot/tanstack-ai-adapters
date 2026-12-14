@@ -172,6 +172,7 @@ const writesUnderPattern = ([pattern, names]: typeof WriteCase.Type) =>
         linkFree: [],
         network: { _tag: "Offline" },
         pinned: [],
+        sockets: [],
         unreadable: [],
         writable: [root, other],
         writeDenied: {

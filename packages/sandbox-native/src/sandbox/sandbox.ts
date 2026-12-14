@@ -374,6 +374,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       allowWrite: listed,
       keychain: config.keychain,
       pinned: own,
+      sockets: Option.isSome(config.dir) ? [home, temp] : writable,
       writeDenied,
       linkFree,
       network,

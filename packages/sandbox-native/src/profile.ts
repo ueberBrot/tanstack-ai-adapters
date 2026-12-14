@@ -19,6 +19,7 @@ export interface ProfileInput {
   readonly linkFree: readonly string[];
   readonly network: Network;
   readonly pinned: readonly string[];
+  readonly sockets: readonly string[];
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
   readonly writeDenied: {
@@ -256,6 +257,7 @@ export const seatbeltProfile = ({
   linkFree,
   network,
   pinned,
+  sockets,
   unreadable,
   writable,
   writeDenied,
@@ -281,7 +283,7 @@ export const seatbeltProfile = ({
       denyUnlink,
       literals([...new Set(unreadable.flatMap(foldersAbove))])
     ),
-    ...unixSockets(writable),
+    ...unixSockets(sockets),
     ...networkRules(network),
     "",
   ].join("\n");

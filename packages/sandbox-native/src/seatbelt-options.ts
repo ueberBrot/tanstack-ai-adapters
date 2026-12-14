@@ -36,8 +36,8 @@ export interface SeatbeltSandboxOptions {
     /**
      * Lets commands listen on loopback ports and connect to any loopback
      * port, so a test suite can start its own server and call it. Defaults
-     * to `false`. Unix sockets in the workspace, home and temp folders work
-     * without it.
+     * to `false`. Unix sockets in the sandbox's home and temp folders, and
+     * in its workspace without `dir`, work without it.
      *
      * @remarks
      * With `true`, commands can connect to every loopback port of the Mac:
