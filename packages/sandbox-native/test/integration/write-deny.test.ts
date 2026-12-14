@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { seatbeltProfile } from "../../src/profile.ts";
@@ -261,6 +262,46 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
       ),
     { arbitrary: { runs: 5 } }
   );
+
+  it("keeps a filesystem.denyWrite match that a command moved to the sandbox's home or temp folder on destroy(), and names it in the error", async () => {
+    const dir = `${root}/kept/dir`;
+
+    await writeHost({
+      [`${dir}/src/a/key.pem`]: "keep",
+      [`${dir}/src/b/key.pem`]: "keep",
+    });
+
+    const box = await seatbeltSandbox({
+      dir,
+      baseDir: `${root}/kept/boxes`,
+      filesystem: { denyWrite: ["src/**/key.pem"] },
+    }).create({});
+
+    const { exitCode } = await box.process.exec(
+      'mv src/a "$HOME/a" && mv src/b "$TMPDIR/b"'
+    );
+
+    const [destroyed] = await Promise.allSettled([box.destroy()]);
+
+    const moved = [`${box.id}/home/a/key.pem`, `${box.id}/tmp/b/key.pem`];
+
+    const message =
+      destroyed?.status === "rejected" &&
+      destroyed.reason instanceof Error &&
+      Predicate.isTagged(destroyed.reason, "FoldersNotRemoved")
+        ? destroyed.reason.message
+        : "";
+
+    expect({
+      exitCode,
+      kept: await snapshot(moved),
+      named: moved.filter((file) => message.includes(file)),
+    }).toStrictEqual({
+      exitCode: 0,
+      kept: moved.map((file) => `${file}=keep`),
+      named: moved,
+    });
+  });
 
   it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link", async () => {
     const dir = `${root}/deny/dir`;
