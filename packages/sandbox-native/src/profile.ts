@@ -288,6 +288,7 @@ export const seatbeltProfile = ({
 
 export interface FileProfileInput {
   readonly folders: readonly string[];
+  readonly writeDenied?: ProfileInput["writeDenied"] | undefined;
   readonly linkFree: readonly string[];
   readonly pinned: readonly string[];
   readonly unreadable: readonly string[];
@@ -306,6 +307,7 @@ export const fileProfile = ({
   linkFree,
   pinned,
   unreadable,
+  writeDenied,
 }: FileProfileInput) =>
   [
     "(version 1)",
@@ -317,6 +319,7 @@ export const fileProfile = ({
     ...rule("allow file-read*", systemFiles),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read* file-write*", subpaths(folders)),
+    ...(writeDenied === undefined ? [] : writeDeniedRules(writeDenied)),
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),

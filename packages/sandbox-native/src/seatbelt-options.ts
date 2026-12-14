@@ -92,10 +92,10 @@ export interface SeatbeltSandboxOptions {
      */
     readonly allowWrite?: readonly string[];
     /**
-     * Files and folders that commands may not write, inside `dir` and inside
-     * each `allowWrite` entry, such as `.envrc`, `.vscode`, `.husky` or
-     * `.github/workflows`. Commands can neither create, change, remove,
-     * rename nor link them, nor remove or rename a folder above them.
+     * Files and folders that commands and `sandbox.fs` may not write, inside
+     * `dir` and inside each `allowWrite` entry, such as `.envrc`, `.vscode`,
+     * `.husky` or `.github/workflows`. They can neither create, change,
+     * remove, rename nor link them, nor remove or rename a folder above them.
      *
      * @remarks
      * An entry that starts with `/` or `~/` is a path that applies as given.

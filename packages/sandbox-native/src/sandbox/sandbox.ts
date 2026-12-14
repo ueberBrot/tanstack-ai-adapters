@@ -350,9 +350,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     ];
 
     const hostRoots = [
-      ...(Option.isSome(config.dir) && access.writeWorkspace
-        ? [workspace]
-        : []),
+      ...(Option.isSome(config.dir) ? [workspace] : []),
       ...listed,
     ];
 
@@ -360,21 +358,23 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       (entry) => !isRelativePattern(entry)
     );
 
+    const writeDenied = {
+      except: [home, temp],
+      paths: [
+        ...new Set([
+          ...deniedPaths,
+          ...(yield* Effect.all(deniedPaths.map(canonicalPath))),
+        ]),
+      ],
+      patterns: config.denyWrite.filter(isRelativePattern),
+      roots: hostRoots,
+    };
+
     const profile = seatbeltProfile({
       allowWrite: listed,
       keychain: config.keychain,
       pinned: own,
-      writeDenied: {
-        except: [home, temp],
-        paths: [
-          ...new Set([
-            ...deniedPaths,
-            ...(yield* Effect.all(deniedPaths.map(canonicalPath))),
-          ]),
-        ],
-        patterns: config.denyWrite.filter(isRelativePattern),
-        roots: hostRoots,
-      },
+      writeDenied,
       linkFree,
       network,
       unreadable,
@@ -387,6 +387,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
         pinned: own,
         linkFree,
         unreadable,
+        writeDenied,
       }),
       temp
     );
