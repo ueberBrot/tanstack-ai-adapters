@@ -16,15 +16,13 @@ export const locksLayer = Layer.effect(
   })
 );
 
-export const oneAtATime =
-  (key: string) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.gen(function* waitForKey() {
-      const locks = yield* Locks;
+export const oneAtATime = Effect.fnUntraced(function* waitForKey<A, E, R>(
+  key: string,
+  effect: Effect.Effect<A, E, R>
+) {
+  const locks = yield* Locks;
 
-      return yield* Effect.scoped(
-        Effect.flatMap(RcMap.get(locks, key), (permit) =>
-          permit.withPermit(effect)
-        )
-      );
-    });
+  return yield* Effect.scoped(
+    Effect.flatMap(RcMap.get(locks, key), (permit) => permit.withPermit(effect))
+  );
+});

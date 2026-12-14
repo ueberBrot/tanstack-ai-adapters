@@ -66,59 +66,58 @@ const prepareScript = [
   "exit 0",
 ].join("\n");
 
-const prepareFolders = (
+const prepareFolders = Effect.fnUntraced(function* prepare(
   { home, root, temp, workspace }: Effect.Success<ReturnType<typeof foldersOf>>,
   keychain: boolean,
   isNew: boolean
-) =>
-  Effect.gen(function* prepare() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directories = yield* UserDirectories.UserDirectories;
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directories = yield* UserDirectories.UserDirectories;
 
-    const library = path.join(home, "Library");
-    const inRoot = isWithin(path, root, workspace);
+  const library = path.join(home, "Library");
+  const inRoot = isWithin(path, root, workspace);
 
-    const keychains = keychain
-      ? path.join(yield* directories.home, "Library", "Keychains")
-      : "";
+  const keychains = keychain
+    ? path.join(yield* directories.home, "Library", "Keychains")
+    : "";
 
-    const prepareInRoot = fileCommandRunner(
-      fileProfile({
-        folders: [root],
-        linkFree: [],
-        pinned: [],
-        unreadable: [],
-      }),
-      "/"
-    );
+  const prepareInRoot = fileCommandRunner(
+    fileProfile({
+      folders: [root],
+      linkFree: [],
+      pinned: [],
+      unreadable: [],
+    }),
+    "/"
+  );
 
-    const prepared = yield* prepareInRoot(
-      shell(prepareScript, [
-        keychains,
-        path.join(library, "Keychains"),
-        temp,
-        library,
-        ...(inRoot && isNew ? [workspace] : []),
-      ])
-    );
-
-    if (prepared.exitCode !== 0) {
-      return yield* Effect.fail(
-        new FolderSetupFailed({ root, stderr: prepared.stderr })
-      );
-    }
-
-    if (!inRoot && isNew) {
-      yield* fs.makeDirectory(workspace, { recursive: true });
-    }
-
-    return {
-      home,
+  const prepared = yield* prepareInRoot(
+    shell(prepareScript, [
+      keychains,
+      path.join(library, "Keychains"),
       temp,
-      workspace: inRoot ? workspace : yield* fs.realPath(workspace),
-    };
-  });
+      library,
+      ...(inRoot && isNew ? [workspace] : []),
+    ])
+  );
+
+  if (prepared.exitCode !== 0) {
+    return yield* Effect.fail(
+      new FolderSetupFailed({ root, stderr: prepared.stderr })
+    );
+  }
+
+  if (!inRoot && isNew) {
+    yield* fs.makeDirectory(workspace, { recursive: true });
+  }
+
+  return {
+    home,
+    temp,
+    workspace: inRoot ? workspace : yield* fs.realPath(workspace),
+  };
+});
 
 const hostVariables = (names: readonly string[]) =>
   Effect.all(
@@ -129,17 +128,18 @@ const hostVariables = (names: readonly string[]) =>
     )
   ).pipe(Effect.map((entries) => Object.fromEntries(Arr.getSomes(entries))));
 
-const preparedConfig = (config: SeatbeltConfig) =>
-  Effect.gen(function* prepare() {
-    const fs = yield* FileSystem.FileSystem;
-    const directories = yield* UserDirectories.UserDirectories;
+const preparedConfig = Effect.fnUntraced(function* prepareConfig(
+  config: SeatbeltConfig
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const directories = yield* UserDirectories.UserDirectories;
 
-    yield* fs
-      .access(sandboxExec, { ok: true })
-      .pipe(Effect.mapError(missingSandboxExec));
+  yield* fs
+    .access(sandboxExec, { ok: true })
+    .pipe(Effect.mapError(missingSandboxExec));
 
-    return expandHome(config, yield* directories.home);
-  });
+  return expandHome(config, yield* directories.home);
+});
 
 interface CommandRunner {
   readonly commands: Scope.Closeable;
@@ -153,56 +153,55 @@ interface CommandRunner {
   readonly workspace: string;
 }
 
-const startCommand = (
+const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
   runner: CommandRunner,
   command: string,
   settings: CommandSettings
-) =>
-  Effect.gen(function* startCommandInItsGroup() {
-    const { commands, config } = runner;
+) {
+  const { commands, config } = runner;
 
-    const cwd =
-      settings.cwd === undefined
-        ? runner.workspace
-        : yield* runner.paths.follow(settings.cwd);
+  const cwd =
+    settings.cwd === undefined
+      ? runner.workspace
+      : yield* runner.paths.follow(settings.cwd);
 
-    const commandScope = yield* Scope.fork(commands, "sequential");
+  const commandScope = yield* Scope.fork(commands, "sequential");
 
-    const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
-      Scope.close(commandScope, Exit.failCause(cause))
-    );
+  const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
+    Scope.close(commandScope, Exit.failCause(cause))
+  );
 
-    const handle = yield* ChildProcess.make(
-      sandboxExec,
-      ["-p", runner.profile, "/bin/sh", "-c", command],
-      {
-        cwd,
-        detached: true,
-        env: commandEnvironment({
-          denyEnv: config.denyEnv,
-          given: { ...settings.given, ...settings.env },
-          homeDirectory: runner.home,
-          host: runner.host,
-          passEnv: config.passEnv,
-          network: runner.network,
-          tempDirectory: runner.temp,
-        }),
-        extendEnv: false,
-        forceKillAfter: sigtermToSigkillGrace,
-        stdin: settings.stdin,
-      }
-    ).pipe(Scope.provide(commandScope), closeOnFailure);
+  const handle = yield* ChildProcess.make(
+    sandboxExec,
+    ["-p", runner.profile, "/bin/sh", "-c", command],
+    {
+      cwd,
+      detached: true,
+      env: commandEnvironment({
+        denyEnv: config.denyEnv,
+        given: { ...settings.given, ...settings.env },
+        homeDirectory: runner.home,
+        host: runner.host,
+        passEnv: config.passEnv,
+        network: runner.network,
+        tempDirectory: runner.temp,
+      }),
+      extendEnv: false,
+      forceKillAfter: sigtermToSigkillGrace,
+      stdin: settings.stdin,
+    }
+  ).pipe(Scope.provide(commandScope), closeOnFailure);
 
-    const stopProcessGroup = Scope.close(commandScope, Exit.void);
+  const stopProcessGroup = Scope.close(commandScope, Exit.void);
 
-    yield* handle.exitStatus.pipe(
-      Effect.exit,
-      Effect.andThen(stopProcessGroup),
-      Effect.forkIn(commands)
-    );
+  yield* handle.exitStatus.pipe(
+    Effect.exit,
+    Effect.andThen(stopProcessGroup),
+    Effect.forkIn(commands)
+  );
 
-    return { handle, stop: stopProcessGroup };
-  });
+  return { handle, stop: stopProcessGroup };
+});
 
 const offline = { _tag: "Offline" } satisfies Network;
 

@@ -53,31 +53,33 @@ const isDenied = (
   return decision === "deny" && !needsApproval;
 };
 
-const createSandbox = (
+const createSandbox = Effect.fnUntraced(function* createWithSharedProxy(
   config: SeatbeltConfig,
   base: BaseFolder,
   input: SandboxCreateInput
-) =>
-  Effect.gen(function* createWithSharedProxy() {
-    const proxy = yield* ProxyService;
+) {
+  const proxy = yield* ProxyService;
 
-    return yield* makeSandbox(config, proxy, {
-      _tag: "New",
-      access: {
-        network: !isDenied(input.policy, "network"),
-        workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
-        writeWorkspace: !isDenied(input.policy, "fileWrite"),
-      },
-      base,
-    });
+  return yield* makeSandbox(config, proxy, {
+    _tag: "New",
+    access: {
+      network: !isDenied(input.policy, "network"),
+      workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
+      writeWorkspace: !isDenied(input.policy, "fileWrite"),
+    },
+    base,
   });
+});
 
-const reopenSandbox = (config: SeatbeltConfig, base: BaseFolder, id: string) =>
-  Effect.gen(function* reopenWithSharedProxy() {
-    const proxy = yield* ProxyService;
+const reopenSandbox = Effect.fnUntraced(function* reopenWithSharedProxy(
+  config: SeatbeltConfig,
+  base: BaseFolder,
+  id: string
+) {
+  const proxy = yield* ProxyService;
 
-    return yield* resumeSandbox(config, base, proxy, id);
-  });
+  return yield* resumeSandbox(config, base, proxy, id);
+});
 
 interface Live {
   readonly closed: boolean;
@@ -149,7 +151,7 @@ export const seatbeltSandbox: (
       })
     );
 
-  const destroyRoot = (id: string) => oneAtATime(id)(closeThenRemove(id));
+  const destroyRoot = (id: string) => oneAtATime(id, closeThenRemove(id));
 
   const destroyOwn = (sandbox: Sandbox) => {
     let earlier: Exit.Exit<
@@ -162,7 +164,8 @@ export const seatbeltSandbox: (
         earlier = exit;
       });
 
-    return oneAtATime(sandbox.root)(
+    return oneAtATime(
+      sandbox.root,
       Effect.suspend(() =>
         live.get(sandbox.root)?.sandbox === sandbox
           ? Effect.onExit(closeThenRemove(sandbox.root), remember)
@@ -213,7 +216,8 @@ export const seatbeltSandbox: (
     );
 
   const replace = (name: string, input: SandboxCreateInput) =>
-    oneAtATime(`name ${name}`)(
+    oneAtATime(
+      `name ${name}`,
       Effect.gen(function* destroyThenCreate() {
         const previous = named.get(name);
 
@@ -239,7 +243,8 @@ export const seatbeltSandbox: (
     );
 
   const resumeRoot = (id: string) =>
-    oneAtATime(id)(
+    oneAtATime(
+      id,
       Effect.gen(function* reopenOrCheckHeld() {
         const entry = live.get(id);
 
