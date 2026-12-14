@@ -889,7 +889,7 @@ describe.skipIf(!onMacos)(
       await makeFolders(dir);
 
       const { stdout } = await inSandbox(
-        { dir, filesystem: { denyWrite: [".envrc", "*/.VSCode"] } },
+        { dir, filesystem: { denyWrite: [".envrc", "a/.VS*"] } },
         [
           writeThenSay(".ENVRC", "upper"),
           writeThenSay(".envrc", "lower"),

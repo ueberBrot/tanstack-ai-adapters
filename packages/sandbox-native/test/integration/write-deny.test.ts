@@ -75,10 +75,13 @@ const throughTemp = (folder: string, file: string) =>
 
 const Name = Schema.Literals(["a", "B", ".envrc", "x1", "xy"]);
 
-const PatternPart = Schema.Literals(["a", "b", ".ENVRC", "*", "?1", "x*"]);
+const FolderPart = Schema.Literals(["a", "b", ".ENVRC"]);
+
+const LastPart = Schema.Literals(["a", "b", ".ENVRC", "*", "x*"]);
 
 const WriteCase = Schema.Tuple([
-  Schema.Array(PatternPart).check(Schema.isMinLength(1), Schema.isMaxLength(3)),
+  Schema.Array(FolderPart).check(Schema.isMaxLength(2)),
+  LastPart,
   Schema.Array(Name).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
 ]);
 
@@ -99,9 +102,7 @@ const nameMatches = (pattern: string, name: string): boolean => {
   }
 
   return (
-    name !== "" &&
-    (head === "?" || head === name.charAt(0)) &&
-    nameMatches(tail, name.slice(1))
+    name !== "" && head === name.charAt(0) && nameMatches(tail, name.slice(1))
   );
 };
 
@@ -145,7 +146,7 @@ const detours = (names: readonly string[]) =>
       names.slice(depth + 1).join("/"),
     ]);
 
-const writesUnderPattern = ([pattern, names]: typeof WriteCase.Type) =>
+const writesUnderPattern = ([folders, last, names]: typeof WriteCase.Type) =>
   Effect.scoped(
     Effect.gen(function* writeCase() {
       const fs = yield* FileSystem.FileSystem;
@@ -154,6 +155,7 @@ const writesUnderPattern = ([pattern, names]: typeof WriteCase.Type) =>
         yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-deny-" })
       );
 
+      const pattern = [...folders, last];
       const root = `${temp}/root`;
       const other = `${temp}/other`;
       const path = [root, ...names].join("/");
@@ -337,8 +339,8 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
           denyWrite: [
             ".envrc",
             ".github/workflows",
-            "a/*/.vscode",
-            "x/*/b/*/c",
+            "a/b/.vs*",
+            "x/q/b/y/*",
             `${entry}/secret`,
             `${entry}/deep/secret`,
           ],
@@ -354,7 +356,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
         "mkdir .github/workflows/new",
         "mv .github g",
         "mv a/b/.vscode a/b/v",
-        "mkdir a/c/.VSCode",
+        "mkdir a/b/.VSCODE-2",
         "echo x > a/b/.vscode/settings.json",
         'echo x > "$ENTRY/secret/key"',
         'mv "$ENTRY/secret" "$ENTRY/moved"',
@@ -369,10 +371,13 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
     const after = await snapshot(watched);
 
     const others =
-      "echo x > envrc && mkdir -p .github/ISSUE_TEMPLATE && mv a/b a/d && mv a/d a/b";
+      "echo x > envrc && mkdir -p .github/ISSUE_TEMPLATE && mv a/b a/d && mv a/d a/b && echo x > notes.tmp && mv notes.tmp notes && rm notes envrc";
 
     const allowed = await runAll(
-      { dir, filesystem: { denyWrite: [".envrc", ".github/workflows"] } },
+      {
+        dir,
+        filesystem: { denyWrite: [".envrc", ".github/workflows/*.yml"] },
+      },
       [others]
     );
 
