@@ -430,6 +430,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       owners.set(p, b);
     }
 
+    trace.step("write_record", [p, b]);
+
     trace.step("finish_create", [p, b]);
   };
 
@@ -498,17 +500,17 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     b: Box,
     { cannot, there }: { readonly cannot: boolean; readonly there: boolean },
     call: Promise<void>,
-    mayAbort = false
+    signal?: AbortSignal
   ) => {
     const before = await snapshot(b);
 
-    const failed = await rejects(call);
+    const { aborted, value } = await settle(call, signal);
 
-    if (!mayAbort) {
-      expect(failed).toBe(cannot);
-    }
+    const failed = Option.isNone(value);
 
-    const acted = !(mayAbort && failed) || (await snapshot(b)) !== before;
+    expect(failed).toBe(aborted || cannot);
+
+    const acted = !aborted || (await snapshot(b)) !== before;
 
     if (there && acted) {
       trace.step(cannot ? "fail_destroy_by_id" : "destroy_by_id", [p, b]);
@@ -522,17 +524,20 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     b: Box,
     cannot: boolean,
     call: Promise<void>,
-    { byHandle = false, mayAbort = false } = {}
+    {
+      byHandle = false,
+      signal,
+    }: { byHandle?: boolean; signal?: AbortSignal | undefined } = {}
   ) => {
-    const failed = await rejects(call);
+    const { aborted, value } = await settle(call, signal);
+
+    const failed = Option.isNone(value);
 
     const handle = held.get(key(p, b));
 
-    if (!mayAbort) {
-      expect(failed).toBe(cannot);
-    }
+    expect(failed).toBe(aborted || cannot);
 
-    if (mayAbort && failed && handle !== undefined && (await isLive(handle))) {
+    if (aborted && handle !== undefined && (await isLive(handle))) {
       trace.step("aborted_destroy", [p, b]);
 
       return failed;
@@ -620,6 +625,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         await expect(rejects(failingTwins[p].create({}))).resolves.toBeTruthy();
 
+        trace.step("write_record", [p, b]);
+
         await failCreate(p, b);
       },
       createNamed: async ({ abort, p }) => {
@@ -659,7 +666,9 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         const free = boxes.filter((box) => !creators.has(box));
         const id = `name-${p}`;
 
-        if (free.length < 2 || owners.has(p)) {
+        const firstStaysStuck = stuckDir && mounts[p] === "dir-remove";
+
+        if (free.length < 2 || owners.has(p) || firstStaysStuck) {
           return;
         }
 
@@ -710,8 +719,6 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           return;
         }
 
-        const mayAbort = abort === "during";
-
         const cannot = await cannotRemove(p, b);
 
         if (handle === undefined) {
@@ -722,7 +729,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
             b,
             { cannot, there },
             providers[p].destroy(withSignal({ id }, signal)),
-            mayAbort
+            signal
           );
 
           return;
@@ -733,7 +740,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           b,
           cannot,
           providers[p].destroy(withSignal({ id }, signal)),
-          { mayAbort }
+          { signal }
         );
       },
       destroyThenResume: async ({ b, p }) => {
@@ -1031,9 +1038,9 @@ const runAgainstSpec = async ({ ops, options }: typeof Run.Type) => {
 
 const matches = { kind: "matches" };
 
-const parts = 4;
+const parts = 8;
 
-const runsPerPart = 2;
+const runsPerPart = 1;
 
 describe.skipIf(!onMacos)(
   "the folders of sandboxes against spec/sandbox-native-folders.spock",
@@ -1044,9 +1051,7 @@ describe.skipIf(!onMacos)(
       coverage.assertCoverage({
         requireActions: leafActions.filter(
           (name) =>
-            name !== "Life::resume_closing" &&
-            name !== "Life::join_destroy" &&
-            name !== "Life::write_record"
+            name !== "Life::resume_closing" && name !== "Life::join_destroy"
         ),
       });
     });
