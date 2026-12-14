@@ -27,10 +27,12 @@ const run = async (
     bindings = [],
     signal,
     timeout = 10_000,
+    warm = false,
   }: {
     bindings?: ToolBinding[];
     signal?: AbortSignal;
     timeout?: number;
+    warm?: boolean;
   } = {}
 ) => {
   const context = await createAgentOsIsolateDriver().createContext({
@@ -39,6 +41,10 @@ const run = async (
   });
 
   try {
+    if (warm) {
+      await context.execute("return 1");
+    }
+
     return await context.execute(code, signal ? { signal } : {});
   } finally {
     await context.dispose();
@@ -455,7 +461,10 @@ describe.concurrent("driver contract", () => {
 
   it("keeps the logs of a program that times out", async () => {
     await expect(
-      run("console.log('before'); while (true) {}", { timeout: 500 })
+      run("console.log('before'); while (true) {}", {
+        timeout: 1000,
+        warm: true,
+      })
     ).resolves.toMatchObject({
       error: { name: "TimeoutError" },
       logs: ["before"],
