@@ -1,4 +1,4 @@
-import * as Config from "effect/Config";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -10,8 +10,10 @@ import {
   sandboxFolderNameLength,
   sandboxFolderPrefix,
 } from "../sandbox-folder-name.ts";
-import { fileCommandRunner } from "./file-command.ts";
-import { readRecord, writeRecord } from "./record.ts";
+import type { BaseFolder } from "./base-folder.ts";
+import { fileCommandRunner, shell } from "./file-command.ts";
+import { readRecord } from "./record.ts";
+import type { SandboxRecord } from "./record.ts";
 import { isWithin, withCanonicalParent } from "./workspace.ts";
 
 export interface SandboxAccess {
@@ -20,26 +22,19 @@ export interface SandboxAccess {
   readonly workspaceRoot: string;
 }
 
+class FoldersNotRemoved extends Data.TaggedError("FoldersNotRemoved")<{
+  readonly folders: readonly string[];
+  readonly stderr: string;
+}> {
+  override get message() {
+    return `seatbelt: cannot remove ${this.folders.map((folder) => JSON.stringify(folder)).join(", ")}: ${this.stderr.trim()}`;
+  }
+}
+
 const ownName = new RegExp(
   `^${sandboxFolderPrefix}[\\dA-Za-z]{${sandboxFolderNameLength}}$`,
   "u"
 );
-
-const systemTemp = Config.String("TMPDIR").pipe(
-  Config.orElse(() => Config.String("TMP")),
-  Config.orElse(() => Config.String("TEMP")),
-  Config.withDefault("/tmp"),
-  Config.map((folder) =>
-    folder.length > 1 && folder.endsWith("/") ? folder.slice(0, -1) : folder
-  )
-);
-
-const baseFolder = (config: SeatbeltConfig) =>
-  Effect.gen(function* base() {
-    return Option.isSome(config.baseDir)
-      ? config.baseDir.value
-      : yield* systemTemp;
-  });
 
 export const foldersOf = (config: SeatbeltConfig, root: string) =>
   Effect.gen(function* folders() {
@@ -66,48 +61,41 @@ export const leftoversOf = (
   return removeOnDestroy ? [root, workspace] : [root];
 };
 
-export const makeRoot = (config: SeatbeltConfig, access: SandboxAccess) =>
-  Effect.gen(function* makeRootFolder() {
-    const fs = yield* FileSystem.FileSystem;
-    const base = yield* baseFolder(config);
+export const makeRoot = Effect.fnUntraced(function* makeRootFolder(
+  base: string
+) {
+  const fs = yield* FileSystem.FileSystem;
 
-    yield* fs.makeDirectory(base, { recursive: true });
+  return yield* fs.realPath(
+    yield* fs.makeTempDirectory({
+      directory: base,
+      prefix: sandboxFolderPrefix,
+    })
+  );
+});
 
-    const root = yield* fs.realPath(
-      yield* fs.makeTempDirectory({
-        directory: base,
-        prefix: sandboxFolderPrefix,
-      })
-    );
+const ownedRoot = Effect.fnUntraced(function* findOwnedRoot(
+  base: BaseFolder,
+  id: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const real = yield* Effect.option(base());
 
-    yield* writeRecord(root, access);
+  const named =
+    Option.isSome(real) &&
+    path.isAbsolute(id) &&
+    path.dirname(id) === real.value &&
+    ownName.test(path.basename(id));
 
-    return root;
-  });
+  if (!named) {
+    return false;
+  }
 
-const ownedRoot = (config: SeatbeltConfig, id: string) =>
-  Effect.gen(function* findOwnedRoot() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
+  const info = yield* fs.lstat(id).pipe(Effect.option);
 
-    const base = yield* fs
-      .realPath(yield* baseFolder(config))
-      .pipe(Effect.option);
-
-    const named =
-      Option.isSome(base) &&
-      path.isAbsolute(id) &&
-      path.dirname(id) === base.value &&
-      ownName.test(path.basename(id));
-
-    if (!named) {
-      return false;
-    }
-
-    const info = yield* fs.lstat(id).pipe(Effect.option);
-
-    return Option.isSome(info) && info.value.type === "Directory";
-  });
+  return Option.isSome(info) && info.value.type === "Directory";
+});
 
 const typeIfThere = (path: string) =>
   Effect.gen(function* typeOf() {
@@ -122,46 +110,72 @@ const typeIfThere = (path: string) =>
     );
   });
 
-const isIntact = (config: SeatbeltConfig, root: string) =>
-  Effect.gen(function* intact() {
-    const path = yield* Path.Path;
-    const { home, temp, workspace } = yield* foldersOf(config, root);
+const isIntact = Effect.fnUntraced(function* intact(
+  config: SeatbeltConfig,
+  root: string
+) {
+  const path = yield* Path.Path;
+  const { home, temp, workspace } = yield* foldersOf(config, root);
 
-    const folders = [home, temp, workspace].filter((folder) =>
-      isWithin(path, root, folder)
-    );
+  const inRoot = isWithin(path, root, workspace);
 
-    const types = yield* Effect.all(folders.map(typeIfThere));
+  const [homeType, tempType, workspaceType, appleDouble] = yield* Effect.all([
+    typeIfThere(home),
+    typeIfThere(temp),
+    typeIfThere(workspace),
+    typeIfThere(path.join(path.dirname(root), `._${path.basename(root)}`)),
+  ]);
 
-    const appleDouble = yield* typeIfThere(
-      path.join(path.dirname(root), `._${path.basename(root)}`)
-    );
+  return (
+    Option.isNone(appleDouble) &&
+    (!inRoot || Option.contains(workspaceType, "Directory")) &&
+    [homeType, tempType].every(
+      (type) => Option.getOrElse(type, () => "Directory") === "Directory"
+    )
+  );
+});
 
-    return (
-      Option.isNone(appleDouble) &&
-      types.every(
-        (type) => Option.getOrElse(type, () => "Directory") === "Directory"
-      )
-    );
-  });
+export const existingRoot = Effect.fnUntraced(function* findExistingRoot(
+  config: SeatbeltConfig,
+  base: BaseFolder,
+  id: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
 
-export const existingRoot = (config: SeatbeltConfig, id: string) =>
-  Effect.gen(function* findExistingRoot() {
-    if (!(yield* ownedRoot(config, id)) || !(yield* isIntact(config, id))) {
-      return Option.none<SandboxAccess>();
-    }
+  if (!(yield* ownedRoot(base, id)) || !(yield* isIntact(config, id))) {
+    return Option.none<SandboxRecord>();
+  }
 
-    return yield* readRecord(id);
-  });
+  const workspace = Option.isSome(config.dir)
+    ? yield* Effect.option(fs.realPath(config.dir.value))
+    : Option.some(path.join(id, "workspace"));
 
-export const removeFolders = (folders: readonly string[]) =>
-  Effect.gen(function* remove() {
-    const own = yield* Effect.all(folders.map(withCanonicalParent));
+  return (yield* readRecord(id)).pipe(
+    Option.filter(
+      (record) =>
+        Option.contains(workspace, record.workspace) &&
+        record.removeOnDestroy === config.removeOnDestroy
+    )
+  );
+});
 
-    const removeOwn = fileCommandRunner(
-      fileProfile({ folders: own, linkFree: [], pinned: [], unreadable: [] }),
-      "/"
-    );
+export const removeFolders = Effect.fnUntraced(function* remove(
+  folders: readonly string[]
+) {
+  const own = yield* Effect.all(folders.map(withCanonicalParent));
 
-    yield* removeOwn(["/bin/rm", "-rf", "--", ...own]);
-  }).pipe(Effect.ignore);
+  const removeOwn = fileCommandRunner(
+    fileProfile({ folders: own, linkFree: [], pinned: [], unreadable: [] }),
+    "/"
+  );
+
+  yield* removeOwn(
+    shell('chmod -R u+rwx -- "$@" 2>/dev/null; rm -rf -- "$@"', own)
+  ).pipe(
+    Effect.filterOrFail(
+      ({ exitCode }) => exitCode === 0,
+      ({ stderr }) => new FoldersNotRemoved({ folders: own, stderr })
+    )
+  );
+});

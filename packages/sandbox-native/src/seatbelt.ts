@@ -19,6 +19,8 @@ import * as Result from "effect/Result";
 import { unsupportedPlatform } from "./availability.ts";
 import { decodeOptions } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
+import { pinnedBaseFolder } from "./sandbox/base-folder.ts";
+import type { BaseFolder } from "./sandbox/base-folder.ts";
 import { acceptBridges, runBridgeProvisioner } from "./sandbox/bridges.ts";
 import { capabilitiesOf, makeHandle, providerName } from "./sandbox/handle.ts";
 import { ProxyService, startRuntime } from "./sandbox/runtime.ts";
@@ -48,7 +50,11 @@ const isDenied = (
   return decision === "deny" && !needsApproval;
 };
 
-const createSandbox = (config: SeatbeltConfig, input: SandboxCreateInput) =>
+const createSandbox = (
+  config: SeatbeltConfig,
+  base: BaseFolder,
+  input: SandboxCreateInput
+) =>
   Effect.gen(function* createWithSharedProxy() {
     const proxy = yield* ProxyService;
 
@@ -59,14 +65,15 @@ const createSandbox = (config: SeatbeltConfig, input: SandboxCreateInput) =>
         workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
         writeWorkspace: !isDenied(input.policy, "fileWrite"),
       },
+      base,
     });
   });
 
-const reopenSandbox = (config: SeatbeltConfig, id: string) =>
+const reopenSandbox = (config: SeatbeltConfig, base: BaseFolder, id: string) =>
   Effect.gen(function* reopenWithSharedProxy() {
     const proxy = yield* ProxyService;
 
-    return Option.getOrUndefined(yield* resumeSandbox(config, proxy, id));
+    return Option.getOrUndefined(yield* resumeSandbox(config, base, proxy, id));
   });
 
 /**
@@ -95,6 +102,7 @@ export const seatbeltSandbox: (
   }
 
   const config = Result.getOrThrow(decodeOptions(options));
+  const base = pinnedBaseFolder(config);
 
   const { run, runtime } = startRuntime();
   const handles = new Map<string, Promise<SandboxHandle | undefined>>();
@@ -149,7 +157,7 @@ export const seatbeltSandbox: (
     input: SandboxCreateInput,
     onDestroyed?: () => void
   ) => {
-    const sandbox = await run(createSandbox(config, input), input.signal);
+    const sandbox = await run(createSandbox(config, base, input), input.signal);
 
     const handle = track(sandbox, input.env ?? {}, onDestroyed);
 
@@ -204,7 +212,7 @@ export const seatbeltSandbox: (
       const known = handles.get(id);
 
       if (known === undefined) {
-        await run(removeSandbox(config, id), signal);
+        await run(removeSandbox(config, base, id), signal);
 
         return;
       }
@@ -221,8 +229,8 @@ export const seatbeltSandbox: (
         return (await known) ?? null;
       }
 
-      const opening = run(reopenSandbox(config, id), signal).then((sandbox) =>
-        sandbox === undefined ? undefined : track(sandbox, {})
+      const opening = run(reopenSandbox(config, base, id), signal).then(
+        (sandbox) => (sandbox === undefined ? undefined : track(sandbox, {}))
       );
 
       return (await settle(id, opening)) ?? null;

@@ -20,6 +20,7 @@ import { fileProfile, seatbeltProfile } from "../profile.ts";
 import type { Network } from "../profile.ts";
 import type { SharedProxy } from "../proxy.ts";
 import { isRelativePattern } from "../write-deny.ts";
+import type { BaseFolder } from "./base-folder.ts";
 import { fileCommandRunner, shell } from "./file-command.ts";
 import {
   existingRoot,
@@ -29,6 +30,7 @@ import {
   removeFolders,
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
+import { writeRecord } from "./record.ts";
 import { makeFolderWatch } from "./watch.ts";
 import {
   addedWriteFolders,
@@ -64,7 +66,8 @@ const prepareScript = [
 
 const prepareFolders = (
   { home, root, temp, workspace }: Effect.Success<ReturnType<typeof foldersOf>>,
-  keychain: boolean
+  keychain: boolean,
+  isNew: boolean
 ) =>
   Effect.gen(function* prepare() {
     const fs = yield* FileSystem.FileSystem;
@@ -94,7 +97,7 @@ const prepareFolders = (
         path.join(library, "Keychains"),
         temp,
         library,
-        ...(inRoot ? [workspace] : []),
+        ...(inRoot && isNew ? [workspace] : []),
       ])
     );
 
@@ -104,7 +107,7 @@ const prepareFolders = (
       );
     }
 
-    if (!inRoot) {
+    if (!inRoot && isNew) {
       yield* fs.makeDirectory(workspace, { recursive: true });
     }
 
@@ -207,165 +210,183 @@ const proxyNetwork = (address: NetAddress.SocketAddress) =>
     : { _tag: "Proxy", port: address.port }) satisfies Network;
 
 export type Place =
-  | { readonly _tag: "New"; readonly access: SandboxAccess }
+  | {
+      readonly _tag: "New";
+      readonly access: SandboxAccess;
+      readonly base: BaseFolder;
+    }
   | {
       readonly _tag: "Existing";
       readonly access: SandboxAccess;
       readonly root: string;
     };
 
-export const makeSandbox = (
+const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
+  Exit.isFailure(exit) ? Effect.ignore(removeFolders([root])) : Effect.void;
+
+export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   options: SeatbeltConfig,
   proxy: SharedProxy,
   place: Place
-) =>
-  Effect.gen(function* createSandbox() {
-    const scope = yield* Scope.make("sequential");
+) {
+  const scope = yield* Scope.make("sequential");
 
-    const bridgePorts = new Set<number>();
+  const bridgePorts = new Set<number>();
 
-    return yield* Effect.gen(function* attachThenBuild() {
-      const { access } = place;
+  return yield* Effect.gen(function* attachThenBuild() {
+    const { access } = place;
 
-      const network = access.network
-        ? yield* proxy
-            .attach(
-              { ...options.policy, bridgePorts: () => [...bridgePorts] },
-              { _tag: "Tcp" }
-            )
-            .pipe(Effect.map((channel) => proxyNetwork(channel.address)))
-        : offline;
+    const network = access.network
+      ? yield* proxy
+          .attach(
+            { ...options.policy, bridgePorts: () => [...bridgePorts] },
+            { _tag: "Tcp" }
+          )
+          .pipe(Effect.map((channel) => proxyNetwork(channel.address)))
+      : offline;
 
-      const config = yield* preparedConfig(options);
+    const config = yield* preparedConfig(options);
 
-      const root =
-        place._tag === "New" ? yield* makeRoot(config, access) : place.root;
+    const root =
+      place._tag === "New"
+        ? yield* Effect.acquireRelease(
+            Effect.flatMap(place.base(), makeRoot),
+            rollBack
+          )
+        : place.root;
 
-      const folders = yield* foldersOf(config, root);
+    const folders = yield* foldersOf(config, root);
 
-      yield* Effect.addFinalizer(() =>
-        removeFolders(leftoversOf(config, folders))
-      );
-
-      const { home, temp, workspace } = yield* prepareFolders(
-        folders,
-        config.keychain
-      );
-
-      const host = yield* hostVariables([
-        ...keptHostVariables,
-        ...config.passEnv,
-      ]);
-
-      const unreadable = [
-        ...new Set([
-          ...config.denyFiles,
-          ...(yield* Effect.all(config.denyFiles.map(canonicalPath))),
-        ]),
-      ];
-
-      const own = [workspace, home, temp];
-
-      const added = yield* addedWriteFolders(config.allowWrite, own);
-
-      const listed = added.map(({ resolved }) => resolved);
-
-      const writable = [
-        ...(access.writeWorkspace ? [workspace] : []),
-        home,
-        temp,
-      ];
-
-      const linkFree = [
-        ...new Set([
-          ...listed,
-          ...added.map(({ written }) => written),
-          ...Option.toArray(config.dir),
-        ]),
-      ];
-
-      const hostRoots = [
-        ...(Option.isSome(config.dir) && access.writeWorkspace
-          ? [workspace]
-          : []),
-        ...listed,
-      ];
-
-      const deniedPaths = config.denyWrite.filter(
-        (entry) => !isRelativePattern(entry)
-      );
-
-      const profile = seatbeltProfile({
-        allowWrite: listed,
-        keychain: config.keychain,
-        pinned: own,
-        writeDenied: {
-          except: [home, temp],
-          paths: [
-            ...new Set([
-              ...deniedPaths,
-              ...(yield* Effect.all(deniedPaths.map(canonicalPath))),
-            ]),
-          ],
-          patterns: config.denyWrite.filter(isRelativePattern),
-          roots: hostRoots,
-        },
-        linkFree,
-        network,
-        unreadable,
-        writable,
-      });
-
-      const file = fileCommandRunner(
-        fileProfile({
-          folders: own,
-          pinned: own,
-          linkFree,
-          unreadable,
-        }),
-        temp
-      );
-
-      const paths = yield* makeWorkspacePaths(
-        access.workspaceRoot,
-        workspace,
-        home,
-        unreadable
-      );
-
-      const commands = yield* Scope.fork(scope, "parallel");
-
-      const watch = yield* makeFolderWatch(commands, paths);
-
-      const runner: CommandRunner = {
-        commands,
-        config,
-        home,
-        host,
-        paths,
-        network,
-        profile,
-        temp,
-        workspace,
-      };
-
-      return {
-        destroy: Scope.close(scope, Exit.void),
-        start: (command: string, settings: CommandSettings) =>
-          startCommand(runner, command, settings),
-        watch,
-        bridgePorts,
-        file,
-        network,
-        paths,
-        root,
-        workspace,
-      };
-    }).pipe(
-      Scope.provide(scope),
-      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
+    const { home, temp, workspace } = yield* prepareFolders(
+      folders,
+      config.keychain,
+      place._tag === "New"
     );
-  });
+
+    if (place._tag === "New") {
+      yield* writeRecord(root, {
+        ...access,
+        removeOnDestroy: config.removeOnDestroy,
+        workspace,
+      });
+    }
+
+    const host = yield* hostVariables([
+      ...keptHostVariables,
+      ...config.passEnv,
+    ]);
+
+    const unreadable = [
+      ...new Set([
+        ...config.denyFiles,
+        ...(yield* Effect.all(config.denyFiles.map(canonicalPath))),
+      ]),
+    ];
+
+    const own = [workspace, home, temp];
+
+    const added = yield* addedWriteFolders(config.allowWrite, own);
+
+    const listed = added.map(({ resolved }) => resolved);
+
+    const writable = [
+      ...(access.writeWorkspace ? [workspace] : []),
+      home,
+      temp,
+    ];
+
+    const linkFree = [
+      ...new Set([
+        ...listed,
+        ...added.map(({ written }) => written),
+        ...Option.toArray(config.dir),
+      ]),
+    ];
+
+    const hostRoots = [
+      ...(Option.isSome(config.dir) && access.writeWorkspace
+        ? [workspace]
+        : []),
+      ...listed,
+    ];
+
+    const deniedPaths = config.denyWrite.filter(
+      (entry) => !isRelativePattern(entry)
+    );
+
+    const profile = seatbeltProfile({
+      allowWrite: listed,
+      keychain: config.keychain,
+      pinned: own,
+      writeDenied: {
+        except: [home, temp],
+        paths: [
+          ...new Set([
+            ...deniedPaths,
+            ...(yield* Effect.all(deniedPaths.map(canonicalPath))),
+          ]),
+        ],
+        patterns: config.denyWrite.filter(isRelativePattern),
+        roots: hostRoots,
+      },
+      linkFree,
+      network,
+      unreadable,
+      writable,
+    });
+
+    const file = fileCommandRunner(
+      fileProfile({
+        folders: own,
+        pinned: own,
+        linkFree,
+        unreadable,
+      }),
+      temp
+    );
+
+    const paths = yield* makeWorkspacePaths(
+      access.workspaceRoot,
+      workspace,
+      home,
+      unreadable
+    );
+
+    const commands = yield* Scope.fork(scope, "parallel");
+
+    const watch = yield* makeFolderWatch(commands, paths);
+
+    const runner: CommandRunner = {
+      commands,
+      config,
+      home,
+      host,
+      paths,
+      network,
+      profile,
+      temp,
+      workspace,
+    };
+
+    return {
+      destroy: Scope.close(scope, Exit.void).pipe(
+        Effect.andThen(removeFolders(leftoversOf(config, folders)))
+      ),
+      start: (command: string, settings: CommandSettings) =>
+        startCommand(runner, command, settings),
+      watch,
+      bridgePorts,
+      file,
+      network,
+      paths,
+      root,
+      workspace,
+    };
+  }).pipe(
+    Scope.provide(scope),
+    Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
+  );
+});
 
 export type Sandbox = Effect.Success<ReturnType<typeof makeSandbox>>;
 
@@ -376,33 +397,36 @@ const expanded = (config: SeatbeltConfig) =>
     return expandHome(config, yield* directories.home);
   });
 
-export const resumeSandbox = (
+export const resumeSandbox = Effect.fnUntraced(function* resume(
   options: SeatbeltConfig,
+  base: BaseFolder,
   proxy: SharedProxy,
   id: string
-) =>
-  Effect.gen(function* resume() {
-    const access = yield* existingRoot(yield* expanded(options), id);
+) {
+  const record = yield* existingRoot(yield* expanded(options), base, id);
 
-    if (Option.isNone(access)) {
-      return Option.none<Sandbox>();
-    }
+  if (Option.isNone(record)) {
+    return Option.none<Sandbox>();
+  }
 
-    return Option.some(
-      yield* makeSandbox(options, proxy, {
-        _tag: "Existing",
-        access: access.value,
-        root: id,
-      })
-    );
-  });
+  return Option.some(
+    yield* makeSandbox(options, proxy, {
+      _tag: "Existing",
+      access: record.value,
+      root: id,
+    })
+  );
+});
 
-export const removeSandbox = (options: SeatbeltConfig, id: string) =>
-  Effect.gen(function* remove() {
-    const config = yield* expanded(options);
-    const access = yield* existingRoot(config, id);
+export const removeSandbox = Effect.fnUntraced(function* remove(
+  options: SeatbeltConfig,
+  base: BaseFolder,
+  id: string
+) {
+  const config = yield* expanded(options);
+  const record = yield* existingRoot(config, base, id);
 
-    if (Option.isSome(access)) {
-      yield* removeFolders(leftoversOf(config, yield* foldersOf(config, id)));
-    }
-  });
+  if (Option.isSome(record)) {
+    yield* removeFolders(leftoversOf(config, yield* foldersOf(config, id)));
+  }
+});

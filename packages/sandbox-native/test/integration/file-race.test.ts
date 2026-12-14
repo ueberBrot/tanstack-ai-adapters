@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import {
@@ -220,7 +221,7 @@ describe.skipIf(!onMacos)(
       const victim = `${folders.root}/victim`;
       const provider = seatbeltSandbox({ baseDir: `${folders.root}/boxes` });
 
-      const lost = await Promise.all(
+      const trials = await Promise.all(
         Array.from({ length: swapTrials }, async (_trialSlot, trial) => {
           const files = Array.from(
             { length: 30 },
@@ -250,7 +251,7 @@ describe.skipIf(!onMacos)(
 
           await pause(300);
 
-          await box.destroy();
+          const [destroyed] = await Promise.allSettled([box.destroy()]);
 
           await pause(50);
 
@@ -264,11 +265,24 @@ describe.skipIf(!onMacos)(
             })
           );
 
-          return files.length - left;
+          return {
+            destroyed:
+              destroyed?.status === "rejected" &&
+              Predicate.isTagged(destroyed.reason, "FoldersNotRemoved")
+                ? "FoldersNotRemoved"
+                : destroyed?.status,
+            lost: files.length - left,
+          };
         })
       );
 
-      expect(lost).toStrictEqual(lost.map(() => 0));
+      expect(trials).toStrictEqual(
+        trials.map(({ destroyed }) => ({
+          destroyed:
+            destroyed === "fulfilled" ? "fulfilled" : "FoldersNotRemoved",
+          lost: 0,
+        }))
+      );
     });
   }
 );
