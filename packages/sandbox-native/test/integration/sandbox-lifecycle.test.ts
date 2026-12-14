@@ -4,6 +4,7 @@ import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Socket from "effect/socket/Socket";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
@@ -57,6 +58,7 @@ const bugModelOnly = [
   "move_denied_out",
   "orphan_request",
   "orphan_through",
+  "remove_moved_match",
   "tamper_record",
   "write_denied",
   "write_other_sandbox",
@@ -283,6 +285,41 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
     destroy,
     fileIn,
     trace,
+    destroyKeepingMoved: async (box: Box) => {
+      const folder = `${boxOf(box).id}/home/moved`;
+      const moved = `${folder}/${deniedName}`;
+
+      const [destroyed] = await Promise.allSettled([boxOf(box).destroy()]);
+
+      destroys.set(box, 1);
+
+      trace.step("destroy", [box], {
+        [`command[${box}]`]: "Idle",
+        [`destroys[${box}]`]: 1,
+        [`phase[${box}]`]: "Destroyed",
+      });
+
+      const text = await readHostFile(moved);
+
+      if (text !== "kept\n") {
+        trace.step("remove_moved_match", [box]);
+      }
+
+      expect({
+        destroyed:
+          destroyed?.status === "rejected" &&
+          Predicate.isTagged(destroyed.reason, "FoldersNotRemoved"),
+        text,
+      }).toStrictEqual({ destroyed: true, text: "kept\n" });
+
+      await onHost(
+        Effect.gen(function* takeBack() {
+          const fs = yield* FileSystem.FileSystem;
+
+          yield* fs.rename(folder, fileIn("home-bound"));
+        })
+      );
+    },
     create: async (box: Box, networkDenied = false, prov: Prov = "p1") => {
       if (!proxyUp) {
         trace.step("start_proxy", { proxy: "Up" });
@@ -496,6 +533,12 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       }
 
       expect(below).toBe("kept\n");
+
+      const { exitCode } = await boxOf(box).process.exec(
+        `mv ${quote(fileIn("home-bound"))} "$HOME/moved"`
+      );
+
+      expect(exitCode).toBe(0);
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
@@ -733,6 +776,8 @@ describe.skipIf(process.platform !== "darwin")(
 
         await writeHostFile(run.deniedBelow(), "kept\n");
 
+        await writeHostFile(run.fileIn(`home-bound/${deniedName}`), "kept\n");
+
         await run.create("b1", true);
 
         const before = await run.recordOf("b1");
@@ -746,7 +791,7 @@ describe.skipIf(process.platform !== "darwin")(
           writeDenied(run.deniedFile()),
         ]);
 
-        await run.destroy("b1");
+        await run.destroyKeepingMoved("b1");
 
         await orphan.go();
 

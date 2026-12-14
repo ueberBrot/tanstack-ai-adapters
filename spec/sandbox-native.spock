@@ -104,6 +104,9 @@ const LOCAL_BINDING: Bool;
 // command moves a folder above a match to its temp folder, changes the match there and moves
 // the folder back. True only in a bug model.
 const PATTERNS_ONLY_IN_ROOTS: Bool;
+// destroy() removes a filesystem.denyWrite match that a command moved to the sandbox's home or
+// temp folder. True only in a bug model.
+const REMOVE_MOVED_MATCH: Bool;
 // A provider denies writes only to the sandbox folders in its own baseDir, so a command
 // writes the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
 // True only in a bug model.
@@ -464,6 +467,17 @@ impl State {
         }
     }
 
+    // destroy() removes a folder above a filesystem.denyWrite match that a command moved to the
+    // sandbox's home or temp folder, and the match with it. Possible only in a bug model.
+    action remove_moved_match(self, b: Box) -> State {
+        require REMOVE_MOVED_MATCH;
+        require self.phase[b] == Destroyed;
+        Self {
+            ..self,
+            denied_written: self.denied_written.update(b, true),
+        }
+    }
+
     // A command, or a process that left its group, writes the folder of sandbox `t` of another
     // provider through a filesystem.allowWrite entry that holds that provider's baseDir.
     // Possible only in a bug model.
@@ -541,6 +555,7 @@ impl State {
                 self.resume(b),
                 self.write_denied(b),
                 self.move_denied_out(b),
+                self.remove_moved_match(b),
             },
             any b: Box,
             t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
@@ -870,6 +885,7 @@ model provider {
     const TAMPER_RECORD = false;
     const WRITE_DENIED = false;
     const PATTERNS_ONLY_IN_ROOTS = false;
+    const REMOVE_MOVED_MATCH = false;
     const LOCAL_BINDING = false;
     const OWN_BASE_ONLY = false;
     const BASE_FOLLOWS_LINK = false;
@@ -1024,6 +1040,16 @@ model local_binding {
 model patterns_only_in_roots {
     ..provider;
     const PATTERNS_ONLY_IN_ROOTS = true;
+    invariants = [State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(State::denied_paths_unchanged);
+}
+
+// A command moves a folder above a filesystem.denyWrite match to its home folder, and destroy()
+// removes the match with the home folder.
+model remove_moved_match {
+    ..provider;
+    const REMOVE_MOVED_MATCH = true;
     invariants = [State::denied_paths_unchanged];
     step_properties = [];
     expect = invariant(State::denied_paths_unchanged);
