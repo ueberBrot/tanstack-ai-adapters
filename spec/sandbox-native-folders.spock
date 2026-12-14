@@ -1,0 +1,498 @@
+// The folders of a native sandbox across provider.create(), resume() and destroy()
+// (packages/sandbox-native), as one host process sees them.
+//
+// A sandbox lives in a folder that create() makes in baseDir. Its workspace is a clone folder
+// in it, or the host folder that dir names. create() writes a record into the sandbox folder:
+// the mount and whether destroy() removes it. resume() and destroy() by id read that record.
+// The user's files in dir and in a clone workspace must survive every call except a
+// destroy() whose record says removeOnDestroy. A call can fail or see its signal abort at any
+// step, and several providers with their own options may share one baseDir.
+
+type Box;
+
+type Dir;
+
+type Prov;
+
+// A failed or aborted create() or resume() removes the folders that destroy() removes, also
+// a dir that was there before. True only in a bug model.
+const ROLL_BACK_LIKE_DESTROY: Bool;
+// create() arms the removal of its new sandbox folder only after it wrote the record, so an
+// abort in between leaves the folder behind. True only in a bug model.
+const LATE_ROLLBACK: Bool;
+// resume() and destroy() by id take the mount and removeOnDestroy from the provider's current
+// options, not from the record. True only in a bug model.
+const OPTIONS_OVER_RECORD: Bool;
+// resume() makes a clone workspace again when the user moved it away. True only in a bug model.
+const RECREATE_WORKSPACE: Bool;
+// resume() hands back a handle that destroy() is closing. True only in a bug model.
+const HAND_BACK_CLOSING: Bool;
+// A call whose signal has aborted still destroys or hands back a sandbox. True only in a bug
+// model.
+const IGNORE_ABORT: Bool;
+// destroy() resolves although a folder that a command made read-only is still there. True
+// only in a bug model.
+const KEEP_LOCKED: Bool;
+
+type Mount =
+    | Clone
+    | Direct(Dir)
+
+struct Rec {
+    mount: Mount,
+    remove: Bool,
+}
+
+type Folder =
+    | Unused
+    // create() made the folder and has not written the record yet.
+    | Bare
+    | Recorded(Rec)
+    | Gone
+
+type DirState =
+    | Kept
+    // destroy() removed dir, and a later create() made it again without the user's files.
+    | Empty
+    | Removed
+
+type Workspace =
+    | NoFiles
+    | Files
+    // The user moved the clone workspace out of the sandbox folder.
+    | Moved
+    // resume() made an empty clone workspace where the user's files were.
+    | Recreated
+
+// What one provider's process knows of a sandbox.
+type Slot =
+    | Free
+    | Creating
+    | Resuming(Rec)
+    | Live(Rec)
+    | Closing(Rec)
+
+struct Life {
+    options: Map<Prov, Rec>,
+    folder: Map<Box, Folder>,
+    workspace: Map<Box, Workspace>,
+    // A command made a folder of the sandbox read-only.
+    locked: Map<Box, Bool>,
+    dirs: Map<Dir, DirState>,
+    // A destroy() removed dir under a record that says removeOnDestroy.
+    consented: Map<Dir, Bool>,
+    slot: Map<Prov, Map<Box, Slot>>,
+    // resume() handed back a handle that destroy() closes.
+    dead: Bool,
+    // A call with an aborted signal destroyed or handed back a sandbox.
+    aborted_acted: Bool,
+    // destroy() resolved, but a folder it removes is still there.
+    left_behind: Map<Box, Bool>,
+}
+
+fn records() -> Set<Rec> {
+    let mounts: Set<Mount> = {Clone} | {Direct(d) for d: Dir};
+    {Rec { mount: m, remove: r } for m in mounts, r in {true, false}}
+}
+
+impl Life {
+    action init() -> Life {
+        let options = one_of(maps({p for p: Prov}, records()));
+        Life {
+            options,
+            folder: {b -> Unused for b: Box},
+            workspace: {b -> NoFiles for b: Box},
+            locked: {b -> false for b: Box},
+            dirs: {d -> Kept for d: Dir},
+            consented: {d -> false for d: Dir},
+            slot: {p -> {b -> Free for b: Box} for p: Prov},
+            dead: false,
+            aborted_acted: false,
+            left_behind: {b -> false for b: Box},
+        }
+    }
+
+    fn with_slot(self, p: Prov, b: Box, s: Slot) -> Life {
+        Life {
+            ..self,
+            slot: self.slot.update(p, self.slot[p].update(b, s)),
+        }
+    }
+
+    // A caller learns an id only when create() resolves.
+    fn known(self, b: Box) -> Bool {
+        all p: Prov {
+            self.slot[p][b] != Creating
+        }
+    }
+
+    // The record matches the provider's options, and the workspace it names is there.
+    fn opens(self, p: Prov, b: Box) -> Bool {
+        match self.folder[b] {
+            Recorded(r) => r == self.options[p]
+            && match r.mount {
+                Clone => self.workspace[b] == Files,
+                Direct(d) => self.dirs[d] != Removed,
+            },
+            Unused => false,
+            Bare => false,
+            Gone => false,
+        }
+    }
+
+    // A destroy() of sandbox `b`: the user agreed to lose dir if the record on disk says
+    // removeOnDestroy for it.
+    fn consent(self, b: Box) -> Life {
+        match self.folder[b] {
+            Recorded(r) => match r.mount {
+                Direct(d) => Life {
+                    ..self,
+                    consented: self.consented.update(d, self.consented[d] || r.remove),
+                },
+                Clone => self,
+            },
+            Unused => self,
+            Bare => self,
+            Gone => self,
+        }
+    }
+
+    // What destroy() removes under `r`: the sandbox folder, and with removeOnDestroy the
+    // workspace too. Without removeOnDestroy a clone keeps its folder and workspace.
+    fn remove(self, b: Box, r: Rec) -> Life {
+        let gone = r.remove || r.mount != Clone;
+        if gone && KEEP_LOCKED && self.locked[b] {
+            Life {
+                ..self,
+                left_behind: self.left_behind.update(b, true),
+            }
+        } else {
+            let dirs = match r.mount {
+                Direct(d) => if r.remove { self.dirs.update(d, Removed) } else { self.dirs },
+                Clone => self.dirs,
+            };
+            let workspace = if r.remove && self.workspace[b] == Files {
+                self.workspace.update(b, NoFiles)
+            } else {
+                self.workspace
+            };
+            Life {
+                ..self,
+                dirs,
+                workspace,
+                folder: if gone { self.folder.update(b, Gone) } else { self.folder },
+            }
+        }
+    }
+
+    // create() makes a new sandbox folder in baseDir.
+    action begin_create(self, p: Prov, b: Box) -> Life {
+        require self.folder[b] == Unused;
+        let next = self.with_slot(p, b, Creating);
+        Life {
+            ..next,
+            folder: self.folder.update(b, Bare),
+        }
+    }
+
+    // create() writes the record, and makes the clone workspace or dir.
+    action write_record(self, p: Prov, b: Box) -> Life {
+        require self.slot[p][b] == Creating;
+        require self.folder[b] == Bare;
+        let r = self.options[p];
+        Life {
+            ..self,
+            folder: self.folder.update(b, Recorded(r)),
+            workspace:
+                if r.mount == Clone { self.workspace.update(b, Files) } else { self.workspace },
+        }
+    }
+
+    action finish_create(self, p: Prov, b: Box) -> Life {
+        require self.slot[p][b] == Creating;
+        require let Recorded(r) = self.folder[b];
+        self.with_slot(p, b, Live(r))
+    }
+
+    // create() fails or its signal aborts. It removes the folder it made.
+    action fail_create(self, p: Prov, b: Box) -> Life {
+        require self.slot[p][b] == Creating;
+        let next = self.with_slot(p, b, Free);
+        match self.folder[b] {
+            Recorded(r) => if ROLL_BACK_LIKE_DESTROY {
+                next.remove(b, r)
+            } else {
+                Life {
+                    ..next,
+                    folder: self.folder.update(b, Gone),
+                    workspace: self.workspace.update(b, NoFiles),
+                }
+            },
+            Bare => if LATE_ROLLBACK {
+                next
+            } else {
+                Life {
+                    ..next,
+                    folder: self.folder.update(b, Gone),
+                }
+            },
+            Unused => next,
+            Gone => next,
+        }
+    }
+
+    // resume() reads the record of a sandbox that this process does not hold.
+    action begin_resume(self, p: Prov, b: Box) -> Life {
+        require self.slot[p][b] == Free;
+        require self.known(b);
+        require let Recorded(r) = self.folder[b];
+        if self.opens(p, b) {
+            self.with_slot(p, b, Resuming(r))
+        } else {
+            require OPTIONS_OVER_RECORD || RECREATE_WORKSPACE;
+            require OPTIONS_OVER_RECORD || r == self.options[p];
+            require RECREATE_WORKSPACE || r.mount != Clone || self.workspace[b] == Files;
+            require match r.mount {
+                Direct(d) => self.dirs[d] != Removed,
+                Clone => true,
+            };
+            let next = self.with_slot(p, b, Resuming(self.options[p]));
+            if self.workspace[b] == Moved {
+                Life {
+                    ..next,
+                    workspace: self.workspace.update(b, Recreated),
+                }
+            } else {
+                next
+            }
+        }
+    }
+
+    // resume() finds no sandbox that matches the provider's options, and resolves with null.
+    action resume_null(self, p: Prov, b: Box) -> Life {
+        require self.slot[p][b] == Free;
+        require self.known(b);
+        require !self.opens(p, b);
+        self
+    }
+
+    action finish_resume(self, p: Prov, b: Box) -> Life {
+        require let Resuming(r) = self.slot[p][b];
+        self.with_slot(p, b, Live(r))
+    }
+
+    // resume() fails or its signal aborts. It removes nothing.
+    action fail_resume(self, p: Prov, b: Box) -> Life {
+        require let Resuming(r) = self.slot[p][b];
+        let next = self.with_slot(p, b, Free);
+        if ROLL_BACK_LIKE_DESTROY { next.remove(b, r) } else { next }
+    }
+
+    // destroy() starts. From now on resume() waits for it.
+    action begin_destroy(self, p: Prov, b: Box) -> Life {
+        require let Live(r) = self.slot[p][b];
+        self.with_slot(p, b, Closing(r))
+    }
+
+    action finish_destroy(self, p: Prov, b: Box) -> Life {
+        require let Closing(r) = self.slot[p][b];
+        self.with_slot(p, b, Free).consent(b).remove(b, r)
+    }
+
+    // provider.destroy() of an id that this process does not hold removes what the record
+    // says, if the record matches the provider's options.
+    action destroy_by_id(self, p: Prov, b: Box) -> Life {
+        require self.slot[p][b] == Free;
+        require self.known(b);
+        require let Recorded(r) = self.folder[b];
+        if OPTIONS_OVER_RECORD {
+            self.consent(b).remove(b, self.options[p])
+        } else if self.opens(p, b) {
+            self.consent(b).remove(b, r)
+        } else {
+            self
+        }
+    }
+
+    // The user moves a clone workspace out of its sandbox folder.
+    action move_workspace(self, b: Box) -> Life {
+        require self.workspace[b] == Files;
+        Life {
+            ..self,
+            workspace: self.workspace.update(b, Moved),
+        }
+    }
+
+    // A command makes a folder in its workspace or home read-only.
+    action lock(self, p: Prov, b: Box) -> Life {
+        require let Live(_r) = self.slot[p][b];
+        Life {
+            ..self,
+            locked: self.locked.update(b, true),
+        }
+    }
+
+    // destroy() or a create() that replaces a sandbox of the same name, with a signal that
+    // has aborted.
+    action aborted_destroy(self, p: Prov, b: Box) -> Life {
+        require let Live(r) = self.slot[p][b];
+        if IGNORE_ABORT {
+            Life {
+                ..self.with_slot(p, b, Closing(r)),
+                aborted_acted: true,
+            }
+        } else {
+            self
+        }
+    }
+
+    // resume() of a sandbox this process holds, with a signal that has aborted.
+    action aborted_resume(self, p: Prov, b: Box) -> Life {
+        require let Live(_r) = self.slot[p][b];
+        Life {
+            ..self,
+            aborted_acted: IGNORE_ABORT,
+        }
+    }
+
+    // resume() while destroy() closes the sandbox. Possible only in a bug model.
+    action resume_closing(self, p: Prov, b: Box) -> Life {
+        require HAND_BACK_CLOSING;
+        require let Closing(_r) = self.slot[p][b];
+        Life {
+            ..self,
+            dead: true,
+        }
+    }
+
+    action next(self) -> Life {
+        any p: Prov,
+        b: Box {
+            self.begin_create(p, b),
+            self.write_record(p, b),
+            self.finish_create(p, b),
+            self.fail_create(p, b),
+            self.begin_resume(p, b),
+            self.resume_null(p, b),
+            self.finish_resume(p, b),
+            self.fail_resume(p, b),
+            self.begin_destroy(p, b),
+            self.finish_destroy(p, b),
+            self.destroy_by_id(p, b),
+            self.move_workspace(b),
+            self.lock(p, b),
+            self.aborted_destroy(p, b),
+            self.aborted_resume(p, b),
+            self.resume_closing(p, b),
+        }
+    }
+
+    // dir loses the user's files only through a destroy() whose record says removeOnDestroy.
+    fn user_files_kept(self) -> Bool {
+        all d: Dir {
+            self.dirs[d] == Kept || self.consented[d]
+        }
+    }
+
+    // Every sandbox folder without a record belongs to a create() that still runs.
+    fn no_stray_folder(self) -> Bool {
+        all b: Box {
+            self.folder[b] == Bare
+            ==> exists p: Prov {
+                self.slot[p][b] == Creating
+            }
+        }
+    }
+
+    fn no_recreated_workspace(self) -> Bool {
+        all b: Box {
+            self.workspace[b] != Recreated
+        }
+    }
+
+    fn no_dead_handle(self) -> Bool {
+        !self.dead
+    }
+
+    fn aborted_calls_act_on_nothing(self) -> Bool {
+        !self.aborted_acted
+    }
+
+    fn destroy_removes_its_folders(self) -> Bool {
+        all b: Box {
+            !self.left_behind[b]
+        }
+    }
+}
+
+model folders {
+    type Box = {b1, b2};
+    type Dir = {d1};
+    type Prov = {p1, p2};
+    const ROLL_BACK_LIKE_DESTROY = false;
+    const LATE_ROLLBACK = false;
+    const OPTIONS_OVER_RECORD = false;
+    const RECREATE_WORKSPACE = false;
+    const HAND_BACK_CLOSING = false;
+    const IGNORE_ABORT = false;
+    const KEEP_LOCKED = false;
+    init = Life::init;
+    next = Life::next;
+    invariants = [
+        Life::user_files_kept,
+        Life::no_stray_folder,
+        Life::no_recreated_workspace,
+        Life::no_dead_handle,
+        Life::aborted_calls_act_on_nothing,
+        Life::destroy_removes_its_folders,
+    ];
+    hidden = [Life::write_record];
+    symmetry = [Box];
+    deadlock = false;
+}
+
+// A failed create() of a sandbox on an existing dir with removeOnDestroy removes that dir.
+model roll_back_like_destroy {
+    ..folders;
+    const ROLL_BACK_LIKE_DESTROY = true;
+    expect = invariant(Life::user_files_kept);
+}
+
+// An abort between making the sandbox folder and writing its record leaves the folder.
+model late_rollback {
+    ..folders;
+    const LATE_ROLLBACK = true;
+    expect = invariant(Life::no_stray_folder);
+}
+
+// A provider whose dir names another project resumes and removes that project.
+model options_over_record {
+    ..folders;
+    const OPTIONS_OVER_RECORD = true;
+    expect = invariant(Life::user_files_kept);
+}
+
+// resume() makes an empty workspace where the user moved the old one away.
+model recreate_workspace {
+    ..folders;
+    const RECREATE_WORKSPACE = true;
+    expect = invariant(Life::no_recreated_workspace);
+}
+
+model hand_back_closing {
+    ..folders;
+    const HAND_BACK_CLOSING = true;
+    expect = invariant(Life::no_dead_handle);
+}
+
+model ignore_abort {
+    ..folders;
+    const IGNORE_ABORT = true;
+    expect = invariant(Life::aborted_calls_act_on_nothing);
+}
+
+model keep_locked {
+    ..folders;
+    const KEEP_LOCKED = true;
+    expect = invariant(Life::destroy_removes_its_folders);
+}
