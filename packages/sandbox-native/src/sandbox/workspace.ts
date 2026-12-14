@@ -26,8 +26,11 @@ export const isWithin = (path: Path.Path, parent: string, child: string) => {
 
 const caseFolded = (path: string) => path.normalize("NFD").toLowerCase();
 
-const isWithinOnDisk = (path: Path.Path, parent: string, child: string) =>
-  isWithin(path, caseFolded(parent), caseFolded(child));
+export const isWithinOnDisk = (
+  path: Path.Path,
+  parent: string,
+  child: string
+) => isWithin(path, caseFolded(parent), caseFolded(child));
 
 const isNotFound = (error: { readonly reason: { readonly _tag: string } }) =>
   error.reason._tag === "NotFound";

@@ -75,7 +75,7 @@ All options are optional. A path is absolute or starts with `~/`.
 | Option | What it does |
 | --- | --- |
 | `dir` | The host folder behind the workspace, as in `localProcessSandbox`. Commands run and write in it. Without it, each sandbox gets a new folder in `baseDir`. |
-| `baseDir` | The folder in which each sandbox gets its own folder, as in `localProcessSandbox`. Defaults to the system temp folder. It may be a symbolic link only in a folder that your process cannot write, such as `/tmp`, and must lead to the same folder for the provider's whole life. Otherwise `create()` fails. |
+| `baseDir` | The folder in which each sandbox gets its own folder, as in `localProcessSandbox`. Defaults to the system temp folder. It may be a symbolic link only in a folder that your process cannot write, such as `/tmp`, and must lead to the same folder for the provider's whole life. With `dir` and `removeOnDestroy: true`, it must lie outside `dir`, because `destroy()` would remove the sandbox's folder with `dir`. Otherwise `create()` fails. |
 | `removeOnDestroy` | Whether `destroy()` removes the workspace folder, as in `localProcessSandbox`. Defaults to `true` without `dir` and `false` with it. |
 | `scrubEnv` | Environment variables that no command gets, as in `localProcessSandbox`. The same as `secrets.deny.env`. |
 | `network.allow` | The hosts that commands may reach: `api.github.com`, `*.example.com` (all subdomains, not `example.com` itself) or an IP address. Ports are not part of an entry. Nothing is allowed by default. |

@@ -22,6 +22,7 @@ import type { SharedProxy } from "../proxy.ts";
 import { isRelativePattern } from "../write-deny.ts";
 import { BaseFolderMoved } from "./base-folder.ts";
 import type { BaseFolder } from "./base-folder.ts";
+import { outsideRemovedDir } from "./base-in-dir.ts";
 import { fileCommandRunner, shell } from "./file-command.ts";
 import {
   folderIdentity,
@@ -227,9 +228,12 @@ export type Place =
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? Effect.ignore(removeFolders([root])) : Effect.void;
 
-const newRoot = Effect.fnUntraced(function* makeRootInBase(base: BaseFolder) {
+const newRoot = Effect.fnUntraced(function* makeRootInBase(
+  config: SeatbeltConfig,
+  base: BaseFolder
+) {
   const path = yield* Path.Path;
-  const pinned = yield* base();
+  const pinned = yield* outsideRemovedDir(config, yield* base());
 
   const root = yield* Effect.acquireRelease(makeRoot(pinned), rollBack);
 
@@ -260,7 +264,7 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
     return { ...prepared, record, root: record.root };
   }
 
-  const root = yield* newRoot(place.base);
+  const root = yield* newRoot(config, place.base);
 
   const prepared = yield* prepareFolders(
     yield* foldersOf(root, config.dir),
