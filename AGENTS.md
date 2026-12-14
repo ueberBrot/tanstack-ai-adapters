@@ -37,4 +37,4 @@ Specs live in `spec/`. Read `vp exec spock skill` before you write or change a `
 
 ## Effect
 
-Before you write or change Effect code, read `packages/<package>/node_modules/effect/AGENTS.md` and follow it. It ships with the installed Effect version and links to `ai-docs/` next to it.
+Before you write or change Effect code, read `packages/<package>/node_modules/effect/AGENTS.md` and follow it.
