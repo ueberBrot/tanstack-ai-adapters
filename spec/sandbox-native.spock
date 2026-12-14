@@ -31,6 +31,13 @@
 // file there except the paths that filesystem.denyWrite names, also through a rename of a
 // folder above such a path.
 //
+// Several providers may run in one host process, each with its own baseDir. A
+// filesystem.allowWrite entry of one provider may hold the baseDir of another, so a command
+// could write the folders of the other provider's sandboxes, such as a workspace that the
+// other provider resumes later. The provider denies writes to every folder named like a
+// sandbox folder below an entry, except the sandbox's own folders. The spec lets every entry
+// hold every other provider's baseDir.
+//
 // Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
 // in requests to the hosts that the sandbox lists for that secret. The spec assumes a
@@ -42,6 +49,8 @@ type Box;
 type Host;
 
 type Secret;
+
+type Prov;
 
 // The proxy stops the moment any sandbox is destroyed. True only in a bug model.
 const STOP_ON_DESTROY: Bool;
@@ -75,6 +84,10 @@ const REUSE_PORT: Bool;
 const TAMPER_RECORD: Bool;
 // A command may write a path that filesystem.denyWrite names. True only in a bug model.
 const WRITE_DENIED: Bool;
+// A provider denies writes only to the sandbox folders in its own baseDir, so a command
+// writes the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
+// True only in a bug model.
+const OWN_BASE_ONLY: Bool;
 
 type Phase =
     | Absent
@@ -142,6 +155,10 @@ struct State {
     record: Map<Box, Set<Host>>,
     // A command of the sandbox changed a path that filesystem.denyWrite names.
     denied_written: Map<Box, Bool>,
+    // The provider that created the sandbox, in its own baseDir.
+    provider: Map<Box, Option<Prov>>,
+    // A command of another sandbox wrote the sandbox's folder.
+    written_by_other: Map<Box, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -169,6 +186,8 @@ impl State {
             granted: {b -> {} for b: Box},
             record: {b -> {} for b: Box},
             denied_written: {b -> false for b: Box},
+            provider: {b -> None for b: Box},
+            written_by_other: {b -> false for b: Box},
         }
     }
 
@@ -204,9 +223,11 @@ impl State {
         }
     }
 
-    // provider.create() resolves with a sandbox, its own allow-list and its own secrets.
+    // provider.create() of one of the providers resolves with a sandbox, its own allow-list
+    // and its own secrets.
     action create(self, b: Box) -> State {
         require self.phase[b] == Creating;
+        let provider = one_of({p for p: Prov});
         let allowed = one_of(hosts().subsets());
         let loopback = one_of({true, false});
         let secrets = one_of(maps({s for s: Secret}, rules()));
@@ -219,6 +240,7 @@ impl State {
             loopback: self.loopback.update(b, loopback),
             secrets: self.secrets.update(b, secrets),
             env: self.env.update(b, environment(secrets)),
+            provider: self.provider.update(b, Some(provider)),
         }
     }
 
@@ -368,6 +390,20 @@ impl State {
         }
     }
 
+    // A command, or a process that left its group, writes the folder of sandbox `t` of another
+    // provider through a filesystem.allowWrite entry that holds that provider's baseDir.
+    // Possible only in a bug model.
+    action write_other_sandbox(self, b: Box, t: Box) -> State {
+        require OWN_BASE_ONLY;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        require let Some(p) = self.provider[t];
+        require self.provider[b] != Some(p);
+        Self {
+            ..self,
+            written_by_other: self.written_by_other.update(t, true),
+        }
+    }
+
     // resume() opens a destroyed sandbox again with the rights from its record. It is a new
     // handle, so destroy() counts from zero again.
     action resume(self, b: Box) -> State {
@@ -431,9 +467,7 @@ impl State {
                 self.write_denied(b),
             },
             any b: Box,
-            t: Box {
-                self.tamper_record(b, t)
-            },
+            t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
             any b: Box,
             h: Host,
             p: Payload,
@@ -566,6 +600,13 @@ impl State {
         }
     }
 
+    // No command writes the folder of another sandbox, of any provider.
+    fn sandboxes_written_only_by_their_own_commands(self) -> Bool {
+        all b: Box {
+            !self.written_by_other[b]
+        }
+    }
+
     // A sandbox never allows a host that its creator did not allow, also after resume().
     fn rights_only_from_its_creator(self) -> Bool {
         all b: Box {
@@ -625,6 +666,8 @@ model provider {
     const REUSE_PORT = false;
     const TAMPER_RECORD = false;
     const WRITE_DENIED = false;
+    const OWN_BASE_ONLY = false;
+    type Prov = {p1, p2};
     init = State::init;
     next = State::next;
     invariants = [
@@ -636,6 +679,7 @@ model provider {
         State::real_secret_only_to_its_hosts,
         State::rights_only_from_its_creator,
         State::denied_paths_unchanged,
+        State::sandboxes_written_only_by_their_own_commands,
     ];
     step_properties = [
         State::second_destroy_changes_nothing,
@@ -644,6 +688,7 @@ model provider {
     symmetry = [
         Box,
         Host,
+        Prov,
     ];
     deadlock = false;
 }
@@ -756,4 +801,14 @@ model write_denied {
     invariants = [State::denied_paths_unchanged];
     step_properties = [];
     expect = invariant(State::denied_paths_unchanged);
+}
+
+// A command of one provider writes the folder of another provider's sandbox through a
+// filesystem.allowWrite entry that holds the other provider's baseDir.
+model own_base_only {
+    ..provider;
+    const OWN_BASE_ONLY = true;
+    invariants = [State::sandboxes_written_only_by_their_own_commands];
+    step_properties = [];
+    expect = invariant(State::sandboxes_written_only_by_their_own_commands);
 }
