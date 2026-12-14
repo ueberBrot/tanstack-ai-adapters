@@ -34,17 +34,22 @@ export interface SeatbeltSandboxOptions {
      */
     readonly allow?: readonly string[];
     /**
-     * Lets commands listen on loopback ports and connect to any loopback
-     * port, so a test suite can start its own server and call it. Defaults
-     * to `false`. Unix sockets in the sandbox's home and temp folders, and
-     * in its workspace without `dir`, work without it.
+     * Lets commands listen on TCP ports and connect straight to any port of
+     * this Mac, so a test suite can start its own server and call it.
+     * Defaults to `false`. Unix sockets in the sandbox's home and temp
+     * folders, and in its workspace without `dir`, work without it.
      *
      * @remarks
-     * With `true`, commands can connect to every loopback port of the Mac:
-     * your own local services, the proxy channels of other sandboxes, whose
-     * allow-lists then apply, and their tool bridges. A command can also take
-     * a loopback port before a host program that expects it, such as the
-     * login callback of a CLI. Has no effect when the policy denies network.
+     * With `true`, a command's server may be reachable from the network.
+     * Seatbelt cannot limit a listener to loopback: its address filter knows
+     * only "this Mac", so a command can listen on every interface, and other
+     * machines on your network can connect unless a firewall stops them.
+     * Commands can also connect to every port of the Mac, on loopback and on
+     * its other addresses: your own local services, the proxy channels of
+     * other sandboxes, whose allow-lists then apply, and their tool bridges.
+     * A command can take a port before a host program that expects it, such
+     * as the login callback of a CLI. A process that outlives `destroy()`
+     * keeps these rights. Has no effect when the policy denies network.
      */
     readonly allowLocalBinding?: boolean;
   };
@@ -60,6 +65,12 @@ export interface SeatbeltSandboxOptions {
       /**
        * Environment variables that no command gets, even when `passEnv`, the
        * sandbox's `env` or a command's `env` names them.
+       *
+       * @remarks
+       * A command can still read the environment of every process of your
+       * user, your own process included, through `sysctl` with
+       * `KERN_PROCARGS2`, and no Seatbelt rule stops that. Start your process
+       * without the secrets that commands must not see.
        */
       readonly env?: readonly string[];
       /**

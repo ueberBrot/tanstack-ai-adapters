@@ -14,11 +14,12 @@
 // bridge of another sandbox. The proxy must refuse it: a request that enters another
 // sandbox's channel would run under that sandbox's allow-list.
 //
-// network.allowLocalBinding lets commands listen on loopback ports and connect to any of them,
-// so a test suite can call its own server. A command can then also connect straight to the
-// channel of another sandbox, which no proxy check can refuse, because the request arrives on
-// that sandbox's channel. So the option is off by default, and a model below shows what it
-// costs. Unix sockets in the sandbox's own folders reach no channel and stay allowed. Those in
+// network.allowLocalBinding lets commands listen on ports and connect straight to any port of
+// the Mac, so a test suite can call its own server. Seatbelt cannot limit a listener to
+// loopback, so other machines may reach it; the spec does not model them. A command can also
+// connect straight to the channel of another sandbox, which no proxy check can refuse, because
+// the request arrives on that sandbox's channel. So the option is off by default, and a model
+// below shows what it costs. Unix sockets in the sandbox's own folders reach no channel and stay allowed. Those in
 // dir or a filesystem.allowWrite entry may belong to a program of the host, such as a process
 // manager that runs commands outside the sandbox on request, so no command may connect there.
 //

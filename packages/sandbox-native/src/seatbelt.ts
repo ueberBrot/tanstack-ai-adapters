@@ -90,7 +90,9 @@ interface Live {
  * own temp folder, cannot read the denied secret files, and reach the network
  * only through a proxy in this process that forwards requests to the allowed
  * hosts. All sandboxes of one provider share that proxy, and each sandbox has
- * its own channel into it, so each keeps its own allow-list.
+ * its own channel into it, so each keeps its own allow-list. With
+ * `network.allowLocalBinding`, commands also connect straight to every port
+ * of the Mac, the other channels included, and may listen on every interface.
  *
  * @param options - The workspace, the network allow-list, the environment
  * and the secrets.
@@ -236,8 +238,9 @@ export const seatbeltSandbox: (
  * cannot reach on its own. With this middleware, the sandbox's proxy forwards
  * requests to the bridge that a run provisions, for the sandbox that
  * `withSandbox()` gives that run, on the bridge's port alone and until the
- * bridge closes. Other sandboxes and other loopback ports stay closed. Add it
- * after `withSandbox()`.
+ * bridge closes. Other sandboxes and other loopback ports stay closed, unless
+ * `network.allowLocalBinding` lets commands connect to every port directly.
+ * Add it after `withSandbox()`.
  */
 export const withSeatbeltBridge = defineChatMiddleware({
   name: "seatbelt-bridge",
