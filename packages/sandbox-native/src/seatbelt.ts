@@ -109,13 +109,13 @@ interface Live {
 export const seatbeltSandbox: (
   options?: SeatbeltSandboxOptions
 ) => SandboxProvider = (options = {}) => {
+  const config = Result.getOrThrow(decodeOptions(options));
   const unavailable = unsupportedPlatform(process.platform);
 
   if (unavailable !== undefined) {
     throw unavailable;
   }
 
-  const config = Result.getOrThrow(decodeOptions(options));
   const base = pinnedBaseFolder(config);
 
   const { run, runtime } = startRuntime();
