@@ -88,6 +88,9 @@ const WRITE_DENIED: Bool;
 // writes the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
 // True only in a bug model.
 const OWN_BASE_ONLY: Bool;
+// create() follows a baseDir that a command of another provider's sandbox replaced with a link
+// into a folder it writes. True only in a bug model.
+const BASE_FOLLOWS_LINK: Bool;
 
 type Phase =
     | Absent
@@ -159,6 +162,8 @@ struct State {
     provider: Map<Box, Option<Prov>>,
     // A command of another sandbox wrote the sandbox's folder.
     written_by_other: Map<Box, Bool>,
+    // A command replaced the provider's baseDir with a link into a folder it writes.
+    base_moved: Map<Prov, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -188,6 +193,7 @@ impl State {
             denied_written: {b -> false for b: Box},
             provider: {b -> None for b: Box},
             written_by_other: {b -> false for b: Box},
+            base_moved: {p -> false for p: Prov},
         }
     }
 
@@ -231,8 +237,10 @@ impl State {
         let allowed = one_of(hosts().subsets());
         let loopback = one_of({true, false});
         let secrets = one_of(maps({s for s: Secret}, rules()));
+        require BASE_FOLLOWS_LINK || !self.base_moved[provider];
         Self {
             ..self,
+            written_by_other: self.written_by_other.update(b, self.base_moved[provider]),
             phase: self.phase.update(b, Live),
             allowed: self.allowed.update(b, allowed),
             granted: self.granted.update(b, allowed),
@@ -241,6 +249,26 @@ impl State {
             secrets: self.secrets.update(b, secrets),
             env: self.env.update(b, environment(secrets)),
             provider: self.provider.update(b, Some(provider)),
+        }
+    }
+
+    // provider.create() fails or its signal aborts, and leaves no sandbox.
+    action fail_create(self, b: Box) -> State {
+        require self.phase[b] == Creating;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Absent),
+        }
+    }
+
+    // A command replaces the baseDir of another provider with a link into a folder it writes,
+    // such as its workspace, through a filesystem.allowWrite entry that holds that baseDir.
+    action move_base(self, b: Box, p: Prov) -> State {
+        require self.command[b] == Running;
+        require self.provider[b] != Some(p);
+        Self {
+            ..self,
+            base_moved: self.base_moved.update(p, true),
         }
     }
 
@@ -457,6 +485,7 @@ impl State {
             any b: Box {
                 self.begin_create(b),
                 self.create(b),
+                self.fail_create(b),
                 self.run(b),
                 self.forward(b),
                 self.block(b),
@@ -468,6 +497,10 @@ impl State {
             },
             any b: Box,
             t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
+            any b: Box,
+            p: Prov {
+                self.move_base(b, p)
+            },
             any b: Box,
             h: Host,
             p: Payload,
@@ -789,6 +822,7 @@ model provider {
     const TAMPER_RECORD = false;
     const WRITE_DENIED = false;
     const OWN_BASE_ONLY = false;
+    const BASE_FOLLOWS_LINK = false;
     type Prov = {p1, p2};
     type Folder = {f1, f2};
     const LOOK_UP_TWICE = false;
@@ -932,6 +966,16 @@ model write_denied {
 model own_base_only {
     ..provider;
     const OWN_BASE_ONLY = true;
+    invariants = [State::sandboxes_written_only_by_their_own_commands];
+    step_properties = [];
+    expect = invariant(State::sandboxes_written_only_by_their_own_commands);
+}
+
+// A command of one provider replaces the baseDir of another provider with a link into its own
+// workspace, and the other provider's next sandbox lands there.
+model base_follows_link {
+    ..provider;
+    const BASE_FOLLOWS_LINK = true;
     invariants = [State::sandboxes_written_only_by_their_own_commands];
     step_properties = [];
     expect = invariant(State::sandboxes_written_only_by_their_own_commands);
