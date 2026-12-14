@@ -29,19 +29,12 @@ class FileOperationFailed extends Data.TaggedError("FileOperationFailed")<{
 
 type FileResult = Effect.Success<ReturnType<FileCommand>>;
 
-const listScript = [
-  'cd -- "$1" || exit 1',
-  "find . -mindepth 1 -maxdepth 1 -type d -print0",
-  String.raw`printf '\0'`,
-  "find . -mindepth 1 -maxdepth 1 ! -type d -print0",
-].join("\n");
-
 const renameScript = [
   'if [ -d "$2" ] && [ ! -L "$2" ]; then rmdir -- "$2" || exit 1; fi',
   'exec mv -fh -- "$1" "$2"',
 ].join("\n");
 
-const writeScript = 'mkdir -p -- "$2" && exec cat > "$1"';
+const writeScript = '{ [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"';
 
 const withParent = (host: string) => [
   host,
@@ -50,7 +43,22 @@ const withParent = (host: string) => [
 
 const commands = {
   exists: (hosts: readonly string[]) => ["/bin/test", "-e", ...hosts],
-  list: (hosts: readonly string[]) => shell(listScript, hosts),
+  list: (hosts: readonly string[]) => [
+    "/usr/bin/find",
+    ...hosts.map((host) => `${host}/`),
+    "-mindepth",
+    "1",
+    "-maxdepth",
+    "1",
+    "(",
+    "-type",
+    "d",
+    "-print0",
+    "-print0",
+    ")",
+    "-o",
+    "-print0",
+  ],
   lstat: (hosts: readonly string[]) => [
     "/usr/bin/stat",
     "-f",
@@ -135,23 +143,26 @@ export const requireExisting =
       )
     );
 
-const entriesOf = (base: string, output: Uint8Array) => {
-  const names = decoder.decode(output).split("\0");
-  const split = names.indexOf("");
+const entriesOf = (base: string, host: string, output: Uint8Array) => {
+  const names = decoder
+    .decode(output)
+    .split("\0")
+    .slice(0, -1)
+    .map((printed) => printed.slice(host.length + 1));
 
-  const entry = (type: "dir" | "file") => (name: string) => {
-    const bare = name.slice(2);
+  const entry = (name: string, type: "dir" | "file") => ({
+    name,
+    type,
+    path: `${base}/${name}`,
+  });
 
-    return { name: bare, path: `${base}/${bare}`, type };
-  };
+  return names.flatMap((name, at) => {
+    if (names[at - 1] === name) {
+      return [];
+    }
 
-  return [
-    ...names.slice(0, split).map(entry("dir")),
-    ...names
-      .slice(split + 1)
-      .filter((name) => name !== "")
-      .map(entry("file")),
-  ];
+    return [entry(name, names[at + 1] === name ? "dir" : "file")];
+  });
 };
 
 export const makeSandboxFs = (
@@ -168,7 +179,10 @@ export const makeSandboxFs = (
       const hosts = yield* Effect.all(paths.map(toHost));
       const result = yield* file(commands[operation](hosts), input);
 
-      return yield* succeeded(operation, paths.join(" -> "))(result);
+      return yield* succeeded(
+        operation,
+        paths.join(" -> ")
+      )(result).pipe(Effect.map(({ stdout }) => ({ hosts, stdout })));
     });
 
   const bytes = async (path: string, signal?: AbortSignal) =>
@@ -193,8 +207,8 @@ export const makeSandboxFs = (
     list: async (path, options) =>
       await run(
         operate("list", [path]).pipe(
-          Effect.map(({ stdout }) =>
-            entriesOf(path.replace(/\/$/u, ""), stdout)
+          Effect.map(({ hosts: [host = ""], stdout }) =>
+            entriesOf(path.replace(/\/$/u, ""), host, stdout)
           )
         ),
         options?.signal
