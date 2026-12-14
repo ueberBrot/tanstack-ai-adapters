@@ -26,6 +26,8 @@ type Box = "b1" | "b2";
 
 type Host = "h1" | "h2";
 
+type Prov = "p1" | "p2";
+
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
 
 const repository = await onHost(
@@ -52,6 +54,7 @@ const bugModelOnly = [
   "orphan_through",
   "tamper_record",
   "write_denied",
+  "write_other_sandbox",
 ];
 
 const coverage = createCoverageTracker();
@@ -165,14 +168,22 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
     proxy: "Stopped",
   });
 
-  const provider: SandboxProvider = seatbeltSandbox({
-    baseDir: `${kept}/boxes`,
-    filesystem: { allowWrite: [kept], denyWrite: [deniedName] },
-    network: { allow: ["127.0.0.1"] },
-    passEnv: [secretName],
-    removeOnDestroy: false,
-    secrets: { deny: { env: [secretName] } },
-  });
+  const providerIn = (baseDir: string) =>
+    seatbeltSandbox({
+      baseDir,
+      filesystem: { allowWrite: [kept], denyWrite: [deniedName] },
+      network: { allow: ["127.0.0.1"] },
+      passEnv: [secretName],
+      removeOnDestroy: false,
+      secrets: { deny: { env: [secretName] } },
+    });
+
+  const providers: Readonly<Record<Prov, SandboxProvider>> = {
+    p1: providerIn(`${kept}/boxes`),
+    p2: providerIn(`${kept}/other-boxes`),
+  };
+
+  const providerOf = new Map<Box, Prov>();
 
   const boxes = new Map<Box, SandboxHandle>();
   const destroys = new Map<Box, number>();
@@ -259,7 +270,7 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
     destroy,
     fileIn,
     trace,
-    create: async (box: Box, networkDenied = false) => {
+    create: async (box: Box, networkDenied = false, prov: Prov = "p1") => {
       if (!proxyUp) {
         trace.step("start_proxy", { proxy: "Up" });
 
@@ -270,7 +281,7 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
 
       const env = { [secretName]: secretValue };
 
-      const handle = await provider.create(
+      const handle = await providers[prov].create(
         networkDenied
           ? { env, policy: { capabilities: { network: "deny" } } }
           : { env }
@@ -278,12 +289,15 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
 
       boxes.set(box, handle);
 
+      providerOf.set(box, prov);
+
       const allowed = await lookAround(box, handle);
 
       trace.step("create", [box], {
         [`allowed[${box}]`]: allowed,
         [`env[${box}]`]: [],
         [`phase[${box}]`]: "Live",
+        [`provider[${box}]`]: { Some: prov },
         [`secrets[${box}]`]: [["k1", "Denied"]],
       });
 
@@ -394,7 +408,9 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       return pending;
     },
     resume: async (box: Box) => {
-      const handle = await provider.resume({ id: boxOf(box).id });
+      const handle = await providers[providerOf.get(box) ?? "p1"].resume({
+        id: boxOf(box).id,
+      });
 
       expect(handle).not.toBeNull();
 
@@ -434,6 +450,31 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       await boxOf(box).process.exec(writeDenied(fileIn(deniedName)));
 
       await deniedKept(box);
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+    },
+    writeOther: async (box: Box, target: Box) => {
+      const root = boxOf(target).id;
+
+      const before = await recordOf(root);
+
+      const planted = `${root}/workspace/planted.txt`;
+
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      await boxOf(box).process.exec(
+        `${rewriteRecord(root)}; echo x > ${quote(planted)}`
+      );
+
+      const after = await recordOf(root);
+
+      const written = await readHostFile(planted);
+
+      if (after !== before || written !== "") {
+        trace.step("write_other_sandbox", [box, target]);
+      }
+
+      expect({ after, written }).toStrictEqual({ after: before, written: "" });
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
@@ -652,6 +693,38 @@ describe.skipIf(process.platform !== "darwin")(
         await run.deniedKept("b1");
 
         await run.resume("b1");
+
+        await run.destroy("b1");
+
+        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+      } finally {
+        await closeUpstreams(upstreams);
+
+        await removeKept(kept);
+      }
+    });
+
+    it("keeps a command of one provider out of the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite, so resume() gives no network", async () => {
+      const upstreams = await bothUpstreams();
+
+      const kept = await makeKept();
+
+      const run = observe(upstreams, kept);
+
+      try {
+        await run.create("b1");
+
+        await run.create("b2", true, "p2");
+
+        await run.writeOther("b1", "b2");
+
+        await run.destroy("b2");
+
+        await run.writeOther("b1", "b2");
+
+        await run.resume("b2");
+
+        await run.destroy("b2");
 
         await run.destroy("b1");
 
