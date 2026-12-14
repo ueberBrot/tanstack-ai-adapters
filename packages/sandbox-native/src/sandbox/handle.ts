@@ -56,7 +56,7 @@ export interface HandleInput {
   readonly config: SeatbeltConfig;
   readonly createEnv: Readonly<Record<string, string>>;
   readonly id: string;
-  readonly onDestroyed: () => void;
+  readonly onDestroy: (destroying: Promise<void>) => void;
   readonly runtime: Runtime;
   readonly sandbox: Sandbox;
 }
@@ -65,7 +65,7 @@ export const makeHandle = ({
   config,
   createEnv,
   id,
-  onDestroyed,
+  onDestroy,
   runtime,
   sandbox,
 }: HandleInput) => {
@@ -196,7 +196,11 @@ export const makeHandle = ({
   return {
     capabilities: capabilitiesOf(config),
     destroy: async () => {
-      destroying ??= run(sandbox.destroy).finally(onDestroyed);
+      if (destroying === undefined) {
+        destroying = run(sandbox.destroy);
+
+        onDestroy(destroying);
+      }
 
       await destroying;
     },

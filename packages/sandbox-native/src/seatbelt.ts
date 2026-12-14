@@ -13,6 +13,7 @@ import type {
   SandboxProvider,
 } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
+import { constUndefined } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
@@ -114,10 +115,18 @@ export const seatbeltSandbox: (
   ) => {
     const handle = makeHandle({
       id: sandbox.root,
-      onDestroyed: () => {
-        handles.delete(sandbox.root);
+      onDestroy: (destroying) => {
+        const closing = Promise.allSettled([destroying]).then(constUndefined);
 
-        onDestroyed?.();
+        handles.set(sandbox.root, closing);
+
+        void closing.finally(() => {
+          if (handles.get(sandbox.root) === closing) {
+            handles.delete(sandbox.root);
+          }
+
+          onDestroyed?.();
+        });
       },
       config,
       createEnv,
@@ -173,6 +182,8 @@ export const seatbeltSandbox: (
   ) => {
     const [stale] = await Promise.allSettled([previous]);
 
+    input.signal?.throwIfAborted();
+
     if (stale?.status === "fulfilled") {
       await stale.value?.destroy();
     }
@@ -181,7 +192,9 @@ export const seatbeltSandbox: (
   };
 
   const create = async (input: SandboxCreateInput) => {
-    const { id: name } = input;
+    const { id: name, signal } = input;
+
+    signal?.throwIfAborted();
 
     if (name === undefined) {
       return await createNew(input);
@@ -193,22 +206,51 @@ export const seatbeltSandbox: (
       }
     };
 
-    const creating = replace(named.get(name), input, forget);
+    const previous = named.get(name);
+    const creating = replace(previous, input, forget);
 
     named.set(name, creating);
 
     try {
       return await creating;
     } catch (error) {
+      if (named.get(name) === creating && previous !== undefined) {
+        named.set(name, previous);
+      }
+
       forget();
 
       throw error;
     }
   };
 
+  const resume: SandboxProvider["resume"] = async (input) => {
+    const { id, signal } = input;
+
+    signal?.throwIfAborted();
+
+    const known = handles.get(id);
+
+    if (known !== undefined) {
+      const handle = await known;
+
+      signal?.throwIfAborted();
+
+      return handle ?? (handles.get(id) === known ? null : await resume(input));
+    }
+
+    const opening = run(reopenSandbox(config, base, id), signal).then(
+      (sandbox) => (sandbox === undefined ? undefined : track(sandbox, {}))
+    );
+
+    return (await settle(id, opening)) ?? null;
+  };
+
   return {
     capabilities: () => capabilitiesOf(config),
     destroy: async ({ id, signal }) => {
+      signal?.throwIfAborted();
+
       const known = handles.get(id);
 
       if (known === undefined) {
@@ -219,22 +261,12 @@ export const seatbeltSandbox: (
 
       const handle = await known;
 
+      signal?.throwIfAborted();
+
       await handle?.destroy();
     },
     name: providerName,
-    resume: async ({ id, signal }) => {
-      const known = handles.get(id);
-
-      if (known !== undefined) {
-        return (await known) ?? null;
-      }
-
-      const opening = run(reopenSandbox(config, base, id), signal).then(
-        (sandbox) => (sandbox === undefined ? undefined : track(sandbox, {}))
-      );
-
-      return (await settle(id, opening)) ?? null;
-    },
+    resume,
     create,
   } satisfies SandboxProvider;
 };
