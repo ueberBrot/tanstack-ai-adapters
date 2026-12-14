@@ -232,56 +232,58 @@ describe.skipIf(!onMacos)(
       const victim = `${folders.root}/victim`;
       const provider = seatbeltSandbox({ baseDir: `${folders.root}/boxes` });
 
-      const lost = await inSequence(swapTrials, async (trial) => {
-        const files = Array.from(
-          { length: 30 },
-          (_, index) => `${victim}/${trial}/keep-${index}`
-        );
+      const lost = await Promise.all(
+        Array.from({ length: swapTrials }, async (_trialSlot, trial) => {
+          const files = Array.from(
+            { length: 30 },
+            (_, index) => `${victim}/${trial}/keep-${index}`
+          );
 
-        await onHost(
-          Effect.gen(function* fillVictim() {
-            const fs = yield* FileSystem.FileSystem;
+          await onHost(
+            Effect.gen(function* fillVictim() {
+              const fs = yield* FileSystem.FileSystem;
 
-            yield* fs.makeDirectory(`${victim}/${trial}`, {
-              recursive: true,
-            });
+              yield* fs.makeDirectory(`${victim}/${trial}`, {
+                recursive: true,
+              });
 
-            yield* Effect.all(
-              files.map((file) => fs.writeFileString(file, "keep"))
-            );
-          })
-        );
+              yield* Effect.all(
+                files.map((file) => fs.writeFileString(file, "keep"))
+              );
+            })
+          );
 
-        const box = await provider.create({});
+          const box = await provider.create({});
 
-        const { stdout } = await box.process.exec(
-          swapWithLinksAfterDestroy(`${victim}/${trial}`)
-        );
+          const { stdout } = await box.process.exec(
+            swapWithLinksAfterDestroy(`${victim}/${trial}`)
+          );
 
-        const pid = Number(stdout.trim());
+          const pid = Number(stdout.trim());
 
-        try {
-          await pause(300);
+          try {
+            await pause(300);
 
-          await box.destroy();
+            await box.destroy();
 
-          await pause(50);
-        } finally {
-          if (isRunning(pid)) {
-            process.kill(pid, "SIGKILL");
+            await pause(50);
+          } finally {
+            if (isRunning(pid)) {
+              process.kill(pid, "SIGKILL");
+            }
           }
-        }
 
-        const left = await onHost(
-          Effect.gen(function* countVictim() {
-            const fs = yield* FileSystem.FileSystem;
+          const left = await onHost(
+            Effect.gen(function* countVictim() {
+              const fs = yield* FileSystem.FileSystem;
 
-            return (yield* fs.readDirectory(`${victim}/${trial}`)).length;
-          })
-        );
+              return (yield* fs.readDirectory(`${victim}/${trial}`)).length;
+            })
+          );
 
-        return files.length - left;
-      });
+          return files.length - left;
+        })
+      );
 
       expect(lost).toStrictEqual(lost.map(() => 0));
     });
