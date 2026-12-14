@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -15,19 +22,14 @@ describe.skipIf(pidFile === "")(
   "a test that runs past its time limit, started by orphan.test.ts",
   () => {
     let box: SandboxHandle;
+    let pid = 0;
 
     beforeAll(async () => {
       box = await seatbeltSandbox().create({});
     });
 
-    afterAll(async () => {
-      await box.destroy();
-    });
-
-    it("starts a process that leaves its group", async () => {
-      const pid = await leaveTheGroup(box, "exec sleep 300");
-
-      expect(isRunning(pid)).toBeTruthy();
+    beforeEach(async () => {
+      pid = await leaveTheGroup(box, "exec sleep 300");
 
       await onHost(
         Effect.gen(function* writePid() {
@@ -36,6 +38,14 @@ describe.skipIf(pidFile === "")(
           yield* fs.writeFileString(pidFile, String(pid));
         })
       );
+    });
+
+    afterAll(async () => {
+      await box.destroy();
+    });
+
+    it("runs past its time limit while the process that left its group runs", async () => {
+      expect(isRunning(pid)).toBeTruthy();
 
       await Effect.runPromise(Effect.never);
     });

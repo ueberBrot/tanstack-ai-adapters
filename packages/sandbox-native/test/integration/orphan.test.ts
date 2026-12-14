@@ -45,7 +45,7 @@ const runTimedOutFixture = async (pidFile: string) =>
             "test",
             "run",
             "--testTimeout",
-            "1000",
+            "100",
             path.join(here, "timed-out.test.ts"),
           ],
           {
@@ -151,7 +151,7 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
 
     const pid = await stopWhenTestEnds(readHostFile(pidFile));
 
-    expect(output).toContain("Test timed out in 1000ms");
+    expect(output).toContain("Test timed out in 100ms");
 
     await expect.poll(() => isRunning(pid)).toBeFalsy();
   });
