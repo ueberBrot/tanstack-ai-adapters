@@ -1,11 +1,10 @@
 import type { SandboxFs, SandboxFsStat } from "@tanstack/ai-sandbox";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { shell } from "./file-command.ts";
 import type { FileCommand } from "./file-command.ts";
-import { OutsideWorkspace } from "./workspace.ts";
+import type { Services } from "./runtime.ts";
 import type { makeWorkspacePaths } from "./workspace.ts";
 
 export type WorkspacePaths = Effect.Success<
@@ -13,7 +12,7 @@ export type WorkspacePaths = Effect.Success<
 >;
 
 export type Runner = <A, E>(
-  effect: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
+  effect: Effect.Effect<A, E, Services>,
   signal?: AbortSignal
 ) => Promise<A>;
 
@@ -110,24 +109,6 @@ const toStat = (output: string) => {
   ) satisfies SandboxFsStat;
 };
 
-const missing = ({ stderr }: FileResult) =>
-  stderr.includes("No such file or directory");
-
-const failure = (operation: string, path: string, result: FileResult) =>
-  result.stderr.includes("Operation not permitted")
-    ? new OutsideWorkspace({ path })
-    : new FileOperationFailed({ operation, path, stderr: result.stderr });
-
-const succeeded =
-  (operation: keyof typeof commands, path: string) => (result: FileResult) =>
-    Effect.gen(function* checkExit() {
-      if (result.exitCode !== 0) {
-        return yield* Effect.fail(failure(operation, path, result));
-      }
-
-      return result;
-    });
-
 export const requireExisting =
   (file: FileCommand, path: string) => (host: string) =>
     file(commands.exists([host])).pipe(
@@ -167,10 +148,33 @@ const entriesOf = (base: string, host: string, output: Uint8Array) => {
 };
 
 export const makeSandboxFs = (
-  { toHost }: WorkspacePaths,
+  { follow, toHost }: WorkspacePaths,
   file: FileCommand,
   run: Runner
 ) => {
+  const failed = Effect.fnUntraced(function* fail(
+    operation: keyof typeof commands,
+    paths: readonly string[],
+    { stderr }: FileResult
+  ) {
+    if (stderr.includes("Operation not permitted")) {
+      yield* Effect.all(paths.map(follow));
+    }
+
+    return yield* new FileOperationFailed({
+      path: paths.join(" -> "),
+      operation,
+      stderr,
+    });
+  });
+
+  const succeeded =
+    (operation: keyof typeof commands, paths: readonly string[]) =>
+    (result: FileResult) =>
+      result.exitCode === 0
+        ? Effect.succeed(result)
+        : failed(operation, paths, result);
+
   const operate = (
     operation: keyof typeof commands,
     paths: readonly string[],
@@ -180,10 +184,9 @@ export const makeSandboxFs = (
       const hosts = yield* Effect.all(paths.map(toHost));
       const result = yield* file(commands[operation](hosts), input);
 
-      return yield* succeeded(
-        operation,
-        paths.join(" -> ")
-      )(result).pipe(Effect.map(({ stdout }) => ({ hosts, stdout })));
+      const { stdout } = yield* succeeded(operation, paths)(result);
+
+      return { hosts, stdout };
     });
 
   const bytes = async (path: string, signal?: AbortSignal) =>
@@ -216,18 +219,19 @@ export const makeSandboxFs = (
       ),
     lstat: async (path, options) =>
       await run(
-        Effect.flatMap(
-          Effect.flatMap(toHost(path), (host) => file(commands.lstat([host]))),
-          (result) =>
-            result.exitCode !== 0 && missing(result)
-              ? Effect.succeed(undefined)
-              : succeeded(
-                  "lstat",
-                  path
-                )(result).pipe(
-                  Effect.map(({ stdout }) => toStat(decoder.decode(stdout)))
+        Effect.gen(function* lstat() {
+          const host = yield* toHost(path);
+          const result = yield* file(commands.lstat([host]));
+          const missing = `stat: ${host}: stat: No such file or directory\n`;
+
+          return result.stderr === missing
+            ? undefined
+            : toStat(
+                decoder.decode(
+                  (yield* succeeded("lstat", [path])(result)).stdout
                 )
-        ),
+              );
+        }),
         options?.signal
       ),
     mkdir: async (path, options) => {

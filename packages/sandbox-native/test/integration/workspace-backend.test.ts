@@ -53,6 +53,30 @@ describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
     expect(results[0]).toMatchObject({ size: 5, type: "file" });
   });
 
+  it("gives undefined from fs.lstat only for a missing path, also when the name reads like an error, and fails below a file", async () => {
+    const message = "No such file or directory";
+
+    await box.fs.write("data", "x");
+
+    await expect(box.fs.lstat?.(message)).resolves.toBeUndefined();
+
+    await expect(box.fs.lstat?.(`data/${message}`)).rejects.toThrow(
+      /Not a directory/u
+    );
+  });
+
+  it("reports a refused write inside the workspace as a failed write, not as a path outside it", async () => {
+    await box.process.exec("echo kept > locked && chflags uchg locked");
+
+    try {
+      await expect(box.fs.write("locked", "x")).rejects.toThrow(
+        /^seatbelt: write "locked" failed: .*Operation not permitted$/u
+      );
+    } finally {
+      await box.process.exec("chflags nouchg locked");
+    }
+  });
+
   it("reads and writes a file whose name starts with two dots, and refuses a path above the workspace", async () => {
     await box.fs.write("..env", "KEY=value");
 
