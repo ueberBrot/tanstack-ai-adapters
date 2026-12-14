@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt-options.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
-import { onHost, quote } from "./seatbelt.test-utils.ts";
+import { onHost, quote, rewriteRecord } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 
@@ -46,12 +46,6 @@ const inSandbox = async (options: SeatbeltSandboxOptions, command: string) => {
 const readOnlyPolicy = {
   capabilities: { fileWrite: "deny", network: "deny" },
 } as const;
-
-const looseRecord = JSON.stringify({
-  network: true,
-  workspaceRoot: "/workspace",
-  writeWorkspace: true,
-});
 
 const access = async (box: SandboxHandle) => {
   const { stdout } = await box.process.exec(
@@ -257,7 +251,7 @@ describe.skipIf(!onMacos)(
       await inSandbox(
         { filesystem: { allowWrite: [writable] } },
         [
-          `printf %s ${quote(looseRecord)} > ${id}/sandbox.json`,
+          rewriteRecord(victim.id),
           `mv ${id}/workspace ${id}/workspace.old`,
           `ln -s ${quote(target)} ${id}/workspace`,
         ].join("; ")
@@ -274,6 +268,78 @@ describe.skipIf(!onMacos)(
       }
 
       expect(before).toBe("proxy= read-only");
+
+      await expect(exists(`${target}/written.txt`)).resolves.toBeFalsy();
+    });
+
+    it("keeps the policy of a sandbox whose folder another provider's filesystem.allowWrite names, and resumes none whose workspace, home or temp folder became a link", async () => {
+      const { target, writable } = foldersFor("named-folder");
+
+      const options = { baseDir: `${writable}/boxes`, removeOnDestroy: false };
+
+      await makeFolders(options.baseDir, target);
+
+      const provider = seatbeltSandbox(options);
+
+      const kept = await provider.create({ policy: readOnlyPolicy });
+
+      const linked = ["workspace", "home", "tmp"].map((folder) => ({
+        folder,
+        made: provider.create({ policy: readOnlyPolicy }),
+      }));
+
+      const swapped = await Promise.all(
+        linked.map(async ({ folder, made }) => ({
+          box: await made,
+          folder,
+        }))
+      );
+
+      const before = await access(kept);
+
+      await kept.destroy();
+
+      await Promise.all(
+        swapped.map(async ({ box }) => {
+          await box.destroy();
+        })
+      );
+
+      await inSandbox(
+        {
+          filesystem: {
+            allowWrite: [kept, ...swapped.map(({ box }) => box)].map(
+              ({ id }) => id
+            ),
+          },
+        },
+        [
+          rewriteRecord(kept.id),
+          ...swapped.flatMap(({ box, folder }) => [
+            rewriteRecord(box.id),
+            `rm -rf ${quote(box.id)}/${folder}`,
+            `ln -s ${quote(target)} ${quote(box.id)}/${folder}`,
+          ]),
+        ].join("; ")
+      );
+
+      const later = seatbeltSandbox(options);
+
+      const resumed = await later.resume({ id: kept.id });
+
+      try {
+        expect(resumed === null ? "not resumed" : await access(resumed)).toBe(
+          before
+        );
+      } finally {
+        await resumed?.destroy();
+      }
+
+      await expect(
+        Promise.all(
+          swapped.map(async ({ box }) => await later.resume({ id: box.id }))
+        )
+      ).resolves.toStrictEqual([null, null, null]);
 
       await expect(exists(`${target}/written.txt`)).resolves.toBeFalsy();
     });
@@ -387,12 +453,7 @@ describe.skipIf(!onMacos)(
 
       try {
         await own.process.exec(
-          [own.id, other.id]
-            .map(
-              (id) =>
-                `printf %s ${quote(looseRecord)} > ${quote(id)}/sandbox.json`
-            )
-            .join("; ")
+          [own.id, other.id].map(rewriteRecord).join("; ")
         );
       } finally {
         await own.destroy();

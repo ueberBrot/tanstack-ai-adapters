@@ -113,6 +113,15 @@ const escapedQuote = String.raw`'\''`;
 export const quote = (text: string) =>
   `'${text.replaceAll("'", escapedQuote)}'`;
 
+export const looseRecord = JSON.stringify({
+  network: true,
+  workspaceRoot: "/workspace",
+  writeWorkspace: true,
+});
+
+export const rewriteRecord = (root: string) =>
+  `printf %s ${quote(looseRecord)} > ${quote(root)}/sandbox.json`;
+
 export const leaveTheGroup = (script: string) =>
   `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); exit if fork; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null > /dev/null 2>&1`;
 
