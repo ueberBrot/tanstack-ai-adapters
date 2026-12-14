@@ -129,6 +129,16 @@ export const makeHandle = ({
 
     abort?.addEventListener("abort", onAbort, { once: true });
 
+    runtime.runFork(
+      handle.exitStatus.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            abort?.removeEventListener("abort", onAbort);
+          })
+        )
+      )
+    );
+
     if (abort?.aborted === true) {
       onAbort();
     }
