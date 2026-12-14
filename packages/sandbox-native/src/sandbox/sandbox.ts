@@ -263,9 +263,9 @@ export const makeSandbox = (
 
       const own = [workspace, home, temp];
 
-      const allowWrite = yield* addedWriteFolders(config.allowWrite, own);
+      const added = yield* addedWriteFolders(config.allowWrite, own);
 
-      const listed = yield* Effect.all(allowWrite.map(canonicalPath));
+      const listed = added.map(({ resolved }) => resolved);
 
       const writable = [
         ...(access.writeWorkspace ? [workspace] : []),
@@ -274,7 +274,11 @@ export const makeSandbox = (
       ];
 
       const linkFree = [
-        ...new Set([...listed, ...allowWrite, ...Option.toArray(config.dir)]),
+        ...new Set([
+          ...listed,
+          ...added.map(({ written }) => written),
+          ...Option.toArray(config.dir),
+        ]),
       ];
 
       const profile = seatbeltProfile({

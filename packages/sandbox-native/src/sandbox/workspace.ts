@@ -109,11 +109,7 @@ const lookupFrom = (
     const seen = [...folders, current];
     const info = yield* lstatIfThere(next);
 
-    if (Option.isNone(info)) {
-      return Option.some({ end: paths.join(next, ...rest), folders: seen });
-    }
-
-    if (info.value.type !== "SymbolicLink") {
+    if (Option.isNone(info) || info.value.type !== "SymbolicLink") {
       return yield* lookupFrom(next, rest, links, seen);
     }
 
@@ -172,7 +168,7 @@ export const addedWriteFolders = (
           lookup
         );
       })
-      .map(({ entry }) => entry);
+      .map(({ end, entry }) => ({ resolved: end, written: entry }));
   });
 
 export const withCanonicalParent = (path: string) =>
