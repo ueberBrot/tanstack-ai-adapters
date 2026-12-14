@@ -163,5 +163,5 @@ export const removeFolders = (folders: readonly string[]) =>
       "/"
     );
 
-    yield* removeOwn('exec rm -rf -- "$@"', own);
+    yield* removeOwn(["/bin/rm", "-rf", "--", ...own]);
   }).pipe(Effect.ignore);

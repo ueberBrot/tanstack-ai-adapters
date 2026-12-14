@@ -19,7 +19,7 @@ import type { SeatbeltConfig } from "../options.ts";
 import { fileProfile, seatbeltProfile } from "../profile.ts";
 import type { Network } from "../profile.ts";
 import type { SharedProxy } from "../proxy.ts";
-import { fileCommandRunner } from "./file-command.ts";
+import { fileCommandRunner, shell } from "./file-command.ts";
 import {
   existingRoot,
   foldersOf,
@@ -87,13 +87,15 @@ const prepareFolders = (
       "/"
     );
 
-    const prepared = yield* prepareInRoot(prepareScript, [
-      keychains,
-      path.join(library, "Keychains"),
-      temp,
-      library,
-      ...(inRoot ? [workspace] : []),
-    ]);
+    const prepared = yield* prepareInRoot(
+      shell(prepareScript, [
+        keychains,
+        path.join(library, "Keychains"),
+        temp,
+        library,
+        ...(inRoot ? [workspace] : []),
+      ])
+    );
 
     if (prepared.exitCode !== 0) {
       return yield* Effect.fail(

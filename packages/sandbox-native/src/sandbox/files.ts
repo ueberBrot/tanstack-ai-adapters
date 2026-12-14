@@ -3,6 +3,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { shell } from "./file-command.ts";
 import type { FileCommand } from "./file-command.ts";
 import { OutsideWorkspace } from "./workspace.ts";
 import type { makeWorkspacePaths } from "./workspace.ts";
@@ -28,23 +29,41 @@ class FileOperationFailed extends Data.TaggedError("FileOperationFailed")<{
 
 type FileResult = Effect.Success<ReturnType<FileCommand>>;
 
-const scripts = {
-  exists: 'test -e "$1"',
-  list: [
-    'cd -- "$1" || exit 1',
-    "find . -mindepth 1 -maxdepth 1 -type d -print0",
-    String.raw`printf '\0'`,
-    "find . -mindepth 1 -maxdepth 1 ! -type d -print0",
-  ].join("\n"),
-  lstat: String.raw`exec stat -f '%HT%t%p%t%z' -- "$1"`,
-  mkdir: 'exec mkdir -p -- "$1"',
-  read: 'exec cat -- "$1"',
-  remove: 'exec rm -rf -- "$1"',
-  rename: [
-    'if [ -d "$2" ] && [ ! -L "$2" ]; then rmdir -- "$2" || exit 1; fi',
-    'exec mv -fh -- "$1" "$2"',
-  ].join("\n"),
-  write: 'mkdir -p -- "$(dirname -- "$1")" && exec cat > "$1"',
+const listScript = [
+  'cd -- "$1" || exit 1',
+  "find . -mindepth 1 -maxdepth 1 -type d -print0",
+  String.raw`printf '\0'`,
+  "find . -mindepth 1 -maxdepth 1 ! -type d -print0",
+].join("\n");
+
+const renameScript = [
+  'if [ -d "$2" ] && [ ! -L "$2" ]; then rmdir -- "$2" || exit 1; fi',
+  'exec mv -fh -- "$1" "$2"',
+].join("\n");
+
+const writeScript = 'mkdir -p -- "$2" && exec cat > "$1"';
+
+const withParent = (host: string) => [
+  host,
+  host.slice(0, host.lastIndexOf("/")),
+];
+
+const commands = {
+  exists: (hosts: readonly string[]) => ["/bin/test", "-e", ...hosts],
+  list: (hosts: readonly string[]) => shell(listScript, hosts),
+  lstat: (hosts: readonly string[]) => [
+    "/usr/bin/stat",
+    "-f",
+    "%HT%t%p%t%z",
+    "--",
+    ...hosts,
+  ],
+  mkdir: (hosts: readonly string[]) => ["/bin/mkdir", "-p", "--", ...hosts],
+  read: (hosts: readonly string[]) => ["/bin/cat", "--", ...hosts],
+  remove: (hosts: readonly string[]) => ["/bin/rm", "-rf", "--", ...hosts],
+  rename: (hosts: readonly string[]) => shell(renameScript, hosts),
+  write: (hosts: readonly string[]) =>
+    shell(writeScript, hosts.flatMap(withParent)),
 };
 
 const statType = (kind: string) => {
@@ -91,7 +110,7 @@ const failure = (operation: string, path: string, result: FileResult) =>
     : new FileOperationFailed({ operation, path, stderr: result.stderr });
 
 const succeeded =
-  (operation: keyof typeof scripts, path: string) => (result: FileResult) =>
+  (operation: keyof typeof commands, path: string) => (result: FileResult) =>
     Effect.gen(function* checkExit() {
       if (result.exitCode !== 0) {
         return yield* Effect.fail(failure(operation, path, result));
@@ -102,7 +121,7 @@ const succeeded =
 
 export const requireExisting =
   (file: FileCommand, path: string) => (host: string) =>
-    file(scripts.exists, [host]).pipe(
+    file(commands.exists([host])).pipe(
       Effect.flatMap(({ exitCode }) =>
         exitCode === 0
           ? Effect.succeed(host)
@@ -141,13 +160,13 @@ export const makeSandboxFs = (
   run: Runner
 ) => {
   const operate = (
-    operation: keyof typeof scripts,
+    operation: keyof typeof commands,
     paths: readonly string[],
     input?: Uint8Array
   ) =>
     Effect.gen(function* operateOnHost() {
       const hosts = yield* Effect.all(paths.map(toHost));
-      const result = yield* file(scripts[operation], hosts, input);
+      const result = yield* file(commands[operation](hosts), input);
 
       return yield* succeeded(operation, paths.join(" -> "))(result);
     });
@@ -163,7 +182,7 @@ export const makeSandboxFs = (
       await run(
         Effect.gen(function* exists() {
           const host = yield* toHost(path);
-          const { exitCode } = yield* file(scripts.exists, [host]);
+          const { exitCode } = yield* file(commands.exists([host]));
 
           return exitCode === 0;
         }).pipe(
@@ -183,7 +202,7 @@ export const makeSandboxFs = (
     lstat: async (path, options) =>
       await run(
         Effect.flatMap(
-          Effect.flatMap(toHost(path), (host) => file(scripts.lstat, [host])),
+          Effect.flatMap(toHost(path), (host) => file(commands.lstat([host]))),
           (result) =>
             result.exitCode !== 0 && missing(result)
               ? Effect.succeed(undefined)

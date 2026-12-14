@@ -6,14 +6,22 @@ import { sandboxExec } from "../availability.ts";
 import { concatBytes } from "../stream.ts";
 import { collectText, exitCodeOf } from "./exit-status.ts";
 
+export const shell = (script: string, args: readonly string[]) => [
+  "/bin/sh",
+  "-c",
+  script,
+  "sh",
+  ...args,
+];
+
 export const fileCommandRunner =
   (profile: string, cwd: string) =>
-  (script: string, args: readonly string[], input?: Uint8Array) =>
+  (command: readonly string[], input?: Uint8Array) =>
     Effect.scoped(
       Effect.gen(function* runFileCommand() {
         const handle = yield* ChildProcess.make(
           sandboxExec,
-          ["-p", profile, "/bin/sh", "-c", script, "sh", ...args],
+          ["-p", profile, ...command],
           {
             env: { PATH: "/usr/bin:/bin" },
             extendEnv: false,

@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { sbplString, seatbeltProfile } from "../../src/profile.ts";
-import { fileCommandRunner } from "../../src/sandbox/file-command.ts";
+import { fileCommandRunner, shell } from "../../src/sandbox/file-command.ts";
 import { hostWithCommands } from "./seatbelt.test-utils.ts";
 
 type Expression =
@@ -330,9 +330,13 @@ describe.skipIf(process.platform !== "darwin")(
             writable: [],
           });
 
-          const { exitCode } = yield* fileCommandRunner(profile, "/")(
-            'mkdir -p -- "$1" && echo x > "$1/written"',
-            [[entry, ...belowNames].join("/")]
+          const { exitCode } = yield* fileCommandRunner(
+            profile,
+            "/"
+          )(
+            shell('mkdir -p -- "$1" && echo x > "$1/written"', [
+              [entry, ...belowNames].join("/"),
+            ])
           );
 
           return (exitCode === 0) === !belowNames.some(isSandboxFolderName);
