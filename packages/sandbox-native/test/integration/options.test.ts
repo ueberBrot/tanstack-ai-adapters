@@ -111,19 +111,27 @@ describe("seatbeltSandbox() options", () => {
   );
 
   it("keeps the filesystem.denyWrite patterns and expands its ~/ paths", () => {
-    const denyWrite = [".envrc", "**/.vscode", ".github/work*", "~/x", "/y"];
+    const denyWrite = [".envrc", "*/.vscode", ".github/work*", "~/x", "/y"];
 
     expect(
       expandHome(decoded({ filesystem: { denyWrite } }), "/home").denyWrite
-    ).toStrictEqual([".envrc", "**/.vscode", ".github/work*", "/home/x", "/y"]);
+    ).toStrictEqual([".envrc", "*/.vscode", ".github/work*", "/home/x", "/y"]);
   });
+
+  it.each(["**/.envrc", ".husky/**", "src/**/key.pem", "a/b**"])(
+    "refuses ** in the filesystem.denyWrite entry %j and says why",
+    (entry) => {
+      expect(() =>
+        seatbeltSandbox({ filesystem: { denyWrite: [entry] } })
+      ).toThrow(/\*\* is not supported/u);
+    }
+  );
 
   it.each([
     "../outside",
     "a//b",
     "./a",
     "a/",
-    "a/**b",
     "/abs/*.env",
     "~/a?",
     'a"b',
