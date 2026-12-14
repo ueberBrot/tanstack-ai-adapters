@@ -19,9 +19,14 @@
 // loopback, so other machines may reach it; the spec does not model them. A command can also
 // connect straight to the channel of another sandbox, which no proxy check can refuse, because
 // the request arrives on that sandbox's channel. So the option is off by default, and a model
-// below shows what it costs. Unix sockets in the sandbox's own folders reach no channel and stay allowed. Those in
-// dir or a filesystem.allowWrite entry may belong to a program of the host, such as a process
-// manager that runs commands outside the sandbox on request, so no command may connect there.
+// below shows what it costs. Unix sockets in the sandbox's own folders reach no channel and
+// stay allowed. Those in dir or a filesystem.allowWrite entry may belong to a program of the
+// host, such as a process manager that runs commands outside the sandbox on request, so no
+// command may connect there. Seatbelt checks the socket's path only when a command connects, and
+// a command may rename what lies in those folders, so it reaches such a socket by moving it, or
+// its folder, to its temp folder first. The spec assumes that no program of the host listens in
+// dir or a filesystem.allowWrite entry, and models only the direct connect. The README names that
+// limit.
 //
 // A process can leave its command's process group with setsid() and outlive destroy(). macOS
 // offers no way to find the processes of one Seatbelt sandbox without native code, so the
@@ -764,7 +769,7 @@ impl State {
         }
     }
 
-    // No command reaches a program of the host through a unix socket.
+    // No command connects to a unix socket of a program of the host where it lies.
     fn no_host_program_reached(self) -> Bool {
         all b: Box {
             !self.reached_host_program[b]
