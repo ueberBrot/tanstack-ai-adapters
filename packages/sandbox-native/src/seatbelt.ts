@@ -13,6 +13,7 @@ import type {
   SandboxProvider,
 } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
@@ -24,7 +25,6 @@ import type { BaseFolder } from "./sandbox/base-folder.ts";
 import { acceptBridges, runBridgeProvisioner } from "./sandbox/bridges.ts";
 import { capabilitiesOf, makeHandle, providerName } from "./sandbox/handle.ts";
 import { oneAtATime } from "./sandbox/locks.ts";
-import type { SandboxRecord } from "./sandbox/record.ts";
 import { ProxyService, startRuntime } from "./sandbox/runtime.ts";
 import {
   makeSandbox,
@@ -79,6 +79,7 @@ const reopenSandbox = (config: SeatbeltConfig, base: BaseFolder, id: string) =>
   });
 
 interface Live {
+  readonly closed: boolean;
   readonly handle: SandboxHandle;
   readonly name: string | undefined;
   readonly sandbox: Sandbox;
@@ -118,31 +119,56 @@ export const seatbeltSandbox: (
   const live = new Map<string, Live>();
   const named = new Map<string, string>();
 
-  const destroyRoot = (id: string, known: Option.Option<SandboxRecord>) =>
-    oneAtATime(id)(
-      Effect.uninterruptible(
-        Effect.gen(function* closeThenRemove() {
-          const entry = live.get(id);
+  const closeThenRemove = (id: string) =>
+    Effect.uninterruptible(
+      Effect.gen(function* closeThenRemoveFolders() {
+        const entry = live.get(id);
 
-          if (entry !== undefined) {
-            live.delete(id);
+        if (entry !== undefined) {
+          live.set(id, { ...entry, closed: true });
 
-            yield* entry.sandbox.close;
-          }
+          yield* entry.sandbox.close;
+        }
 
-          yield* removeSandbox(
-            config,
-            base,
-            entry === undefined ? known : Option.some(entry.sandbox.record),
-            id
-          );
+        yield* removeSandbox(
+          config,
+          base,
+          Option.map(
+            Option.fromUndefinedOr(entry),
+            ({ sandbox }) => sandbox.record
+          ),
+          id
+        );
 
-          if (entry?.name !== undefined && named.get(entry.name) === id) {
-            named.delete(entry.name);
-          }
-        })
+        live.delete(id);
+
+        if (entry?.name !== undefined && named.get(entry.name) === id) {
+          named.delete(entry.name);
+        }
+      })
+    );
+
+  const destroyRoot = (id: string) => oneAtATime(id)(closeThenRemove(id));
+
+  const destroyOwn = (sandbox: Sandbox) => {
+    let earlier: Exit.Exit<
+      void,
+      Effect.Error<ReturnType<typeof closeThenRemove>>
+    > = Exit.void;
+
+    const remember = (exit: typeof earlier) =>
+      Effect.sync(() => {
+        earlier = exit;
+      });
+
+    return oneAtATime(sandbox.root)(
+      Effect.suspend(() =>
+        live.get(sandbox.root)?.sandbox === sandbox
+          ? Effect.onExit(closeThenRemove(sandbox.root), remember)
+          : earlier
       )
     );
+  };
 
   const adopt = (
     sandbox: Sandbox,
@@ -150,12 +176,18 @@ export const seatbeltSandbox: (
     name: string | undefined
   ) =>
     Effect.sync(() => {
+      const destroy = destroyOwn(sandbox);
+
       const handle = makeHandle({
         createEnv: env,
         destroy: async () => {
-          await run(destroyRoot(sandbox.root, Option.some(sandbox.record)));
+          await run(destroy);
         },
-        isLive: () => live.get(sandbox.root)?.sandbox === sandbox,
+        isLive: () => {
+          const entry = live.get(sandbox.root);
+
+          return entry?.sandbox === sandbox && !entry.closed;
+        },
         config,
         runtime,
         sandbox,
@@ -163,7 +195,7 @@ export const seatbeltSandbox: (
 
       acceptBridges(handle, sandbox.bridgePorts);
 
-      live.set(sandbox.root, { handle, name, sandbox });
+      live.set(sandbox.root, { closed: false, handle, name, sandbox });
 
       if (name !== undefined) {
         named.set(name, sandbox.root);
@@ -185,7 +217,7 @@ export const seatbeltSandbox: (
         const previous = named.get(name);
 
         if (previous !== undefined) {
-          yield* destroyRoot(previous, Option.none());
+          yield* destroyRoot(previous);
 
           named.delete(name);
         }
@@ -210,7 +242,9 @@ export const seatbeltSandbox: (
       Effect.suspend(() => {
         const entry = live.get(id);
 
-        return entry === undefined ? reopen(id) : Effect.succeed(entry.handle);
+        return entry === undefined || entry.closed
+          ? reopen(id)
+          : Effect.succeed(entry.handle);
       })
     );
 
@@ -224,7 +258,7 @@ export const seatbeltSandbox: (
         input.signal
       ),
     destroy: async ({ id, signal }) => {
-      await run(destroyRoot(id, Option.none()), signal);
+      await run(destroyRoot(id), signal);
     },
     name: providerName,
     resume: async ({ id, signal }) => await run(resumeRoot(id), signal),
