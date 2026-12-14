@@ -75,6 +75,9 @@ const HELD_WITHOUT_CHECK: Bool;
 // remove dir in full, a later destroy() no longer knows that dir is to go. True only in a bug
 // model.
 const ROOT_BEFORE_DIR: Bool;
+// destroy() of a handle whose earlier destroy() failed returns that failure also once a later
+// destroy() removed the sandbox's folders. True only in a bug model.
+const REPLAY_FAILURE: Bool;
 
 type Mount =
     | Clone
@@ -149,6 +152,10 @@ struct Life {
     old: Map<Box, Bool>,
     // destroy() of such an old handle closed a newer handle of the sandbox.
     old_acted: Bool,
+    // The destroy() of an old handle of the sandbox failed. Kept only in a bug model.
+    old_failed: Map<Box, Bool>,
+    // destroy() of an old handle rejected although the sandbox's folders are gone.
+    replayed_failure: Bool,
     // resume() handed back a sandbox whose record does not open.
     handed_unopened: Bool,
     // A call with an aborted signal destroyed or handed back a sandbox.
@@ -190,6 +197,8 @@ impl Life {
             dead: false,
             old: {b -> false for b: Box},
             old_acted: false,
+            old_failed: {b -> false for b: Box},
+            replayed_failure: false,
             handed_unopened: false,
             aborted_acted: false,
             left_behind: {b -> false for b: Box},
@@ -594,7 +603,23 @@ impl Life {
     action fail_destroy(self, p: Prov, b: Box) -> Life {
         require let Closing(r) = self.slot[p][b];
         require self.blocked(p, b);
-        self.with_slot(p, b, Free).fail_folders(p, b, r)
+        let failed = self.with_slot(p, b, Free).fail_folders(p, b, r);
+        Life {
+            ..failed,
+            old_failed: self.old_failed.update(b, REPLAY_FAILURE),
+        }
+    }
+
+    // destroy() of an old handle once a destroy() removed the sandbox's folders. It resolves,
+    // also when its earlier destroy() failed.
+    action destroy_removed_handle(self, p: Prov, b: Box) -> Life {
+        require self.old[b];
+        require self.slot[p][b] == Free;
+        require self.folder[b] == Gone;
+        Life {
+            ..self,
+            replayed_failure: self.replayed_failure || self.old_failed[b],
+        }
     }
 
     // provider.destroy() of an id that this process does not hold removes what the record
@@ -772,6 +797,7 @@ impl Life {
                 self.fail_resume(p, b),
                 self.begin_destroy(p, b),
                 self.destroy_old_handle(p, b),
+                self.destroy_removed_handle(p, b),
                 self.finish_destroy(p, b),
                 self.fail_destroy(p, b),
                 self.destroy_by_id(p, b),
@@ -830,6 +856,11 @@ impl Life {
     // A handle's destroy() acts only while the provider holds that very handle.
     fn old_handles_act_on_nothing(self) -> Bool {
         !self.old_acted
+    }
+
+    // A handle's destroy() resolves once the sandbox's folders are gone.
+    fn removed_handles_resolve(self) -> Bool {
+        !self.replayed_failure
     }
 
     fn aborted_calls_act_on_nothing(self) -> Bool {
@@ -898,6 +929,7 @@ model folders {
     const OLD_HANDLE_ACTS = false;
     const HELD_WITHOUT_CHECK = false;
     const ROOT_BEFORE_DIR = false;
+    const REPLAY_FAILURE = false;
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -907,6 +939,7 @@ model folders {
         Life::no_recreated_workspace,
         Life::no_dead_handle,
         Life::old_handles_act_on_nothing,
+        Life::removed_handles_resolve,
         Life::resume_opens_its_record,
         Life::aborted_calls_act_on_nothing,
         Life::destroy_removes_its_folders,
@@ -1036,4 +1069,12 @@ model root_before_dir {
     ..folders;
     const ROOT_BEFORE_DIR = true;
     expect = invariant(Life::record_kept_until_removed);
+}
+
+// destroy() of a handle whose destroy() failed rejects again after a later destroy() removed the
+// sandbox's folders, so the calls disagree on the end state.
+model replay_failure {
+    ..folders;
+    const REPLAY_FAILURE = true;
+    expect = invariant(Life::removed_handles_resolve);
 }

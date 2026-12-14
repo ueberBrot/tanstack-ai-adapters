@@ -60,6 +60,7 @@ const Op = Schema.Union([
   Schema.TaggedStruct("destroyWaiters", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("destroyThenResume", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("destroyOld", { b: BoxName, p: ProvName }),
+  Schema.TaggedStruct("destroyGone", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("move", { b: BoxName }),
   Schema.TaggedStruct("replaceDir", {}),
   Schema.TaggedStruct("lock", { b: BoxName, p: ProvName }),
@@ -778,6 +779,21 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         trace.step("destroy_old_handle", [p, b]);
       },
+      destroyGone: async ({ b, p }) => {
+        const earlier = old.get(key(p, b));
+
+        if (
+          earlier === undefined ||
+          held.has(key(p, b)) ||
+          (await folderOf(b)) !== "Gone"
+        ) {
+          return;
+        }
+
+        await expect(earlier.handle.destroy()).resolves.toBeUndefined();
+
+        trace.step("destroy_removed_handle", [p, b]);
+      },
       destroyWaiters: async ({ b, p }) => {
         const id = ids.get(b) ?? "";
         const handle = held.get(key(p, b));
@@ -1182,6 +1198,22 @@ describe.skipIf(!onMacos)(
             { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
           ],
           options: { p1: "dir-remove", p2: "dir-remove" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("resolves a handle's destroy() that failed once a later destroy() removed the sandbox's folders", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "stick", b: "b1" },
+            { _tag: "destroyWaiters", b: "b1", p: "p1" },
+            { _tag: "unstick", b: "b1" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+            { _tag: "destroyGone", b: "b1", p: "p1" },
+          ],
+          options: { p1: "clone-remove", p2: "dir-keep" },
         })
       ).resolves.toStrictEqual(matches);
     });
