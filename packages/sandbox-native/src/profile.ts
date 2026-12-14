@@ -3,6 +3,7 @@ import {
   sandboxFolderNameLength,
   sandboxFolderPrefix,
 } from "./sandbox-folder-name.ts";
+import { patternRegex, prefixesOf } from "./write-deny.ts";
 
 export type Network =
   | { readonly _tag: "Offline" }
@@ -16,6 +17,12 @@ export interface ProfileInput {
   readonly pinned: readonly string[];
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
+  readonly writeDenied: {
+    readonly except: readonly string[];
+    readonly paths: readonly string[];
+    readonly patterns: readonly string[];
+    readonly roots: readonly string[];
+  };
 }
 
 const backslash = "\\";
@@ -99,12 +106,18 @@ const keepInPlace = (pinned: readonly string[], linkFree: readonly string[]) =>
     ])
   );
 
+const requireAll = "  (require-all";
+
+const denyWrites = "deny file-write*";
+
+const denyUnlink = "deny file-write-unlink";
+
 const noLinksAt = (paths: readonly string[]) =>
   paths.length === 0
     ? []
     : [
         "(deny file-write-create",
-        "  (require-all",
+        requireAll,
         "    (vnode-type SYMLINK)",
         "    (require-any",
         ...literals([...new Set(paths)]).map((filter) => `      ${filter}`),
@@ -128,7 +141,7 @@ const sandboxFoldersBelow = (
 ) =>
   allowWrite.flatMap((entry) => [
     "(deny file-write*",
-    "  (require-all",
+    requireAll,
     `    (subpath ${sbplString(entry)})`,
     `    ${sandboxFolderBelow(entry)}`,
     ...subpaths(
@@ -136,6 +149,51 @@ const sandboxFoldersBelow = (
     ).map((filter) => `    (require-not ${filter})`),
     "  ))",
   ]);
+
+const scopedRule = (
+  head: string,
+  scope: readonly string[],
+  filters: readonly string[]
+) => [
+  `(${head}`,
+  requireAll,
+  ...scope.map((filter) => `    ${filter}`),
+  ...filters.map((filter) => `    ${filter}`),
+  "  ))",
+];
+
+const regexFilter = (pattern: string) => `(regex #"${pattern}")`;
+
+const writeDeniedRules = ({
+  except,
+  paths,
+  patterns,
+  roots,
+}: ProfileInput["writeDenied"]) => {
+  const outside = subpaths(except).map((filter) => `(require-not ${filter})`);
+
+  const patternRules = roots.flatMap((root) => {
+    const depth = "/[^/]+".repeat(folderCount(root));
+    const inRoot = [`(subpath ${sbplString(root)})`, ...outside];
+
+    return patterns.flatMap((pattern) => [
+      ...scopedRule(denyWrites, inRoot, [
+        regexFilter(`^${depth}/${patternRegex(pattern)}(/|$)`),
+      ]),
+      ...prefixesOf(pattern).flatMap((prefix) =>
+        scopedRule(denyUnlink, inRoot, [
+          regexFilter(`^${depth}/${patternRegex(prefix)}$`),
+        ])
+      ),
+    ]);
+  });
+
+  return [
+    ...patternRules,
+    ...rule(denyWrites, subpaths(paths)),
+    ...rule(denyUnlink, literals([...new Set(paths.flatMap(foldersAbove))])),
+  ];
+};
 
 const devices = [
   '(literal "/dev/null")',
@@ -161,6 +219,7 @@ export const seatbeltProfile = ({
   pinned,
   unreadable,
   writable,
+  writeDenied,
 }: ProfileInput) =>
   [
     "(version 1)",
@@ -173,13 +232,14 @@ export const seatbeltProfile = ({
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
     ...sandboxFoldersBelow(allowWrite, writable),
+    ...writeDeniedRules(writeDenied),
     `(deny file-write-xattr (xattr ${sbplString(recordAttribute)}))`,
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(
-      "deny file-write-unlink",
+      denyUnlink,
       literals([...new Set(unreadable.flatMap(foldersAbove))])
     ),
     ...(network._tag === "Offline" ? [] : [outboundTo(network.port)]),
@@ -221,7 +281,7 @@ export const fileProfile = ({
     ...noLinksAt(linkFree),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(
-      "deny file-write-unlink",
+      denyUnlink,
       literals([...new Set(unreadable.flatMap(foldersAbove))])
     ),
     "",

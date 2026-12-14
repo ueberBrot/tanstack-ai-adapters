@@ -19,6 +19,7 @@ import type { SeatbeltConfig } from "../options.ts";
 import { fileProfile, seatbeltProfile } from "../profile.ts";
 import type { Network } from "../profile.ts";
 import type { SharedProxy } from "../proxy.ts";
+import { isRelativePattern } from "../write-deny.ts";
 import { fileCommandRunner, shell } from "./file-command.ts";
 import {
   existingRoot,
@@ -283,10 +284,32 @@ export const makeSandbox = (
         ]),
       ];
 
+      const hostRoots = [
+        ...(Option.isSome(config.dir) && access.writeWorkspace
+          ? [workspace]
+          : []),
+        ...listed,
+      ];
+
+      const deniedPaths = config.denyWrite.filter(
+        (entry) => !isRelativePattern(entry)
+      );
+
       const profile = seatbeltProfile({
         allowWrite: listed,
         keychain: config.keychain,
         pinned: own,
+        writeDenied: {
+          except: [home, temp],
+          paths: [
+            ...new Set([
+              ...deniedPaths,
+              ...(yield* Effect.all(deniedPaths.map(canonicalPath))),
+            ]),
+          ],
+          patterns: config.denyWrite.filter(isRelativePattern),
+          roots: hostRoots,
+        },
         linkFree,
         network,
         unreadable,

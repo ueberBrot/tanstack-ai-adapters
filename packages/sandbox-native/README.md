@@ -49,6 +49,25 @@ const result = await chat({
 
 Commands get their own home folder, so Claude Code starts with a fresh `~/.claude` in it. Commands cannot use your login Keychain, so Claude Code needs its login from the environment, as in a container: `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`, which the adapter passes on with its default `authMode: "api-key"`. Codex runs need `sandboxMode: "danger-full-access"`, because Codex cannot start its own Seatbelt sandbox inside this one, and `network.allow` for `chatgpt.com`, `auth.openai.com` and `api.openai.com`. Tools that read settings from `~`, such as git, do not see yours. Point them at your files through the sandbox's `env`, for example `GIT_CONFIG_GLOBAL`.
 
+## Your code: clone or direct mount
+
+The sandbox can get your code in two ways, as in [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/security/workspace/).
+
+**Clone (the default, and the safe mode).** Without `dir`, each sandbox gets a new folder of its own, and TanStack clones your repository into it, for example with `workspace: { source: { type: "git", url } }`. The agent never writes your repository. Its work comes back only as commits, which never carry `.git/hooks`, `.git/config` or ignored files, and every change to a tracked file shows up in the diff. Bring the commits in with `git fetch` or a pull request. Do not run git inside the sandbox's folder on your Mac: its hooks and config came from the agent and would run there. Prefer this mode for untrusted work.
+
+**Direct mount (`dir`).** With `dir`, commands work in your real folder. The agent can change any file there, including `.git/hooks`, `.git/config` and ignored hook folders such as `.husky/_` or `.vite-hooks/_`, which `git diff` does not show. Your tools run these files later, outside the sandbox. Review them before you commit, push or build. The same holds for the `filesystem.allowWrite` entries. List the paths that must stay read-only in `filesystem.denyWrite`, for example:
+
+```ts
+seatbeltSandbox({
+  dir: "~/code/my-project",
+  filesystem: {
+    denyWrite: [".envrc", "**/.vscode", ".husky", ".github/workflows"],
+  },
+});
+```
+
+The provider has no built-in list. No list of such files is complete: `package.json` scripts, a `Makefile` and the code itself also run on your Mac.
+
 ## Options
 
 All options are optional. A path is absolute or starts with `~/`.
@@ -64,6 +83,7 @@ All options are optional. A path is absolute or starts with `~/`.
 | `secrets.deny.env` | Environment variables that never reach a command, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. |
 | `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`, `~/.kube`, `~/.netrc` and, unless `keychain` is `true`, `~/Library/Keychains`. |
 | `filesystem.allowWrite` | More folders and files that commands may write. Commands cannot put a symbolic link in place of an entry, and cannot create, remove or rename a folder above it. The provider resolves each entry once, following links and `..` as macOS does, and grants the folder it reaches. It drops an entry that the sandbox reaches through its workspace, home or temp folder or through another entry, also when a link there points outside: a command could point that link elsewhere for a later sandbox. List the target of such a link instead. The folders above it stay free, so `npm ci` can still remove `node_modules` when an entry lies inside it. |
+| `filesystem.denyWrite` | Files and folders that commands may not write in `dir` and in the `filesystem.allowWrite` entries. Commands can neither create, change, remove, rename, link nor change extended attributes of them, nor rename a folder above them that exists. An entry is a path (absolute or `~/`) or a pattern relative to `dir` and to each `filesystem.allowWrite` entry: `*` stands for any part of one name, `?` for one character and `**` for any number of folders, so `**/.envrc` names `.envrc` in every folder and `.husky/**` everything inside `.husky`. Patterns ignore case, as macOS does, also on a case-sensitive volume. It does not apply to the sandbox's own home and temp folders. |
 | `keychain` | Lets commands use your login Keychain. Defaults to `false`. See the warning below. |
 
 > [!WARNING]
@@ -103,7 +123,8 @@ A command takes about 15 ms (median of 25 runs of `true` on an Apple Silicon Mac
 
 - **Reads.** Commands can read every file except the denied ones, including other projects and other sandboxes' workspaces. List every secret file in `secrets.deny.files`.
 - **Allowed hosts.** A command can send anything it can read to an allowed host. Allow only the hosts the agent needs.
-- **Your workspace.** A command can change everything in it, including `.git/hooks` and other files that your own tools run later.
+- **Your folder with `dir`.** A command can change every file there that `filesystem.denyWrite` does not name, including `.git/hooks`, `.git/config` and other files that your own tools run later. See [Your code: clone or direct mount](#your-code-clone-or-direct-mount).
+- **A folder on the way to a `filesystem.denyWrite` entry that does not exist yet.** A command cannot rename an existing folder above an entry, but where the folder is missing, it can move a prepared folder into its place, for example `.github` with a `workflows` folder inside for the entry `.github/workflows`. Name the folder itself, here `.github`, when that matters.
 - **Processes that leave their group.** A process that calls `setsid()`, for example through Perl or Node's `spawn()` with `detached: true`, escapes the group stop and survives `destroy()`. macOS offers no way to find the processes of one Seatbelt sandbox without native code, so the provider cannot stop it. Such a process keeps the rights of its profile. It can read every file that is not denied, write the workspace when that stays (`dir`, or `removeOnDestroy: false`), write the `filesystem.allowWrite` folders, and use the Keychain with `keychain: true`. It has no network: `destroy()` closes its proxy channel, and its profile allows no other connection. The port of that channel stays bound in your process until 64 more sandboxes of the same provider are destroyed, so no other listener can take it meanwhile. After that, or after your process exits, a later channel or another program may listen on the same loopback port, and the process can connect to it.
 - **Links that are already there.** The provider resolves `dir` and each `filesystem.allowWrite` entry when it creates a sandbox, and keeps in place the folders on the path as written and as resolved. If that path passes through a symbolic link that points to another link, a command that may write the folder of the second link can point the entry elsewhere for a later sandbox. List the resolved path instead.
 - **Other providers' paths.** A provider keeps in place only the paths of its own sandboxes. When `filesystem.allowWrite` of one provider holds the `dir` or a `filesystem.allowWrite` entry of another provider, a command of the first can move a folder above that path. Give each provider a `dir` and `filesystem.allowWrite` outside the others' `filesystem.allowWrite`.

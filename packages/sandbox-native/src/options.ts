@@ -8,6 +8,7 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import { parseHostPattern } from "./policy.ts";
 import type { HostPattern, Policy } from "./policy.ts";
 import type { SeatbeltSandboxOptions } from "./seatbelt-options.ts";
+import { isRelativePattern } from "./write-deny.ts";
 
 export interface SeatbeltConfig {
   readonly baseDir: Option.Option<string>;
@@ -18,6 +19,7 @@ export interface SeatbeltConfig {
   readonly denyEnv: readonly string[];
   readonly denyFiles: readonly string[];
   readonly allowWrite: readonly string[];
+  readonly denyWrite: readonly string[];
   readonly keychain: boolean;
 }
 
@@ -57,6 +59,48 @@ const HostPath = Schema.String.check(
   )
 );
 
+const patternLength = 150;
+
+const patternRules = (pattern: string) => {
+  const parts = pattern.split("/");
+
+  if (/["[\\\]\n\r]/u.test(pattern)) {
+    return 'a pattern cannot contain ", \\, [, ] or a line break';
+  }
+
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    return "a pattern names folders below dir or an allowWrite entry, without empty parts, . or ..";
+  }
+
+  if (parts.some((part) => part.includes("**") && part !== "**")) {
+    return "** stands for whole folder names only, as in **/.envrc";
+  }
+
+  return (
+    pattern.length <= patternLength ||
+    `a pattern has at most ${patternLength} characters`
+  );
+};
+
+const DenyWriteEntry = Schema.String.check(
+  Schema.makeFilter(
+    (entry) => !entry.includes("\0") || "a path cannot contain a NUL character"
+  ),
+  Schema.makeFilter(
+    (entry) => entry.isWellFormed() || "a path must be well-formed Unicode"
+  ),
+  Schema.makeFilter((entry) => {
+    if (isRelativePattern(entry)) {
+      return patternRules(entry);
+    }
+
+    return (
+      !/[*?]/u.test(entry) ||
+      "* and ? work only in a pattern relative to dir and the allowWrite entries"
+    );
+  })
+);
+
 const HostPatternType = Schema.declare(
   (input): input is HostPattern =>
     typeof input === "object" && input !== null && "_tag" in input
@@ -87,7 +131,12 @@ const list = <S extends Schema.Top>(item: S) =>
   Schema.optionalKey(Schema.Array(item));
 
 const Options = Schema.Struct({
-  filesystem: Schema.optionalKey(Schema.Struct({ allowWrite: list(HostPath) })),
+  filesystem: Schema.optionalKey(
+    Schema.Struct({
+      allowWrite: list(HostPath),
+      denyWrite: list(DenyWriteEntry),
+    })
+  ),
   keychain: Schema.optionalKey(Schema.Boolean),
   network: Schema.optionalKey(Schema.Struct({ allow: list(AllowEntry) })),
   passEnv: list(EnvName),
@@ -119,6 +168,7 @@ const withDefaults = ({
 
   return {
     allowWrite: filesystem.allowWrite ?? [],
+    denyWrite: filesystem.denyWrite ?? [],
     baseDir: Option.fromUndefinedOr(baseDir),
     denyEnv: [...(deny.env ?? []), ...scrubEnv],
     denyFiles: [
@@ -154,6 +204,7 @@ export const expandHome = (config: SeatbeltConfig, home: string) => {
   return {
     ...config,
     allowWrite: config.allowWrite.map(expand),
+    denyWrite: config.denyWrite.map(expand),
     baseDir: config.baseDir.pipe(Option.map(expand)),
     denyFiles: config.denyFiles.map(expand),
     dir: config.dir.pipe(Option.map(expand)),

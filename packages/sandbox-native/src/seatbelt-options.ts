@@ -77,5 +77,19 @@ export interface SeatbeltSandboxOptions {
      * above it.
      */
     readonly allowWrite?: readonly string[];
+    /**
+     * Files and folders that commands may not write, inside `dir` and inside
+     * each `allowWrite` entry, such as `.envrc`, `.vscode`, `.husky` or
+     * `.github/workflows`. Commands can neither create, change, remove,
+     * rename nor link them, nor rename a folder above them.
+     *
+     * @remarks
+     * An entry that starts with `/` or `~/` is a path. Any other entry is a
+     * pattern relative to `dir` and to each `allowWrite` entry: `*` stands
+     * for any part of one name, `?` for one character, and `**` for any
+     * number of folders, so `**\/.envrc` names `.envrc` in every folder.
+     * Matching ignores case, as macOS does.
+     */
+    readonly denyWrite?: readonly string[];
   };
 }
