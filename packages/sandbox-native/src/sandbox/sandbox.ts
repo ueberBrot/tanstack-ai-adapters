@@ -20,6 +20,7 @@ import { fileProfile, seatbeltProfile } from "../profile.ts";
 import type { Network } from "../profile.ts";
 import type { SharedProxy } from "../proxy.ts";
 import { isRelativePattern } from "../write-deny.ts";
+import { BaseFolderMoved } from "./base-folder.ts";
 import type { BaseFolder } from "./base-folder.ts";
 import { fileCommandRunner, shell } from "./file-command.ts";
 import {
@@ -232,6 +233,19 @@ const keptIn = (config: SeatbeltConfig, root: string) => ({
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? Effect.ignore(removeFolders([root])) : Effect.void;
 
+const newRoot = Effect.fnUntraced(function* makeRootInBase(base: BaseFolder) {
+  const path = yield* Path.Path;
+  const pinned = yield* base();
+
+  const root = yield* Effect.acquireRelease(makeRoot(pinned), rollBack);
+
+  if (path.dirname(root) !== pinned) {
+    return yield* new BaseFolderMoved({ base: pinned });
+  }
+
+  return root;
+});
+
 export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   options: SeatbeltConfig,
   proxy: SharedProxy,
@@ -259,13 +273,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const config = yield* preparedConfig(options);
 
-    const root =
-      place._tag === "New"
-        ? yield* Effect.acquireRelease(
-            Effect.flatMap(place.base(), makeRoot),
-            rollBack
-          )
-        : place.root;
+    const root = place._tag === "New" ? yield* newRoot(place.base) : place.root;
 
     const folders = yield* foldersOf(config, root);
 

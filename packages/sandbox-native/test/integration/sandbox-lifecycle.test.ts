@@ -12,6 +12,7 @@ import { runSpockTrace } from "vitest-spock/node";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import {
+  abortOnceFolderAppears,
   isRunning,
   leaveTheGroup,
   onHost,
@@ -362,6 +363,23 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
         _tag: "BaseFolderMoved",
       });
 
+      trace.step("refuse_create", [box, prov], {
+        [`phase[${box}]`]: "Absent",
+      });
+    },
+    createAborted: async (box: Box, prov: Prov) => {
+      const made = new AbortController();
+
+      const stopWatching = await abortOnceFolderAppears(bases[prov], made);
+
+      trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
+
+      await expect(
+        providers[prov].create({ signal: made.signal })
+      ).rejects.toThrow("the sandbox folder appeared");
+
+      await stopWatching();
+
       trace.step("fail_create", [box], { [`phase[${box}]`]: "Absent" });
     },
     idOf: (box: Box) => boxOf(box).id,
@@ -379,6 +397,19 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
     recordOf: async (box: Box) => await recordOf(boxOf(box).id),
+    restoreBase: async (prov: Prov) => {
+      await onHost(
+        Effect.gen(function* folderAgain() {
+          const fs = yield* FileSystem.FileSystem;
+
+          yield* fs.remove(bases[prov]);
+
+          yield* fs.makeDirectory(bases[prov]);
+        })
+      );
+
+      trace.step("restore_base", [prov], { [`base_moved[${prov}]`]: false });
+    },
     leaveGroup: async (box: Box, name: string, steps: readonly string[]) => {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
@@ -843,7 +874,7 @@ describe.skipIf(process.platform !== "darwin")(
       }
     });
 
-    it("refuses a create() whose baseDir a command of another provider's sandbox replaced with a link to its workspace", async () => {
+    it("refuses a create() whose baseDir a command of another provider's sandbox replaced with a link to its workspace, and takes baseDir once it is a folder again", async () => {
       const upstreams = await bothUpstreams();
 
       const kept = await makeKept();
@@ -856,6 +887,14 @@ describe.skipIf(process.platform !== "darwin")(
         await run.moveBase("b1", "p2");
 
         await run.createRefused("b2", "p2");
+
+        await run.restoreBase("p2");
+
+        await run.createAborted("b2", "p2");
+
+        await run.create("b2", false, "p2");
+
+        await run.destroy("b2");
 
         await run.destroy("b1");
 

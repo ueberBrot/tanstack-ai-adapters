@@ -10,7 +10,7 @@ import * as Ref from "effect/Ref";
 import { expandHome } from "../options.ts";
 import type { SeatbeltConfig } from "../options.ts";
 
-class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
+export class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
   readonly base: string;
 }> {
   override get message() {
@@ -47,19 +47,23 @@ export const pinnedBaseFolder = (config: SeatbeltConfig) => {
     const info = yield* fs.lstat(base);
     const real = yield* fs.realPath(base);
 
-    const pinned = yield* Ref.modify(first, (seen) => {
-      const kept = Option.getOrElse(seen, () => real);
-
-      return [kept, Option.some(kept)];
-    });
-
     const movableLink =
       info.type === "SymbolicLink" &&
       (yield* Effect.isSuccess(
         fs.access(path.dirname(base), { writable: true })
       ));
 
-    if (movableLink || pinned !== real) {
+    if (movableLink) {
+      return yield* new BaseFolderMoved({ base });
+    }
+
+    const pinned = yield* Ref.modify(first, (seen) => {
+      const kept = Option.getOrElse(seen, () => real);
+
+      return [kept, Option.some(kept)];
+    });
+
+    if (pinned !== real) {
       return yield* new BaseFolderMoved({ base });
     }
 

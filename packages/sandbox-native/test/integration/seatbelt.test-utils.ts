@@ -6,6 +6,7 @@ import { onTestFinished } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,6 +14,7 @@ import type * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
@@ -297,6 +299,36 @@ export const readAll = async (chunks: AsyncIterable<string>) => {
   }
 
   return text;
+};
+
+export const abortOnceFolderAppears = async (
+  base: string,
+  controller: AbortController
+) => {
+  const listBase = FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.readDirectory(base))
+  );
+
+  const before = new Set(await onHost(listBase));
+
+  const polling = Effect.runFork(
+    listBase.pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 millis"),
+        until: (names) => names.some((name) => !before.has(name)),
+      }),
+      Effect.andThen(
+        Effect.sync(() => {
+          controller.abort(new Error("the sandbox folder appeared"));
+        })
+      ),
+      Effect.provide(hostLayer)
+    )
+  );
+
+  return async () => {
+    await Effect.runPromise(Fiber.interrupt(polling));
+  };
 };
 
 export const inSequence = async <A>(

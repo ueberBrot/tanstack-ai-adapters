@@ -114,6 +114,14 @@ const OWN_BASE_ONLY: Bool;
 // create() follows a baseDir that a command of another provider's sandbox replaced with a link
 // into a folder it writes. True only in a bug model.
 const BASE_FOLLOWS_LINK: Bool;
+// create() checks baseDir before it makes the sandbox folder, not after, so a link that a command
+// swaps in between still leads the folder into a folder the command writes. True only in a bug
+// model.
+const CHECK_BEFORE_MAKE: Bool;
+// A create() that refuses a baseDir keeps the folder that baseDir led to as the one it expects,
+// so once the user turned baseDir back into a folder, every later create() refuses it too. True
+// only in a bug model.
+const PIN_REFUSED_BASE: Bool;
 
 type Phase =
     | Absent
@@ -187,6 +195,12 @@ struct State {
     written_by_other: Map<Box, Bool>,
     // A command replaced the provider's baseDir with a link into a folder it writes.
     base_moved: Map<Prov, Bool>,
+    // Which baseDirs were moved when create() of the sandbox began.
+    moved_at_begin: Map<Box, Map<Prov, Bool>>,
+    // The provider expects its baseDir to lead to the folder a refused create() saw.
+    pinned_moved: Map<Prov, Bool>,
+    // create() refused a baseDir that leads to its own folder.
+    refused_own_base: Bool,
 }
 
 fn hosts() -> Set<Host> {
@@ -217,6 +231,9 @@ impl State {
             provider: {b -> None for b: Box},
             written_by_other: {b -> false for b: Box},
             base_moved: {p -> false for p: Prov},
+            moved_at_begin: {b -> {p -> false for p: Prov} for b: Box},
+            pinned_moved: {p -> false for p: Prov},
+            refused_own_base: false,
         }
     }
 
@@ -249,6 +266,7 @@ impl State {
         Self {
             ..self,
             phase: self.phase.update(b, Creating),
+            moved_at_begin: self.moved_at_begin.update(b, self.base_moved),
         }
     }
 
@@ -260,7 +278,15 @@ impl State {
         let allowed = one_of(hosts().subsets());
         let loopback = one_of({true, false});
         let secrets = one_of(maps({s for s: Secret}, rules()));
-        require BASE_FOLLOWS_LINK || !self.base_moved[provider];
+        require BASE_FOLLOWS_LINK
+        || !(
+            if CHECK_BEFORE_MAKE {
+                self.moved_at_begin[b][provider]
+            } else {
+                self.base_moved[provider]
+            }
+        );
+        require !self.pinned_moved[provider];
         Self {
             ..self,
             written_by_other: self.written_by_other.update(b, self.base_moved[provider]),
@@ -281,6 +307,28 @@ impl State {
         Self {
             ..self,
             phase: self.phase.update(b, Absent),
+        }
+    }
+
+    // create() refuses a baseDir that a command replaced with a link, or that no longer leads
+    // to the folder the provider expects, and leaves no sandbox.
+    action refuse_create(self, b: Box, p: Prov) -> State {
+        require self.phase[b] == Creating;
+        require self.base_moved[p] || self.pinned_moved[p];
+        Self {
+            ..self,
+            phase: self.phase.update(b, Absent),
+            pinned_moved: self.pinned_moved.update(p, self.pinned_moved[p] || PIN_REFUSED_BASE),
+            refused_own_base: self.refused_own_base || !self.base_moved[p],
+        }
+    }
+
+    // The user turns the moved baseDir back into a folder.
+    action restore_base(self, p: Prov) -> State {
+        require self.base_moved[p];
+        Self {
+            ..self,
+            base_moved: self.base_moved.update(p, false),
         }
     }
 
@@ -560,8 +608,9 @@ impl State {
             any b: Box,
             t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
             any b: Box,
-            p: Prov {
-                self.move_base(b, p)
+            p: Prov { self.move_base(b, p), self.refuse_create(b, p) },
+            any p: Prov {
+                self.restore_base(p)
             },
             any b: Box,
             h: Host,
@@ -574,10 +623,7 @@ impl State {
             },
             any b: Box,
             h: Host,
-            t: Box {
-                self.send_through(b, h, t),
-                self.connect_channel(b, h, t)
-            },
+            t: Box { self.send_through(b, h, t), self.connect_channel(b, h, t) },
             any b: Box,
             h: Host {
                 self.orphan_request(b, h)
@@ -697,6 +743,11 @@ impl State {
     }
 
     // No command writes the folder of another sandbox, of any provider.
+    // create() refuses only a baseDir that is moved right now.
+    fn refuses_only_a_moved_base(self) -> Bool {
+        !self.refused_own_base
+    }
+
     fn sandboxes_written_only_by_their_own_commands(self) -> Bool {
         all b: Box {
             !self.written_by_other[b]
@@ -889,6 +940,8 @@ model provider {
     const LOCAL_BINDING = false;
     const OWN_BASE_ONLY = false;
     const BASE_FOLLOWS_LINK = false;
+    const CHECK_BEFORE_MAKE = false;
+    const PIN_REFUSED_BASE = false;
     type Prov = {p1, p2};
     type Folder = {f1, f2};
     const LOOK_UP_TWICE = false;
@@ -904,6 +957,7 @@ model provider {
         State::rights_only_from_its_creator,
         State::denied_paths_unchanged,
         State::sandboxes_written_only_by_their_own_commands,
+        State::refuses_only_a_moved_base,
     ];
     step_properties = [
         State::second_destroy_changes_nothing,
@@ -1073,4 +1127,24 @@ model base_follows_link {
     invariants = [State::sandboxes_written_only_by_their_own_commands];
     step_properties = [];
     expect = invariant(State::sandboxes_written_only_by_their_own_commands);
+}
+
+// create() checks baseDir and then makes the folder in it, so a command that swaps in a link
+// between the two still gets the other provider's next sandbox in its workspace (N4).
+model check_before_make {
+    ..provider;
+    const CHECK_BEFORE_MAKE = true;
+    invariants = [State::sandboxes_written_only_by_their_own_commands];
+    step_properties = [];
+    expect = invariant(State::sandboxes_written_only_by_their_own_commands);
+}
+
+// A create() that refused a moved baseDir keeps expecting the folder it saw, so the provider
+// refuses baseDir after the user turned it back into a folder (R10).
+model pin_refused_base {
+    ..provider;
+    const PIN_REFUSED_BASE = true;
+    invariants = [State::refuses_only_a_moved_base];
+    step_properties = [];
+    expect = invariant(State::refuses_only_a_moved_base);
 }
