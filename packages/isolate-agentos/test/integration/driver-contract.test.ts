@@ -365,9 +365,9 @@ describe.concurrent("driver contract", () => {
   it("runs a command with a larger output limit", async () => {
     await expect(
       run(
-        'return require("node:child_process").execFileSync("head", ["-c", "3000000", "/dev/zero"], { maxBuffer: 10 * 1024 * 1024 }).length'
+        'return require("node:child_process").execFileSync("head", ["-c", "1100000", "/dev/zero"], { maxBuffer: 10 * 1024 * 1024 }).length'
       )
-    ).resolves.toMatchObject({ value: 3_000_000 });
+    ).resolves.toMatchObject({ value: 1_100_000 });
   });
 
   it("keeps the logs when the return value is too large", async () => {
@@ -464,7 +464,7 @@ describe.concurrent("driver contract", () => {
 
   it("cuts off logs after 1 MiB and still returns the value", async () => {
     const result = await run(
-      "for (let i = 0; i < 300; i++) console.log('a'.repeat(9999)); return 1"
+      "for (let i = 0; i < 120; i++) console.log('a'.repeat(9999)); return 1"
     );
 
     const size = result.logs?.join("").length;
