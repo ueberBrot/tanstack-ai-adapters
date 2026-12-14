@@ -110,6 +110,33 @@ describe("seatbeltSandbox() options", () => {
     }
   );
 
+  it("keeps the filesystem.denyWrite patterns and expands its ~/ paths", () => {
+    const denyWrite = [".envrc", "**/.vscode", ".github/work*", "~/x", "/y"];
+
+    expect(
+      expandHome(decoded({ filesystem: { denyWrite } }), "/home").denyWrite
+    ).toStrictEqual([".envrc", "**/.vscode", ".github/work*", "/home/x", "/y"]);
+  });
+
+  it.each([
+    "../outside",
+    "a//b",
+    "./a",
+    "a/",
+    "a/**b",
+    "/abs/*.env",
+    "~/a?",
+    'a"b',
+    "a[b]",
+    String.raw`a\b`,
+    "a\nb",
+    "x".repeat(151),
+  ])("refuses the filesystem.denyWrite entry %j", (entry) => {
+    expect(
+      Result.isFailure(decodeOptions({ filesystem: { denyWrite: [entry] } }))
+    ).toBeTruthy();
+  });
+
   it.prop(
     "refuses a path that is neither absolute nor under ~/",
     [Segments],

@@ -141,6 +141,7 @@ const lookups = (keychain: boolean) =>
       pinned: [],
       unreadable: [],
       writable: [],
+      writeDenied: { except: [], paths: [], patterns: [], roots: [] },
       keychain,
     })
   )
@@ -166,10 +167,11 @@ describe("SBPL strings", () => {
 describe("the Seatbelt profile", () => {
   it.prop(
     "keeps every path inside its own rule, whatever the path contains",
-    [Paths, Paths, Port],
-    ([writableParts, unreadableParts, proxyPort]) => {
+    [Paths, Paths, Paths, Port],
+    ([writableParts, unreadableParts, deniedParts, proxyPort]) => {
       const writable = writableParts.map(toPath);
       const unreadable = unreadableParts.map(toPath);
+      const denied = deniedParts.map(toPath);
 
       const forms = parseSbpl(
         seatbeltProfile({
@@ -178,6 +180,7 @@ describe("the Seatbelt profile", () => {
           linkFree: [],
           pinned: [],
           network: { _tag: "Proxy", port: proxyPort },
+          writeDenied: { except: [], paths: denied, patterns: [], roots: [] },
           unreadable,
           writable,
         })
@@ -198,7 +201,8 @@ describe("the Seatbelt profile", () => {
       const pathsStayInTheirRules =
         stringsOf("allow file-write*").join("\0") === writable.join("\0") &&
         stringsOf("deny file-read* file-write*").join("\0") ===
-          unreadable.join("\0");
+          unreadable.join("\0") &&
+        stringsOf("deny file-write*").join("\0") === denied.join("\0");
 
       return (
         !heads.includes("allow default") &&
@@ -223,6 +227,7 @@ describe("the Seatbelt profile", () => {
           network: { _tag: "Offline" },
           unreadable: [],
           writable: writableParts.map(toPath),
+          writeDenied: { except: [], paths: [], patterns: [], roots: [] },
         })
       );
 
@@ -245,6 +250,7 @@ describe("the Seatbelt profile", () => {
           network: { _tag: "Proxy", port: proxyPort },
           unreadable: [],
           writable: [],
+          writeDenied: { except: [], paths: [], patterns: [], roots: [] },
         })
       );
 
@@ -272,6 +278,7 @@ describe("the Seatbelt profile", () => {
         network: { _tag: "Proxy", port: 4000 },
         unreadable: ["/Users/me/.ssh"],
         writable: ["/work"],
+        writeDenied: { except: [], paths: [], patterns: [], roots: [] },
       })
     ).map((form) => symbolsOf(form).join(" "));
 
@@ -324,6 +331,7 @@ const writesBelowEntry = ([entryNames, belowNames]: typeof NamesCase.Type) =>
         pinned: [],
         unreadable: [],
         writable: [],
+        writeDenied: { except: [], paths: [], patterns: [], roots: [] },
       });
 
       const { exitCode } = yield* fileCommandRunner(

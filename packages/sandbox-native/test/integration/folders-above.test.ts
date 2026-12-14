@@ -608,5 +608,23 @@ describe.skipIf(!onMacos)(
         await box.destroy();
       }
     });
+
+    it("denies a filesystem.denyWrite pattern in any case on a case-sensitive volume, as Seatbelt compares paths", async () => {
+      const dir = `${volume}/deny-case`;
+
+      await makeFolders(dir);
+
+      const { stdout } = await inSandbox(
+        { dir, filesystem: { denyWrite: [".envrc", "**/.VSCode"] } },
+        [
+          writeThenSay(".ENVRC", "upper"),
+          writeThenSay(".envrc", "lower"),
+          "mkdir -p a/.vscode 2>/dev/null && echo folder",
+          writeThenSay("other", "other"),
+        ].join("; ")
+      );
+
+      expect(stdout).toBe("other\n");
+    });
   }
 );

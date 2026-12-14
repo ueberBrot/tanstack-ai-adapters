@@ -40,6 +40,10 @@ const repository = await onHost(
 
 const secretName = "K1_SECRET";
 
+const deniedName = "denied.txt";
+
+const writeDenied = (file: string) => `echo changed > ${quote(file)}`;
+
 const secretValue = "real-k1-value";
 
 const bugModelOnly = [
@@ -47,6 +51,7 @@ const bugModelOnly = [
   "orphan_request",
   "orphan_through",
   "tamper_record",
+  "write_denied",
 ];
 
 const coverage = createCoverageTracker();
@@ -162,7 +167,7 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
 
   const provider: SandboxProvider = seatbeltSandbox({
     baseDir: `${kept}/boxes`,
-    filesystem: { allowWrite: [kept] },
+    filesystem: { allowWrite: [kept], denyWrite: [deniedName] },
     network: { allow: ["127.0.0.1"] },
     passEnv: [secretName],
     removeOnDestroy: false,
@@ -226,6 +231,16 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
     expect(after).toBe(before);
   };
 
+  const deniedKept = async (box: Box) => {
+    const text = await readHostFile(fileIn(deniedName));
+
+    if (text !== "kept\n") {
+      trace.step("write_denied", [box]);
+    }
+
+    expect(text).toBe("kept\n");
+  };
+
   const destroy = async (box: Box) => {
     const count = Math.min((destroys.get(box) ?? 0) + 1, 2);
 
@@ -241,6 +256,7 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
   };
 
   return {
+    deniedKept,
     destroy,
     fileIn,
     trace,
@@ -425,6 +441,16 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
           async (proxy) => await refusesConnections(proxy)
         )
       );
+    },
+    deniedFile: () => fileIn(deniedName),
+    writeDenied: async (box: Box) => {
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      await boxOf(box).process.exec(writeDenied(fileIn(deniedName)));
+
+      await deniedKept(box);
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
     tamper: async (box: Box, target: Box) => {
       const before = await recordOf(boxOf(target).id);
@@ -611,7 +637,7 @@ describe.skipIf(process.platform !== "darwin")(
       }
     });
 
-    it("keeps the record of a sandbox without network from a command and from a process that left its group, so resume() gives no network", async () => {
+    it("keeps the record of a sandbox without network and a filesystem.denyWrite file from a command and from a process that left its group, so resume() gives no network", async () => {
       const upstreams = await bothUpstreams();
 
       const kept = await makeKept();
@@ -619,14 +645,19 @@ describe.skipIf(process.platform !== "darwin")(
       const run = observe(upstreams, kept);
 
       try {
+        await writeHostFile(run.deniedFile(), "kept\n");
+
         await run.create("b1", true);
 
         const before = await run.recordOf("b1");
 
         await run.tamper("b1", "b1");
 
+        await run.writeDenied("b1");
+
         const orphan = await run.leaveGroup("b1", "record", [
           rewriteRecord(run.idOf("b1")),
+          writeDenied(run.deniedFile()),
         ]);
 
         await run.destroy("b1");
@@ -634,6 +665,8 @@ describe.skipIf(process.platform !== "darwin")(
         await orphan.go();
 
         await run.orphanTampered("b1", "b1", before);
+
+        await run.deniedKept("b1");
 
         await run.resume("b1");
 
