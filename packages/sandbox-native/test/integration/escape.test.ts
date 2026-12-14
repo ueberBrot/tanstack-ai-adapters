@@ -14,6 +14,7 @@ import type {
   SandboxProvider,
 } from "@tanstack/ai-sandbox";
 import { fakeText } from "@tanstack/ai/testing";
+import * as Config from "effect/Config";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -406,7 +407,13 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(result.stdout).toBe("200\n200\n200 upstream-body\n");
   });
 
-  it("reaches a real allowed host over HTTPS when this machine is online", async (context) => {
+  it("reaches a real allowed host over HTTPS in a live run (LIVE=1)", async (context) => {
+    const live = Effect.runSync(
+      Config.String("LIVE").pipe(Config.withDefault(""))
+    );
+
+    context.skip(live !== "1", "a live test; set LIVE=1 to run it");
+
     const online = await onHost(
       NodeSocket.makeNet({
         host: "example.com",
