@@ -21,6 +21,7 @@ export interface SeatbeltConfig {
   readonly allowWrite: readonly string[];
   readonly denyWrite: readonly string[];
   readonly keychain: boolean;
+  readonly localBinding: boolean;
 }
 
 export const defaultDenyFiles = [
@@ -138,7 +139,12 @@ const Options = Schema.Struct({
     })
   ),
   keychain: Schema.optionalKey(Schema.Boolean),
-  network: Schema.optionalKey(Schema.Struct({ allow: list(AllowEntry) })),
+  network: Schema.optionalKey(
+    Schema.Struct({
+      allow: list(AllowEntry),
+      allowLocalBinding: Schema.optionalKey(Schema.Boolean),
+    })
+  ),
   passEnv: list(EnvName),
   removeOnDestroy: Schema.optionalKey(Schema.Boolean),
   scrubEnv: list(EnvName),
@@ -178,6 +184,7 @@ const withDefaults = ({
     ],
     dir: Option.fromUndefinedOr(dir),
     policy: { allow: network.allow ?? [] },
+    localBinding: network.allowLocalBinding ?? false,
     keychain,
     passEnv,
     removeOnDestroy,

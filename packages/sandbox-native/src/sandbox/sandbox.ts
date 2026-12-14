@@ -204,10 +204,13 @@ const startCommand = (
 
 const offline = { _tag: "Offline" } satisfies Network;
 
-const proxyNetwork = (address: NetAddress.SocketAddress) =>
+const proxyNetwork = (
+  address: NetAddress.SocketAddress,
+  localBinding: boolean
+) =>
   (address._tag === "UnixPathAddress"
     ? offline
-    : { _tag: "Proxy", port: address.port }) satisfies Network;
+    : { localBinding, _tag: "Proxy", port: address.port }) satisfies Network;
 
 export type Place =
   | {
@@ -242,7 +245,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
             { ...options.policy, bridgePorts: () => [...bridgePorts] },
             { _tag: "Tcp" }
           )
-          .pipe(Effect.map((channel) => proxyNetwork(channel.address)))
+          .pipe(
+            Effect.map((channel) =>
+              proxyNetwork(channel.address, options.localBinding)
+            )
+          )
       : offline;
 
     const config = yield* preparedConfig(options);

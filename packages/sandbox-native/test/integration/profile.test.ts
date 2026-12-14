@@ -101,6 +101,14 @@ const stringsIn = (expression: Expression): string[] => {
   return expression._tag === "List" ? expression.items.flatMap(stringsIn) : [];
 };
 
+const symbolsIn = (expression: Expression): string[] => {
+  if (expression._tag === "Symbol") {
+    return [expression.value];
+  }
+
+  return expression._tag === "List" ? expression.items.flatMap(symbolsIn) : [];
+};
+
 const formWith = (forms: readonly Expression[], head: string) =>
   forms.find((form) => symbolsOf(form).join(" ") === head);
 
@@ -179,7 +187,7 @@ describe("the Seatbelt profile", () => {
           keychain: false,
           linkFree: [],
           pinned: [],
-          network: { _tag: "Proxy", port: proxyPort },
+          network: { _tag: "Proxy", localBinding: false, port: proxyPort },
           writeDenied: { except: [], paths: denied, patterns: [], roots: [] },
           unreadable,
           writable,
@@ -194,9 +202,9 @@ describe("the Seatbelt profile", () => {
         return form === undefined ? [] : stringsIn(form);
       };
 
-      const networkRules = heads.filter((head) =>
-        head.startsWith("allow network")
-      );
+      const networkStrings = forms
+        .filter((_form, at) => heads[at]?.startsWith("allow network") === true)
+        .flatMap(stringsIn);
 
       const pathsStayInTheirRules =
         stringsOf("allow file-write*").join("\0") === writable.join("\0") &&
@@ -206,16 +214,15 @@ describe("the Seatbelt profile", () => {
 
       return (
         !heads.includes("allow default") &&
-        networkRules.join(",") === "allow network-outbound" &&
-        stringsOf("allow network-outbound").join(",") ===
-          `localhost:${proxyPort}` &&
+        networkStrings.join("\0") ===
+          [...writable, ...writable, `localhost:${proxyPort}`].join("\0") &&
         pathsStayInTheirRules
       );
     }
   );
 
   it.prop(
-    "allows no network connection when the sandbox has no network",
+    "allows no network connection but unix sockets in its writable folders when the sandbox has no network",
     [Paths],
     ([writableParts]) => {
       const forms = parseSbpl(
@@ -231,9 +238,15 @@ describe("the Seatbelt profile", () => {
         })
       );
 
-      return forms.every(
-        (form) => !symbolsOf(form).join(" ").includes("network")
-      );
+      const writable = new Set(writableParts.map(toPath));
+
+      return forms
+        .filter((form) => symbolsOf(form).join(" ").includes("network"))
+        .every(
+          (form) =>
+            !symbolsIn(form).some((symbol) => symbol.startsWith("ip")) &&
+            stringsIn(form).every((path) => writable.has(path))
+        );
     }
   );
 
@@ -247,7 +260,7 @@ describe("the Seatbelt profile", () => {
           keychain: false,
           linkFree: [],
           pinned: [],
-          network: { _tag: "Proxy", port: proxyPort },
+          network: { _tag: "Proxy", localBinding: false, port: proxyPort },
           unreadable: [],
           writable: [],
           writeDenied: { except: [], paths: [], patterns: [], roots: [] },
@@ -275,7 +288,7 @@ describe("the Seatbelt profile", () => {
         keychain: false,
         linkFree: [],
         pinned: [],
-        network: { _tag: "Proxy", port: 4000 },
+        network: { _tag: "Proxy", localBinding: false, port: 4000 },
         unreadable: ["/Users/me/.ssh"],
         writable: ["/work"],
         writeDenied: { except: [], paths: [], patterns: [], roots: [] },

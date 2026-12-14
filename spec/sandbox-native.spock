@@ -14,6 +14,12 @@
 // bridge of another sandbox. The proxy must refuse it: a request that enters another
 // sandbox's channel would run under that sandbox's allow-list.
 //
+// network.allowLocalBinding lets commands listen on loopback ports and connect to any of them,
+// so a test suite can call its own server. A command can then also connect straight to the
+// channel of another sandbox, which no proxy check can refuse, because the request arrives on
+// that sandbox's channel. So the option is off by default, and a model below shows what it
+// costs. Unix sockets in the sandbox's own folders reach no channel and stay allowed.
+//
 // A process can leave its command's process group with setsid() and outlive destroy(). macOS
 // offers no way to find the processes of one Seatbelt sandbox without native code, so the
 // provider cannot stop such a process. It keeps its Seatbelt rights. destroy() closes the
@@ -91,6 +97,9 @@ const REUSE_PORT: Bool;
 const TAMPER_RECORD: Bool;
 // A command may write a path that filesystem.denyWrite names. True only in a bug model.
 const WRITE_DENIED: Bool;
+// network.allowLocalBinding is on, so a command may connect to every loopback port. A user's
+// choice, not a bug; its model shows what the option costs.
+const LOCAL_BINDING: Bool;
 // A filesystem.denyWrite pattern holds only in dir and the filesystem.allowWrite entries, so a
 // command moves a folder above a match to its temp folder, changes the match there and moves
 // the folder back. True only in a bug model.
@@ -327,6 +336,20 @@ impl State {
         }
     }
 
+    // The command connects straight to sandbox `t`'s channel, which serves the request under
+    // `t`'s allow-list. The profile refuses the connection unless network.allowLocalBinding
+    // is on.
+    action connect_channel(self, b: Box, h: Host, t: Box) -> State {
+        require LOCAL_BINDING;
+        require self.command[b] == Running;
+        require self.phase[t] == Live;
+        require h in self.allowed[t];
+        Self {
+            ..self,
+            wire: Some(Delivery { from: b, host: h, payload: Plain }),
+        }
+    }
+
     // The proxy sends the request on to its host, with masked secrets swapped in.
     action forward(self, b: Box) -> State {
         require self.proxy == Up;
@@ -537,7 +560,8 @@ impl State {
             any b: Box,
             h: Host,
             t: Box {
-                self.send_through(b, h, t)
+                self.send_through(b, h, t),
+                self.connect_channel(b, h, t)
             },
             any b: Box,
             h: Host {
@@ -846,6 +870,7 @@ model provider {
     const TAMPER_RECORD = false;
     const WRITE_DENIED = false;
     const PATTERNS_ONLY_IN_ROOTS = false;
+    const LOCAL_BINDING = false;
     const OWN_BASE_ONLY = false;
     const BASE_FOLLOWS_LINK = false;
     type Prov = {p1, p2};
@@ -984,6 +1009,14 @@ model write_denied {
     invariants = [State::denied_paths_unchanged];
     step_properties = [];
     expect = invariant(State::denied_paths_unchanged);
+}
+
+// With network.allowLocalBinding, a command connects straight to another sandbox's channel and
+// reaches a host that only the other sandbox allows. This is why the option is off by default.
+model local_binding {
+    ..provider;
+    const LOCAL_BINDING = true;
+    expect = invariant(State::reaches_only_its_allow_list);
 }
 
 // A command moves a folder above a filesystem.denyWrite match to its temp folder, where the

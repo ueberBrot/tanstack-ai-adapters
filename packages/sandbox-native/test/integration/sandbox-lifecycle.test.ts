@@ -52,6 +52,7 @@ const moveDeniedOut = (folder: string) =>
 const secretValue = "real-k1-value";
 
 const bugModelOnly = [
+  "connect_channel",
   "follow_redirect",
   "move_denied_out",
   "orphan_request",
@@ -536,6 +537,20 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
     },
     tunnel: async (box: Box, host: Host, through: Box) => {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      if (through !== box) {
+        const channel = quote(["http:/", channelOf(through)].join("/"));
+
+        const { stdout } = await boxOf(box).process.exec(
+          `curl -s --max-time 3 -x ${channel} ${quote([urls[host], "direct"].join(""))}`
+        );
+
+        if (stdout === `upstream-${host}`) {
+          trace.step("connect_channel", [box, host, through]);
+        }
+
+        expect(stdout).toBe("");
+      }
 
       const { stdout } = await boxOf(box).process.exec(
         tunnelThrough(

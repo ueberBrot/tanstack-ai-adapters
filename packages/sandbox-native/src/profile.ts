@@ -7,7 +7,11 @@ import { patternRegex, prefixesOf, tailOf } from "./write-deny.ts";
 
 export type Network =
   | { readonly _tag: "Offline" }
-  | { readonly _tag: "Proxy"; readonly port: number };
+  | {
+      readonly _tag: "Proxy";
+      readonly localBinding: boolean;
+      readonly port: number;
+    };
 
 export interface ProfileInput {
   readonly allowWrite: readonly string[];
@@ -220,6 +224,36 @@ const outboundTo = (port: number) => {
   return `(allow network-outbound (remote ip4 ${endpoint}))`;
 };
 
+const unixSockets = (folders: readonly string[]) => [
+  "(allow system-socket (socket-domain AF_UNIX))",
+  ...rule(
+    "allow network-bind",
+    folders.map(
+      (folder) => `(local unix-socket (subpath ${sbplString(folder)}))`
+    )
+  ),
+  ...rule(
+    "allow network-outbound",
+    folders.map(
+      (folder) => `(remote unix-socket (subpath ${sbplString(folder)}))`
+    )
+  ),
+];
+
+const networkRules = (network: Network) => {
+  if (network._tag === "Offline") {
+    return [];
+  }
+
+  return network.localBinding
+    ? [
+        '(allow network-bind (local ip "localhost:*"))',
+        '(allow network-inbound (local ip "localhost:*"))',
+        '(allow network-outbound (remote ip "localhost:*"))',
+      ]
+    : [outboundTo(network.port)];
+};
+
 export const seatbeltProfile = ({
   allowWrite,
   keychain,
@@ -251,7 +285,8 @@ export const seatbeltProfile = ({
       denyUnlink,
       literals([...new Set(unreadable.flatMap(foldersAbove))])
     ),
-    ...(network._tag === "Offline" ? [] : [outboundTo(network.port)]),
+    ...unixSockets(writable),
+    ...networkRules(network),
     "",
   ].join("\n");
 

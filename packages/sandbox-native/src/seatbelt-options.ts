@@ -33,6 +33,20 @@ export interface SeatbeltSandboxOptions {
      * Nothing is allowed by default.
      */
     readonly allow?: readonly string[];
+    /**
+     * Lets commands listen on loopback ports and connect to any loopback
+     * port, so a test suite can start its own server and call it. Defaults
+     * to `false`. Unix sockets in the workspace, home and temp folders work
+     * without it.
+     *
+     * @remarks
+     * With `true`, commands can connect to every loopback port of the Mac:
+     * your own local services, the proxy channels of other sandboxes, whose
+     * allow-lists then apply, and their tool bridges. A command can also take
+     * a loopback port before a host program that expects it, such as the
+     * login callback of a CLI. Has no effect when the policy denies network.
+     */
+    readonly allowLocalBinding?: boolean;
   };
   /**
    * Host environment variables that commands get. Every command gets `PATH`,
@@ -81,14 +95,18 @@ export interface SeatbeltSandboxOptions {
      * Files and folders that commands may not write, inside `dir` and inside
      * each `allowWrite` entry, such as `.envrc`, `.vscode`, `.husky` or
      * `.github/workflows`. Commands can neither create, change, remove,
-     * rename nor link them, nor rename a folder above them.
+     * rename nor link them, nor rename a folder above them, except a folder
+     * above a match of `**`.
      *
      * @remarks
      * An entry that starts with `/` or `~/` is a path. Any other entry is a
      * pattern relative to `dir` and to each `allowWrite` entry: `*` stands
      * for any part of one name, `?` for one character, and `**` for any
      * number of folders, so `**\/.envrc` names `.envrc` in every folder.
-     * Matching ignores case, as macOS does.
+     * Matching ignores case, as macOS does. The part of a pattern after its
+     * first `**` holds in every folder that commands write, the sandbox's
+     * home and temp folders included, because a command may move a folder
+     * above a match there.
      */
     readonly denyWrite?: readonly string[];
   };

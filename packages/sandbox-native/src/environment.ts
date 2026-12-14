@@ -21,15 +21,16 @@ const proxyVariables = (network: Network) => {
   }
 
   const proxy = `http://127.0.0.1:${network.port}`;
+  const direct = network.localBinding ? "localhost,127.0.0.1,::1" : "";
 
   return {
     HTTPS_PROXY: proxy,
     HTTP_PROXY: proxy,
     NODE_USE_ENV_PROXY: "1",
-    NO_PROXY: "",
+    NO_PROXY: direct,
     http_proxy: proxy,
     https_proxy: proxy,
-    no_proxy: "",
+    no_proxy: direct,
   };
 };
 

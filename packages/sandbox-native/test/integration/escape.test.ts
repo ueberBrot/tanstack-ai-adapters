@@ -54,6 +54,12 @@ const nodeFetch = (url: string) => {
   return `node -e ${quote(script)}`;
 };
 
+const ownServer = (listen: string) => {
+  const script = `const http = require("node:http"); const server = http.createServer((q, r) => r.end("own")).listen(${listen}, async () => { const a = server.address(); const url = typeof a === "string" ? a : "http://127.0.0.1:" + a.port; try { const body = await new Promise((ok, no) => http.get(typeof a === "string" ? { socketPath: a } : url, (r) => { let t = ""; r.on("data", (c) => { t += c; }); r.on("end", () => ok(t)); }).on("error", no)); console.log(body); } catch (e) { console.log("error", e.code); } server.close(); }).on("error", (e) => console.log("error", e.code));`;
+
+  return `node -e ${quote(script)}`;
+};
+
 const powerManagement = [
   "import ctypes, ctypes.util",
   'iokit = ctypes.CDLL(ctypes.util.find_library("IOKit")); libc = ctypes.CDLL(None)',
@@ -682,6 +688,30 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
       expect(result.stdout).toBe("ok\n");
       expect(result.stderr).toMatch(/Operation not permitted/u);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("serves and calls its own server on a unix socket in its temp folder, but listens on no loopback port", async () => {
+    const result = await sandbox.process.exec(
+      [ownServer('process.env.TMPDIR + "/own.sock"'), ownServer("0")].join("; ")
+    );
+
+    expect(result.stdout).toBe("own\nerror EPERM\n");
+  });
+
+  it("serves and calls its own server on loopback with network.allowLocalBinding", async () => {
+    const box = await seatbeltSandbox({
+      network: { allowLocalBinding: true },
+    }).create({});
+
+    try {
+      const result = await box.process.exec(
+        [ownServer("0"), ownServer('0, "127.0.0.1"')].join("; ")
+      );
+
+      expect(result.stdout).toBe("own\nown\n");
     } finally {
       await box.destroy();
     }

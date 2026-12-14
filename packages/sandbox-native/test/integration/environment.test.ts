@@ -35,14 +35,19 @@ const Input = Schema.Struct({
   denyEnv: Names,
   given: Variables,
   host: Variables,
+  localBinding: Schema.Boolean,
   passEnv: Names,
   proxyPort: Port,
 });
 
-const withNetwork = ({ proxyPort, ...rest }: typeof Input.Type) => ({
+const withNetwork = ({
+  localBinding,
+  proxyPort,
+  ...rest
+}: typeof Input.Type) => ({
   ...rest,
   homeDirectory,
-  network: { _tag: "Proxy", port: proxyPort } as const,
+  network: { localBinding, _tag: "Proxy", port: proxyPort } as const,
   tempDirectory,
 });
 
@@ -96,6 +101,7 @@ describe("a command's environment", () => {
     ([input]) => {
       const environment = commandEnvironment(withNetwork(input));
       const proxy = `http://127.0.0.1:${input.proxyPort}`;
+      const direct = input.localBinding ? "localhost,127.0.0.1,::1" : "";
 
       const {
         CLAUDE_CODE_TMPDIR,
@@ -127,7 +133,7 @@ describe("a command's environment", () => {
           HOME,
           no_proxy,
         ].join(",") ===
-          `1,,${tempDirectory},${tempDirectory},${tempDirectory},${homeDirectory},`
+          `1,${direct},${tempDirectory},${tempDirectory},${tempDirectory},${homeDirectory},${direct}`
       );
     }
   );
