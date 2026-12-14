@@ -4,7 +4,7 @@ import * as NodePath from "@effect/platform-node-shared/NodePath";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
@@ -178,6 +178,47 @@ export const recordOf = async (root: string) =>
 export const onHost = async <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>
 ) => await Effect.runPromise(effect.pipe(Effect.provide(hostLayer)));
+
+const hdiutil = (args: readonly string[]) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.exitCode(ChildProcess.make("/usr/bin/hdiutil", args))
+    ),
+    Effect.filterOrFail(
+      (code) => code === 0,
+      (code) => new Error(`hdiutil ${args.join(" ")} exited with ${code}`)
+    )
+  );
+
+export const caseSensitiveVolume = Effect.gen(function* attachVolume() {
+  const fs = yield* FileSystem.FileSystem;
+
+  const folder = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
+  );
+
+  const image = `${folder}/volume.dmg`;
+  const mount = `${folder}/mount`;
+
+  yield* hdiutil([
+    "create",
+    "-size",
+    "16m",
+    "-fs",
+    "Case-sensitive APFS",
+    "-volname",
+    "seatbelt",
+    "-o",
+    image,
+  ]);
+
+  yield* Effect.acquireRelease(
+    hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
+    () => Effect.ignore(hdiutil(["detach", "-force", mount]))
+  );
+
+  return mount;
+}).pipe(Effect.provide(hostWithCommands));
 
 export const isRunning = (pid: number) => {
   try {

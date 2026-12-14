@@ -3,9 +3,11 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
+import { addedWriteFolders } from "../../src/sandbox/workspace.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt-options.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import {
+  caseSensitiveVolume,
   copyRecord,
   onHost,
   quote,
@@ -25,6 +27,18 @@ const makeFolders = async (...folders: readonly string[]) => {
       for (const folder of folders) {
         yield* fs.makeDirectory(folder, { recursive: true });
       }
+    })
+  );
+};
+
+const linkTo = async (target: string, link: string) => {
+  await onHost(
+    Effect.gen(function* makeLink() {
+      const fs = yield* FileSystem.FileSystem;
+
+      yield* fs.remove(link, { force: true });
+
+      yield* fs.symlink(target, link);
     })
   );
 };
@@ -485,6 +499,115 @@ describe.skipIf(!onMacos)(
       } finally {
         await Promise.all(resumed.map(async (box) => await box?.destroy()));
       }
+    });
+  }
+);
+
+describe.skipIf(!onMacos)(
+  "the filesystem.allowWrite entries of a sandbox",
+  () => {
+    let root = "";
+
+    beforeAll(async () => {
+      root = await onHost(
+        Effect.gen(function* makeRoot() {
+          const fs = yield* FileSystem.FileSystem;
+
+          return yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-entries-" })
+          );
+        })
+      );
+    });
+
+    afterAll(async () => {
+      await onHost(
+        Effect.gen(function* removeRoot() {
+          const fs = yield* FileSystem.FileSystem;
+
+          yield* fs.remove(root, { force: true, recursive: true });
+        })
+      );
+    });
+
+    it("renames node_modules in dir when an entry reaches a folder inside it through a missing folder and ..", async () => {
+      const dir = `${root}/dotdot/work`;
+      const outside = `${root}/dotdot/outside`;
+
+      await makeFolders(`${dir}/node_modules/.cache`, outside);
+
+      await linkTo(`${dir}/node_modules`, `${outside}/modules`);
+
+      const result = await inSandbox(
+        {
+          dir,
+          filesystem: { allowWrite: [`${outside}/missing/../modules/.cache`] },
+        },
+        "mv node_modules modules.old && mv modules.old node_modules && echo done"
+      );
+
+      expect(result.stdout).toBe("done\n");
+    });
+
+    it("grants the folder that it resolved, also when a link on the path changes afterwards", async () => {
+      const [workspace = "", home = "", temp = "", safe = ""] = [
+        "work",
+        "home",
+        "tmp",
+        "safe",
+      ].map((name) => `${root}/swap/${name}`);
+
+      const entry = `${root}/swap/entry`;
+
+      await makeFolders(workspace, home, temp, safe);
+
+      await linkTo(safe, entry);
+
+      const lookUp = async () =>
+        await onHost(addedWriteFolders([entry], [workspace, home, temp]));
+
+      const before = await lookUp();
+
+      await linkTo(workspace, entry);
+
+      expect([before, await lookUp()]).toStrictEqual([
+        [{ resolved: safe, written: entry }],
+        [],
+      ]);
+    });
+
+    it("keeps dir read-only under a file write deny when an entry differs from it only in case, also on a case-sensitive volume, where Seatbelt still matches paths without case", async () => {
+      const written = await Effect.runPromise(
+        Effect.scoped(
+          caseSensitiveVolume.pipe(
+            Effect.flatMap((mount) =>
+              Effect.promise(async () => {
+                await makeFolders(`${mount}/Work`, `${mount}/work`);
+
+                const box = await seatbeltSandbox({
+                  dir: `${mount}/Work`,
+                  filesystem: { allowWrite: [`${mount}/work`] },
+                }).create({ policy: { capabilities: { fileWrite: "deny" } } });
+
+                try {
+                  const result = await box.process.exec(
+                    [
+                      writeThenSay(`${mount}/Work/dir.txt`, "dir-written"),
+                      writeThenSay(`${mount}/work/entry.txt`, "entry-written"),
+                    ].join("; ")
+                  );
+
+                  return result.stdout;
+                } finally {
+                  await box.destroy();
+                }
+              })
+            )
+          )
+        )
+      );
+
+      expect(written).toBe("");
     });
   }
 );
