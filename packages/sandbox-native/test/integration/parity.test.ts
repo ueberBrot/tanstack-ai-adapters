@@ -117,6 +117,48 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     await expect(exists(workspace)).resolves.toBeFalsy();
   });
 
+  it("puts a new workspace in a baseDir behind a link that no command can change, such as /tmp", async () => {
+    const temp = "/tmp";
+
+    const box = await seatbeltSandbox({ baseDir: temp }).create({});
+
+    try {
+      const workspace = await output(box, 'printf %s "$(pwd -P)"');
+
+      const realTemp = await onHost(
+        Effect.gen(function* resolveTemp() {
+          const fs = yield* FileSystem.FileSystem;
+
+          return yield* fs.realPath(temp);
+        })
+      );
+
+      expect(
+        workspace.startsWith(`${realTemp}/tanstack-seatbelt-`)
+      ).toBeTruthy();
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("refuses a baseDir that is a link in a folder a command could write", async () => {
+    const linked = `${base}/linked-base`;
+
+    await onHost(
+      Effect.gen(function* linkBase() {
+        const fs = yield* FileSystem.FileSystem;
+
+        yield* fs.makeDirectory(`${base}/link-target`, { recursive: true });
+
+        yield* fs.symlink(`${base}/link-target`, linked);
+      })
+    );
+
+    await expect(
+      seatbeltSandbox({ baseDir: linked }).create({})
+    ).rejects.toThrow("is a link");
+  });
+
   it("keeps a new workspace on destroy() with removeOnDestroy: false, but not its home and temp folders", async () => {
     const box = await seatbeltSandbox({
       baseDir: base,

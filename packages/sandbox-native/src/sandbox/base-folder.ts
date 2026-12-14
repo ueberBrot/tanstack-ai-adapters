@@ -3,6 +3,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Ref from "effect/Ref";
 
@@ -13,7 +14,7 @@ class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
   readonly base: string;
 }> {
   override get message() {
-    return `seatbelt: baseDir ${JSON.stringify(this.base)} is a link or no longer leads to the folder it led to first`;
+    return `seatbelt: baseDir ${JSON.stringify(this.base)} is a link in a folder that commands could write, or no longer leads to the folder it led to first`;
   }
 }
 
@@ -37,6 +38,7 @@ export const pinnedBaseFolder = (config: SeatbeltConfig) => {
 
   return Effect.fnUntraced(function* pinnedBase() {
     const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const directories = yield* UserDirectories.UserDirectories;
     const base = yield* baseFolder(expandHome(config, yield* directories.home));
 
@@ -51,7 +53,13 @@ export const pinnedBaseFolder = (config: SeatbeltConfig) => {
       return [kept, Option.some(kept)];
     });
 
-    if (info.type === "SymbolicLink" || pinned !== real) {
+    const movableLink =
+      info.type === "SymbolicLink" &&
+      (yield* Effect.isSuccess(
+        fs.access(path.dirname(base), { writable: true })
+      ));
+
+    if (movableLink || pinned !== real) {
       return yield* new BaseFolderMoved({ base });
     }
 
