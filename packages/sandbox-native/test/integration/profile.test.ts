@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { sbplString, seatbeltProfile } from "../../src/profile.ts";
+import { fileCommandRunner } from "../../src/sandbox/file-command.ts";
+import { hostWithCommands } from "./seatbelt.test-utils.ts";
 
 type Expression =
   | { readonly _tag: "List"; readonly items: readonly Expression[] }
@@ -135,7 +139,6 @@ const lookups = (keychain: boolean) =>
       network: { _tag: "Offline" },
       linkFree: [],
       pinned: [],
-      sandboxBase: "/tmp",
       unreadable: [],
       writable: [],
       keychain,
@@ -174,7 +177,6 @@ describe("the Seatbelt profile", () => {
           keychain: false,
           linkFree: [],
           pinned: [],
-          sandboxBase: "/tmp",
           network: { _tag: "Proxy", port: proxyPort },
           unreadable,
           writable,
@@ -218,7 +220,6 @@ describe("the Seatbelt profile", () => {
           keychain: false,
           linkFree: [],
           pinned: [],
-          sandboxBase: "/tmp",
           network: { _tag: "Offline" },
           unreadable: [],
           writable: writableParts.map(toPath),
@@ -241,7 +242,6 @@ describe("the Seatbelt profile", () => {
           keychain: false,
           linkFree: [],
           pinned: [],
-          sandboxBase: "/tmp",
           network: { _tag: "Proxy", port: proxyPort },
           unreadable: [],
           writable: [],
@@ -269,7 +269,6 @@ describe("the Seatbelt profile", () => {
         keychain: false,
         linkFree: [],
         pinned: [],
-        sandboxBase: "/tmp",
         network: { _tag: "Proxy", port: 4000 },
         unreadable: ["/Users/me/.ssh"],
         writable: ["/work"],
@@ -285,3 +284,60 @@ describe("the Seatbelt profile", () => {
     expect(forms).toContain("deny file-write-unlink");
   });
 });
+
+const FolderName = Schema.Literals([
+  "work",
+  "tanstack-seatbelt-Ab12Cd",
+  "TANSTACK-SEATBELT-ab12cd",
+  "tanstack-seatbelt-Ab12C",
+  "tanstack-seatbelt-Ab12Cd7",
+]);
+
+const isSandboxFolderName = (name: string) =>
+  /^tanstack-seatbelt-[\da-z]{6}$/iu.test(name);
+
+describe.skipIf(process.platform !== "darwin")(
+  "the Seatbelt profile under sandbox-exec",
+  () => {
+    it.effect.prop(
+      "denies writes to every folder named like a sandbox folder below a filesystem.allowWrite entry, but not to the entry or the folders above it",
+      [
+        Schema.Array(FolderName).check(Schema.isMaxLength(2)),
+        Schema.Array(FolderName).check(
+          Schema.isMinLength(1),
+          Schema.isMaxLength(3)
+        ),
+      ],
+      ([entryNames, belowNames]) =>
+        Effect.gen(function* writeBelowEntry() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const run = yield* fs.realPath(
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-names-" })
+          );
+
+          const entry = [run, ...entryNames].join("/");
+
+          yield* fs.makeDirectory(entry, { recursive: true });
+
+          const profile = seatbeltProfile({
+            allowWrite: [entry],
+            keychain: false,
+            linkFree: [],
+            network: { _tag: "Offline" },
+            pinned: [],
+            unreadable: [],
+            writable: [],
+          });
+
+          const { exitCode } = yield* fileCommandRunner(profile, "/")(
+            'mkdir -p -- "$1" && echo x > "$1/written"',
+            [[entry, ...belowNames].join("/")]
+          );
+
+          return (exitCode === 0) === !belowNames.some(isSandboxFolderName);
+        }).pipe(Effect.provide(hostWithCommands)),
+      { arbitrary: { runs: 40 } }
+    );
+  }
+);

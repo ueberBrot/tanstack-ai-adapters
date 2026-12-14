@@ -218,7 +218,6 @@ export const makeSandbox = (
     const bridgePorts = new Set<number>();
 
     return yield* Effect.gen(function* attachThenBuild() {
-      const path = yield* Path.Path;
       const { access } = place;
 
       const network = access.network
@@ -278,7 +277,6 @@ export const makeSandbox = (
         allowWrite: listed,
         keychain: config.keychain,
         pinned: own,
-        sandboxBase: path.dirname(root),
         linkFree,
         network,
         unreadable,

@@ -13,7 +13,6 @@ export interface ProfileInput {
   readonly linkFree: readonly string[];
   readonly network: Network;
   readonly pinned: readonly string[];
-  readonly sandboxBase: string;
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
 }
@@ -116,17 +115,26 @@ const nameCharacter = "[0-9A-Za-z]";
 const folderCount = (path: string) =>
   path.split("/").filter((part) => part.length > 0).length;
 
-const sandboxFolderIn = (base: string) =>
-  `(regex #"^${"/[^/]+".repeat(folderCount(base))}/${sandboxFolderPrefix}${nameCharacter.repeat(sandboxFolderNameLength)}(/|$)")`;
+const sandboxFolderBelow = (folder: string) =>
+  `(regex #"^${"/[^/]+".repeat(folderCount(folder))}(/[^/]+)*/${sandboxFolderPrefix}${nameCharacter.repeat(sandboxFolderNameLength)}(/|$)")`;
 
-const otherSandboxFolders = (base: string, writable: readonly string[]) => [
-  "(deny file-write*",
-  "  (require-all",
-  `    (subpath ${sbplString(base)})`,
-  `    ${sandboxFolderIn(base)}`,
-  ...subpaths(writable).map((filter) => `    (require-not ${filter})`),
-  "  ))",
-];
+const isBelow = (folder: string, path: string) =>
+  foldersAbove(path).includes(folder);
+
+const sandboxFoldersBelow = (
+  allowWrite: readonly string[],
+  writable: readonly string[]
+) =>
+  allowWrite.flatMap((entry) => [
+    "(deny file-write*",
+    "  (require-all",
+    `    (subpath ${sbplString(entry)})`,
+    `    ${sandboxFolderBelow(entry)}`,
+    ...subpaths(
+      [...allowWrite, ...writable].filter((path) => isBelow(entry, path))
+    ).map((filter) => `    (require-not ${filter})`),
+    "  ))",
+  ]);
 
 const devices = [
   '(literal "/dev/null")',
@@ -150,7 +158,6 @@ export const seatbeltProfile = ({
   linkFree,
   network,
   pinned,
-  sandboxBase,
   unreadable,
   writable,
 }: ProfileInput) =>
@@ -164,7 +171,7 @@ export const seatbeltProfile = ({
     ),
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
-    ...otherSandboxFolders(sandboxBase, writable),
+    ...sandboxFoldersBelow(allowWrite, writable),
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("allow file-read* file-write-data file-ioctl", devices),

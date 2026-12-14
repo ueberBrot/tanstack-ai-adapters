@@ -1,3 +1,4 @@
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
@@ -140,6 +141,10 @@ export const tunnelThrough = (through: string, url: string, marker: string) =>
   ].join(" ");
 
 const hostLayer = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+
+export const hostWithCommands = NodeChildProcessSpawner.layer.pipe(
+  Layer.provideMerge(hostLayer)
+);
 
 export const onHost = async <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>
