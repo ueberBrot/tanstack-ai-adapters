@@ -293,9 +293,13 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   };
 
   const ownRecord = async (b: Box) => {
-    const record = await recordOfBox(b);
-
     const folder = await identityOf(ids.get(b) ?? "");
+
+    if (folder === undefined) {
+      return Option.none<Recorded>();
+    }
+
+    const record = await recordOfBox(b);
 
     return record.pipe(
       Option.filter(({ rootFolder }) => rootFolder === folder)
@@ -305,17 +309,18 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   const recorded = async (b: Box) => Option.isSome(await ownRecord(b));
 
   const folderOf = async (b: Box) => {
-    if (!(await exists(ids.get(b) ?? ""))) {
+    const folder = await identityOf(ids.get(b) ?? "");
+
+    if (folder === undefined) {
       return "Gone";
     }
 
-    if (Option.isNone(await recordOfBox(b))) {
-      return "Bare";
-    }
-
-    return Option.match(await ownRecord(b), {
-      onNone: () => "Gone",
-      onSome: (record) => ({ Recorded: recOfRecord(record) }),
+    return Option.match(await recordOfBox(b), {
+      onNone: () => "Bare",
+      onSome: (record) =>
+        record.rootFolder === folder
+          ? { Recorded: recOfRecord(record) }
+          : "Gone",
     });
   };
 
