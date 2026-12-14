@@ -2,9 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import {
+  hostWithCommands,
   isRunning,
   leaveTheGroup,
   onHost,
@@ -23,6 +26,36 @@ const readHostFile = async (file: string) =>
 
       return (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "";
     })
+  );
+
+const runTimedOutFixture = async (pidFile: string) =>
+  await Effect.runPromise(
+    Effect.gen(function* runFixture() {
+      const path = yield* Path.Path;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+      const here = yield* path.fromFileUrl(new URL(".", import.meta.url));
+      const repository = path.resolve(here, "../../../..");
+
+      return yield* spawner.string(
+        ChildProcess.make(
+          path.join(repository, "node_modules/.bin/vp"),
+          [
+            "test",
+            "run",
+            "--testTimeout",
+            "1000",
+            path.join(here, "timed-out.test.ts"),
+          ],
+          {
+            cwd: repository,
+            env: { LEFT_GROUP_PID_FILE: pidFile },
+            extendEnv: true,
+          }
+        ),
+        { includeStderr: true }
+      );
+    }).pipe(Effect.provide(hostWithCommands))
   );
 
 describe.skipIf(!onMacos)("a process that leaves its group", () => {
@@ -119,6 +152,24 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
       await v4?.close();
 
       await v6.close();
+    }
+  });
+
+  it("stops when the test that started it runs past its time limit", async () => {
+    const pidFile = `${kept}/timed-out.pid`;
+
+    const output = await runTimedOutFixture(pidFile);
+
+    const pid = Number(await readHostFile(pidFile));
+
+    try {
+      expect(output).toContain("Test timed out in 1000ms");
+
+      await expect.poll(() => isRunning(pid)).toBeFalsy();
+    } finally {
+      if (isRunning(pid)) {
+        process.kill(pid, "SIGKILL");
+      }
     }
   });
 });
