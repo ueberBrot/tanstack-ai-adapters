@@ -34,3 +34,7 @@ Run `vp check --fix --continue-on-error` to fix what it can and list every error
 ## Specs with spock
 
 Specs live in `spec/`. Read `vp exec spock skill` before you write or change a `.spock` file. Run `vp run spec` after you change a protocol, a state machine, or its code. If a trace diverges from the spec, fix the code or the spec. Never weaken an invariant to hide a bug.
+
+## Effect
+
+Before you write or change Effect code, read `packages/<package>/node_modules/effect/AGENTS.md` and follow it. It ships with the installed Effect version and links to `ai-docs/` next to it.
