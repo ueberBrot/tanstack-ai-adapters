@@ -225,7 +225,7 @@ describe.concurrent("driver lifecycle against spec/agentos-driver.spock", () => 
   });
 
   it("times out while a tool call is pending, then disposes", async () => {
-    const driver = await observe({ timeout: 1000 });
+    const driver = await observe({ timeout: 500 });
 
     const run = driver.execute(
       "r1",

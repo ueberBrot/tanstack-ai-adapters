@@ -455,7 +455,7 @@ describe.concurrent("driver contract", () => {
 
   it("keeps the logs of a program that times out", async () => {
     await expect(
-      run("console.log('before'); while (true) {}", { timeout: 2000 })
+      run("console.log('before'); while (true) {}", { timeout: 500 })
     ).resolves.toMatchObject({
       error: { name: "TimeoutError" },
       logs: ["before"],
@@ -498,7 +498,7 @@ describe.concurrent("driver contract", () => {
       name: "MemoryLimitError",
       timeout: 10_000,
     },
-    { code: "while (true) {}", name: "TimeoutError", timeout: 2000 },
+    { code: "while (true) {}", name: "TimeoutError", timeout: 1000 },
   ])(
     "keeps every context usable after a $name",
     async ({ code, name, timeout }) => {
