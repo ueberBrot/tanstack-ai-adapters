@@ -6,8 +6,12 @@ import {
 } from "@tanstack/ai-sandbox";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import { sandboxWorkspaceBackend } from "@tanstack/ai-sandbox/harness";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
+import { hostWithCommands } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 
@@ -130,4 +134,162 @@ describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
       await source.destroy();
     }
   });
+});
+
+const EntryName = Schema.Literals(["a", "b c", "line\nbreak", "ü", "-x", "*"]);
+
+const Listing = Schema.Array(
+  Schema.Struct({
+    kind: Schema.Literals(["file", "folder", "link to file", "link to folder"]),
+    name: EntryName,
+  })
+);
+
+const Written = Schema.Struct({
+  bytes: Schema.Uint8Array,
+  folders: Schema.Array(Schema.Literals(["kept", "new", "b c"])).check(
+    Schema.isMaxLength(3)
+  ),
+});
+
+const casesPerRun = 8;
+
+describe.skipIf(!onMacos)("fs.list and fs.write of a sandbox", () => {
+  let box: SandboxHandle;
+  let dir = "";
+  let cases = 0;
+
+  beforeAll(async () => {
+    dir = await Effect.runPromise(
+      Effect.gen(function* makeDir() {
+        const fs = yield* FileSystem.FileSystem;
+
+        return yield* fs.realPath(
+          yield* fs.makeTempDirectory({ prefix: "seatbelt-fs-" })
+        );
+      }).pipe(Effect.provide(hostWithCommands))
+    );
+
+    box = await seatbeltSandbox({ dir }).create({});
+  });
+
+  afterAll(async () => {
+    await box.destroy();
+
+    await Effect.runPromise(
+      Effect.gen(function* removeDir() {
+        const fs = yield* FileSystem.FileSystem;
+
+        yield* fs.remove(dir, { force: true, recursive: true });
+      }).pipe(Effect.provide(hostWithCommands))
+    );
+  });
+
+  const nextCase = () => {
+    cases += 1;
+
+    return `case-${cases}`;
+  };
+
+  const lists = (generated: typeof Listing.Type) =>
+    Effect.gen(function* listFolder() {
+      const entries = [
+        ...new Map(generated.map((entry) => [entry.name, entry])).values(),
+      ];
+
+      const fs = yield* FileSystem.FileSystem;
+      const folder = nextCase();
+      const host = `${dir}/${folder}`;
+
+      yield* fs.makeDirectory(`${host}/target-folder`, { recursive: true });
+
+      yield* fs.writeFileString(`${host}/target-file`, "x");
+
+      const listed = `${folder}/listed`;
+
+      yield* fs.makeDirectory(`${dir}/${listed}`);
+
+      for (const { kind, name } of entries) {
+        const at = `${dir}/${listed}/${name}`;
+
+        if (kind === "file") {
+          yield* fs.writeFileString(at, "x");
+        } else if (kind === "folder") {
+          yield* fs.makeDirectory(at);
+        } else {
+          yield* fs.symlink(
+            `${host}/${kind === "link to file" ? "target-file" : "target-folder"}`,
+            at
+          );
+        }
+      }
+
+      const got = yield* Effect.promise(async () => await box.fs.list(listed));
+
+      const described = got.map(
+        ({ name, path, type }) => `${type} ${name} ${path}`
+      );
+
+      const expected = entries.map(
+        ({ kind, name }) =>
+          `${kind === "folder" ? "dir" : "file"} ${name} ${listed}/${name}`
+      );
+
+      return described.toSorted().join("\0") === expected.toSorted().join("\0");
+    });
+
+  const writes = ({ bytes, folders }: typeof Written.Type) =>
+    Effect.gen(function* writeFile() {
+      const fs = yield* FileSystem.FileSystem;
+      const folder = nextCase();
+
+      yield* fs.makeDirectory(`${dir}/${folder}/kept/kept/kept`, {
+        recursive: true,
+      });
+
+      const file = [folder, ...folders, "file.bin"].join("/");
+
+      yield* Effect.promise(async () => {
+        await box.fs.write(file, bytes);
+      });
+
+      const read = yield* fs.readFile(`${dir}/${file}`);
+
+      return (
+        read.length === bytes.length &&
+        read.every((byte, at) => byte === bytes[at])
+      );
+    });
+
+  it.effect.prop(
+    "lists every entry of a folder once, a folder as dir and a file or link as file",
+    [
+      Schema.Array(Listing).check(
+        Schema.isMinLength(casesPerRun),
+        Schema.isMaxLength(casesPerRun)
+      ),
+    ],
+    ([listings]) =>
+      Effect.all(listings.map(lists), { concurrency: casesPerRun }).pipe(
+        Effect.map((held) => held.every(Boolean)),
+        Effect.provide(hostWithCommands)
+      ),
+    { arbitrary: { runs: 5 } }
+  );
+
+  it.effect.prop(
+    "writes the given bytes into a folder that exists or that it makes",
+    [
+      Schema.Array(Written).check(
+        Schema.isMinLength(casesPerRun),
+        Schema.isMaxLength(casesPerRun)
+      ),
+    ],
+    ([written]) =>
+      Effect.all(written.map(writes), { concurrency: casesPerRun }).pipe(
+        Effect.map((held) => held.every(Boolean)),
+        Effect.provide(hostWithCommands)
+      ),
+    { arbitrary: { runs: 5 } }
+  );
 });
