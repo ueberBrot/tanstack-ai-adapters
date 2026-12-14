@@ -27,6 +27,10 @@
 // rights its creator gave it from a record in the sandbox's folder. No command may write
 // that record, or the resumed sandbox would get more rights than its creator gave it.
 //
+// With dir or filesystem.allowWrite, commands write folders of the host. They may change any
+// file there except the paths that filesystem.denyWrite names, also through a rename of a
+// folder above such a path.
+//
 // Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
 // in requests to the hosts that the sandbox lists for that secret. The spec assumes a
@@ -69,6 +73,8 @@ const REUSE_PORT: Bool;
 // A command may rewrite the record that a resumed sandbox takes its rights from. True only in
 // a bug model.
 const TAMPER_RECORD: Bool;
+// A command may write a path that filesystem.denyWrite names. True only in a bug model.
+const WRITE_DENIED: Bool;
 
 type Phase =
     | Absent
@@ -134,6 +140,8 @@ struct State {
     granted: Map<Box, Set<Host>>,
     // The hosts that the record in the sandbox's folder allows. resume() takes them.
     record: Map<Box, Set<Host>>,
+    // A command of the sandbox changed a path that filesystem.denyWrite names.
+    denied_written: Map<Box, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -160,6 +168,7 @@ impl State {
             escaped: {b -> false for b: Box},
             granted: {b -> {} for b: Box},
             record: {b -> {} for b: Box},
+            denied_written: {b -> false for b: Box},
         }
     }
 
@@ -348,6 +357,17 @@ impl State {
         }
     }
 
+    // A command, or a process that left its group, writes a path that filesystem.denyWrite names.
+    // Possible only in a bug model.
+    action write_denied(self, b: Box) -> State {
+        require WRITE_DENIED;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            denied_written: self.denied_written.update(b, true),
+        }
+    }
+
     // resume() opens a destroyed sandbox again with the rights from its record. It is a new
     // handle, so destroy() counts from zero again.
     action resume(self, b: Box) -> State {
@@ -408,6 +428,7 @@ impl State {
                 self.leave_group(b),
                 self.destroy(b),
                 self.resume(b),
+                self.write_denied(b),
             },
             any b: Box,
             t: Box {
@@ -538,6 +559,13 @@ impl State {
         }
     }
 
+    // No command changes a path that filesystem.denyWrite names.
+    fn denied_paths_unchanged(self) -> Bool {
+        all b: Box {
+            !self.denied_written[b]
+        }
+    }
+
     // A sandbox never allows a host that its creator did not allow, also after resume().
     fn rights_only_from_its_creator(self) -> Bool {
         all b: Box {
@@ -596,6 +624,7 @@ model provider {
     const KEEP_CHANNEL = false;
     const REUSE_PORT = false;
     const TAMPER_RECORD = false;
+    const WRITE_DENIED = false;
     init = State::init;
     next = State::next;
     invariants = [
@@ -606,6 +635,7 @@ model provider {
         State::no_real_secret_in_env,
         State::real_secret_only_to_its_hosts,
         State::rights_only_from_its_creator,
+        State::denied_paths_unchanged,
     ];
     step_properties = [
         State::second_destroy_changes_nothing,
@@ -717,4 +747,13 @@ model tamper_record {
     invariants = [State::rights_only_from_its_creator];
     step_properties = [];
     expect = invariant(State::rights_only_from_its_creator);
+}
+
+// A command writes a path that filesystem.denyWrite names, in a folder the host lets it write.
+model write_denied {
+    ..provider;
+    const WRITE_DENIED = true;
+    invariants = [State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(State::denied_paths_unchanged);
 }
