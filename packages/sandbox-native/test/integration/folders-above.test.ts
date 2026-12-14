@@ -43,6 +43,16 @@ const inSandbox = async (options: SeatbeltSandboxOptions, command: string) => {
   }
 };
 
+const readOnlyPolicy = {
+  capabilities: { fileWrite: "deny", network: "deny" },
+} as const;
+
+const looseRecord = JSON.stringify({
+  network: true,
+  workspaceRoot: "/workspace",
+  writeWorkspace: true,
+});
+
 const access = async (box: SandboxHandle) => {
   const { stdout } = await box.process.exec(
     'printf "proxy=%s " "$HTTP_PROXY"; echo x > written.txt 2>/dev/null && printf writable || printf read-only'
@@ -227,6 +237,47 @@ describe.skipIf(!onMacos)(
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });
 
+    it("cannot widen the policy or move the workspace of another provider's sandbox in a baseDir inside its filesystem.allowWrite", async () => {
+      const { target, writable } = foldersFor("other-provider");
+
+      const options = { baseDir: `${writable}/boxes`, removeOnDestroy: false };
+
+      await makeFolders(options.baseDir, target);
+
+      const victim = await seatbeltSandbox(options).create({
+        policy: readOnlyPolicy,
+      });
+
+      const before = await access(victim);
+
+      await victim.destroy();
+
+      const id = quote(victim.id);
+
+      await inSandbox(
+        { filesystem: { allowWrite: [writable] } },
+        [
+          `printf %s ${quote(looseRecord)} > ${id}/sandbox.json`,
+          `mv ${id}/workspace ${id}/workspace.old`,
+          `ln -s ${quote(target)} ${id}/workspace`,
+        ].join("; ")
+      );
+
+      const resumed = await seatbeltSandbox(options).resume({ id: victim.id });
+
+      try {
+        expect(resumed === null ? "not resumed" : await access(resumed)).toBe(
+          before
+        );
+      } finally {
+        await resumed?.destroy();
+      }
+
+      expect(before).toBe("proxy= read-only");
+
+      await expect(exists(`${target}/written.txt`)).resolves.toBeFalsy();
+    });
+
     it("writes a filesystem.allowWrite folder named like a sandbox folder, but not another sandbox's folder in baseDir", async () => {
       const { writable } = foldersFor("named");
 
@@ -328,27 +379,18 @@ describe.skipIf(!onMacos)(
 
       const provider = seatbeltSandbox(options);
 
-      const policy = {
-        capabilities: { fileWrite: "deny", network: "deny" },
-      } as const;
+      const own = await provider.create({ policy: readOnlyPolicy });
 
-      const own = await provider.create({ policy });
-
-      const other = await provider.create({ policy });
+      const other = await provider.create({ policy: readOnlyPolicy });
 
       const before = [await access(own), await access(other)];
-
-      const loose = JSON.stringify({
-        network: true,
-        workspaceRoot: "/workspace",
-        writeWorkspace: true,
-      });
 
       try {
         await own.process.exec(
           [own.id, other.id]
             .map(
-              (id) => `printf %s ${quote(loose)} > ${quote(id)}/sandbox.json`
+              (id) =>
+                `printf %s ${quote(looseRecord)} > ${quote(id)}/sandbox.json`
             )
             .join("; ")
         );
