@@ -71,6 +71,10 @@ const OLD_HANDLE_ACTS: Bool;
 // against the disk, so it hands back a sandbox whose dir the user replaced. True only in a bug
 // model.
 const HELD_WITHOUT_CHECK: Bool;
+// destroy() removes the sandbox folder, and the record in it, before dir, so when it cannot
+// remove dir in full, a later destroy() no longer knows that dir is to go. True only in a bug
+// model.
+const ROOT_BEFORE_DIR: Bool;
 
 type Mount =
     | Clone
@@ -123,6 +127,10 @@ struct Life {
     locked: Map<Box, Bool>,
     // The sandbox holds a file that nobody can remove, such as one with the immutable flag.
     stuck: Map<Box, Bool>,
+    // dir holds such a file.
+    stuck_dir: Map<Dir, Bool>,
+    // A destroy() of the sandbox removed its dir only in part, and the sandbox is still there.
+    partial: Map<Box, Bool>,
     // A read-only file of the user is hard-linked into the sandbox. Kept only in a bug model.
     linked: Map<Box, Bool>,
     dirs: Map<Dir, DirState>,
@@ -137,8 +145,8 @@ struct Life {
     failed: Map<Box, Bool>,
     // resume() handed back a handle that destroy() closes.
     dead: Bool,
-    // The user holds a handle of the sandbox from this provider that a destroy() closed.
-    old: Map<Prov, Map<Box, Bool>>,
+    // The user holds a handle of the sandbox that a destroy() closed.
+    old: Map<Box, Bool>,
     // destroy() of such an old handle closed a newer handle of the sandbox.
     old_acted: Bool,
     // resume() handed back a sandbox whose record does not open.
@@ -170,6 +178,8 @@ impl Life {
             same_dir: {b -> false for b: Box},
             locked: {b -> false for b: Box},
             stuck: {b -> false for b: Box},
+            stuck_dir: {d -> false for d: Dir},
+            partial: {b -> false for b: Box},
             linked: {b -> false for b: Box},
             dirs: {d -> Kept for d: Dir},
             consented: {d -> false for d: Dir},
@@ -178,7 +188,7 @@ impl Life {
             named: {b -> None for b: Box},
             failed: {b -> false for b: Box},
             dead: false,
-            old: {p -> {b -> false for b: Box} for p: Prov},
+            old: {b -> false for b: Box},
             old_acted: false,
             handed_unopened: false,
             aborted_acted: false,
@@ -202,7 +212,7 @@ impl Life {
         match self.slot[p][b] {
             Live(_r) => Life {
                 ..self,
-                old: self.old.update(p, self.old[p].update(b, true)),
+                old: self.old.update(b, true),
             },
             Free => self,
             Creating => self,
@@ -247,6 +257,24 @@ impl Life {
         }
     }
 
+    // destroy() by provider `p` cannot remove the sandbox's folders: a file in them, or in a dir
+    // that the record says to remove, cannot be removed.
+    fn blocked(self, p: Prov, b: Box) -> Bool {
+        match self.folder[b] {
+            Recorded(r) => self.stuck[b]
+            || match r.mount {
+                Direct(d) => r.remove
+                && self.stuck_dir[d]
+                && self.agrees(p, r)
+                && self.intact(b, r),
+                Clone => false,
+            },
+            Unused => false,
+            Bare => false,
+            Gone => false,
+        }
+    }
+
     // What destroy() removes under `r`: the sandbox folder, and with removeOnDestroy the
     // workspace too. Without removeOnDestroy a clone keeps its folder and workspace. Only with
     // `whole` does it remove dir, which lies outside the sandbox folder.
@@ -285,18 +313,38 @@ impl Life {
                     self.lost_clone.update(b, self.lost_clone[b] || losing && kept_by_record),
                 mode_changed: self.mode_changed || CHMOD_FILES && self.linked[b],
                 folder: if gone { self.folder.update(b, Gone) } else { self.folder },
+                partial: if gone { self.partial.update(b, false) } else { self.partial },
             }
         }
     }
 
-    // A destroy() that fails on a file it cannot remove: it removes the rest, and the sandbox
-    // folder stays.
+    // A destroy() that fails on a file it cannot remove. It removes dir before the sandbox
+    // folder, so a file in dir stops it while the record is still there, and dir keeps only
+    // what it could not remove. A file in the sandbox folder stops it once dir is gone, and the
+    // sandbox folder stays.
     fn fail_removal(self, b: Box, r: Rec, whole: Bool) -> Life {
-        Life {
+        let failed = if CACHE_FAILURE { self.failed.update(b, true) } else { self.failed };
+        let rest = Life {
             ..self.remove(b, r, whole),
             folder: self.folder,
+            partial: self.partial,
             left_behind: self.left_behind,
-            failed: if CACHE_FAILURE { self.failed.update(b, true) } else { self.failed },
+            failed,
+        };
+        match r.mount {
+            Direct(d) => if r.remove && whole && self.stuck_dir[d] {
+                Life {
+                    ..self,
+                    dirs: self.dirs.update(d, Empty),
+                    consented: self.consented.update(d, self.consented[d] || self.same_dir[b]),
+                    partial: self.partial.update(b, true),
+                    folder: if ROOT_BEFORE_DIR { self.folder.update(b, Gone) } else { self.folder },
+                    failed,
+                }
+            } else {
+                rest
+            },
+            Clone => rest,
         }
     }
 
@@ -415,7 +463,7 @@ impl Life {
     action drop_owner(self, p: Prov) -> Life {
         require let Some(b) = self.owner[p];
         require self.slot[p][b] == Free || self.slot[p][b] == Live(self.options[p]);
-        require !self.stuck[b];
+        require !self.blocked(p, b);
         let next = self.close_held(p, b).with_slot(p, b, Free).forget_owner(p, b);
         match self.folder[b] {
             Recorded(r) => next.destroy_folders(p, b, r),
@@ -430,7 +478,7 @@ impl Life {
     action fail_drop_owner(self, p: Prov) -> Life {
         require let Some(b) = self.owner[p];
         require self.slot[p][b] == Free || self.slot[p][b] == Live(self.options[p]);
-        require self.stuck[b];
+        require self.blocked(p, b);
         require let Recorded(r) = self.folder[b];
         self.close_held(p, b).with_slot(p, b, Free).fail_folders(p, b, r)
     }
@@ -510,7 +558,7 @@ impl Life {
     // destroy() of an old handle while the provider holds a newer handle of the sandbox, which
     // resume() handed back. It returns the old handle's earlier result and acts on nothing.
     action destroy_old_handle(self, p: Prov, b: Box) -> Life {
-        require self.old[p][b];
+        require self.old[b];
         require let Live(_r) = self.slot[p][b];
         if OLD_HANDLE_ACTS {
             Life {
@@ -524,7 +572,7 @@ impl Life {
 
     action finish_destroy(self, p: Prov, b: Box) -> Life {
         require let Closing(r) = self.slot[p][b];
-        require !self.stuck[b] || self.folder[b] == Gone;
+        require !self.blocked(p, b);
         let next = self.with_slot(p, b, Free).forget_owner(p, b);
         if CACHE_FAILURE && self.failed[b] {
             Life {
@@ -545,8 +593,7 @@ impl Life {
     // later destroy() tries again.
     action fail_destroy(self, p: Prov, b: Box) -> Life {
         require let Closing(r) = self.slot[p][b];
-        require self.stuck[b];
-        require let Recorded(_rec) = self.folder[b];
+        require self.blocked(p, b);
         self.with_slot(p, b, Free).fail_folders(p, b, r)
     }
 
@@ -556,7 +603,7 @@ impl Life {
     action destroy_by_id(self, p: Prov, b: Box) -> Life {
         require self.slot[p][b] == Free || HAND_BACK_CLOSING && self.slot[p][b] != Creating;
         require self.known(b);
-        require !self.stuck[b];
+        require !self.blocked(p, b);
         require let Recorded(r) = self.folder[b];
         if CACHE_FAILURE && self.failed[b] {
             Life {
@@ -574,7 +621,7 @@ impl Life {
     action fail_destroy_by_id(self, p: Prov, b: Box) -> Life {
         require self.slot[p][b] == Free;
         require self.known(b);
-        require self.stuck[b];
+        require self.blocked(p, b);
         require let Recorded(r) = self.folder[b];
         self.fail_folders(p, b, r)
     }
@@ -594,6 +641,7 @@ impl Life {
         Life {
             ..self,
             dirs: self.dirs.update(d, Replaced),
+            stuck_dir: self.stuck_dir.update(d, false),
             same_dir: {c -> false for c: Box},
         }
     }
@@ -623,6 +671,23 @@ impl Life {
         Life {
             ..self,
             stuck: self.stuck.update(b, false),
+        }
+    }
+
+    // The user puts a file that nobody can remove into dir. Moving dir away takes it along.
+    action stick_dir(self, d: Dir) -> Life {
+        require self.dirs[d] != Removed;
+        Life {
+            ..self,
+            stuck_dir: self.stuck_dir.update(d, true),
+        }
+    }
+
+    action unstick_dir(self, d: Dir) -> Life {
+        require self.stuck_dir[d];
+        Life {
+            ..self,
+            stuck_dir: self.stuck_dir.update(d, false),
         }
     }
 
@@ -674,7 +739,7 @@ impl Life {
     action join_destroy(self, p: Prov, b: Box) -> Life {
         require JOIN_WITHOUT_RESULT;
         require let Closing(_r) = self.slot[p][b];
-        require self.stuck[b];
+        require self.blocked(p, b);
         Life {
             ..self,
             left_behind: self.left_behind.update(b, true),
@@ -684,7 +749,7 @@ impl Life {
     action next(self) -> Life {
         any {
             any p: Prov { self.drop_owner(p), self.fail_drop_owner(p), },
-            any d: Dir { self.replace_dir(d), },
+            any d: Dir { self.replace_dir(d), self.stick_dir(d), self.unstick_dir(d), },
             any b: Box {
                 self.move_workspace(b),
                 self.stick(b),
@@ -787,6 +852,20 @@ impl Life {
         !self.failed_without_cause
     }
 
+    // A sandbox whose dir a destroy() removed only in part keeps its record, so a later
+    // destroy() still knows to remove that dir.
+    fn record_kept_until_removed(self) -> Bool {
+        all b: Box {
+            self.partial[b]
+            ==> match self.folder[b] {
+                Recorded(_r) => true,
+                Unused => false,
+                Bare => false,
+                Gone => false,
+            }
+        }
+    }
+
     // At most one live sandbox of a provider holds that provider's create() id.
     fn one_live_per_id(self) -> Bool {
         all p: Prov {
@@ -818,6 +897,7 @@ model folders {
     const CHMOD_FILES = false;
     const OLD_HANDLE_ACTS = false;
     const HELD_WITHOUT_CHECK = false;
+    const ROOT_BEFORE_DIR = false;
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -833,6 +913,7 @@ model folders {
         Life::outside_modes_kept,
         Life::fails_only_for_a_cause,
         Life::one_live_per_id,
+        Life::record_kept_until_removed,
     ];
     hidden = [Life::write_record];
     symmetry = [Box];
@@ -947,4 +1028,12 @@ model held_without_check {
     ..folders;
     const HELD_WITHOUT_CHECK = true;
     expect = invariant(Life::resume_opens_its_record);
+}
+
+// destroy() removes the sandbox folder before dir, so a file in dir that it cannot remove
+// leaves dir in part and the record gone (F-A3).
+model root_before_dir {
+    ..folders;
+    const ROOT_BEFORE_DIR = true;
+    expect = invariant(Life::record_kept_until_removed);
 }

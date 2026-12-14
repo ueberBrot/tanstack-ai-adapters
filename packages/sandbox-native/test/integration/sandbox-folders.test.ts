@@ -65,6 +65,8 @@ const Op = Schema.Union([
   Schema.TaggedStruct("lock", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("stick", { b: BoxName }),
   Schema.TaggedStruct("unstick", { b: BoxName }),
+  Schema.TaggedStruct("stickDir", {}),
+  Schema.TaggedStruct("unstickDir", {}),
   Schema.TaggedStruct("linkFile", { b: BoxName }),
 ]);
 
@@ -248,6 +250,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   const opened: SandboxHandle[] = [];
 
   let replaced = 0;
+
+  let stuckDir = false;
 
   const key = (p: Prov, b: Box) => `${p} ${b}`;
 
@@ -456,7 +460,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
     closeHeld(p, owner);
 
-    const cannot = stuck.has(owner) && (await recorded(owner));
+    const cannot = await cannotRemove(p, owner);
 
     expect(failed || !cannot).toBeTruthy();
 
@@ -473,7 +477,18 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     return true;
   };
 
-  const cannotRemove = async (b: Box) => stuck.has(b) && (await recorded(b));
+  const cannotRemove = async (p: Prov, b: Box) => {
+    if (!(await recorded(b))) {
+      return false;
+    }
+
+    const removesDir = Option.exists(
+      await recordOfBox(b),
+      ({ mount, removeOnDestroy }) => mount === "Direct" && removeOnDestroy
+    );
+
+    return stuck.has(b) || (stuckDir && removesDir && (await opens(p, b)));
+  };
 
   const snapshot = async (b: Box) =>
     JSON.stringify([await folderOf(b), await workspaceOf(b), await dirOf()]);
@@ -481,7 +496,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   const destroyById = async (
     p: Prov,
     b: Box,
-    there: boolean,
+    { cannot, there }: { readonly cannot: boolean; readonly there: boolean },
     call: Promise<void>,
     mayAbort = false
   ) => {
@@ -490,13 +505,13 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     const failed = await rejects(call);
 
     if (!mayAbort) {
-      expect(failed).toBe(there && stuck.has(b));
+      expect(failed).toBe(cannot);
     }
 
     const acted = !(mayAbort && failed) || (await snapshot(b)) !== before;
 
     if (there && acted) {
-      trace.step(stuck.has(b) ? "fail_destroy_by_id" : "destroy_by_id", [p, b]);
+      trace.step(cannot ? "fail_destroy_by_id" : "destroy_by_id", [p, b]);
     }
 
     return failed;
@@ -697,21 +712,21 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         const mayAbort = abort === "during";
 
+        const cannot = await cannotRemove(p, b);
+
         if (handle === undefined) {
           const there = await recorded(b);
 
           await destroyById(
             p,
             b,
-            there,
+            { cannot, there },
             providers[p].destroy(withSignal({ id }, signal)),
             mayAbort
           );
 
           return;
         }
-
-        const cannot = await cannotRemove(b);
 
         await destroyHandle(
           p,
@@ -725,7 +740,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         const id = ids.get(b) ?? "";
         const handle = held.get(key(p, b));
 
-        if (handle === undefined || stuck.has(b)) {
+        if (handle === undefined || (await cannotRemove(p, b))) {
           return;
         }
 
@@ -764,7 +779,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           return;
         }
 
-        const cannot = await cannotRemove(b);
+        const cannot = await cannotRemove(p, b);
 
         const [first, ...waiters] = [
           handle.destroy(),
@@ -778,13 +793,16 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           }),
         ];
 
-        const there = await recorded(b);
+        const after = {
+          cannot: await cannotRemove(p, b),
+          there: await recorded(b),
+        };
 
         outcomes.push(
           ...(await inSequence(
             waiters.length,
             async (at) =>
-              await destroyById(p, b, there, waiters[at] ?? Promise.resolve())
+              await destroyById(p, b, after, waiters[at] ?? Promise.resolve())
           ))
         );
 
@@ -836,6 +854,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         }
 
         replaced += 1;
+
+        stuckDir = false;
 
         await onWorld(
           'mv "$1/d1" "$1/d1-$2" && mkdir "$1/d1" && echo theirs > "$1/d1/other"',
@@ -928,6 +948,19 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         trace.step("stick", [b]);
       },
+      stickDir: async () => {
+        if ((await dirOf()) === "Removed" || stuckDir) {
+          return;
+        }
+
+        await onWorld(': > "$1/d1/stuck" && chflags uchg "$1/d1/stuck"', [
+          root,
+        ]);
+
+        stuckDir = true;
+
+        trace.step("stick_dir", ["d1"]);
+      },
       unstick: async ({ b }) => {
         if (!stuck.has(b)) {
           return;
@@ -938,6 +971,17 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         stuck.delete(b);
 
         trace.step("unstick", [b]);
+      },
+      unstickDir: async () => {
+        if (!stuckDir) {
+          return;
+        }
+
+        await onWorld('chflags nouchg "$1/d1/stuck"', [root]);
+
+        stuckDir = false;
+
+        trace.step("unstick_dir", ["d1"]);
       },
     })
   );
@@ -1117,6 +1161,22 @@ describe.skipIf(!onMacos)(
             { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
           ],
           options: { p1: "clone-keep", p2: "dir-keep" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("keeps the record while a file in dir stops destroy(), so every waiting destroy() fails alike and a later one removes dir", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "stickDir" },
+            { _tag: "destroyWaiters", b: "b1", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
+            { _tag: "unstickDir" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+          ],
+          options: { p1: "dir-remove", p2: "dir-remove" },
         })
       ).resolves.toStrictEqual(matches);
     });
