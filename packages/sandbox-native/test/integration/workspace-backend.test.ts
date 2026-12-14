@@ -152,6 +152,49 @@ const Written = Schema.Struct({
   ),
 });
 
+const Kind = Schema.Literals([
+  "missing",
+  "file",
+  "empty folder",
+  "full folder",
+]);
+
+const Renamed = Schema.Struct({ from: Kind, same: Schema.Boolean, to: Kind });
+
+const contentOf = (at: string) => at.slice(at.lastIndexOf("/"));
+
+const place = Effect.fnUntraced(function* placeEntry(
+  at: string,
+  kind: typeof Kind.Type
+) {
+  const fs = yield* FileSystem.FileSystem;
+
+  if (kind === "file") {
+    yield* fs.writeFileString(at, contentOf(at));
+  } else if (kind !== "missing") {
+    yield* fs.makeDirectory(at);
+  }
+
+  if (kind === "full folder") {
+    yield* fs.writeFileString(`${at}/inside`, contentOf(at));
+  }
+});
+
+const entryOf = (fs: FileSystem.FileSystem, folder: string, name: string) =>
+  fs.readFileString(`${folder}/${name}`).pipe(
+    Effect.map((text) => `${name}=${text}`),
+    Effect.orElseSucceed(() => name)
+  );
+
+const treeOf = Effect.fnUntraced(function* readTree(folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const names = yield* fs.readDirectory(folder, { recursive: true });
+
+  return (yield* Effect.all(
+    names.toSorted().map((name) => entryOf(fs, folder, name))
+  )).join("\0");
+});
+
 const casesPerRun = 8;
 
 describe.skipIf(!onMacos)("fs.list and fs.write of a sandbox", () => {
@@ -260,6 +303,58 @@ describe.skipIf(!onMacos)("fs.list and fs.write of a sandbox", () => {
         read.every((byte, at) => byte === bytes[at])
       );
     });
+
+  const renames = ({ from, same, to }: typeof Renamed.Type) =>
+    Effect.gen(function* renameOnBoth() {
+      const fs = yield* FileSystem.FileSystem;
+      const folder = nextCase();
+      const target = same ? "from" : "to";
+
+      for (const side of ["host", "box"]) {
+        yield* fs.makeDirectory(`${dir}/${folder}/${side}`, {
+          recursive: true,
+        });
+
+        yield* place(`${dir}/${folder}/${side}/from`, from);
+
+        if (!same) {
+          yield* place(`${dir}/${folder}/${side}/to`, to);
+        }
+      }
+
+      const host = `${dir}/${folder}/host`;
+
+      const onHost = yield* fs
+        .rename(`${host}/from`, `${host}/${target}`)
+        .pipe(Effect.isSuccess);
+
+      const inBox = yield* Effect.tryPromise(async () => {
+        await box.fs.rename(`${folder}/box/from`, `${folder}/box/${target}`);
+      }).pipe(Effect.isSuccess);
+
+      const trees = yield* Effect.all([
+        treeOf(host),
+        treeOf(`${dir}/${folder}/box`),
+      ]);
+
+      return onHost === inBox && trees[0] === trees[1];
+    });
+
+  it.effect.prop(
+    "renames like rename(2) on the host: it fails for a missing source and never removes the destination before it renames",
+    [
+      Schema.Array(Renamed).check(
+        Schema.isMinLength(casesPerRun),
+        Schema.isMaxLength(casesPerRun)
+      ),
+    ],
+    ([renamed]) =>
+      Effect.all(renamed.map(renames), { concurrency: casesPerRun }).pipe(
+        Effect.map((held) => held.every(Boolean)),
+        Effect.provide(hostWithCommands)
+      ),
+    { arbitrary: { runs: 5 } }
+  );
 
   it.effect.prop(
     "lists every entry of a folder once, a folder as dir and a file or link as file",

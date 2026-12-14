@@ -29,11 +29,6 @@ class FileOperationFailed extends Data.TaggedError("FileOperationFailed")<{
 
 type FileResult = Effect.Success<ReturnType<FileCommand>>;
 
-const renameScript = [
-  'if [ -d "$2" ] && [ ! -L "$2" ]; then rmdir -- "$2" || exit 1; fi',
-  'exec mv -fh -- "$1" "$2"',
-].join("\n");
-
 const writeScript = '{ [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"';
 
 const withParent = (host: string) => [
@@ -69,7 +64,13 @@ const commands = {
   mkdir: (hosts: readonly string[]) => ["/bin/mkdir", "-p", "--", ...hosts],
   read: (hosts: readonly string[]) => ["/bin/cat", "--", ...hosts],
   remove: (hosts: readonly string[]) => ["/bin/rm", "-rf", "--", ...hosts],
-  rename: (hosts: readonly string[]) => shell(renameScript, hosts),
+  rename: (hosts: readonly string[]) => [
+    "/usr/bin/perl",
+    "-e",
+    'rename $ARGV[0], $ARGV[1] or die "$!\\n"',
+    "--",
+    ...hosts,
+  ],
   write: (hosts: readonly string[]) =>
     shell(writeScript, hosts.flatMap(withParent)),
 };
