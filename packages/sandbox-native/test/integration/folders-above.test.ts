@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Scope from "effect/Scope";
 
 import { addedWriteFolders } from "../../src/sandbox/workspace.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt-options.ts";
@@ -507,6 +509,9 @@ describe.skipIf(!onMacos)(
   "the filesystem.allowWrite entries of a sandbox",
   () => {
     let root = "";
+    let volume = "";
+
+    const volumeScope = Effect.runSync(Scope.make());
 
     beforeAll(async () => {
       root = await onHost(
@@ -518,9 +523,15 @@ describe.skipIf(!onMacos)(
           );
         })
       );
+
+      volume = await Effect.runPromise(
+        caseSensitiveVolume.pipe(Scope.provide(volumeScope))
+      );
     });
 
     afterAll(async () => {
+      await Effect.runPromise(Scope.close(volumeScope, Exit.void));
+
       await onHost(
         Effect.gen(function* removeRoot() {
           const fs = yield* FileSystem.FileSystem;
@@ -577,37 +588,25 @@ describe.skipIf(!onMacos)(
     });
 
     it("keeps dir read-only under a file write deny when an entry differs from it only in case, also on a case-sensitive volume, where Seatbelt still matches paths without case", async () => {
-      const written = await Effect.runPromise(
-        Effect.scoped(
-          caseSensitiveVolume.pipe(
-            Effect.flatMap((mount) =>
-              Effect.promise(async () => {
-                await makeFolders(`${mount}/Work`, `${mount}/work`);
+      await makeFolders(`${volume}/Work`, `${volume}/work`);
 
-                const box = await seatbeltSandbox({
-                  dir: `${mount}/Work`,
-                  filesystem: { allowWrite: [`${mount}/work`] },
-                }).create({ policy: { capabilities: { fileWrite: "deny" } } });
+      const box = await seatbeltSandbox({
+        dir: `${volume}/Work`,
+        filesystem: { allowWrite: [`${volume}/work`] },
+      }).create({ policy: { capabilities: { fileWrite: "deny" } } });
 
-                try {
-                  const result = await box.process.exec(
-                    [
-                      writeThenSay(`${mount}/Work/dir.txt`, "dir-written"),
-                      writeThenSay(`${mount}/work/entry.txt`, "entry-written"),
-                    ].join("; ")
-                  );
+      try {
+        const result = await box.process.exec(
+          [
+            writeThenSay(`${volume}/Work/dir.txt`, "dir-written"),
+            writeThenSay(`${volume}/work/entry.txt`, "entry-written"),
+          ].join("; ")
+        );
 
-                  return result.stdout;
-                } finally {
-                  await box.destroy();
-                }
-              })
-            )
-          )
-        )
-      );
-
-      expect(written).toBe("");
+        expect(result.stdout).toBe("");
+      } finally {
+        await box.destroy();
+      }
     });
   }
 );
