@@ -215,7 +215,10 @@ export const caseSensitiveVolume = Effect.gen(function* attachVolume() {
 
   yield* Effect.acquireRelease(
     hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
-    () => Effect.ignore(hdiutil(["detach", "-force", mount]))
+    () =>
+      Effect.ignore(
+        hdiutil(["detach", "-force", mount]).pipe(Effect.timeout("5 seconds"))
+      )
   );
 
   return mount;
