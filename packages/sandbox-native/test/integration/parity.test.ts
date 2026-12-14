@@ -235,32 +235,38 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
 
     const box = await seatbeltSandbox(options).create({});
 
-    await box.process.exec("echo before > note.txt");
+    const resumed = await box.process
+      .exec("echo before > note.txt")
+      .then(async () => await seatbeltSandbox(options).resume({ id: box.id }));
 
-    const resumed = await seatbeltSandbox(options).resume({ id: box.id });
+    try {
+      const note =
+        resumed === null
+          ? "not resumed"
+          : await output(resumed, "cat note.txt");
 
-    const note =
-      resumed === null ? "not resumed" : await output(resumed, "cat note.txt");
+      await seatbeltSandbox(options).destroy({ id: box.id });
 
-    await seatbeltSandbox(options).destroy({ id: box.id });
+      expect(note).toBe("before\n");
 
-    await resumed?.destroy();
+      await expect(exists(box.id)).resolves.toBeFalsy();
+    } finally {
+      await resumed?.destroy();
 
-    await box.destroy();
-
-    expect(note).toBe("before\n");
-
-    await expect(exists(box.id)).resolves.toBeFalsy();
+      await box.destroy();
+    }
   });
 
   it("resumes a sandbox in the system temp folder by its id", async () => {
     const box = await seatbeltSandbox().create({});
 
-    try {
-      const resumed = await seatbeltSandbox().resume({ id: box.id });
+    const resumed = await seatbeltSandbox().resume({ id: box.id });
 
+    try {
       expect(resumed?.workspaceRoot).toBe(box.workspaceRoot);
     } finally {
+      await resumed?.destroy();
+
       await box.destroy();
     }
   });
