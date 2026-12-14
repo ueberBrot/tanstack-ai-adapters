@@ -66,7 +66,11 @@ const INJECT_ALL_ALLOWED: Bool;
 // a bug model.
 const SHARED_MASKS: Bool;
 // A command inherits the host's environment, so a denied secret passes. True only in a
-// bug model.
+// bug model. The spec models only the environment that the provider gives a command. A
+// command can also read the environment of every process of the same user, the host process
+// included, through sysctl KERN_PROCARGS2, and no Seatbelt rule stops that. So the spec
+// assumes the host process holds no denied secret in its own environment. The README names
+// that limit.
 const INHERIT_ENV: Bool;
 // The proxy trusts the sandbox that a request claims to come from. True only in a bug model.
 const TRUST_CLAIM: Bool;
