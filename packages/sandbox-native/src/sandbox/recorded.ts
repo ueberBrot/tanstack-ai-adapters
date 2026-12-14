@@ -140,6 +140,10 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
 
   if (whole && record.mount === "Direct" && record.removeOnDestroy) {
     yield* removeFolders([workspace]);
+
+    if (!Option.contains(yield* folderIdentity(root), record.rootFolder)) {
+      return;
+    }
   }
 
   yield* removeFolders([root]);
