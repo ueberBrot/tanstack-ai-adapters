@@ -166,11 +166,15 @@ export const seatbeltSandbox: (
 
     return oneAtATime(
       sandbox.root,
-      Effect.suspend(() =>
-        live.get(sandbox.root)?.sandbox === sandbox
-          ? Effect.onExit(closeThenRemove(sandbox.root), remember)
-          : earlier
-      )
+      Effect.suspend(() => {
+        const held = live.get(sandbox.root)?.sandbox;
+
+        if (held === sandbox) {
+          return Effect.onExit(closeThenRemove(sandbox.root), remember);
+        }
+
+        return held === undefined ? Effect.void : earlier;
+      })
     );
   };
 
