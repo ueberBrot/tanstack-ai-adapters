@@ -249,6 +249,46 @@ const newRoot = Effect.fnUntraced(function* makeRootInBase(base: BaseFolder) {
 const identityOf = (folder: string) =>
   Effect.flatMap(folderIdentity(folder), Effect.fromOption);
 
+const placeFolders = Effect.fnUntraced(function* placeSandbox(
+  config: SeatbeltConfig,
+  access: SandboxAccess,
+  place: Place
+) {
+  if (place._tag === "Existing") {
+    const { record } = place;
+
+    const prepared = yield* prepareFolders(
+      yield* foldersOf(record.root, Option.some(record.workspace)),
+      config.keychain,
+      false
+    );
+
+    return { ...prepared, record, root: record.root };
+  }
+
+  const root = yield* newRoot(place.base);
+
+  const prepared = yield* prepareFolders(
+    yield* foldersOf(root, config.dir),
+    config.keychain,
+    true
+  );
+
+  const record = {
+    ...access,
+    mount: Option.isSome(config.dir) ? "Direct" : "Clone",
+    removeOnDestroy: config.removeOnDestroy,
+    root,
+    rootFolder: yield* identityOf(root),
+    workspace: prepared.workspace,
+    workspaceFolder: yield* identityOf(prepared.workspace),
+  } satisfies SandboxRecord;
+
+  yield* writeRecord(record);
+
+  return { ...prepared, record, root };
+});
+
 export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   options: SeatbeltConfig,
   proxy: SharedProxy,
@@ -276,36 +316,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const config = yield* preparedConfig(options);
 
-    const root =
-      place._tag === "New" ? yield* newRoot(place.base) : place.record.root;
-
-    const folders = yield* foldersOf(
-      root,
-      place._tag === "New" ? config.dir : Option.some(place.record.workspace)
+    const { home, record, root, temp, workspace } = yield* placeFolders(
+      config,
+      access,
+      place
     );
-
-    const { home, temp, workspace } = yield* prepareFolders(
-      folders,
-      config.keychain,
-      place._tag === "New"
-    );
-
-    const record =
-      place._tag === "New"
-        ? ({
-            ...access,
-            mount: Option.isSome(config.dir) ? "Direct" : "Clone",
-            removeOnDestroy: config.removeOnDestroy,
-            root,
-            rootFolder: yield* identityOf(root),
-            workspace,
-            workspaceFolder: yield* identityOf(workspace),
-          } satisfies SandboxRecord)
-        : place.record;
-
-    if (place._tag === "New") {
-      yield* writeRecord(record);
-    }
 
     const host = yield* hostVariables([
       ...keptHostVariables,

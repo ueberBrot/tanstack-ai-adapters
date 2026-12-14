@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as RcMap from "effect/RcMap";
 import * as Semaphore from "effect/Semaphore";
 
-export class Locks extends Context.Service<
+class Locks extends Context.Service<
   Locks,
   RcMap.RcMap<string, Semaphore.Semaphore>
 >()("@ueberbrot/tanstack-ai-sandbox-native/Locks") {}
