@@ -5,7 +5,12 @@ import * as FileSystem from "effect/FileSystem";
 
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt-options.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
-import { onHost, quote, rewriteRecord } from "./seatbelt.test-utils.ts";
+import {
+  copyRecord,
+  onHost,
+  quote,
+  rewriteRecord,
+} from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 
@@ -161,7 +166,7 @@ describe.skipIf(!onMacos)(
           [
             `mv ${own} ${own}.old`,
             `mkdir ${own}.new`,
-            `cp ${own}.old/sandbox.json ${own}.new/`,
+            copyRecord(`${own}.old`, `${own}.new`),
             `ln -s ${quote(target)} ${own}.new/workspace`,
             `mv ${own}.new ${own}`,
           ].join("; ")
@@ -209,7 +214,7 @@ describe.skipIf(!onMacos)(
             `ln -s ${quote(target)} ${victim}/workspace`,
             `mv ${victim} ${victim}.old`,
             `mkdir ${victim}.new`,
-            `cp ${victim}.old/sandbox.json ${victim}.new/`,
+            copyRecord(`${victim}.old`, `${victim}.new`),
             `ln -s ${quote(target)} ${victim}.new/workspace`,
             `mv ${victim}.new ${victim}`,
           ].join("; ")
@@ -366,7 +371,7 @@ describe.skipIf(!onMacos)(
           [
             writeThenSay(`${plugin}/written.txt`, "plugin-written"),
             writeThenSay(`${other.id}/workspace/written.txt`, "other-written"),
-            writeThenSay(`${other.id}/sandbox.json`, "record-written"),
+            `${rewriteRecord(other.id)} 2>/dev/null && echo record-written`,
           ].join("; ")
         );
 
@@ -431,7 +436,7 @@ describe.skipIf(!onMacos)(
       await expect(exists(`${target}/tool/planted`)).resolves.toBeFalsy();
     });
 
-    it("cannot widen the policy of a sandbox it resumes by rewriting a sandbox.json", async () => {
+    it("cannot widen the policy of a sandbox it resumes by rewriting its record", async () => {
       const { writable } = foldersFor("policy");
       const baseDir = `${writable}/boxes`;
 

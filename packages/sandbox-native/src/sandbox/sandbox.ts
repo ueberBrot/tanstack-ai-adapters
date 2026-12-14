@@ -105,7 +105,11 @@ const prepareFolders = (
       yield* fs.makeDirectory(workspace, { recursive: true });
     }
 
-    return { home, temp, workspace: yield* fs.realPath(workspace) };
+    return {
+      home,
+      temp,
+      workspace: inRoot ? workspace : yield* fs.realPath(workspace),
+    };
   });
 
 const hostVariables = (names: readonly string[]) =>

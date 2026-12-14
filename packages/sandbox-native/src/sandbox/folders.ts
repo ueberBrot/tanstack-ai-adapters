@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 
 import type { SeatbeltConfig } from "../options.ts";
 import { fileProfile } from "../profile.ts";
@@ -12,7 +11,8 @@ import {
   sandboxFolderPrefix,
 } from "../sandbox-folder-name.ts";
 import { fileCommandRunner } from "./file-command.ts";
-import { withCanonicalParent } from "./workspace.ts";
+import { readRecord, writeRecord } from "./record.ts";
+import { isWithin, withCanonicalParent } from "./workspace.ts";
 
 export interface SandboxAccess {
   readonly network: boolean;
@@ -23,16 +23,6 @@ export interface SandboxAccess {
 const ownName = new RegExp(
   `^${sandboxFolderPrefix}[\\dA-Za-z]{${sandboxFolderNameLength}}$`,
   "u"
-);
-
-const accessFile = "sandbox.json";
-
-const AccessJson = Schema.fromJsonString(
-  Schema.Struct({
-    network: Schema.Boolean,
-    workspaceRoot: Schema.String,
-    writeWorkspace: Schema.Boolean,
-  })
 );
 
 const systemTemp = Config.String("TMPDIR").pipe(
@@ -79,7 +69,6 @@ export const leftoversOf = (
 export const makeRoot = (config: SeatbeltConfig, access: SandboxAccess) =>
   Effect.gen(function* makeRootFolder() {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const base = yield* baseFolder(config);
 
     yield* fs.makeDirectory(base, { recursive: true });
@@ -91,10 +80,7 @@ export const makeRoot = (config: SeatbeltConfig, access: SandboxAccess) =>
       })
     );
 
-    yield* fs.writeFileString(
-      path.join(root, accessFile),
-      yield* Schema.encodeEffect(AccessJson)(access)
-    );
+    yield* writeRecord(root, access);
 
     return root;
   });
@@ -123,23 +109,49 @@ const ownedRoot = (config: SeatbeltConfig, id: string) =>
     return Option.isSome(info) && info.value.type === "Directory";
   });
 
+const typeIfThere = (path: string) =>
+  Effect.gen(function* typeOf() {
+    const fs = yield* FileSystem.FileSystem;
+
+    return yield* fs.lstat(path).pipe(
+      Effect.map((info) => Option.some(info.type)),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(Option.none<FileSystem.File.Type>())
+      )
+    );
+  });
+
+const isIntact = (config: SeatbeltConfig, root: string) =>
+  Effect.gen(function* intact() {
+    const path = yield* Path.Path;
+    const { home, temp, workspace } = yield* foldersOf(config, root);
+
+    const folders = [home, temp, workspace].filter((folder) =>
+      isWithin(path, root, folder)
+    );
+
+    const types = yield* Effect.all(folders.map(typeIfThere));
+
+    const appleDouble = yield* typeIfThere(
+      path.join(path.dirname(root), `._${path.basename(root)}`)
+    );
+
+    return (
+      Option.isNone(appleDouble) &&
+      types.every(
+        (type) => Option.getOrElse(type, () => "Directory") === "Directory"
+      )
+    );
+  });
+
 export const existingRoot = (config: SeatbeltConfig, id: string) =>
   Effect.gen(function* findExistingRoot() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-
-    if (!(yield* ownedRoot(config, id))) {
+    if (!(yield* ownedRoot(config, id)) || !(yield* isIntact(config, id))) {
       return Option.none<SandboxAccess>();
     }
 
-    return yield* fs.readFileString(path.join(id, accessFile)).pipe(
-      Effect.flatMap((text) =>
-        Schema.decodeUnknownEffect(AccessJson)(text, {
-          onExcessProperty: "error",
-        })
-      ),
-      Effect.option
-    );
+    return yield* readRecord(id);
   });
 
 export const removeFolders = (folders: readonly string[]) =>

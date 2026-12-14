@@ -8,10 +8,13 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
+import { recordAttribute } from "../../src/sandbox-folder-name.ts";
 import { readHead, untilClosed } from "../../src/stream.ts";
 import type { Pull } from "../../src/stream.ts";
 
@@ -119,8 +122,13 @@ export const looseRecord = JSON.stringify({
   writeWorkspace: true,
 });
 
+const xattr = "/usr/bin/xattr";
+
 export const rewriteRecord = (root: string) =>
-  `printf %s ${quote(looseRecord)} > ${quote(root)}/sandbox.json`;
+  `${xattr} -w -s ${recordAttribute} ${quote(looseRecord)} ${quote(root)}`;
+
+export const copyRecord = (fromWord: string, toWord: string) =>
+  `${xattr} -w -s ${recordAttribute} "$(${xattr} -p -s ${recordAttribute} ${fromWord})" ${toWord}`;
 
 export const leaveTheGroup = (script: string) =>
   `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); exit if fork; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null > /dev/null 2>&1`;
@@ -154,6 +162,18 @@ const hostLayer = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 export const hostWithCommands = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(hostLayer)
 );
+
+export const recordOf = async (root: string) =>
+  await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.string(
+          ChildProcess.make(xattr, ["-p", "-s", recordAttribute, root])
+        )
+      ),
+      Effect.provide(hostWithCommands)
+    )
+  );
 
 export const onHost = async <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>

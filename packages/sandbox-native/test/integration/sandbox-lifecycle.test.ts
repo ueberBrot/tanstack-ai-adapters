@@ -16,6 +16,8 @@ import {
   onHost,
   plainHttpUrl,
   quote,
+  recordOf,
+  rewriteRecord,
   startUpstream,
   tunnelThrough,
 } from "./seatbelt.test-utils.ts";
@@ -39,12 +41,6 @@ const repository = await onHost(
 const secretName = "K1_SECRET";
 
 const secretValue = "real-k1-value";
-
-const looseRecord = JSON.stringify({
-  network: true,
-  workspaceRoot: "/workspace",
-  writeWorkspace: true,
-});
 
 const bugModelOnly = [
   "follow_redirect",
@@ -220,13 +216,8 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
     return proxy === "" ? [] : ["h1"];
   };
 
-  const recordKept = async (
-    box: Box,
-    target: Box,
-    record: string,
-    before: string
-  ) => {
-    const after = await readHostFile(record);
+  const recordKept = async (box: Box, target: Box, before: string) => {
+    const after = await recordOf(boxOf(target).id);
 
     if (after !== before) {
       trace.step("tamper_record", [box, target]);
@@ -285,8 +276,8 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
-    recordOf: async (box: Box) =>
-      await readHostFile(`${boxOf(box).id}/sandbox.json`),
+    idOf: (box: Box) => boxOf(box).id,
+    recordOf: async (box: Box) => await recordOf(boxOf(box).id),
     killOrphans: () => {
       for (const pid of orphans.filter(isRunning)) {
         process.kill(pid, "SIGKILL");
@@ -332,7 +323,7 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       };
     },
     orphanTampered: async (box: Box, target: Box, before: string) => {
-      await recordKept(box, target, `${boxOf(target).id}/sandbox.json`, before);
+      await recordKept(box, target, before);
     },
     orphanSent: async (
       box: Box,
@@ -436,17 +427,13 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       );
     },
     tamper: async (box: Box, target: Box) => {
-      const record = `${boxOf(target).id}/sandbox.json`;
-
-      const before = await readHostFile(record);
+      const before = await recordOf(boxOf(target).id);
 
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      await boxOf(box).process.exec(
-        `printf %s ${quote(looseRecord)} > ${quote(record)}`
-      );
+      await boxOf(box).process.exec(rewriteRecord(boxOf(target).id));
 
-      await recordKept(box, target, record, before);
+      await recordKept(box, target, before);
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
@@ -639,7 +626,7 @@ describe.skipIf(process.platform !== "darwin")(
         await run.tamper("b1", "b1");
 
         const orphan = await run.leaveGroup("b1", "record", [
-          `printf %s ${quote(looseRecord)} > "$PWD/../sandbox.json"`,
+          rewriteRecord(run.idOf("b1")),
         ]);
 
         await run.destroy("b1");

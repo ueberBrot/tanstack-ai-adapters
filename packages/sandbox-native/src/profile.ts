@@ -1,4 +1,5 @@
 import {
+  recordAttribute,
   sandboxFolderNameLength,
   sandboxFolderPrefix,
 } from "./sandbox-folder-name.ts";
@@ -172,6 +173,7 @@ export const seatbeltProfile = ({
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
     ...sandboxFoldersBelow(allowWrite, writable),
+    `(deny file-write-xattr (xattr ${sbplString(recordAttribute)}))`,
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
