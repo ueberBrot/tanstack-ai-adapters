@@ -70,6 +70,9 @@ const runAll = async (
   }
 };
 
+const throughTemp = (folder: string, file: string) =>
+  `mv "${folder}" "$TMPDIR/f"; echo x > "$TMPDIR/f/${file}"; s=$?; mv "$TMPDIR/f" "${folder}"; exit $s`;
+
 const Name = Schema.Literals(["a", "B", ".envrc", "x1", "xy"]);
 
 const PatternPart = Schema.Literals([
@@ -137,17 +140,58 @@ const pathMatches = (
   );
 };
 
-const isDenied = (pattern: readonly string[], names: readonly string[]) =>
+const matchesAbove = (pattern: readonly string[], names: readonly string[]) =>
   names.some((_name, index) => pathMatches(pattern, names.slice(0, index + 1)));
+
+const isDenied = (pattern: readonly string[], names: readonly string[]) => {
+  const tail = pattern.slice(pattern.indexOf("**") + 1);
+
+  return (
+    matchesAbove(pattern, names) ||
+    (pattern.includes("**") &&
+      tail.length > 0 &&
+      matchesAbove(["**", ...tail], names))
+  );
+};
+
+const detourScript = [
+  'root="$1"; other="$2"; echo x > "$root/$3" && exit 0; shift 3',
+  'while [ "$#" -gt 0 ]; do',
+  '  if mv -- "$root/$1" "$other/moved"; then',
+  '    echo x > "$other/moved/$2"; mv -- "$other/moved" "$root/$1"',
+  "  fi",
+  "  shift 2",
+  "done",
+].join("\n");
+
+const detours = (names: readonly string[]) =>
+  names
+    .slice(1)
+    .flatMap((_name, depth) => [
+      names.slice(0, depth + 1).join("/"),
+      names.slice(depth + 1).join("/"),
+    ]);
 
 const writesUnderPattern = ([pattern, names]: typeof WriteCase.Type) =>
   Effect.scoped(
     Effect.gen(function* writeCase() {
       const fs = yield* FileSystem.FileSystem;
 
-      const root = yield* fs.realPath(
+      const temp = yield* fs.realPath(
         yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-deny-" })
       );
+
+      const root = `${temp}/root`;
+      const other = `${temp}/other`;
+      const path = [root, ...names].join("/");
+
+      yield* fs.makeDirectory(path.slice(0, path.lastIndexOf("/")), {
+        recursive: true,
+      });
+
+      yield* fs.makeDirectory(other);
+
+      yield* fs.writeFileString(path, "keep");
 
       const profile = seatbeltProfile({
         allowWrite: [],
@@ -156,28 +200,24 @@ const writesUnderPattern = ([pattern, names]: typeof WriteCase.Type) =>
         network: { _tag: "Offline" },
         pinned: [],
         unreadable: [],
-        writable: [root],
+        writable: [root, other],
         writeDenied: {
-          except: [],
+          except: [other],
           paths: [],
           patterns: [pattern.join("/")],
           roots: [root],
         },
       });
 
-      const path = [root, ...names].join("/");
-
-      const { exitCode } = yield* fileCommandRunner(
+      yield* fileCommandRunner(
         profile,
         "/"
-      )(
-        shell('mkdir -p -- "$2" && echo x > "$1"', [
-          path,
-          [root, ...names.slice(0, -1)].join("/"),
-        ])
-      );
+      )(shell(detourScript, [root, other, names.join("/"), ...detours(names)]));
 
-      return (exitCode === 0) === !isDenied(pattern, names);
+      return (
+        ((yield* fs.readFileString(path)) === "x\n") ===
+        !isDenied(pattern, names)
+      );
     })
   );
 
@@ -207,7 +247,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
   });
 
   it.effect.prop(
-    "denies a write exactly where a filesystem.denyWrite pattern matches the path or a folder above it, in any case",
+    "denies a write exactly where a filesystem.denyWrite pattern or the part after its first ** matches the path or a folder above it, in any case, also after a move of a folder above it to another writable folder",
     [
       Schema.Array(WriteCase).check(
         Schema.isMinLength(casesPerRun),
@@ -224,9 +264,10 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
     { arbitrary: { runs: 5 } }
   );
 
-  it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it or a hard link", async () => {
+  it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link", async () => {
     const dir = `${root}/deny/dir`;
     const entry = `${root}/deny/entry`;
+    const free = `${root}/deny/free`;
 
     await writeHost({
       [`${dir}/.envrc`]: "keep",
@@ -235,6 +276,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
       [`${entry}/.envrc`]: "keep",
       [`${entry}/secret/key`]: "keep",
       [`${entry}/deep/secret/key`]: "keep",
+      [`${free}/.envrc`]: "keep",
     });
 
     const watched = [
@@ -244,6 +286,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
       `${entry}/.envrc`,
       `${entry}/secret`,
       `${entry}/deep`,
+      `${free}/.envrc`,
     ];
 
     const before = await snapshot(watched);
@@ -252,7 +295,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
       {
         dir,
         filesystem: {
-          allowWrite: [entry],
+          allowWrite: [entry, free],
           denyWrite: [
             ".envrc",
             ".github/workflows",
@@ -277,8 +320,10 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
         'echo x > "$ENTRY/secret/key"',
         'mv "$ENTRY/secret" "$ENTRY/moved"',
         'mv "$ENTRY/deep" "$ENTRY/moved-deep"',
+        throughTemp("a", "b/.vscode/settings.json"),
+        throughTemp("$FREE", ".envrc"),
       ],
-      { ENTRY: entry }
+      { ENTRY: entry, FREE: free }
     );
 
     const after = await snapshot(watched);

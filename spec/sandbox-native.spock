@@ -29,7 +29,10 @@
 //
 // With dir or filesystem.allowWrite, commands write folders of the host. They may change any
 // file there except the paths that filesystem.denyWrite names, also through a rename of a
-// folder above such a path.
+// folder above such a path. A pattern with `**` matches at any depth, so the provider cannot
+// keep every folder above a match in place. A command may move such a folder to any folder it
+// writes, the sandbox's own home and temp folders included, so the part of the pattern after
+// `**` must hold there too.
 //
 // Several providers may run in one host process, each with its own baseDir. A
 // filesystem.allowWrite entry of one provider may hold the baseDir of another, so a command
@@ -84,6 +87,10 @@ const REUSE_PORT: Bool;
 const TAMPER_RECORD: Bool;
 // A command may write a path that filesystem.denyWrite names. True only in a bug model.
 const WRITE_DENIED: Bool;
+// A filesystem.denyWrite pattern holds only in dir and the filesystem.allowWrite entries, so a
+// command moves a folder above a match to its temp folder, changes the match there and moves
+// the folder back. True only in a bug model.
+const PATTERNS_ONLY_IN_ROOTS: Bool;
 // A provider denies writes only to the sandbox folders in its own baseDir, so a command
 // writes the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
 // True only in a bug model.
@@ -418,6 +425,18 @@ impl State {
         }
     }
 
+    // A command, or a process that left its group, moves a folder above a path that a
+    // filesystem.denyWrite pattern names to its temp folder, changes the path there and moves the
+    // folder back. Possible only in a bug model.
+    action move_denied_out(self, b: Box) -> State {
+        require PATTERNS_ONLY_IN_ROOTS;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            denied_written: self.denied_written.update(b, true),
+        }
+    }
+
     // A command, or a process that left its group, writes the folder of sandbox `t` of another
     // provider through a filesystem.allowWrite entry that holds that provider's baseDir.
     // Possible only in a bug model.
@@ -494,6 +513,7 @@ impl State {
                 self.destroy(b),
                 self.resume(b),
                 self.write_denied(b),
+                self.move_denied_out(b),
             },
             any b: Box,
             t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
@@ -821,6 +841,7 @@ model provider {
     const REUSE_PORT = false;
     const TAMPER_RECORD = false;
     const WRITE_DENIED = false;
+    const PATTERNS_ONLY_IN_ROOTS = false;
     const OWN_BASE_ONLY = false;
     const BASE_FOLLOWS_LINK = false;
     type Prov = {p1, p2};
@@ -956,6 +977,16 @@ model tamper_record {
 model write_denied {
     ..provider;
     const WRITE_DENIED = true;
+    invariants = [State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(State::denied_paths_unchanged);
+}
+
+// A command moves a folder above a filesystem.denyWrite match to its temp folder, where the
+// pattern does not hold, changes the match and moves the folder back.
+model patterns_only_in_roots {
+    ..provider;
+    const PATTERNS_ONLY_IN_ROOTS = true;
     invariants = [State::denied_paths_unchanged];
     step_properties = [];
     expect = invariant(State::denied_paths_unchanged);

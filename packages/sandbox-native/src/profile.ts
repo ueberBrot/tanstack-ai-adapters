@@ -3,7 +3,7 @@ import {
   sandboxFolderNameLength,
   sandboxFolderPrefix,
 } from "./sandbox-folder-name.ts";
-import { patternRegex, prefixesOf } from "./write-deny.ts";
+import { patternRegex, prefixesOf, tailOf } from "./write-deny.ts";
 
 export type Network =
   | { readonly _tag: "Offline" }
@@ -164,32 +164,43 @@ const scopedRule = (
 
 const regexFilter = (pattern: string) => `(regex #"${pattern}")`;
 
-const writeDeniedRules = ({
-  except,
-  paths,
-  patterns,
-  roots,
-}: ProfileInput["writeDenied"]) => {
-  const outside = subpaths(except).map((filter) => `(require-not ${filter})`);
-
-  const patternRules = roots.flatMap((root) => {
-    const depth = "/[^/]+".repeat(folderCount(root));
-    const inRoot = [`(subpath ${sbplString(root)})`, ...outside];
-
-    return patterns.flatMap((pattern) => [
-      ...scopedRule(denyWrites, inRoot, [
-        regexFilter(`^${depth}/${patternRegex(pattern)}(/|$)`),
-      ]),
-      ...prefixesOf(pattern).flatMap((prefix) =>
-        scopedRule(denyUnlink, inRoot, [
-          regexFilter(`^${depth}/${patternRegex(prefix)}$`),
-        ])
-      ),
-    ]);
-  });
+const patternRules = (
+  root: string,
+  pattern: string,
+  outside: readonly string[]
+) => {
+  const depth = "/[^/]+".repeat(folderCount(root));
+  const inRoot = [`(subpath ${sbplString(root)})`, ...outside];
 
   return [
-    ...patternRules,
+    ...scopedRule(denyWrites, inRoot, [
+      regexFilter(`^${depth}/${patternRegex(pattern)}(/|$)`),
+    ]),
+    ...prefixesOf(pattern).flatMap((prefix) =>
+      scopedRule(denyUnlink, inRoot, [
+        regexFilter(`^${depth}/${patternRegex(prefix)}$`),
+      ])
+    ),
+  ];
+};
+
+const writeDeniedRules = (
+  { except, paths, patterns, roots }: ProfileInput["writeDenied"],
+  everyRoot: readonly string[]
+) => {
+  const outside = subpaths(except).map((filter) => `(require-not ${filter})`);
+  const tails = [...new Set(patterns.flatMap(tailOf))];
+
+  return [
+    ...roots.flatMap((root) =>
+      patterns
+        .filter((pattern) => !tails.includes(pattern))
+        .flatMap((pattern) => patternRules(root, pattern, outside))
+    ),
+    ...[...new Set([...everyRoot, ...roots])].flatMap((root) =>
+      tails.flatMap((tail) => patternRules(root, tail, []))
+    ),
+    ...rule(denyUnlink, literals(patterns.length === 0 ? [] : roots)),
     ...rule(denyWrites, subpaths(paths)),
     ...rule(denyUnlink, literals([...new Set(paths.flatMap(foldersAbove))])),
   ];
@@ -232,7 +243,7 @@ export const seatbeltProfile = ({
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
     ...sandboxFoldersBelow(allowWrite, writable),
-    ...writeDeniedRules(writeDenied),
+    ...writeDeniedRules(writeDenied, [...writable, ...allowWrite]),
     `(deny file-write-xattr (xattr ${sbplString(recordAttribute)}))`,
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),

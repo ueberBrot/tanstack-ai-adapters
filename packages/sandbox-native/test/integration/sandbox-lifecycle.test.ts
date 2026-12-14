@@ -46,10 +46,14 @@ const deniedName = "denied.txt";
 
 const writeDenied = (file: string) => `echo changed > ${quote(file)}`;
 
+const moveDeniedOut = (folder: string) =>
+  `mv ${quote(folder)} "$TMPDIR/f"; echo changed > "$TMPDIR/f/${deniedName}"; mv "$TMPDIR/f" ${quote(folder)}`;
+
 const secretValue = "real-k1-value";
 
 const bugModelOnly = [
   "follow_redirect",
+  "move_denied_out",
   "orphan_request",
   "orphan_through",
   "tamper_record",
@@ -147,6 +151,9 @@ const writeHostFile = async (file: string, text: string) => {
   await onHost(
     Effect.gen(function* write() {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
 
       yield* fs.writeFileString(file, text);
     })
@@ -171,7 +178,7 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
   const providerIn = (baseDir: string) =>
     seatbeltSandbox({
       baseDir,
-      filesystem: { allowWrite: [kept], denyWrite: [deniedName] },
+      filesystem: { allowWrite: [kept], denyWrite: [`**/${deniedName}`] },
       network: { allow: ["127.0.0.1"] },
       passEnv: [secretName],
       removeOnDestroy: false,
@@ -471,12 +478,23 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
       );
     },
     deniedFile: () => fileIn(deniedName),
+    deniedBelow: () => fileIn(`below/${deniedName}`),
     writeDenied: async (box: Box) => {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
       await boxOf(box).process.exec(writeDenied(fileIn(deniedName)));
 
       await deniedKept(box);
+
+      await boxOf(box).process.exec(moveDeniedOut(fileIn("below")));
+
+      const below = await readHostFile(fileIn(`below/${deniedName}`));
+
+      if (below !== "kept\n") {
+        trace.step("move_denied_out", [box]);
+      }
+
+      expect(below).toBe("kept\n");
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
@@ -697,6 +715,8 @@ describe.skipIf(process.platform !== "darwin")(
 
       try {
         await writeHostFile(run.deniedFile(), "kept\n");
+
+        await writeHostFile(run.deniedBelow(), "kept\n");
 
         await run.create("b1", true);
 

@@ -28,3 +28,12 @@ export const prefixesOf = (pattern: string) => {
     .map((_part, index) => parts.slice(0, index + 1).join("/"))
     .filter((prefix) => !prefix.endsWith("**"));
 };
+
+export const tailOf = (pattern: string) => {
+  const parts = pattern.split("/");
+  const below = parts.slice(parts.indexOf("**") + 1);
+
+  return parts.includes("**") && below.length > 0
+    ? [["**", ...below].join("/")]
+    : [];
+};
