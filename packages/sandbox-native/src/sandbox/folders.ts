@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 
 import type { SeatbeltConfig } from "../options.ts";
 import { fileProfile } from "../profile.ts";
+import type { FileProfileInput } from "../profile.ts";
 import {
   sandboxFolderNameLength,
   sandboxFolderPrefix,
@@ -161,12 +162,19 @@ export const existingRoot = Effect.fnUntraced(function* findExistingRoot(
 });
 
 export const removeFolders = Effect.fnUntraced(function* remove(
-  folders: readonly string[]
+  folders: readonly string[],
+  kept?: FileProfileInput["kept"]
 ) {
   const own = yield* Effect.all(folders.map(withCanonicalParent));
 
   const removeOwn = fileCommandRunner(
-    fileProfile({ folders: own, linkFree: [], pinned: [], unreadable: [] }),
+    fileProfile({
+      kept,
+      folders: own,
+      linkFree: [],
+      pinned: [],
+      unreadable: [],
+    }),
     "/"
   );
 

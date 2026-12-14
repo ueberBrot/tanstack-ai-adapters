@@ -292,10 +292,24 @@ export const seatbeltProfile = ({
 
 export interface FileProfileInput {
   readonly folders: readonly string[];
+  readonly kept?:
+    | {
+        readonly patterns: readonly string[];
+        readonly root: string;
+      }
+    | undefined;
   readonly linkFree: readonly string[];
   readonly pinned: readonly string[];
   readonly unreadable: readonly string[];
 }
+
+const keptMatches = ({
+  patterns,
+  root,
+}: NonNullable<FileProfileInput["kept"]>) =>
+  [...new Set(patterns.flatMap(tailOf))].flatMap((tail) =>
+    patternRules(root, tail, [])
+  );
 
 const systemFiles = [
   '(literal "/")',
@@ -307,6 +321,7 @@ const systemFiles = [
 
 export const fileProfile = ({
   folders,
+  kept,
   linkFree,
   pinned,
   unreadable,
@@ -321,6 +336,7 @@ export const fileProfile = ({
     ...rule("allow file-read*", systemFiles),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read* file-write*", subpaths(folders)),
+    ...(kept === undefined ? [] : keptMatches(kept)),
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),

@@ -224,6 +224,11 @@ export type Place =
       readonly root: string;
     };
 
+const keptIn = (config: SeatbeltConfig, root: string) => ({
+  patterns: config.denyWrite.filter(isRelativePattern),
+  root,
+});
+
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? Effect.ignore(removeFolders([root])) : Effect.void;
 
@@ -377,7 +382,9 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     return {
       destroy: Scope.close(scope, Exit.void).pipe(
-        Effect.andThen(removeFolders(leftoversOf(config, folders)))
+        Effect.andThen(
+          removeFolders(leftoversOf(config, folders), keptIn(config, root))
+        )
       ),
       start: (command: string, settings: CommandSettings) =>
         startCommand(runner, command, settings),
@@ -434,6 +441,9 @@ export const removeSandbox = Effect.fnUntraced(function* remove(
   const record = yield* existingRoot(config, base, id);
 
   if (Option.isSome(record)) {
-    yield* removeFolders(leftoversOf(config, yield* foldersOf(config, id)));
+    yield* removeFolders(
+      leftoversOf(config, yield* foldersOf(config, id)),
+      keptIn(config, id)
+    );
   }
 });

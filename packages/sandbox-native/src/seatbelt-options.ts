@@ -106,7 +106,8 @@ export interface SeatbeltSandboxOptions {
      * Matching ignores case, as macOS does. The part of a pattern from its
      * last `**` before a name holds in every folder that commands write, the
      * sandbox's home and temp folders included, because a command may move a
-     * folder above a match there.
+     * folder above a match there. `destroy()` keeps a match in the sandbox's
+     * own folders and rejects with an error that names it.
      */
     readonly denyWrite?: readonly string[];
   };
