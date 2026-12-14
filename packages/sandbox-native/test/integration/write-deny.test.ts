@@ -144,13 +144,11 @@ const matchesAbove = (pattern: readonly string[], names: readonly string[]) =>
   names.some((_name, index) => pathMatches(pattern, names.slice(0, index + 1)));
 
 const isDenied = (pattern: readonly string[], names: readonly string[]) => {
-  const tail = pattern.slice(pattern.indexOf("**") + 1);
+  const last = pattern.slice(0, -1).lastIndexOf("**");
 
   return (
     matchesAbove(pattern, names) ||
-    (pattern.includes("**") &&
-      tail.length > 0 &&
-      matchesAbove(["**", ...tail], names))
+    (last !== -1 && matchesAbove(pattern.slice(last), names))
   );
 };
 
@@ -247,7 +245,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
   });
 
   it.effect.prop(
-    "denies a write exactly where a filesystem.denyWrite pattern or the part after its first ** matches the path or a folder above it, in any case, also after a move of a folder above it to another writable folder",
+    "denies a write exactly where a filesystem.denyWrite pattern or its part from the last ** before a name matches the path or a folder above it, in any case, also after a move of a folder above it to another writable folder",
     [
       Schema.Array(WriteCase).check(
         Schema.isMinLength(casesPerRun),

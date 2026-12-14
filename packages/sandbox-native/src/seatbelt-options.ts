@@ -103,10 +103,10 @@ export interface SeatbeltSandboxOptions {
      * pattern relative to `dir` and to each `allowWrite` entry: `*` stands
      * for any part of one name, `?` for one character, and `**` for any
      * number of folders, so `**\/.envrc` names `.envrc` in every folder.
-     * Matching ignores case, as macOS does. The part of a pattern after its
-     * first `**` holds in every folder that commands write, the sandbox's
-     * home and temp folders included, because a command may move a folder
-     * above a match there.
+     * Matching ignores case, as macOS does. The part of a pattern from its
+     * last `**` before a name holds in every folder that commands write, the
+     * sandbox's home and temp folders included, because a command may move a
+     * folder above a match there.
      */
     readonly denyWrite?: readonly string[];
   };

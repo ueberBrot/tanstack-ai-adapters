@@ -31,9 +31,7 @@ export const prefixesOf = (pattern: string) => {
 
 export const tailOf = (pattern: string) => {
   const parts = pattern.split("/");
-  const below = parts.slice(parts.indexOf("**") + 1);
+  const last = parts.slice(0, -1).lastIndexOf("**");
 
-  return parts.includes("**") && below.length > 0
-    ? [["**", ...below].join("/")]
-    : [];
+  return last === -1 ? [] : [parts.slice(last).join("/")];
 };
