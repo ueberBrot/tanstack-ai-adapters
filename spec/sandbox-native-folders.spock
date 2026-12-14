@@ -82,6 +82,9 @@ const REPLAY_FAILURE: Bool;
 // dir, so it removes a copy that the user put at the folder's path meanwhile. True only in a bug
 // model.
 const ONE_IDENTITY_CHECK: Bool;
+// create() accepts a baseDir that is dir or lies in it while the record says removeOnDestroy for
+// dir, so removing dir removes the sandbox folder and its record too. True only in a bug model.
+const BASE_IN_DIR: Bool;
 
 type Mount =
     | Clone
@@ -138,6 +141,8 @@ struct Life {
     stuck_dir: Map<Dir, Bool>,
     // A destroy() of the sandbox removed its dir only in part, and the sandbox is still there.
     partial: Map<Box, Bool>,
+    // The sandbox folder lies in dir. Kept only in a bug model.
+    in_dir: Map<Box, Bool>,
     // A read-only file of the user is hard-linked into the sandbox. Kept only in a bug model.
     linked: Map<Box, Bool>,
     dirs: Map<Dir, DirState>,
@@ -193,6 +198,7 @@ impl Life {
             stuck: {b -> false for b: Box},
             stuck_dir: {d -> false for d: Dir},
             partial: {b -> false for b: Box},
+            in_dir: {b -> false for b: Box},
             linked: {b -> false for b: Box},
             dirs: {d -> Kept for d: Dir},
             consented: {d -> false for d: Dir},
@@ -354,7 +360,12 @@ impl Life {
                     dirs: self.dirs.update(d, Empty),
                     consented: self.consented.update(d, self.consented[d] || self.same_dir[b]),
                     partial: self.partial.update(b, true),
-                    folder: if ROOT_BEFORE_DIR { self.folder.update(b, Gone) } else { self.folder },
+                    folder:
+                        if ROOT_BEFORE_DIR || self.in_dir[b] {
+                            self.folder.update(b, Gone)
+                        } else {
+                            self.folder
+                        },
                     failed,
                 }
             } else {
@@ -408,6 +419,26 @@ impl Life {
             ..next,
             folder: self.folder.update(b, Bare),
             named: if n { self.named.update(b, Some(p)) } else { self.named },
+        }
+    }
+
+    // create() of a provider with the options of `p` but a baseDir that is dir or lies in it,
+    // while its record would say removeOnDestroy for dir. create() rejects and makes nothing.
+    action refuse_in_dir(self, p: Prov) -> Life {
+        require self.options[p].remove;
+        require let Direct(_d) = self.options[p].mount;
+        self
+    }
+
+    // create() makes such a sandbox folder in dir. Possible only in a bug model.
+    action create_in_dir(self, p: Prov, b: Box) -> Life {
+        require BASE_IN_DIR;
+        require self.options[p].remove;
+        require let Direct(_d) = self.options[p].mount;
+        let made = self.begin_create(p, b, false);
+        Life {
+            ..made,
+            in_dir: self.in_dir.update(b, true),
         }
     }
 
@@ -796,7 +827,7 @@ impl Life {
 
     action next(self) -> Life {
         any {
-            any p: Prov { self.drop_owner(p), self.fail_drop_owner(p), },
+            any p: Prov { self.drop_owner(p), self.fail_drop_owner(p), self.refuse_in_dir(p), },
             any d: Dir { self.replace_dir(d), self.stick_dir(d), self.unstick_dir(d), },
             any b: Box {
                 self.move_workspace(b),
@@ -809,6 +840,7 @@ impl Life {
             n: Bool { self.begin_create(p, b, n), },
             any p: Prov,
             b: Box {
+                self.create_in_dir(p, b),
                 self.write_record(p, b),
                 self.finish_create(p, b),
                 self.fail_create(p, b),
@@ -960,6 +992,7 @@ model folders {
     const ROOT_BEFORE_DIR = false;
     const REPLAY_FAILURE = false;
     const ONE_IDENTITY_CHECK = false;
+    const BASE_IN_DIR = false;
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -1116,4 +1149,12 @@ model one_identity_check {
     ..folders;
     const ONE_IDENTITY_CHECK = true;
     expect = invariant(Life::copies_kept);
+}
+
+// create() makes the sandbox folder in a dir that destroy() removes, so a file in dir that stops
+// destroy() leaves dir in part and the record gone.
+model base_in_dir {
+    ..folders;
+    const BASE_IN_DIR = true;
+    expect = invariant(Life::record_kept_until_removed);
 }

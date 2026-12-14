@@ -55,6 +55,7 @@ const Op = Schema.Union([
   Schema.TaggedStruct("createNamedTwice", { p: ProvName }),
   Schema.TaggedStruct("createFailing", { p: ProvName }),
   Schema.TaggedStruct("createAbortedOnceMade", { p: ProvName }),
+  Schema.TaggedStruct("createInDir", { p: ProvName }),
   Schema.TaggedStruct("resume", { abort: Abort, b: BoxName, p: ProvName }),
   Schema.TaggedStruct("resumeFailing", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("destroy", { abort: Abort, b: BoxName, p: ProvName }),
@@ -648,6 +649,31 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         await failCreate(p, b);
       },
+      createInDir: async ({ p }) => {
+        if (mounts[p] !== "dir-remove" || (await dirOf()) === "Removed") {
+          return;
+        }
+
+        await Promise.all(
+          [`${root}/d1`, `${root}/d1/boxes`].map(async (baseDir) => {
+            await expect(
+              providerOf(mounts[p], { baseDir }).create({})
+            ).rejects.toThrow("choose a baseDir outside dir");
+          })
+        );
+
+        await expect(
+          onHost(
+            Effect.gen(function* listBoxesInDir() {
+              const fs = yield* FileSystem.FileSystem;
+
+              return yield* fs.readDirectory(`${root}/d1/boxes`);
+            })
+          )
+        ).resolves.toStrictEqual([]);
+
+        trace.step("refuse_in_dir", [p]);
+      },
       createNamed: async ({ abort, p }) => {
         const b = freeBox();
         const signal = signalFor(abort);
@@ -1147,7 +1173,9 @@ describe.skipIf(!onMacos)(
       coverage.assertCoverage({
         requireActions: leafActions.filter(
           (name) =>
-            name !== "Life::resume_closing" && name !== "Life::join_destroy"
+            name !== "Life::resume_closing" &&
+            name !== "Life::join_destroy" &&
+            name !== "Life::create_in_dir"
         ),
       });
     });
@@ -1309,6 +1337,19 @@ describe.skipIf(!onMacos)(
             { _tag: "destroyGone", b: "b1", p: "p1" },
           ],
           options: { p1: "dir-remove", p2: "dir-remove" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, and makes nothing there", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "createInDir", p: "p1" },
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+          ],
+          options: { p1: "dir-remove", p2: "dir-keep" },
         })
       ).resolves.toStrictEqual(matches);
     });
