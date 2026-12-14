@@ -5,10 +5,7 @@ const literal = (text: string) =>
   text.replaceAll(/[$()+.^{|}]/gu, (character) => `\\${character}`);
 
 export const patternRegex = (pattern: string) =>
-  pattern
-    .split("*")
-    .map((part) => part.split("?").map(literal).join("[^/]"))
-    .join("[^/]*");
+  pattern.split("*").map(literal).join("[^/]*");
 
 export const prefixesOf = (pattern: string) => {
   const parts = pattern.split("/");

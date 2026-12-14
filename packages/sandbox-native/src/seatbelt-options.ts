@@ -111,10 +111,10 @@ export interface SeatbeltSandboxOptions {
      * @remarks
      * An entry that starts with `/` or `~/` is a path that applies as given.
      * Any other entry is a path relative to `dir` and to each `allowWrite`
-     * entry, in which `*` stands for any part of one name and `?` for one
-     * character. Neither matches `/`, and `**` is refused: `*\/.envrc` names
-     * `.envrc` one folder down, and keeps every folder directly in `dir` in
-     * place. Matching ignores case, as macOS does.
+     * entry. Its last name may hold `*` for any part of that name, as in
+     * `.github/workflows/*.yml`. `*` never matches `/`, and is refused in a
+     * folder name, because a command could move a folder of a new name into
+     * place. `?` is refused too. Matching ignores case, as macOS does.
      */
     readonly denyWrite?: readonly string[];
   };

@@ -38,9 +38,10 @@
 //
 // With dir or filesystem.allowWrite, commands write folders of the host. They may change any
 // file there except the paths that filesystem.denyWrite names, also through a rename of a
-// folder above such a path. A path holds `*` and `?` only within one name, never `**`, so a
-// profile can name every folder above a match and keep it in place. A command can then move no
-// match out to a folder where the path does not hold, such as its temp folder.
+// folder above such a path. A path holds `*` only in its last name, so every folder above a
+// match is a fixed path that the profile keeps in place. A command can then move no match out
+// to a folder where the path does not hold, such as its temp folder. A `*` in a folder name
+// could never be held: a command makes a folder of a new name and moves it into place.
 //
 // Several providers may run in one host process, each with its own baseDir. A
 // filesystem.allowWrite entry of one provider may hold the baseDir of another, so a command
@@ -102,9 +103,9 @@ const WRITE_DENIED: Bool;
 // network.allowLocalBinding is on, so a command may connect to every loopback port. A user's
 // choice, not a bug; its model shows what the option costs.
 const LOCAL_BINDING: Bool;
-// The provider leaves a folder above a filesystem.denyWrite match free to rename, as a `**`
-// path would, so a command moves it to its temp folder, where the path does not hold, changes
-// the match there and moves the folder back. True only in a bug model.
+// The provider leaves a folder above a filesystem.denyWrite match free to rename, as a `**` or a
+// `*` in a folder name would, so a command moves it to its temp folder, where the path does not
+// hold, changes the match there and moves the folder back. True only in a bug model.
 const ABOVE_MATCH_FREE: Bool;
 // sandbox.fs writes under a profile without the filesystem.denyWrite rules, so a write through
 // TanStack's file tools changes a path that filesystem.denyWrite names. True only in a bug model.

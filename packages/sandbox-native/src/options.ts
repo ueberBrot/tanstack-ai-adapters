@@ -62,6 +62,9 @@ const HostPath = Schema.String.check(
 
 const patternLength = 150;
 
+const noQuestionMark =
+  "? is not supported: Seatbelt matches it against one byte, not one character";
+
 const patternRules = (pattern: string) => {
   const parts = pattern.split("/");
 
@@ -73,8 +76,16 @@ const patternRules = (pattern: string) => {
     return "a pattern names folders below dir or an allowWrite entry, without empty parts, . or ..";
   }
 
+  if (pattern.includes("?")) {
+    return noQuestionMark;
+  }
+
   if (pattern.includes("**")) {
-    return "** is not supported: * and ? match within one name, so name each folder, as in .github/workflows or */.envrc";
+    return "** is not supported: * matches within the last name only, so name each folder, as in .github/workflows/*.yml";
+  }
+
+  if (parts.slice(0, -1).some((part) => part.includes("*"))) {
+    return "* works only in the last name of a pattern, as in .github/workflows/*.yml: a command could move a folder of a new name into place";
   }
 
   return (
@@ -95,9 +106,13 @@ const DenyWriteEntry = Schema.String.check(
       return patternRules(entry);
     }
 
+    if (entry.includes("?")) {
+      return noQuestionMark;
+    }
+
     return (
-      !/[*?]/u.test(entry) ||
-      "* and ? work only in a pattern relative to dir and the allowWrite entries"
+      !entry.includes("*") ||
+      "* works only in the last name of a pattern relative to dir and the allowWrite entries"
     );
   })
 );
