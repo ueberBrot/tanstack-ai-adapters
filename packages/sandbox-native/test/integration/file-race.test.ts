@@ -4,7 +4,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
-import { inSequence, isRunning, onHost } from "./seatbelt.test-utils.ts";
+import {
+  inSequence,
+  leaveTheGroup,
+  onHost,
+  stopProcess,
+} from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 
@@ -33,14 +38,8 @@ const swapTrials = 5;
 
 const linksPerTrial = 40;
 
-const swapWithLinksAfterDestroy = (victim: string) => `perl -MPOSIX -e '
+const swapWithLinksAfterDestroy = (victim: string) => `exec perl -e '
 my ($victim, $count) = @ARGV;
-my $first = fork();
-if ($first) { waitpid($first, 0); exit 0 }
-POSIX::setsid();
-my $pid = fork();
-if ($pid) { print "$pid\\n"; exit 0 }
-close STDOUT; close STDERR; close STDIN;
 my @names = map { "v_$_" } 0..29;
 sub fill { my $dir = shift; mkdir $dir; for my $name (@names) { open(my $f, ">", "$dir/$name") } }
 for my $i (0..$count - 1) { fill("d$i"); symlink($victim, "L$i"); }
@@ -255,23 +254,18 @@ describe.skipIf(!onMacos)(
 
           const box = await provider.create({});
 
-          const { stdout } = await box.process.exec(
+          const pid = await leaveTheGroup(
+            box,
             swapWithLinksAfterDestroy(`${victim}/${trial}`)
           );
 
-          const pid = Number(stdout.trim());
+          await pause(300);
 
-          try {
-            await pause(300);
+          await box.destroy();
 
-            await box.destroy();
+          await pause(50);
 
-            await pause(50);
-          } finally {
-            if (isRunning(pid)) {
-              process.kill(pid, "SIGKILL");
-            }
-          }
+          stopProcess(pid);
 
           const left = await onHost(
             Effect.gen(function* countVictim() {

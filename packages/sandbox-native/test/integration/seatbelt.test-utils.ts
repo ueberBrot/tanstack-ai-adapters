@@ -2,6 +2,8 @@ import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChild
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
+import { onTestFinished } from "@effect/vitest";
+import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -130,9 +132,6 @@ export const rewriteRecord = (root: string) =>
 export const copyRecord = (fromWord: string, toWord: string) =>
   `${xattr} -w -s ${recordAttribute} "$(${xattr} -p -s ${recordAttribute} ${fromWord})" ${toWord}`;
 
-export const leaveTheGroup = (script: string) =>
-  `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); exit if fork; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null > /dev/null 2>&1`;
-
 const tunnelScript = `
 const [proxy, through, url, marker] = process.argv.slice(1);
 const { hostname, port } = new URL(proxy);
@@ -229,6 +228,55 @@ export const isRunning = (pid: number) => {
     return false;
   }
 };
+
+export const stopProcess = (pid: number) => {
+  if (isRunning(pid)) {
+    process.kill(pid, "SIGKILL");
+  }
+};
+
+export const untilTestEnds = async <A, E>(
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>
+) => {
+  const scope = Effect.runSync(Scope.make());
+
+  onTestFinished(async () => {
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  });
+
+  return await Effect.runPromise(
+    effect.pipe(Scope.provide(scope), Effect.provide(hostLayer))
+  );
+};
+
+const processId = (text: string) => {
+  const pid = Number(text.trim());
+
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    throw new Error(`not a process id: ${JSON.stringify(text)}`);
+  }
+
+  return pid;
+};
+
+export const stopWhenTestEnds = async (started: Promise<string>) =>
+  await untilTestEnds(
+    Effect.acquireRelease(
+      Effect.promise(async () => processId(await started)),
+      (pid) =>
+        Effect.sync(() => {
+          stopProcess(pid);
+        })
+    )
+  );
+
+const leaveTheGroupCommand = (script: string) =>
+  `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); my $g = fork; if ($g) { print $g; exit } open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null`;
+
+export const leaveTheGroup = async (box: SandboxHandle, script: string) =>
+  await stopWhenTestEnds(
+    box.process.exec(leaveTheGroupCommand(script)).then(({ stdout }) => stdout)
+  );
 
 export const median = (values: readonly number[]) => {
   const sorted = values.toSorted((left, right) => left - right);

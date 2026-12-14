@@ -25,13 +25,9 @@ describe.skipIf(pidFile === "")(
     });
 
     it("starts a process that leaves its group", async () => {
-      await box.process.exec(
-        leaveTheGroup("echo $$ > left.pid; exec sleep 300")
-      );
+      const pid = await leaveTheGroup(box, "exec sleep 300");
 
-      await expect.poll(async () => await box.fs.read("left.pid")).not.toBe("");
-
-      const pid = Number(await box.fs.read("left.pid"));
+      expect(isRunning(pid)).toBeTruthy();
 
       await onHost(
         Effect.gen(function* writePid() {
@@ -41,13 +37,7 @@ describe.skipIf(pidFile === "")(
         })
       );
 
-      try {
-        await Effect.runPromise(Effect.never);
-      } finally {
-        if (isRunning(pid)) {
-          process.kill(pid, "SIGKILL");
-        }
-      }
+      await Effect.runPromise(Effect.never);
     });
   }
 );

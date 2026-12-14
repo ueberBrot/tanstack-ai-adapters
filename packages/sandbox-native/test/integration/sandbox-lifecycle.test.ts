@@ -177,7 +177,6 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
   const boxes = new Map<Box, SandboxHandle>();
   const destroys = new Map<Box, number>();
   const proxies = new Map<Box, string>();
-  const orphans: number[] = [];
   let proxyUp = false;
 
   const urls: Record<Host, string> = {
@@ -294,38 +293,24 @@ const observe = (upstreams: Readonly<Record<Host, Upstream>>, kept: string) => {
     },
     idOf: (box: Box) => boxOf(box).id,
     recordOf: async (box: Box) => await recordOf(boxOf(box).id),
-    killOrphans: () => {
-      for (const pid of orphans.filter(isRunning)) {
-        process.kill(pid, "SIGKILL");
-      }
-    },
     leaveGroup: async (box: Box, name: string, steps: readonly string[]) => {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      const pidFile = fileIn(`${name}.pid`);
       const goFile = fileIn(`${name}.go`);
       const doneFile = fileIn(`${name}.done`);
 
-      await boxOf(box).process.exec(
-        leaveTheGroup(
-          [
-            `echo $$ > ${quote(pidFile)}`,
-            `while [ ! -e ${quote(goFile)} ]; do sleep 0.05; done`,
-            ...steps,
-            `echo done > ${quote(doneFile)}`,
-          ].join("; ")
-        )
+      const pid = await leaveTheGroup(
+        boxOf(box),
+        [
+          `while [ ! -e ${quote(goFile)} ]; do sleep 0.05; done`,
+          ...steps,
+          `echo done > ${quote(doneFile)}`,
+        ].join("; ")
       );
 
       trace.step("leave_group", [box], { [`escaped[${box}]`]: true });
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-
-      await expect.poll(async () => await readHostFile(pidFile)).not.toBe("");
-
-      const pid = Number(await readHostFile(pidFile));
-
-      orphans.push(pid);
 
       return {
         go: async () => {
@@ -629,8 +614,6 @@ describe.skipIf(process.platform !== "darwin")(
           traceOutcome(withStepAt(run.trace, before, "forward", ["b1"]))
         ).resolves.toMatchObject({ kind: "diverges", line: before + 1 });
       } finally {
-        run.killOrphans();
-
         await closeUpstreams(upstreams);
 
         await removeKept(kept);
@@ -674,8 +657,6 @@ describe.skipIf(process.platform !== "darwin")(
 
         await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
       } finally {
-        run.killOrphans();
-
         await closeUpstreams(upstreams);
 
         await removeKept(kept);

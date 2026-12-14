@@ -12,6 +12,7 @@ import {
   leaveTheGroup,
   onHost,
   startUpstream,
+  stopWhenTestEnds,
 } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
@@ -93,23 +94,15 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
 
     const { port } = new URL(stdout);
 
-    await box.process.exec(
-      leaveTheGroup(
-        [
-          "echo $$ > steal.pid",
-          "while [ ! -e steal-go ]; do sleep 0.05; done",
-          `${throughProxy("127.0.0.1", port)} > steal-v4.txt`,
-          `${throughProxy("[::1]", port)} > steal-v6.txt`,
-          "echo done > steal-finished.txt",
-        ].join("; ")
-      )
+    await leaveTheGroup(
+      box,
+      [
+        "while [ ! -e steal-go ]; do sleep 0.05; done",
+        `${throughProxy("127.0.0.1", port)} > steal-v4.txt`,
+        `${throughProxy("[::1]", port)} > steal-v6.txt`,
+        "echo done > steal-finished.txt",
+      ].join("; ")
     );
-
-    await expect
-      .poll(async () => await readHostFile(`${kept}/steal.pid`))
-      .not.toBe("");
-
-    const pid = Number(await readHostFile(`${kept}/steal.pid`));
 
     await box.destroy();
 
@@ -145,10 +138,6 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
         viaV6: "000",
       });
     } finally {
-      if (isRunning(pid)) {
-        process.kill(pid, "SIGKILL");
-      }
-
       await v4?.close();
 
       await v6.close();
@@ -160,16 +149,10 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
 
     const output = await runTimedOutFixture(pidFile);
 
-    const pid = Number(await readHostFile(pidFile));
+    const pid = await stopWhenTestEnds(readHostFile(pidFile));
 
-    try {
-      expect(output).toContain("Test timed out in 1000ms");
+    expect(output).toContain("Test timed out in 1000ms");
 
-      await expect.poll(() => isRunning(pid)).toBeFalsy();
-    } finally {
-      if (isRunning(pid)) {
-        process.kill(pid, "SIGKILL");
-      }
-    }
+    await expect.poll(() => isRunning(pid)).toBeFalsy();
   });
 });
