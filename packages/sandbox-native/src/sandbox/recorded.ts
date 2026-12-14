@@ -132,11 +132,15 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     Option.some(record.workspace)
   );
 
-  const dropsDir = whole && record.mount === "Direct" && record.removeOnDestroy;
+  if (record.mount === "Clone" && !record.removeOnDestroy) {
+    yield* removeFolders([temp, home]);
 
-  yield* removeFolders(
-    record.mount === "Clone" && !record.removeOnDestroy
-      ? [temp, home]
-      : [root, ...(dropsDir ? [workspace] : [])]
-  );
+    return;
+  }
+
+  if (whole && record.mount === "Direct" && record.removeOnDestroy) {
+    yield* removeFolders([workspace]);
+  }
+
+  yield* removeFolders([root]);
 });
