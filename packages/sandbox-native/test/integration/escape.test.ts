@@ -19,9 +19,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { seatbeltSandbox, withSeatbeltBridge } from "../../src/seatbelt.ts";
 import {
+  hostWithCommands,
   inSequence,
   isRunning,
   median,
@@ -62,6 +65,33 @@ const powerManagement = [
   'found = libc.bootstrap_look_up(ctypes.c_uint.in_dll(libc, "bootstrap_port"), b"com.apple.PowerManagement.control", ctypes.byref(port))',
   'print("opened" if opened == 0 else "refused", "found" if found == 0 else "unknown")',
 ].join("\n");
+
+const timed = async (run: () => Promise<void>) => {
+  const start = performance.now();
+
+  await run();
+
+  return performance.now() - start;
+};
+
+const bareSandboxExec = async () => {
+  await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.exitCode(
+          ChildProcess.make("/usr/bin/sandbox-exec", [
+            "-p",
+            "(version 1)(allow default)",
+            "/bin/sh",
+            "-c",
+            "true",
+          ])
+        )
+      ),
+      Effect.provide(hostWithCommands)
+    )
+  );
+};
 
 const loginKeychain = (home: string) => {
   const keychain = quote(`${home}/Library/Keychains/login.keychain-db`);
@@ -794,19 +824,21 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     await expect(box.process.exec("true")).rejects.toThrow(/destroyed/u);
   });
 
-  it("runs a command in less than 30 ms (median of 25)", async () => {
-    const durations = await inSequence(25, async () => {
-      const start = performance.now();
+  it("runs a command at most twice as long as a bare sandbox-exec of it in the same run (medians of 25)", async () => {
+    const pairs = await inSequence(25, async () => ({
+      bare: await timed(bareSandboxExec),
+      boxed: await timed(async () => {
+        await sandbox.process.exec("true");
+      }),
+    }));
 
-      await sandbox.process.exec("true");
-
-      return performance.now() - start;
-    });
+    const boxed = median(pairs.map((pair) => pair.boxed));
+    const bare = median(pairs.map((pair) => pair.bare));
 
     console.log(
-      `seatbelt exec("true"): median ${median(durations).toFixed(1)} ms, min ${Math.min(...durations).toFixed(1)} ms, max ${Math.max(...durations).toFixed(1)} ms over ${durations.length} runs`
+      `seatbelt exec("true"): median ${boxed.toFixed(1)} ms, bare sandbox-exec ${bare.toFixed(1)} ms over ${pairs.length} runs`
     );
 
-    expect(median(durations)).toBeLessThan(30);
+    expect(boxed).toBeLessThan(2 * bare);
   });
 });
