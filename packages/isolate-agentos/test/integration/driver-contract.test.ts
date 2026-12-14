@@ -188,6 +188,21 @@ describe.concurrent("driver contract", () => {
     expect(sizes).toStrictEqual([2_000_000]);
   });
 
+  it.each([65_000, 66_000])(
+    "passes an argument of %i characters to a tool exactly once",
+    async (size) => {
+      const sizes: number[] = [];
+
+      const save = binding("save", (args) => sizes.push(String(args).length));
+
+      await expect(
+        run(`return await save('a'.repeat(${size}))`, { bindings: [save] })
+      ).resolves.toMatchObject({ success: true, value: 1 });
+
+      expect(sizes).toStrictEqual([size]);
+    }
+  );
+
   it("returns a tool result after the program cleared the temporary files", async () => {
     const started = Promise.withResolvers<null>();
     const cleared = Promise.withResolvers<null>();
@@ -213,7 +228,7 @@ describe.concurrent("driver contract", () => {
       run(
         `
           const { readdirSync, rmSync } = require("node:fs");
-          const result = load({});
+          const result = load("a".repeat(100_000));
           await waitForStart({});
           for (const file of readdirSync("/tmp")) rmSync("/tmp/" + file, { recursive: true });
           await finish({});
