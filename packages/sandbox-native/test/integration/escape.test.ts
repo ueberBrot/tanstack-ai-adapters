@@ -30,6 +30,7 @@ import {
   quote,
   readAll,
   startUpstream,
+  stopWhenTestEnds,
   tunnelThrough,
 } from "./seatbelt.test-utils.ts";
 
@@ -687,16 +688,21 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
   it("stops a backgrounded child when the command ends, and one of spawn() on destroy", async () => {
     const box = await provider.create({});
 
-    const exec = await box.process.exec("sleep 300 > /dev/null 2>&1 & echo $!");
+    const execChild = await stopWhenTestEnds(
+      box.process
+        .exec("sleep 300 > /dev/null 2>&1 & echo $!")
+        .then(({ stdout }) => stdout)
+    );
 
     const spawned = await box.process.spawn("sleep 300 & echo $!; wait");
 
-    const firstChunk = await spawned.stdout[Symbol.asyncIterator]().next();
+    const spawnedChild = await stopWhenTestEnds(
+      spawned.stdout[Symbol.asyncIterator]()
+        .next()
+        .then((chunk) => (chunk.done === true ? "" : chunk.value))
+    );
 
-    const pidText = firstChunk.done === true ? "" : firstChunk.value;
-    const spawnedChild = Number(pidText.trim());
-
-    expect(isRunning(Number(exec.stdout.trim()))).toBeFalsy();
+    expect(isRunning(execChild)).toBeFalsy();
     expect(isRunning(spawnedChild)).toBeTruthy();
 
     await box.destroy();
