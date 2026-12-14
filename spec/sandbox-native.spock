@@ -18,7 +18,9 @@
 // so a test suite can call its own server. A command can then also connect straight to the
 // channel of another sandbox, which no proxy check can refuse, because the request arrives on
 // that sandbox's channel. So the option is off by default, and a model below shows what it
-// costs. Unix sockets in the sandbox's own folders reach no channel and stay allowed.
+// costs. Unix sockets in the sandbox's own folders reach no channel and stay allowed. Those in
+// dir or a filesystem.allowWrite entry may belong to a program of the host, such as a process
+// manager that runs commands outside the sandbox on request, so no command may connect there.
 //
 // A process can leave its command's process group with setsid() and outlive destroy(). macOS
 // offers no way to find the processes of one Seatbelt sandbox without native code, so the
@@ -106,6 +108,9 @@ const ABOVE_MATCH_FREE: Bool;
 // sandbox.fs writes under a profile without the filesystem.denyWrite rules, so a write through
 // TanStack's file tools changes a path that filesystem.denyWrite names. True only in a bug model.
 const FILES_IGNORE_DENY: Bool;
+// Commands may connect to unix sockets in dir and the filesystem.allowWrite entries, not only in
+// the sandbox's own folders. True only in a bug model.
+const SOCKETS_IN_HOST_FOLDERS: Bool;
 // A provider denies writes only to the sandbox folders in its own baseDir, so a command
 // writes the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
 // True only in a bug model.
@@ -201,6 +206,8 @@ struct State {
     pinned_moved: Map<Prov, Bool>,
     // create() refused a baseDir that leads to its own folder.
     refused_own_base: Bool,
+    // A command of the sandbox connected to a unix socket of a program of the host.
+    reached_host_program: Map<Box, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -234,6 +241,7 @@ impl State {
             moved_at_begin: {b -> {p -> false for p: Prov} for b: Box},
             pinned_moved: {p -> false for p: Prov},
             refused_own_base: false,
+            reached_host_program: {b -> false for b: Box},
         }
     }
 
@@ -526,6 +534,17 @@ impl State {
         }
     }
 
+    // A command, or a process that left its group, connects to a unix socket that a program of
+    // the host listens on in dir. Possible only in a bug model.
+    action connect_host_socket(self, b: Box) -> State {
+        require SOCKETS_IN_HOST_FOLDERS;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            reached_host_program: self.reached_host_program.update(b, true),
+        }
+    }
+
     // A command, or a process that left its group, writes the folder of sandbox `t` of another
     // provider through a filesystem.allowWrite entry that holds that provider's baseDir.
     // Possible only in a bug model.
@@ -604,6 +623,7 @@ impl State {
                 self.write_denied(b),
                 self.move_denied_out(b),
                 self.fs_write_denied(b),
+                self.connect_host_socket(b),
             },
             any b: Box,
             t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
@@ -742,12 +762,19 @@ impl State {
         }
     }
 
-    // No command writes the folder of another sandbox, of any provider.
+    // No command reaches a program of the host through a unix socket.
+    fn no_host_program_reached(self) -> Bool {
+        all b: Box {
+            !self.reached_host_program[b]
+        }
+    }
+
     // create() refuses only a baseDir that is moved right now.
     fn refuses_only_a_moved_base(self) -> Bool {
         !self.refused_own_base
     }
 
+    // No command writes the folder of another sandbox, of any provider.
     fn sandboxes_written_only_by_their_own_commands(self) -> Bool {
         all b: Box {
             !self.written_by_other[b]
@@ -937,6 +964,7 @@ model provider {
     const WRITE_DENIED = false;
     const ABOVE_MATCH_FREE = false;
     const FILES_IGNORE_DENY = false;
+    const SOCKETS_IN_HOST_FOLDERS = false;
     const LOCAL_BINDING = false;
     const OWN_BASE_ONLY = false;
     const BASE_FOLLOWS_LINK = false;
@@ -958,6 +986,7 @@ model provider {
         State::denied_paths_unchanged,
         State::sandboxes_written_only_by_their_own_commands,
         State::refuses_only_a_moved_base,
+        State::no_host_program_reached,
     ];
     step_properties = [
         State::second_destroy_changes_nothing,
@@ -1106,6 +1135,16 @@ model files_ignore_deny {
     invariants = [State::denied_paths_unchanged];
     step_properties = [];
     expect = invariant(State::denied_paths_unchanged);
+}
+
+// A command connects to the unix socket of a process manager in dir and has it run a command
+// outside the sandbox.
+model sockets_in_host_folders {
+    ..provider;
+    const SOCKETS_IN_HOST_FOLDERS = true;
+    invariants = [State::no_host_program_reached];
+    step_properties = [];
+    expect = invariant(State::no_host_program_reached);
 }
 
 // A command of one provider writes the folder of another provider's sandbox through a

@@ -54,6 +54,7 @@ const secretValue = "real-k1-value";
 
 const bugModelOnly = [
   "connect_channel",
+  "connect_host_socket",
   "follow_redirect",
   "fs_write_denied",
   "move_denied_out",
@@ -520,6 +521,27 @@ const observe = (
         )
       );
     },
+    connectHostSocket: async (box: Box) => {
+      const socket = [dir, "daemon.sock"].join("/");
+
+      const daemon = await startUpstream(socket, "daemon");
+
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      const { stdout } = await boxOf(box).process.exec(
+        `curl -s --max-time 3 --unix-socket ${quote(socket)} http://daemon/`
+      );
+
+      await daemon.close();
+
+      if (stdout === "daemon") {
+        trace.step("connect_host_socket", [box]);
+      }
+
+      expect(stdout).toBe("");
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+    },
     fsWriteDenied: async (box: Box) => {
       const file = [dir, deniedName].join("/");
 
@@ -821,7 +843,7 @@ describe.skipIf(process.platform !== "darwin")(
       }
     });
 
-    it("keeps a filesystem.denyWrite file in dir from sandbox.fs", async () => {
+    it("keeps a filesystem.denyWrite file in dir from sandbox.fs, and a unix socket of a host program in dir from a command", async () => {
       const upstreams = await bothUpstreams();
 
       const kept = await makeKept();
@@ -836,6 +858,8 @@ describe.skipIf(process.platform !== "darwin")(
         await run.create("b1", true);
 
         await run.fsWriteDenied("b1");
+
+        await run.connectHostSocket("b1");
 
         await run.destroy("b1");
 

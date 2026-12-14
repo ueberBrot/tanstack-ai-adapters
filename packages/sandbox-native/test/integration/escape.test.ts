@@ -701,6 +701,52 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(result.stdout).toBe("own\nerror EPERM\n");
   });
 
+  it("cannot connect to a unix socket of a host program in dir or in a filesystem.allowWrite entry", async () => {
+    const dir = `${folders.root}/sockets`;
+    const entry = `${folders.root}/entry`;
+
+    await onHost(
+      Effect.gen(function* makeFolders() {
+        const fs = yield* FileSystem.FileSystem;
+
+        yield* fs.makeDirectory(dir);
+
+        yield* fs.makeDirectory(entry);
+      })
+    );
+
+    const daemons = [
+      await startUpstream(`${dir}/d.sock`, "daemon"),
+      await startUpstream(`${entry}/d.sock`, "daemon"),
+    ];
+
+    const box = await seatbeltSandbox({
+      dir,
+      filesystem: { allowWrite: [entry] },
+    }).create({});
+
+    try {
+      const { stdout } = await box.process.exec(
+        [`${dir}/d.sock`, `${entry}/d.sock`]
+          .map(
+            (socket) =>
+              `curl -s -o /dev/null -w '%{http_code} ' --max-time 3 --unix-socket ${quote(socket)} http://daemon/`
+          )
+          .join("; ")
+      );
+
+      expect(stdout).toBe("000 000 ");
+    } finally {
+      await box.destroy();
+
+      await Promise.all(
+        daemons.map(async (daemon) => {
+          await daemon.close();
+        })
+      );
+    }
+  });
+
   it("serves and calls its own server on loopback with network.allowLocalBinding", async () => {
     const box = await seatbeltSandbox({
       network: { allowLocalBinding: true },

@@ -85,11 +85,11 @@ export const startUpstream = async (
   const started = Effect.gen(function* listen() {
     const events = yield* Queue.unbounded<UpstreamEvent>();
 
-    const server = yield* NodeSocketServer.make({
-      allowHalfOpen: true,
-      port: wantedPort,
-      host,
-    });
+    const server = yield* NodeSocketServer.make(
+      host.startsWith("/")
+        ? { allowHalfOpen: true, path: host }
+        : { allowHalfOpen: true, port: wantedPort, host }
+    );
 
     yield* Effect.forkScoped(server.run(serve(body, events)));
 
