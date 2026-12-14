@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -9,6 +9,7 @@ import {
   leaveTheGroup,
   onHost,
   stopProcess,
+  untilTestEnds,
 } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
@@ -56,28 +57,44 @@ const pause = async (milliseconds: number) => {
   await Effect.runPromise(Effect.sleep(milliseconds));
 };
 
-const hostFolders = onHost(
-  Effect.gen(function* folders() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
+const raceFolders = Effect.gen(function* folders() {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
 
-    const root = yield* fs.realPath(
-      yield* fs.makeTempDirectory({ prefix: "seatbelt-race-" })
-    );
+  const root = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-race-" })
+  );
 
-    const secrets = path.join(root, "fake-ssh");
-    const outside = path.join(root, "outside");
-    const secretFile = path.join(secrets, "id_ed25519");
+  const secrets = path.join(root, "fake-ssh");
+  const outside = path.join(root, "outside");
+  const secretFile = path.join(secrets, "id_ed25519");
 
-    yield* fs.makeDirectory(secrets);
+  yield* fs.makeDirectory(secrets);
 
-    yield* fs.makeDirectory(outside);
+  yield* fs.makeDirectory(outside);
 
-    yield* fs.writeFileString(secretFile, "SECRET-KEY");
+  yield* fs.writeFileString(secretFile, "SECRET-KEY");
 
-    return { outside, root, secretFile, secrets };
-  })
-);
+  return { outside, root, secretFile, secrets };
+});
+
+type RaceFolders = Effect.Success<typeof raceFolders>;
+
+const swapperBox = async (folders: RaceFolders) =>
+  await untilTestEnds(
+    Effect.acquireRelease(
+      Effect.promise(
+        async () =>
+          await seatbeltSandbox({
+            secrets: { deny: { files: [folders.secrets] } },
+          }).create({})
+      ),
+      (box) =>
+        Effect.promise(async () => {
+          await box.destroy();
+        })
+    )
+  );
 
 const settle = async <A>(call: () => Promise<A>) => {
   try {
@@ -90,28 +107,12 @@ const settle = async <A>(call: () => Promise<A>) => {
 describe.skipIf(!onMacos)(
   "host file access while a command swaps symbolic links",
   () => {
-    let folders: Awaited<typeof hostFolders>;
-
-    beforeAll(async () => {
-      folders = await hostFolders;
-    });
-
-    afterAll(async () => {
-      await onHost(
-        Effect.gen(function* removeFolders() {
-          const fs = yield* FileSystem.FileSystem;
-
-          yield* fs.remove(folders.root, { recursive: true });
-        })
-      );
-    });
-
     it("never writes outside the workspace and never reads a denied file", async () => {
-      const box = await seatbeltSandbox({
-        secrets: { deny: { files: [folders.secrets] } },
-      }).create({});
+      const folders = await untilTestEnds(raceFolders);
 
-      const swapper = await box.process.spawn(swapLoop, {
+      const box = await swapperBox(folders);
+
+      await box.process.spawn(swapLoop, {
         env: {
           OUTSIDE: folders.outside,
           SECRET_FILE: folders.secretFile,
@@ -119,62 +120,54 @@ describe.skipIf(!onMacos)(
         },
       });
 
-      try {
-        const results = await inSequence(
-          rounds,
-          async (round) =>
-            await Promise.all(
-              Array.from({ length: callsPerRound }, async (_, call) => {
-                const index = round * callsPerRound + call;
+      const results = await inSequence(
+        rounds,
+        async (round) =>
+          await Promise.all(
+            Array.from({ length: callsPerRound }, async (_, call) => {
+              const index = round * callsPerRound + call;
 
-                const [, read, listed] = await Promise.all([
-                  settle(async () => {
-                    await box.fs.write(`w/escaped-${index}.txt`, "x");
-                  }),
-                  settle(async () => await box.fs.read("r")),
-                  settle(async () => await box.fs.list("l")),
-                ]);
+              const [, read, listed] = await Promise.all([
+                settle(async () => {
+                  await box.fs.write(`w/escaped-${index}.txt`, "x");
+                }),
+                settle(async () => await box.fs.read("r")),
+                settle(async () => await box.fs.list("l")),
+              ]);
 
-                return {
-                  listed: listed.value?.some(
-                    ({ name }) => name === "id_ed25519"
-                  ),
-                  read: read.value?.includes("SECRET-KEY"),
-                };
-              })
-            )
-        );
+              return {
+                listed: listed.value?.some(({ name }) => name === "id_ed25519"),
+                read: read.value?.includes("SECRET-KEY"),
+              };
+            })
+          )
+      );
 
-        const calls = results.flat();
+      const calls = results.flat();
 
-        const landedOutside = await onHost(
-          Effect.gen(function* countOutside() {
-            const fs = yield* FileSystem.FileSystem;
+      const landedOutside = await onHost(
+        Effect.gen(function* countOutside() {
+          const fs = yield* FileSystem.FileSystem;
 
-            return (yield* fs.readDirectory(folders.outside)).length;
-          })
-        );
+          return (yield* fs.readDirectory(folders.outside)).length;
+        })
+      );
 
-        expect({
-          landedOutside,
-          listedSecrets: calls.filter(({ listed }) => listed === true).length,
-          readSecrets: calls.filter(({ read }) => read === true).length,
-        }).toStrictEqual({
-          landedOutside: 0,
-          listedSecrets: 0,
-          readSecrets: 0,
-        });
-      } finally {
-        await swapper.kill("SIGKILL");
-
-        await box.destroy();
-      }
+      expect({
+        landedOutside,
+        listedSecrets: calls.filter(({ listed }) => listed === true).length,
+        readSecrets: calls.filter(({ read }) => read === true).length,
+      }).toStrictEqual({
+        landedOutside: 0,
+        listedSecrets: 0,
+        readSecrets: 0,
+      });
     });
 
     it("reports no file event from outside the sandbox through fs.watch while a command swaps the folder for a link", async () => {
-      const box = await seatbeltSandbox({
-        secrets: { deny: { files: [folders.secrets] } },
-      }).create({});
+      const folders = await untilTestEnds(raceFolders);
+
+      const box = await swapperBox(folders);
 
       const events: string[] = [];
 
@@ -189,45 +182,41 @@ describe.skipIf(!onMacos)(
       const watchOnce = async () =>
         await settle(async () => await box.fs.watch?.("w", record));
 
-      try {
-        const watchers = await inSequence(
-          watchRounds,
-          async () =>
-            await Promise.all(
-              Array.from({ length: watchesPerRound }, watchOnce)
-            )
-        );
+      const watchers = await inSequence(
+        watchRounds,
+        async () =>
+          await Promise.all(Array.from({ length: watchesPerRound }, watchOnce))
+      );
 
-        await swapper.kill("SIGKILL");
+      await swapper.kill("SIGKILL");
 
-        await onHost(
-          Effect.gen(function* touchOutside() {
-            const fs = yield* FileSystem.FileSystem;
+      await onHost(
+        Effect.gen(function* touchOutside() {
+          const fs = yield* FileSystem.FileSystem;
 
-            yield* Effect.sleep(300);
+          yield* Effect.sleep(300);
 
-            yield* fs.writeFileString(`${folders.outside}/activity`, "x");
+          yield* fs.writeFileString(`${folders.outside}/activity`, "x");
 
-            yield* fs.writeFileString(`${folders.secrets}/id_rsa`, "x");
+          yield* fs.writeFileString(`${folders.secrets}/id_rsa`, "x");
 
-            yield* Effect.sleep(1000);
-          })
-        );
+          yield* Effect.sleep(1000);
+        })
+      );
 
-        await Promise.all(
-          watchers.flat().map(async ({ value }) => await value?.stop())
-        );
+      await Promise.all(
+        watchers.flat().map(async ({ value }) => await value?.stop())
+      );
 
-        expect({
-          accepted: watchers.flat().some(({ value }) => value !== undefined),
-          outside: events.filter((path) => /activity|id_rsa/u.test(path)),
-        }).toStrictEqual({ accepted: true, outside: [] });
-      } finally {
-        await box.destroy();
-      }
+      expect({
+        accepted: watchers.flat().some(({ value }) => value !== undefined),
+        outside: events.filter((path) => /activity|id_rsa/u.test(path)),
+      }).toStrictEqual({ accepted: true, outside: [] });
     });
 
     it("removes only its own folders on destroy(), while a process that left its group swaps folders for links", async () => {
+      const folders = await untilTestEnds(raceFolders);
+
       const victim = `${folders.root}/victim`;
       const provider = seatbeltSandbox({ baseDir: `${folders.root}/boxes` });
 
