@@ -133,6 +133,9 @@ const CHECK_BEFORE_MAKE: Bool;
 // so once the user turned baseDir back into a folder, every later create() refuses it too. True
 // only in a bug model.
 const PIN_REFUSED_BASE: Bool;
+// A command may replace another provider's baseDir with a link. No proxy or secret action reads
+// baseDir, so only the model base_folders turns this on, with one host, to keep both models small.
+const BASE_MOVES: Bool;
 
 type Phase =
     | Absent
@@ -350,6 +353,7 @@ impl State {
     // A command replaces the baseDir of another provider with a link into a folder it writes,
     // such as its workspace, through a filesystem.allowWrite entry that holds that baseDir.
     action move_base(self, b: Box, p: Prov) -> State {
+        require BASE_MOVES;
         require self.command[b] == Running;
         require self.provider[b] != Some(p);
         Self {
@@ -977,6 +981,7 @@ model provider {
     const BASE_FOLLOWS_LINK = false;
     const CHECK_BEFORE_MAKE = false;
     const PIN_REFUSED_BASE = false;
+    const BASE_MOVES = false;
     type Prov = {p1, p2};
     type Folder = {f1, f2};
     const LOOK_UP_TWICE = false;
@@ -1164,10 +1169,17 @@ model own_base_only {
     expect = invariant(State::sandboxes_written_only_by_their_own_commands);
 }
 
+// Commands replace the baseDir of other providers with links, and the user puts them back.
+model base_folders {
+    ..provider;
+    type Host = {h1};
+    const BASE_MOVES = true;
+}
+
 // A command of one provider replaces the baseDir of another provider with a link into its own
 // workspace, and the other provider's next sandbox lands there.
 model base_follows_link {
-    ..provider;
+    ..base_folders;
     const BASE_FOLLOWS_LINK = true;
     invariants = [State::sandboxes_written_only_by_their_own_commands];
     step_properties = [];
@@ -1177,7 +1189,7 @@ model base_follows_link {
 // create() checks baseDir and then makes the folder in it, so a command that swaps in a link
 // between the two still gets the other provider's next sandbox in its workspace (N4).
 model check_before_make {
-    ..provider;
+    ..base_folders;
     const CHECK_BEFORE_MAKE = true;
     invariants = [State::sandboxes_written_only_by_their_own_commands];
     step_properties = [];
@@ -1187,7 +1199,7 @@ model check_before_make {
 // A create() that refused a moved baseDir keeps expecting the folder it saw, so the provider
 // refuses baseDir after the user turned it back into a folder (R10).
 model pin_refused_base {
-    ..provider;
+    ..base_folders;
     const PIN_REFUSED_BASE = true;
     invariants = [State::refuses_only_a_moved_base];
     step_properties = [];

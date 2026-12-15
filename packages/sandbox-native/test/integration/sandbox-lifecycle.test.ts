@@ -67,10 +67,13 @@ const bugModelOnly = [
 
 const coverage = createCoverageTracker();
 
-const traceOutcome = async (trace: Trace) => {
+const traceOutcome = async (
+  trace: Trace,
+  model: "base_folders" | "provider" = "provider"
+) => {
   const report = await runSpockTrace(
     {
-      model: "provider",
+      model,
       ndjson: trace.toNdjson(),
       spec: "spec/sandbox-native.spock",
     },
@@ -927,7 +930,9 @@ describe.skipIf(process.platform !== "darwin")(
 
         await run.destroy("b1");
 
-        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+        await expect(
+          traceOutcome(run.trace, "base_folders")
+        ).resolves.toStrictEqual(matches);
       } finally {
         await closeUpstreams(upstreams);
 
