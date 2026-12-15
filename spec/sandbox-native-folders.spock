@@ -39,6 +39,10 @@ const NO_MOUNT_KIND: Bool;
 // resume() and destroy() trust the path of dir and do not check that it still holds the
 // folder that the record names. True only in a bug model.
 const NO_FOLDER_IDENTITY: Bool;
+// The record names dir by its device and inode only, not also by its birth time. A file system
+// such as ext4 gives a folder that the user removed and made again the old inode, so destroy()
+// takes the new folder for the old one. True only in a bug model.
+const IDENTITY_REUSED: Bool;
 // resume() makes a clone workspace again when the user moved it away. True only in a bug model.
 const RECREATE_WORKSPACE: Bool;
 // resume() does not wait for a destroy() of the same sandbox, so it hands back a handle that
@@ -134,6 +138,8 @@ struct Life {
     workspace: Map<Box, Workspace>,
     // dir holds the very folder that the sandbox's record names.
     same_dir: Map<Box, Bool>,
+    // The user removed dir and made it again, and it got the old inode. Kept only in a bug model.
+    reused: Map<Dir, Bool>,
     // A command made a folder of the sandbox read-only. Kept only in a bug model.
     locked: Map<Box, Bool>,
     // The sandbox holds a file that nobody can remove, such as one with the immutable flag.
@@ -195,6 +201,7 @@ impl Life {
             folder: {b -> Unused for b: Box},
             workspace: {b -> NoFiles for b: Box},
             same_dir: {b -> false for b: Box},
+            reused: {d -> false for d: Dir},
             locked: {b -> false for b: Box},
             stuck: {b -> false for b: Box},
             stuck_dir: {d -> false for d: Dir},
@@ -258,7 +265,7 @@ impl Life {
             Direct(d) => if NO_FOLDER_IDENTITY {
                 self.dirs[d] != Removed
             } else {
-                self.same_dir[b]
+                self.same_dir[b] || self.reused[d]
             },
         }
     }
@@ -716,6 +723,19 @@ impl Life {
         }
     }
 
+    // The user removes dir and makes a folder of theirs at its path. That folder can get the
+    // inode of the old one, and it always has a later birth time.
+    action recreate_dir(self, d: Dir) -> Life {
+        require self.dirs[d] == Kept;
+        require !self.stuck_dir[d];
+        Life {
+            ..self,
+            dirs: self.dirs.update(d, Replaced),
+            same_dir: {c -> false for c: Box},
+            reused: self.reused.update(d, IDENTITY_REUSED),
+        }
+    }
+
     // A command makes a folder in its workspace or home read-only. Only a bug model looks at
     // that.
     action lock(self, p: Prov, b: Box) -> Life {
@@ -819,7 +839,12 @@ impl Life {
     action next(self) -> Life {
         any {
             any p: Prov { self.drop_owner(p), self.fail_drop_owner(p), self.refuse_in_dir(p), },
-            any d: Dir { self.replace_dir(d), self.stick_dir(d), self.unstick_dir(d), },
+            any d: Dir {
+                self.replace_dir(d),
+                self.recreate_dir(d),
+                self.stick_dir(d),
+                self.unstick_dir(d),
+            },
             any b: Box {
                 self.move_workspace(b),
                 self.stick(b),
@@ -969,6 +994,7 @@ model folders {
     const OPTIONS_OVER_RECORD = false;
     const NO_MOUNT_KIND = false;
     const NO_FOLDER_IDENTITY = false;
+    const IDENTITY_REUSED = false;
     const RECREATE_WORKSPACE = false;
     const HAND_BACK_CLOSING = false;
     const IGNORE_ABORT = false;
@@ -1041,6 +1067,14 @@ model no_mount_kind {
 model no_folder_identity {
     ..folders;
     const NO_FOLDER_IDENTITY = true;
+    expect = invariant(Life::user_files_kept);
+}
+
+// The user removes dir and makes it again, the new folder gets the old inode, and destroy() of
+// a sandbox whose record says removeOnDestroy for the old one removes it.
+model identity_reused {
+    ..folders;
+    const IDENTITY_REUSED = true;
     expect = invariant(Life::user_files_kept);
 }
 

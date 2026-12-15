@@ -52,8 +52,10 @@ export const folderIdentity = Effect.fnUntraced(function* identity(
 
   return info.pipe(
     Option.filter(({ type }) => type === "Directory"),
-    Option.flatMap(({ dev, ino }) =>
-      ino.pipe(Option.map((inode) => `${dev}:${inode}`))
+    Option.flatMap(({ birthtime, dev, ino }) =>
+      Option.all([ino, birthtime]).pipe(
+        Option.map(([inode, born]) => `${dev}:${inode}:${born.getTime()}`)
+      )
     )
   );
 });

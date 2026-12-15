@@ -2,10 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Result from "effect/Result";
 
+import { decodeOptions } from "../../src/sandbox/options.ts";
+import { removeRecorded } from "../../src/sandbox/record.ts";
+import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
+import * as SeatbeltPlatform from "../../src/seatbelt/platform.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
 import { hostWithCommands, onHost } from "../seatbelt.test-utils.ts";
 
@@ -235,6 +241,83 @@ describe.skipIf(!onMacos)(
         resumed: true,
         wanted: [],
       });
+    });
+
+    it.each([
+      {
+        creator: () => ({ removeOnDestroy: true }),
+        folder: "the clone workspace",
+        path: "$1/workspace",
+      },
+      { creator: direct, folder: "dir", path: "$2" },
+    ])(
+      "resumes and removes a sandbox after a command moved the birth time of $folder back, as tar and rsync do on macOS",
+      async ({ creator, path }) => {
+        const outcome = await afterRestart({
+          change: `touch -t 200001010000 "${path}"`,
+          gone: (_world, box) => [box.id, box.workspaceRoot ?? ""],
+          kept: () => [],
+          restart: creator,
+          creator,
+        });
+
+        expect(outcome).toStrictEqual({
+          gone: [],
+          kept: [],
+          resumed: true,
+          wanted: [],
+        });
+      }
+    );
+
+    it("keeps dir that the user removed and made again, also when the file system gives it the old inode", async () => {
+      const world = await makeWorld();
+
+      const options = { baseDir: world.base, ...direct(world) };
+
+      const box = await seatbeltSandbox(options).create({});
+
+      try {
+        await startRuntime(SeatbeltPlatform.layer).run(
+          Effect.gen(function* destroyAfterRecreate() {
+            const fs = yield* FileSystem.FileSystem;
+            const { ino } = yield* fs.lstat(world.d1);
+
+            yield* fs.remove(world.d1, { recursive: true });
+
+            yield* fs.makeDirectory(world.d1);
+
+            yield* fs.writeFileString(`${world.d1}/other`, "theirs");
+
+            yield* removeRecorded(
+              Result.getOrThrow(decodeOptions(options)),
+              () => Effect.succeed(world.base),
+              Option.none(),
+              box.id
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, {
+                ...fs,
+                lstat: (path) =>
+                  fs
+                    .lstat(path)
+                    .pipe(
+                      Effect.map((info) =>
+                        path === world.d1 ? { ...info, ino } : info
+                      )
+                    ),
+              })
+            );
+          })
+        );
+
+        await expect(
+          existing([box.id, `${world.d1}/other`])
+        ).resolves.toStrictEqual([`${world.d1}/other`]);
+      } finally {
+        await box.destroy().catch(() => null);
+
+        await sh('chmod -R u+rwx "$1"; rm -rf "$1"', [world.root]);
+      }
     });
   }
 );

@@ -14,6 +14,7 @@ import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { folderIdentity } from "../../src/sandbox/folders.ts";
+import { isSameFolder } from "../../src/sandbox/record.ts";
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
 import {
@@ -66,6 +67,7 @@ const Op = Schema.Union([
   Schema.TaggedStruct("destroyRestored", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("move", { b: BoxName }),
   Schema.TaggedStruct("replaceDir", {}),
+  Schema.TaggedStruct("recreateDir", {}),
   Schema.TaggedStruct("lock", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("stick", { b: BoxName }),
   Schema.TaggedStruct("unstick", { b: BoxName }),
@@ -1008,6 +1010,18 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         trace.step("replace_dir", ["d1"]);
       },
+      recreateDir: async () => {
+        if ((await dirOf()) !== "Kept" || stuckDir) {
+          return;
+        }
+
+        await onWorld(
+          'rm -rf "$1/d1" && mkdir "$1/d1" && echo theirs > "$1/d1/other"',
+          [root]
+        );
+
+        trace.step("recreate_dir", ["d1"]);
+      },
       resume: async ({ abort, b, p }) => {
         const id = ids.get(b);
         const signal = signalFor(abort);
@@ -1175,6 +1189,35 @@ const runAgainstSpec = async ({ ops, options }: typeof Run.Type) => {
 
 const matches = { kind: "matches" };
 
+describe("the identity of a folder", () => {
+  it("differs for a folder that was removed and made again at its path", async () => {
+    const same = await onHost(
+      Effect.gen(function* recreateFolder() {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const folder = `${root}/folder`;
+
+        yield* fs.makeDirectory(folder);
+
+        const first = Option.getOrThrow(yield* folderIdentity(folder));
+        const before = isSameFolder(yield* folderIdentity(folder), first);
+
+        yield* Effect.sleep("50 millis");
+
+        yield* fs.remove(folder, { recursive: true });
+
+        yield* fs.makeDirectory(folder);
+
+        const after = isSameFolder(yield* folderIdentity(folder), first);
+
+        return { after, before };
+      }).pipe(Effect.scoped)
+    );
+
+    expect(same).toStrictEqual({ after: false, before: true });
+  });
+});
+
 const parts = 8;
 
 const runsPerPart = 1;
@@ -1278,6 +1321,20 @@ describe.skipIf(!onMacos)(
             { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
             { _tag: "create", abort: "none", p: "p1" },
             { _tag: "destroy", abort: "during", b: "b2", p: "p1" },
+          ],
+          options: { p1: "dir-remove", p2: "dir-remove" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("keeps the folder that the user made again at the path of dir", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "recreateDir" },
+            { _tag: "resume", abort: "none", b: "b1", p: "p2" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
           ],
           options: { p1: "dir-remove", p2: "dir-remove" },
         })

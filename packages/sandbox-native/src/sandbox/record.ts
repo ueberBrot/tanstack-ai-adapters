@@ -62,6 +62,23 @@ const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
   return owned ? yield* platform.record.read(id) : Option.none<SandboxRecord>();
 });
 
+export const isSameFolder = (
+  found: Option.Option<string>,
+  recorded: string
+) => {
+  const [device, inode, born] = recorded.split(":");
+
+  return Option.exists(found, (identity) => {
+    const [deviceNow, inodeNow, bornNow] = identity.split(":");
+
+    return (
+      deviceNow === device &&
+      inodeNow === inode &&
+      Number(bornNow) <= Number(born)
+    );
+  });
+};
+
 const assess = Effect.fnUntraced(function* matchRecord(
   config: SeatbeltConfig,
   record: SandboxRecord
@@ -84,8 +101,8 @@ const assess = Effect.fnUntraced(function* matchRecord(
   const agrees = sameMount && record.removeOnDestroy === config.removeOnDestroy;
 
   return {
-    own: Option.contains(root, record.rootFolder),
-    whole: agrees && Option.contains(workspace, record.workspaceFolder),
+    own: isSameFolder(root, record.rootFolder),
+    whole: agrees && isSameFolder(workspace, record.workspaceFolder),
   };
 });
 
@@ -141,7 +158,7 @@ const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
   root,
   rootFolder,
 }: SandboxRecord) {
-  if (Option.contains(yield* folderIdentity(root), rootFolder)) {
+  if (isSameFolder(yield* folderIdentity(root), rootFolder)) {
     yield* removeFolders([root]);
   }
 });
