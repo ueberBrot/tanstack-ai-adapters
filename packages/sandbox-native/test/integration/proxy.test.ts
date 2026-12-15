@@ -478,7 +478,7 @@ describe("shared proxy", () => {
   );
 
   it("closes a tunnel whose destination does not read when the sandbox is removed", async () => {
-    const result = await run(
+    const closed = await run(
       Effect.gen(function* removeStalledSandbox() {
         const stalled = yield* stalledServer;
         const proxy = yield* makeSharedProxy();
@@ -493,23 +493,20 @@ describe("shared proxy", () => {
 
         yield* client.send(connectRequest(`127.0.0.1:${stalled.port}`));
 
-        const sent = yield* client
+        yield* client
           .send("a".repeat(8_000_000))
-          .pipe(Effect.timeoutOption("300 millis"));
+          .pipe(
+            Effect.timeoutOption("300 millis"),
+            Effect.repeat({ until: Option.isNone })
+          );
 
         yield* Scope.close(sandbox, Exit.void);
 
-        return {
-          closed: yield* Effect.timeoutOption(stalled.closed, "2 seconds"),
-          sent,
-        };
+        return yield* Effect.timeoutOption(stalled.closed, "2 seconds");
       })
     );
 
-    expect(result).toStrictEqual({
-      closed: Option.some(true),
-      sent: Option.none(),
-    });
+    expect(closed).toStrictEqual(Option.some(true));
   });
 
   it("runs while any sandbox is attached and stops after the last", async () => {
