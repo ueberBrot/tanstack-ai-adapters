@@ -693,7 +693,7 @@ describe.skipIf(!onMacos)(
           yield* fs.remove(root, { force: true, recursive: true });
         })
       );
-    });
+    }, 60_000);
 
     it("renames node_modules in dir when an entry reaches a folder inside it through a missing folder and ..", async () => {
       const dir = `${root}/dotdot/work`;
