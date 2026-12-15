@@ -1193,7 +1193,7 @@ describe.skipIf(!onMacos)(
       });
     });
 
-    it("keeps a sandbox whose call aborted, removes a read-only folder, and leaves a resumed sandbox alone when its old handle is destroyed again", async () => {
+    it("keeps a sandbox whose call aborted, and removes a read-only folder", async () => {
       await expect(
         runAgainstSpec({
           ops: [
@@ -1201,6 +1201,18 @@ describe.skipIf(!onMacos)(
             { _tag: "lock", b: "b1", p: "p1" },
             { _tag: "resume", abort: "before", b: "b1", p: "p1" },
             { _tag: "destroy", abort: "before", b: "b1", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+          ],
+          options: { p1: "clone-keep", p2: "dir-remove" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("leaves a resumed sandbox alone when its old handle is destroyed again", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
             { _tag: "destroyThenResume", b: "b1", p: "p1" },
             { _tag: "destroyOld", b: "b1", p: "p1" },
             { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
