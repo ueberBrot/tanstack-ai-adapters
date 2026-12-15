@@ -501,7 +501,7 @@ describe("shared proxy", () => {
     expect(taken).toBe("refused");
   });
 
-  it("keeps the ports of only the most recent closed channels, so a later channel may take an older one", async () => {
+  it("keeps the ports of only the most recent closed channels, so another program may take an older one", async () => {
     const result = await run(
       Effect.gen(function* releaseOldPorts() {
         const wanted: number[] = [];
@@ -538,6 +538,10 @@ describe("shared proxy", () => {
           laterChannels += 1;
         }
 
+        const open = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const request = connectRequest(`127.0.0.1:${first}`);
+        const status = yield* requestStatus(open.address, request);
+
         wanted.push(first);
 
         const later = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
@@ -545,10 +549,11 @@ describe("shared proxy", () => {
         return {
           kept: laterChannels > 0 && laterChannels < 1000,
           reused: portOf(later.address) === first,
+          status,
         };
       })
     );
 
-    expect(result).toStrictEqual({ kept: true, reused: true });
+    expect(result).toStrictEqual({ kept: true, reused: true, status: 502 });
   });
 });
