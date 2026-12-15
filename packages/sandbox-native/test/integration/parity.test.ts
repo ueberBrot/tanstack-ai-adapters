@@ -343,7 +343,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     const seen: string[] = [];
 
     try {
-      const watcher = await box.fs.watch?.("/workspace", (event) => {
+      const watcher = await box.fs.watch?.("/workspace/", (event) => {
         seen.push(`${event.type} ${event.path}`);
       });
 
@@ -385,21 +385,22 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     const baseDir = `${base}/owned`;
     const provider = seatbeltSandbox({ baseDir });
 
+    const elsewhere = await seatbeltSandbox({
+      baseDir: `${base}/elsewhere`,
+    }).create({});
+
     const decoys = await onHost(
       Effect.gen(function* makeDecoys() {
         const fs = yield* FileSystem.FileSystem;
-        const elsewhere = `${base}/elsewhere/tanstack-seatbelt-AbC123`;
         const foreign = `${baseDir}/keep-me`;
         const linked = `${baseDir}/tanstack-seatbelt-Link01`;
-
-        yield* fs.makeDirectory(elsewhere, { recursive: true });
 
         yield* fs.makeDirectory(foreign, { recursive: true });
 
         yield* fs.symlink(foreign, linked);
 
         return [
-          elsewhere,
+          elsewhere.id,
           foreign,
           linked,
           `${baseDir}/tanstack-seatbelt-AbC123/../keep-me`,
@@ -423,6 +424,8 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     await expect(
       Promise.all(decoys.slice(0, 3).map(exists))
     ).resolves.toStrictEqual([true, true, true]);
+
+    await elsewhere.destroy();
   });
 
   it("resumes a sandbox with keychain: true without following a link that a command planted in its home", async () => {
