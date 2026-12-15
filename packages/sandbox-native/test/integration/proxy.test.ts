@@ -9,6 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Dns from "effect/net/Dns";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -97,6 +98,7 @@ const Exchange = Schema.Struct({
   framing: Schema.Literals(["chunked", "length", "none"]),
   host: Schema.Literals(["127.0.0.1", "inside.test"]),
   interim: Schema.Boolean,
+  pipelined: Schema.Boolean,
   size: Schema.Int.check(Schema.isBetween({ maximum: 100, minimum: 0 })),
 });
 
@@ -104,7 +106,7 @@ describe("shared proxy", () => {
   it.live.prop(
     "forwards a plain request and its body as they arrive, however the client sends them, no byte after it, and the response",
     [Exchange],
-    ([{ after, cuts, framing, host, interim, size }]) =>
+    ([{ after, cuts, framing, host, interim, pipelined, size }]) =>
       Effect.gen(function* forwardRequest() {
         const upstream = yield* recordingServer(
           [
@@ -140,29 +142,37 @@ describe("shared proxy", () => {
 
         const client = yield* openClient(channel.address);
 
-        yield* client.send(
-          [
-            `POST http://${origin}/path?q=1 HTTP/1.1`,
-            "Host: elsewhere.example",
-            "Proxy-Authorization: Basic eA==",
-            ...header,
-            "",
-            "",
-          ].join("\r\n")
-        );
+        const first = [
+          `POST http://${origin}/path?q=1 HTTP/1.1`,
+          "Host: elsewhere.example",
+          "Proxy-Authorization: Basic eA==",
+          ...header,
+          "",
+          "",
+        ].join("\r\n");
 
-        yield* upstream.arrived(head.length);
+        if (pipelined) {
+          yield* client.send(
+            `${first}${body}GET http://${origin}/ HTTP/1.1\r\n\r\n`
+          );
+        } else {
+          yield* client.send(first);
+
+          yield* upstream.arrived(head.length);
+        }
 
         const ends = [
           ...cuts.map((cut) => cut % (body.length + 1)),
           body.length,
         ].toSorted((left, right) => left - right);
 
-        for (const [index, end] of ends.entries()) {
+        for (const [index, end] of pipelined ? [] : ends.entries()) {
           yield* client.send(body.slice(ends[index - 1] ?? 0, end));
 
           yield* upstream.arrived(head.length + end);
         }
+
+        yield* upstream.arrived(head.length + body.length);
 
         yield* afterRequest[after](client, origin);
 
@@ -577,7 +587,17 @@ describe("shared proxy", () => {
   it("keeps the ports of only the most recent closed channels, so another program may take an older one", async () => {
     const result = await run(
       Effect.gen(function* releaseOldPorts() {
-        const wanted: number[] = [];
+        const belowEphemeralPorts = yield* Random.nextIntBetween(
+          10_000,
+          30_000
+        ).pipe(
+          Effect.repeat({
+            until: (port) =>
+              Effect.map(listenOn(port), (outcome) => outcome === "taken"),
+          })
+        );
+
+        const wanted = [belowEphemeralPorts];
 
         const proxy = yield* makeSharedProxy({
           listen: () =>

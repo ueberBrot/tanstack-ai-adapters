@@ -144,11 +144,10 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     }
   });
 
-  it("keeps a new workspace on destroy() with removeOnDestroy: false, but not its home and temp folders", async () => {
-    const box = await seatbeltSandbox({
-      baseDir: base,
-      removeOnDestroy: false,
-    }).create({});
+  it("keeps a new workspace on destroy() with removeOnDestroy: false, but not its home and temp folders, and resumes it with its files in a new provider", async () => {
+    const options = { baseDir: base, removeOnDestroy: false };
+
+    const box = await seatbeltSandbox(options).create({});
 
     const folders = await output(
       box,
@@ -164,6 +163,16 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     await expect(exists(home)).resolves.toBeFalsy();
 
     await expect(exists(temp)).resolves.toBeFalsy();
+
+    const resumed = await seatbeltSandbox(options).resume({ id: box.id });
+
+    try {
+      await expect(
+        resumed?.process.exec("cat kept.txt")
+      ).resolves.toMatchObject({ stdout: "kept\n" });
+    } finally {
+      await resumed?.destroy();
+    }
   });
 
   it("gives a command the passEnv variables of the host and no other, and scrubEnv names from no source", async () => {

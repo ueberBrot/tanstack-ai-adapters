@@ -25,7 +25,7 @@ describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
     box = await seatbeltSandbox().create({});
 
     await box.process.exec(
-      "mkdir -p sub; printf 12345 > sub/a.txt; chmod 640 sub/a.txt; chmod 750 sub; ln -s sub/a.txt link; ln -s missing dangling"
+      "umask 022; mkdir -p sub; printf 12345 > sub/a.txt; chmod 640 sub/a.txt; chmod 750 sub; ln -s sub/a.txt link; ln -s missing dangling"
     );
   });
 

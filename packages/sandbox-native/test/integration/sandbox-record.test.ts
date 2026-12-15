@@ -162,6 +162,10 @@ describe.skipIf(!onMacos)(
         name: "with dir on another folder",
         restart: (world: World) => ({ dir: world.d2, removeOnDestroy: true }),
       },
+      {
+        name: "that keeps dir",
+        restart: (world: World) => ({ dir: world.d1, removeOnDestroy: false }),
+      },
     ])(
       "refuses dir with removeOnDestroy for a provider $name, keeps dir and removes the sandbox folder",
       async ({ restart }) => {

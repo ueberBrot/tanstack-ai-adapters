@@ -55,7 +55,7 @@ const usesOfFolders = ([
 
       const folder = `${outside}/w${writable?.join("")}`;
       const unreadable = `${folder}/up/s${secret?.join("")}`;
-      const kept = `${folder}/up/d${denied?.join("")}`;
+      const kept = `${folder}/held/d${denied?.join("")}`;
 
       yield* Effect.all(
         [unreadable, kept].map((path) =>
@@ -86,7 +86,7 @@ const usesOfFolders = ([
         "/"
       )(
         shell(
-          'mv "$1/up" "$1/moved"; cat "$2/file" "$1"/moved/*/file; for at in "$@"; do echo x > "$at/new" && echo "wrote $#"; shift; done; :',
+          'mv "$1/up" "$1/moved" && echo moved; mv "$1/held" "$1/free" && echo moved; cat "$2/file"; for at in "$@"; do echo x > "$at/new" && echo "wrote $#"; shift; done; :',
           [folder, unreadable, kept, outside]
         )
       );

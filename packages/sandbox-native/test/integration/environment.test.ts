@@ -111,15 +111,21 @@ describe("a command's environment", () => {
     { direct: "", localBinding: false },
     { direct: "localhost,127.0.0.1,::1", localBinding: true },
   ])(
-    "routes through the sandbox's proxy, with local binding $localBinding",
+    "routes through the sandbox's proxy and no proxy variable of the host, with local binding $localBinding",
     ({ direct, localBinding }) => {
       const environment = environmentOf(
         { localBinding, _tag: "Proxy", port: 4000 },
-        { denyEnv: [], given: names, host: [], passEnv: [] }
+        { denyEnv: [], given: [], host: names, passEnv: names }
       );
 
-      expect(environment).toMatchObject(proxyVariables(direct));
-      expect(environment).not.toHaveProperty("ALL_PROXY");
+      expect(environment).toStrictEqual({
+        ...variables(
+          "host",
+          names.filter((name) => !onlyFromSandbox.has(name))
+        ),
+        ...fromSandbox,
+        ...proxyVariables(direct),
+      });
     }
   );
 });

@@ -846,7 +846,7 @@ describe.skipIf(process.platform !== "darwin")(
       }
     });
 
-    it("keeps a filesystem.denyWrite file in dir from sandbox.fs, and a unix socket of a host program in dir or in a filesystem.allowWrite entry from a command", async () => {
+    it("keeps a filesystem.denyWrite file in dir from sandbox.fs, and a unix socket of a host program in dir or in a filesystem.allowWrite entry from a command with or without network", async () => {
       const upstreams = await bothUpstreams();
 
       const kept = await makeKept();
@@ -864,7 +864,13 @@ describe.skipIf(process.platform !== "darwin")(
 
         await run.connectHostSocket("b1", dir);
 
-        await run.connectHostSocket("b1", kept);
+        await run.create("b2");
+
+        await run.connectHostSocket("b2", dir);
+
+        await run.connectHostSocket("b2", kept);
+
+        await run.destroy("b2");
 
         await run.destroy("b1");
 

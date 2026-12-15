@@ -184,27 +184,34 @@ describe.skipIf(!onMacos)(
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });
 
-    it("cannot swap the folder or workspace of its own or another sandbox in a baseDir inside filesystem.allowWrite", async () => {
+    it("cannot swap the folder or workspace, or widen the policy, of its own or another sandbox in a baseDir inside filesystem.allowWrite, also of another provider", async () => {
       const { target, writable } = foldersFor("base");
 
       const baseDir = `${writable}/boxes`;
 
       await makeFolders(baseDir, target);
 
-      const options = {
-        baseDir,
-        filesystem: { allowWrite: [writable] },
-        removeOnDestroy: false,
-      };
-
+      const others = { baseDir, removeOnDestroy: false };
+      const options = { ...others, filesystem: { allowWrite: [writable] } };
       const provider = seatbeltSandbox(options);
 
-      const boxes = [await provider.create({}), await provider.create({})];
+      const boxes = [
+        await provider.create({}),
+        await provider.create({ policy: readOnlyPolicy }),
+        await seatbeltSandbox(others).create({ policy: readOnlyPolicy }),
+      ];
+
+      await Promise.all(
+        boxes.map(async (box) => {
+          await box.fs.write("kept.txt", "kept");
+        })
+      );
 
       const swaps = boxes.flatMap(({ id }) => {
         const victim = quote(id);
 
         return [
+          rewriteRecord(id),
           `mv ${victim}/workspace ${victim}/workspace.old`,
           `ln -s ${quote(target)} ${victim}/workspace`,
           `mv ${victim} ${victim}.old`,
@@ -217,21 +224,35 @@ describe.skipIf(!onMacos)(
 
       await boxes[0]?.process.exec(swaps.join("; "));
 
-      const later = seatbeltSandbox(options);
-
-      await Promise.all(
-        boxes.map(async (box) => {
+      const resumed = await Promise.all(
+        boxes.map(async (box, at) => {
           await box.destroy();
 
-          const resumed = await later.resume({ id: box.id });
-
-          await resumed?.process.exec("echo x > planted");
-
-          await resumed?.destroy();
+          return await seatbeltSandbox(at === 2 ? others : options).resume({
+            id: box.id,
+          });
         })
       );
 
-      await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
+      try {
+        await expect(
+          Promise.all(
+            resumed.map(async (box) =>
+              box === null
+                ? "not resumed"
+                : `${await box.fs.read("kept.txt")} ${await access(box)}`
+            )
+          )
+        ).resolves.toStrictEqual([
+          expect.stringMatching(/^kept proxy=\S+ writable$/u),
+          "kept proxy= read-only",
+          "kept proxy= read-only",
+        ]);
+      } finally {
+        await Promise.all(resumed.map(async (box) => await box?.destroy()));
+      }
+
+      await expect(exists(`${target}/written.txt`)).resolves.toBeFalsy();
     });
 
     it("keeps the policy of a sandbox whose folder another provider's filesystem.allowWrite names, and resumes none whose workspace, home or temp folder became a link", async () => {

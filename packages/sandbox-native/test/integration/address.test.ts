@@ -28,15 +28,15 @@ const specialPurpose = [
   "224.0.0.0 to 239.255.255.255",
   "240.0.0.0 to 255.255.255.255",
   ":: to 1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
-  "2001:: to 2001:1ff:ffff::",
-  "2001:db8:: to 2001:db8:ffff::",
-  "2002:: to 2002:ffff::",
-  "3fff:: to 3fff:fff:ffff::",
+  "2001:: to 2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2001:db8:: to 2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2002:: to 2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "3fff:: to 3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff",
   "4000:: to ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
 ];
 
 const otherForms =
-  "::1 ::7f00:1 ::101:101 ::fffe:101:101 ::ffff:0:7f00:1 64:ff9b::1:101:101 64:ff9b:1::1 fc00::1 fe80::1 ff02::1".split(
+  "::1 ::7f00:1 ::101:101 ::fffe:101:101 ::ffff:0:7f00:1 64:ff9b::1:101:101 64:ff9b:1::1 2002:101:101::1 fc00::1 fe80::1 ff02::1".split(
     " "
   );
 
@@ -54,10 +54,10 @@ const between = [
   "198.20.0.0 to 198.51.99.255",
   "198.51.101.0 to 203.0.112.255",
   "203.0.114.0 to 223.255.255.255",
-  "2000:: to 2000:ffff::",
-  "2001:200:: to 2001:db7:ffff::",
-  "2001:db9:: to 2001:ffff::",
-  "2003:: to 3ffe:ffff::",
+  "2000:: to 2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2001:200:: to 2001:db7:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2001:db9:: to 2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2003:: to 3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
   "3fff:1000:: to 3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
 ];
 
