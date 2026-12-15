@@ -272,6 +272,8 @@ const sendBody = Effect.fnUntraced(function* sendBody(
   }
 });
 
+const unreadBytesDiscardedFor = "1 second";
+
 const discardAll = (pull: Pull): Effect.Effect<void, Socket.SocketError> =>
   pull.pipe(
     Effect.flatMap(
@@ -344,23 +346,36 @@ const handle = Effect.fnUntraced(function* handle(
   );
 });
 
+const answer = Effect.fnUntraced(function* answer(
+  context: ConnectionContext,
+  client: Socket.Socket,
+  pull: Pull
+) {
+  const writer = yield* client.writer;
+
+  yield* Effect.addFinalizer((exit) =>
+    Exit.hasInterrupts(exit)
+      ? Effect.ignore(writer.write(new Socket.CloseEvent()))
+      : Effect.void
+  );
+
+  yield* handle(context, client, pull).pipe(
+    Effect.catchTag("Refusal", (refusal) =>
+      writer.write(refusalResponse(refusal))
+    )
+  );
+});
+
 export const serveConnection =
   (context: ConnectionContext) => (client: Socket.Socket) =>
     Effect.scoped(
       Effect.gen(function* serve() {
-        const pull = yield* Socket.readerBytes(client);
-        const writer = yield* client.writer;
+        const pull = untilClosed(yield* Socket.readerBytes(client));
 
-        yield* Effect.addFinalizer((exit) =>
-          Exit.hasInterrupts(exit)
-            ? Effect.ignore(writer.write(new Socket.CloseEvent()))
-            : Effect.void
-        );
+        yield* Effect.scoped(answer(context, client, pull));
 
-        yield* handle(context, client, untilClosed(pull)).pipe(
-          Effect.catchTag("Refusal", (refusal) =>
-            writer.write(refusalResponse(refusal))
-          )
+        yield* discardAll(pull).pipe(
+          Effect.timeoutOption(unreadBytesDiscardedFor)
         );
       })
     ).pipe(Effect.catchTag("SocketError", () => Effect.void));

@@ -229,6 +229,12 @@ describe("shared proxy", () => {
     },
     {
       expected: "403 Forbidden",
+      name: "a client that still sends its body",
+      request: () =>
+        `POST http://example.org/ HTTP/1.1\r\nContent-Length: 1000000\r\n\r\n${"a".repeat(1_000_000)}`,
+    },
+    {
+      expected: "403 Forbidden",
       name: "an allowed name with an address that is not public",
       request: ({ silent }) => connectRequest(`inside.test:${silent}`),
     },
