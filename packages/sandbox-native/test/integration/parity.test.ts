@@ -166,21 +166,23 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     await expect(exists(temp)).resolves.toBeFalsy();
   });
 
-  it("removes scrubEnv names from every source of variables", async () => {
+  it("gives a command the passEnv variables of the host and no other, and scrubEnv names from no source", async () => {
     const box = await seatbeltSandbox({
+      passEnv: ["VITEST_POOL_ID"],
       scrubEnv: ["FROM_CREATE", "FROM_SET", "FROM_CALL"],
     }).create({ env: { FROM_CREATE: "c", KEPT: "k" } });
 
     try {
       await box.env.set({ FROM_SET: "s" });
 
-      const names = ["FROM_CREATE", "FROM_SET", "FROM_CALL"].map(unset);
+      const names = ["VITEST", "FROM_CREATE", "FROM_SET", "FROM_CALL"];
+      const shown = [...names.map(unset), "$KEPT", "$VITEST_POOL_ID"].join(" ");
 
-      const result = await box.process.exec(`echo "${names.join(" ")} $KEPT"`, {
+      const result = await box.process.exec(`echo "${shown}"`, {
         env: { FROM_CALL: "x" },
       });
 
-      expect(result.stdout).toBe("none none none k\n");
+      expect(result.stdout).toMatch(/^none none none none k \d+\n$/u);
     } finally {
       await box.destroy();
     }
@@ -222,7 +224,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     }
   });
 
-  it("ends a command on kill() with its signal and on abort, and runs none after destroy()", async () => {
+  it("ends a command on kill() with its signal, on abort, and on destroy() also when it ignores SIGTERM, and runs none after it", async () => {
     const box = await seatbeltSandbox().create({});
 
     const wait = "echo $$; exec sleep 300";
@@ -235,6 +237,10 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
           async (options) => await box.process.spawn(wait, options)
         )
       );
+
+      const stubborn = await box.process.spawn(`trap "" TERM; ${wait}`);
+
+      await textUntil(stubborn, "\n");
 
       const pids = await Promise.all(
         children.map(async (child) => Number(await textUntil(child, "\n")))
@@ -263,6 +269,10 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
       ).resolves.toStrictEqual([143, 130, 137, 143]);
 
       await expect.poll(() => pids.filter(isRunning)).toStrictEqual([]);
+
+      await box.destroy();
+
+      await expect(stubborn.wait()).resolves.toBe(137);
     } finally {
       await box.destroy();
     }

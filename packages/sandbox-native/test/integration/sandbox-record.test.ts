@@ -40,9 +40,10 @@ const makeWorld = async () => {
     })
   );
 
-  await sh('mkdir "$1/boxes" "$1/d1" "$1/d2" && echo files > "$1/d1/keep"', [
-    root,
-  ]);
+  await sh(
+    'mkdir "$1/boxes" "$1/d1" "$1/d2" && ln -s . "$1/up" && echo files > "$1/d1/keep"',
+    [root]
+  );
 
   return {
     base: `${root}/boxes`,
@@ -121,7 +122,7 @@ const afterRestart = async (scenario: Restart) => {
 };
 
 const direct = (world: World) => ({
-  dir: world.d1,
+  dir: `${world.root}/up/d1`,
   removeOnDestroy: true,
 });
 

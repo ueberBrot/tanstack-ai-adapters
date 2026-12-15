@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Result from "effect/Result";
 
+import { decodeOptions } from "../../src/options.ts";
+import { ProxyService, startRuntime } from "../../src/sandbox/runtime.ts";
+import { makeSandbox } from "../../src/sandbox/sandbox.ts";
 import {
   NativeSandboxUnavailableError,
   seatbeltSandbox,
@@ -30,5 +36,35 @@ describe("the host check", () => {
     expect(call).toThrow(
       expect.objectContaining({ reason: "unsupported-platform" })
     );
+  });
+
+  it("rejects create() when the host has no sandbox-exec", async () => {
+    const refused = await startRuntime().run(
+      Effect.gen(function* createWithoutSandboxExec() {
+        const fs = yield* FileSystem.FileSystem;
+
+        return yield* makeSandbox(
+          Result.getOrThrow(decodeOptions({})),
+          yield* ProxyService,
+          {
+            _tag: "New",
+            access: {
+              network: false,
+              workspaceRoot: "/workspace",
+              writeWorkspace: true,
+            },
+            base: () => Effect.die("made a folder"),
+          }
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            access: (_path, options) => fs.access("/missing", options),
+          }),
+          Effect.flip
+        );
+      })
+    );
+
+    expect(refused).toMatchObject({ reason: "missing-sandbox-exec" });
   });
 });
