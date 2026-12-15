@@ -157,21 +157,21 @@ struct Life {
     // A destroy() of the sandbox failed. Kept only in a bug model.
     failed: Map<Box, Bool>,
     // resume() handed back a handle that destroy() closes.
-    dead: Bool,
+    #dead: Bool,
     // The user holds a handle of the sandbox that a destroy() closed.
     old: Map<Box, Bool>,
     // destroy() of such an old handle closed a newer handle of the sandbox.
-    old_acted: Bool,
+    #old_acted: Bool,
     // The destroy() of an old handle of the sandbox failed. Kept only in a bug model.
-    old_failed: Map<Box, Bool>,
+    #old_failed: Map<Box, Bool>,
     // destroy() of an old handle rejected although the sandbox's folders are gone.
-    replayed_failure: Bool,
+    #replayed_failure: Bool,
     // destroy() removed a copy of a sandbox folder that the user put at the folder's path.
-    lost_copy: Bool,
+    #lost_copy: Bool,
     // resume() handed back a sandbox whose record does not open.
-    handed_unopened: Bool,
+    #handed_unopened: Bool,
     // A call with an aborted signal destroyed or handed back a sandbox.
-    aborted_acted: Bool,
+    #aborted_acted: Bool,
     // destroy() resolved, but a folder it removes is still there.
     left_behind: Map<Box, Bool>,
     // A clone workspace lost the user's files although its record keeps it.
@@ -179,7 +179,7 @@ struct Life {
     // A file outside the sandbox changed its mode.
     mode_changed: Bool,
     // A destroy() failed although nothing in the sandbox kept it from removing the folders.
-    failed_without_cause: Bool,
+    #failed_without_cause: Bool,
 }
 
 fn records() -> Set<Rec> {
@@ -207,18 +207,18 @@ impl Life {
             owner: {p -> None for p: Prov},
             named: {b -> None for b: Box},
             failed: {b -> false for b: Box},
-            dead: false,
+            #dead: false,
             old: {b -> false for b: Box},
-            old_acted: false,
-            old_failed: {b -> false for b: Box},
-            replayed_failure: false,
-            lost_copy: false,
-            handed_unopened: false,
-            aborted_acted: false,
+            #old_acted: false,
+            #old_failed: {b -> false for b: Box},
+            #replayed_failure: false,
+            #lost_copy: false,
+            #handed_unopened: false,
+            #aborted_acted: false,
             left_behind: {b -> false for b: Box},
             lost_clone: {b -> false for b: Box},
             mode_changed: false,
-            failed_without_cause: false,
+            #failed_without_cause: false,
         }
     }
 
@@ -567,7 +567,7 @@ impl Life {
         require self.opens(p, b) || HELD_WITHOUT_CHECK;
         Life {
             ..self,
-            handed_unopened: self.handed_unopened || !self.opens(p, b),
+            #handed_unopened: self.#handed_unopened || !self.opens(p, b),
         }
     }
 
@@ -601,7 +601,7 @@ impl Life {
         if OLD_HANDLE_ACTS {
             Life {
                 ..self.with_slot(p, b, Free),
-                old_acted: true,
+                #old_acted: true,
             }
         } else {
             self
@@ -615,7 +615,7 @@ impl Life {
         if CACHE_FAILURE && self.failed[b] {
             Life {
                 ..self.with_slot(p, b, Free),
-                failed_without_cause: true,
+                #failed_without_cause: true,
             }
         } else {
             match self.folder[b] {
@@ -639,7 +639,7 @@ impl Life {
         let done = self.with_slot(p, b, Free).forget_owner(p, b).destroy_folders(p, b, r);
         Life {
             ..done,
-            lost_copy: self.lost_copy || ONE_IDENTITY_CHECK,
+            #lost_copy: self.#lost_copy || ONE_IDENTITY_CHECK,
         }
     }
 
@@ -651,7 +651,7 @@ impl Life {
         let failed = self.with_slot(p, b, Free).fail_folders(p, b, r);
         Life {
             ..failed,
-            old_failed: self.old_failed.update(b, REPLAY_FAILURE),
+            #old_failed: self.#old_failed.update(b, REPLAY_FAILURE),
         }
     }
 
@@ -663,7 +663,7 @@ impl Life {
         require self.folder[b] == Gone;
         Life {
             ..self,
-            replayed_failure: self.replayed_failure || self.old_failed[b],
+            #replayed_failure: self.#replayed_failure || self.#old_failed[b],
         }
     }
 
@@ -678,12 +678,12 @@ impl Life {
         if CACHE_FAILURE && self.failed[b] {
             Life {
                 ..self,
-                failed_without_cause: true,
+                #failed_without_cause: true,
             }
         } else {
             Life {
                 ..self.destroy_folders(p, b, r),
-                dead: self.dead || self.slot[p][b] != Free,
+                #dead: self.#dead || self.slot[p][b] != Free,
             }
         }
     }
@@ -778,7 +778,7 @@ impl Life {
         if IGNORE_ABORT {
             Life {
                 ..self.with_slot(p, b, Closing(r)),
-                aborted_acted: true,
+                #aborted_acted: true,
             }
         } else {
             self
@@ -790,7 +790,7 @@ impl Life {
         require let Live(_r) = self.slot[p][b];
         Life {
             ..self,
-            aborted_acted: IGNORE_ABORT,
+            #aborted_acted: IGNORE_ABORT,
         }
     }
 
@@ -800,7 +800,7 @@ impl Life {
         require let Closing(_r) = self.slot[p][b];
         Life {
             ..self,
-            dead: true,
+            #dead: true,
         }
     }
 
@@ -890,32 +890,32 @@ impl Life {
     }
 
     fn no_dead_handle(self) -> Bool {
-        !self.dead
+        !self.#dead
     }
 
     // resume() hands back only a sandbox whose record matches the provider's options and the
     // folders on disk, also when this process holds it.
     fn resume_opens_its_record(self) -> Bool {
-        !self.handed_unopened
+        !self.#handed_unopened
     }
 
     // A handle's destroy() acts only while the provider holds that very handle.
     fn old_handles_act_on_nothing(self) -> Bool {
-        !self.old_acted
+        !self.#old_acted
     }
 
     // destroy() leaves a folder at the sandbox folder's path that is not the one the record names.
     fn copies_kept(self) -> Bool {
-        !self.lost_copy
+        !self.#lost_copy
     }
 
     // A handle's destroy() resolves once the sandbox's folders are gone.
     fn removed_handles_resolve(self) -> Bool {
-        !self.replayed_failure
+        !self.#replayed_failure
     }
 
     fn aborted_calls_act_on_nothing(self) -> Bool {
-        !self.aborted_acted
+        !self.#aborted_acted
     }
 
     fn destroy_removes_its_folders(self) -> Bool {
@@ -931,7 +931,7 @@ impl Life {
 
     // destroy() fails only while a file in the sandbox keeps it from removing the folders.
     fn fails_only_for_a_cause(self) -> Bool {
-        !self.failed_without_cause
+        !self.#failed_without_cause
     }
 
     // A sandbox whose dir a destroy() removed only in part keeps its record, so a later
@@ -1004,7 +1004,6 @@ model folders {
     ];
     hidden = [Life::write_record];
     symmetry = [Box];
-    deadlock = false;
 }
 
 // A failed create() of a sandbox on an existing dir with removeOnDestroy removes that dir.

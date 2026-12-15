@@ -323,7 +323,6 @@ model driver {
         State::reported_once,
     ];
     step_properties = [State::second_dispose_changes_nothing];
-    deadlock = false;
 }
 
 model disposes {
