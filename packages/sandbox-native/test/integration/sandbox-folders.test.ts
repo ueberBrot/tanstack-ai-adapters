@@ -425,6 +425,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       return;
     }
 
+    expect(handle).not.toBe(old.get(key(p, b))?.handle);
+
     held.set(key(p, b), handle);
 
     opened.push(handle);
@@ -815,8 +817,6 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           destroyHandle(p, b, false, handle.destroy(), { byHandle: true }),
           providers[p].resume({ id }),
         ]);
-
-        expect(again).not.toBe(handle);
 
         resumed(p, b, again);
       },
@@ -1271,7 +1271,7 @@ describe.skipIf(!onMacos)(
       ).resolves.toStrictEqual(matches);
     });
 
-    it("gives every waiting destroy() the result of its own removal, and retries a removal that failed", async () => {
+    it("gives every waiting destroy() the result of its own removal, also once resume() handed back a newer handle, and retries a removal that failed", async () => {
       await expect(
         runAgainstSpec({
           ops: [
@@ -1280,6 +1280,7 @@ describe.skipIf(!onMacos)(
             { _tag: "stick", b: "b1" },
             { _tag: "destroyWaiters", b: "b1", p: "p1" },
             { _tag: "resume", abort: "none", b: "b1", p: "p1" },
+            { _tag: "destroyOld", b: "b1", p: "p1" },
             { _tag: "createNamed", abort: "none", p: "p1" },
             { _tag: "unstick", b: "b1" },
             { _tag: "createNamed", abort: "none", p: "p1" },

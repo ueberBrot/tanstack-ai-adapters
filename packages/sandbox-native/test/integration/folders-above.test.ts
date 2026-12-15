@@ -125,29 +125,34 @@ describe.skipIf(!onMacos)(
       writable: `${root}/${name}/writable`,
     });
 
-    it("cannot point a nested filesystem.allowWrite entry elsewhere by renaming a folder above it", async () => {
+    it("cannot point a nested filesystem.allowWrite entry elsewhere by renaming a folder above it, also for a later sandbox with both entries", async () => {
       const { target, writable } = foldersFor("nested");
 
       const entry = `${writable}/a/b`;
 
       await makeFolders(entry, target);
 
-      const options = { filesystem: { allowWrite: [writable, entry] } };
+      const both = { filesystem: { allowWrite: [writable, entry] } };
+      const writableOnly = { filesystem: { allowWrite: [writable] } };
 
-      await inSandbox(
-        options,
-        [
-          `cd ${quote(writable)}`,
-          "mv a a.old",
-          "mkdir c",
-          `ln -s ${quote(target)} c/b`,
-          "mv c a",
-        ].join("; ")
-      );
+      const swap = [
+        `cd ${quote(writable)}`,
+        "mv a a.old",
+        "mkdir c",
+        `ln -s ${quote(target)} c/b`,
+        "mv c a",
+      ].join("; ");
 
       const planted = quote(`${entry}/planted`);
+      const plant = `echo x > ${planted}`;
 
-      await inSandbox(options, `echo x > ${planted}`);
+      await inSandbox(both, swap);
+
+      await inSandbox(both, plant);
+
+      await inSandbox(writableOnly, swap);
+
+      await inSandbox(both, plant);
 
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });
