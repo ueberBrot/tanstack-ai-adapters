@@ -24,7 +24,7 @@ export interface SeatbeltConfig {
   readonly localBinding: boolean;
 }
 
-export const defaultDenyFiles = [
+const defaultDenyFiles = [
   "~/.ssh",
   "~/.aws",
   "~/.azure",
@@ -37,7 +37,7 @@ export const defaultDenyFiles = [
   "~/.netrc",
 ];
 
-export const keychainFolder = "~/Library/Keychains";
+const keychainFolder = "~/Library/Keychains";
 
 const EnvName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u, {
