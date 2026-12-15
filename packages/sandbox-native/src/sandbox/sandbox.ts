@@ -32,7 +32,7 @@ import {
 import type { SandboxAccess } from "./folders.ts";
 import { expandHome } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
-import { removeRecorded, resumableRecord } from "./recorded.ts";
+import { removeRecorded, resumableRecord } from "./record.ts";
 import { isRelativePattern } from "./rules.ts";
 import { makeFolderWatch } from "./watch.ts";
 import {
