@@ -8,9 +8,10 @@ import * as Layer from "effect/Layer";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Result from "effect/Result";
 
+import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { pinnedBaseFolder } from "../../src/sandbox/baseFolder.ts";
 import { decodeOptions } from "../../src/sandbox/options.ts";
-import { ProxyService, startRuntime } from "../../src/sandbox/runtime.ts";
+import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
 import { onHost } from "../seatbelt.test-utils.ts";
 
@@ -114,7 +115,7 @@ describe.skipIf(!onMacos)("the baseDir that create() pinned", () => {
 
     const outcome = await run(
       Effect.gen(function* makeInLinkedBase() {
-        const proxy = yield* ProxyService;
+        const proxy = yield* SharedProxy;
 
         return yield* makeSandbox(config, proxy, {
           _tag: "New",

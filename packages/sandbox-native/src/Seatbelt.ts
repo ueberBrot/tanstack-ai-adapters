@@ -17,6 +17,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
+import { SharedProxy } from "./net/sharedProxy.ts";
 import { pinnedBaseFolder } from "./sandbox/baseFolder.ts";
 import type { BaseFolder } from "./sandbox/baseFolder.ts";
 import { acceptBridges, runBridgeProvisioner } from "./sandbox/bridges.ts";
@@ -24,7 +25,7 @@ import { capabilitiesOf, makeHandle, providerName } from "./sandbox/handle.ts";
 import { oneAtATime } from "./sandbox/locks.ts";
 import { decodeOptions } from "./sandbox/options.ts";
 import type { SeatbeltConfig } from "./sandbox/options.ts";
-import { ProxyService, startRuntime } from "./sandbox/runtime.ts";
+import { startRuntime } from "./sandbox/runtime.ts";
 import {
   isResumable,
   makeSandbox,
@@ -58,7 +59,7 @@ const createSandbox = Effect.fnUntraced(function* createWithSharedProxy(
   base: BaseFolder,
   input: SandboxCreateInput
 ) {
-  const proxy = yield* ProxyService;
+  const proxy = yield* SharedProxy;
 
   return yield* makeSandbox(config, proxy, {
     _tag: "New",
@@ -76,7 +77,7 @@ const reopenSandbox = Effect.fnUntraced(function* reopenWithSharedProxy(
   base: BaseFolder,
   id: string
 ) {
-  const proxy = yield* ProxyService;
+  const proxy = yield* SharedProxy;
 
   return yield* resumeSandbox(config, base, proxy, id);
 });

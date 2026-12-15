@@ -289,7 +289,7 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
 
 export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   options: SeatbeltConfig,
-  proxy: SharedProxy,
+  proxy: SharedProxy["Service"],
   place: Place
 ) {
   const scope = yield* Scope.make("sequential");
@@ -451,7 +451,7 @@ const expanded = Effect.fnUntraced(function* expandConfig(
 export const resumeSandbox = Effect.fnUntraced(function* resume(
   options: SeatbeltConfig,
   base: BaseFolder,
-  proxy: SharedProxy,
+  proxy: SharedProxy["Service"],
   id: string
 ) {
   const record = yield* resumableRecord(yield* expanded(options), base, id);

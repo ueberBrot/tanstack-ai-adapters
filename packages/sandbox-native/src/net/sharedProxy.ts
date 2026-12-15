@@ -1,8 +1,10 @@
 import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import type * as Dns from "effect/net/Dns";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
@@ -21,15 +23,8 @@ export type Listener =
   | { readonly _tag: "Tcp" }
   | { readonly _tag: "Unix"; readonly path: string };
 
-export interface Channel {
+interface Channel {
   readonly address: NetAddress.SocketAddress;
-}
-
-export interface SharedProxy {
-  readonly attach: (
-    policy: Policy,
-    listener: Listener
-  ) => Effect.Effect<Channel, SocketServer.SocketServerError, Scope.Scope>;
 }
 
 export type Listen = (
@@ -178,5 +173,17 @@ export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
 
     return {
       attach: (policy, listener) => attachChannel(state, policy, listener),
-    } satisfies SharedProxy;
+    } satisfies SharedProxy["Service"];
   });
+
+export class SharedProxy extends Context.Service<
+  SharedProxy,
+  {
+    readonly attach: (
+      policy: Policy,
+      listener: Listener
+    ) => Effect.Effect<Channel, SocketServer.SocketServerError, Scope.Scope>;
+  }
+>()("@ueberbrot/tanstack-ai-sandbox-native/net/SharedProxy") {
+  static readonly layer = Layer.effect(SharedProxy, makeSharedProxy());
+}

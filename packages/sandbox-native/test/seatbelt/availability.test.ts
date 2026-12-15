@@ -3,8 +3,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
 
+import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { decodeOptions } from "../../src/sandbox/options.ts";
-import { ProxyService, startRuntime } from "../../src/sandbox/runtime.ts";
+import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
 import {
   NativeSandboxUnavailableError,
@@ -45,7 +46,7 @@ describe("the host check", () => {
 
         return yield* makeSandbox(
           Result.getOrThrow(decodeOptions({})),
-          yield* ProxyService,
+          yield* SharedProxy,
           {
             _tag: "New",
             access: {

@@ -1,19 +1,13 @@
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
-import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 
-import { makeSharedProxy } from "../net/sharedProxy.ts";
-import type { SharedProxy } from "../net/sharedProxy.ts";
-import { locksLayer } from "./locks.ts";
-
-export class ProxyService extends Context.Service<ProxyService, SharedProxy>()(
-  "@ueberbrot/tanstack-ai-sandbox-native/ProxyService"
-) {}
+import { SharedProxy } from "../net/sharedProxy.ts";
+import { Locks } from "./locks.ts";
 
 const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 
@@ -21,8 +15,8 @@ const services = Layer.mergeAll(
   platform,
   UserDirectories.layer,
   NodeChildProcessSpawner.layer.pipe(Layer.provide(platform)),
-  Layer.effect(ProxyService, makeSharedProxy()),
-  locksLayer
+  SharedProxy.layer,
+  Locks.layer
 );
 
 export type Services = Layer.Success<typeof services>;
