@@ -100,6 +100,23 @@ const bareSandboxExec = async () => {
   );
 };
 
+const powerManagementOfHost = ChildProcessSpawner.ChildProcessSpawner.pipe(
+  Effect.flatMap((spawner) =>
+    spawner
+      .exitCode(ChildProcess.make("/usr/bin/xcode-select", ["-p"]))
+      .pipe(
+        Effect.flatMap((code) =>
+          code === 0
+            ? spawner.string(
+                ChildProcess.make("/usr/bin/python3", ["-c", powerManagement])
+              )
+            : Effect.succeed("no python3")
+        )
+      )
+  ),
+  Effect.provide(hostWithCommands)
+);
+
 const loginKeychain = (home: string) => {
   const keychain = quote(`${home}/Library/Keychains/login.keychain-db`);
 
@@ -837,22 +854,33 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     await expect(spawned.wait()).resolves.toBe(143);
   });
 
-  it("cannot open the power management of the Mac, so it cannot put the Mac to sleep", async (context) => {
-    const box = await provider.create({});
+  describe("with python3, which starts slowly the first time", () => {
+    let onHostItself: string;
 
-    try {
-      const python = await box.process.exec("xcode-select -p");
+    beforeAll(async () => {
+      onHostItself = await Effect.runPromise(powerManagementOfHost);
+    }, 60_000);
 
-      context.skip(python.exitCode !== 0, "python3 needs the Xcode tools");
-
-      const { stdout } = await box.process.exec(
-        `/usr/bin/python3 -c ${quote(powerManagement)}`
+    it("cannot open the power management of the Mac, so it cannot put the Mac to sleep", async (context) => {
+      context.skip(
+        onHostItself === "no python3",
+        "python3 needs the Xcode tools"
       );
 
-      expect(stdout).toBe("refused unknown\n");
-    } finally {
-      await box.destroy();
-    }
+      expect(onHostItself).toBe("opened found\n");
+
+      const box = await provider.create({});
+
+      try {
+        const { stdout } = await box.process.exec(
+          `/usr/bin/python3 -c ${quote(powerManagement)}`
+        );
+
+        expect(stdout).toBe("refused unknown\n");
+      } finally {
+        await box.destroy();
+      }
+    });
   });
 
   it("keeps the login Keychain closed by default", async () => {
