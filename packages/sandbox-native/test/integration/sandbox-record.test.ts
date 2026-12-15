@@ -40,9 +40,10 @@ const makeWorld = async () => {
     })
   );
 
-  await sh('mkdir "$1/boxes" "$1/d1" "$1/d2" && echo files > "$1/d1/keep"', [
-    root,
-  ]);
+  await sh(
+    'mkdir "$1/boxes" "$1/d1" "$1/d2" && ln -s . "$1/up" && echo files > "$1/d1/keep"',
+    [root]
+  );
 
   return {
     base: `${root}/boxes`,
@@ -65,6 +66,7 @@ interface Restart {
   readonly change?: string;
   readonly creator: (world: World) => SeatbeltSandboxOptions;
   readonly destroyFirst?: boolean;
+  readonly id?: (world: World) => string;
   readonly gone: (world: World, box: SandboxHandle) => readonly string[];
   readonly kept: (world: World, box: SandboxHandle) => readonly string[];
   readonly restart: (
@@ -97,9 +99,11 @@ const afterRestart = async (scenario: Restart) => {
       ...scenario.restart(world, box),
     });
 
-    const resumed = await restarted.resume({ id: box.id });
+    const id = scenario.id?.(world) ?? box.id;
 
-    await restarted.destroy({ id: box.id });
+    const resumed = await restarted.resume({ id });
+
+    await restarted.destroy({ id });
 
     const kept = scenario.kept(world, box);
     const gone = scenario.gone(world, box);
@@ -118,9 +122,11 @@ const afterRestart = async (scenario: Restart) => {
 };
 
 const direct = (world: World) => ({
-  dir: world.d1,
+  dir: `${world.root}/up/d1`,
   removeOnDestroy: true,
 });
+
+const copyName = "tanstack-seatbelt-Copy01";
 
 const keepFile = (world: World) => [`${world.d1}/keep`];
 
@@ -181,22 +187,29 @@ describe.skipIf(!onMacos)(
 
     it.each([
       {
-        change: 'mv "$2" "$2.old" && echo theirs > "$2"',
-        name: "a file",
+        change: 'mv "$1" "$1.old" && cp -Rp "$1.old" "$1"',
+        copy: (_world: World, box: SandboxHandle) => [box.id, `${box.id}.old`],
+        name: "at its path",
       },
       {
-        change: 'mv "$2" "$2.old" && mkdir "$2" && echo theirs > "$2/other"',
-        name: "another folder",
+        change: `cp -Rp "$1" "$(dirname "$1")/${copyName}"`,
+        copy: (world: World, box: SandboxHandle) => [
+          box.id,
+          `${world.base}/${copyName}`,
+        ],
+        id: (world: World) => `${world.base}/${copyName}`,
+        name: "next to it",
       },
     ])(
-      "refuses a sandbox whose dir the user replaced with $name, keeps it and removes the sandbox folder",
-      async ({ change }) => {
+      "refuses a copy of the sandbox folder $name with the record in it, and removes nothing",
+      async ({ change, copy, id }) => {
         const outcome = await afterRestart({
-          change,
           creator: direct,
-          gone: (_world, box) => [box.id],
-          kept: (world) => [world.d1, `${world.d1}.old/keep`],
+          gone: () => [],
+          kept: (world, box) => [...copy(world, box), ...keepFile(world)],
           restart: direct,
+          ...(id && { id }),
+          change,
         });
 
         expect(outcome).toStrictEqual({
@@ -207,23 +220,6 @@ describe.skipIf(!onMacos)(
         });
       }
     );
-
-    it("refuses a copy of the sandbox folder with the record in it, and removes nothing", async () => {
-      const outcome = await afterRestart({
-        change: 'mv "$1" "$1.old" && cp -Rp "$1.old" "$1"',
-        creator: direct,
-        gone: () => [],
-        kept: (world, box) => [box.id, `${box.id}.old`, ...keepFile(world)],
-        restart: direct,
-      });
-
-      expect(outcome).toStrictEqual({
-        gone: [],
-        kept: outcome.wanted,
-        resumed: false,
-        wanted: outcome.wanted,
-      });
-    });
 
     it("resumes and removes dir with removeOnDestroy when the provider and the folders match the record", async () => {
       const outcome = await afterRestart({

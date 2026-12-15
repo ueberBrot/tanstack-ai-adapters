@@ -144,15 +144,22 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
     }
   });
 
-  it("stops when the test that started it runs past its time limit", async () => {
-    const pidFile = `${kept}/timed-out.pid`;
+  describe("in a test of another Vitest run", () => {
+    let pidFile: string;
+    let output: string;
 
-    const output = await runTimedOutFixture(pidFile);
+    beforeAll(async () => {
+      pidFile = `${kept}/timed-out.pid`;
 
-    const pid = await stopWhenTestEnds(readHostFile(pidFile));
+      output = await runTimedOutFixture(pidFile);
+    }, 60_000);
 
-    expect(output).toContain("Test timed out in 100ms");
+    it("stops when the test that started it runs past its time limit", async () => {
+      const pid = await stopWhenTestEnds(readHostFile(pidFile));
 
-    await expect.poll(() => isRunning(pid)).toBeFalsy();
+      expect(output).toContain("Test timed out in 100ms");
+
+      await expect.poll(() => isRunning(pid)).toBeFalsy();
+    });
   });
 });

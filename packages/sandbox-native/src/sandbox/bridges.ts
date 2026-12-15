@@ -5,7 +5,7 @@ import type {
   ToolBridgeProvisioner,
 } from "@tanstack/ai-sandbox";
 
-import { releasePort, reservePort } from "../reserved-ports.ts";
+import { reservedPorts } from "../reserved-ports.ts";
 
 const bridgePortsOf = new WeakMap<SandboxHandle, Set<number>>();
 
@@ -16,12 +16,9 @@ export const acceptBridges = (handle: SandboxHandle, ports: Set<number>) => {
 export const runBridgeProvisioner = (run: CapabilityContext) =>
   ({
     provision: async (tools, options) => {
+      const ports = bridgePortsOf.get(getSandbox(run));
+
       const bridge = await nodeHttpBridgeProvisioner.provision(tools, options);
-
-      const handle = getSandbox(run, { optional: true });
-
-      const ports =
-        handle === undefined ? undefined : bridgePortsOf.get(handle);
 
       if (ports === undefined) {
         return bridge;
@@ -31,13 +28,19 @@ export const runBridgeProvisioner = (run: CapabilityContext) =>
 
       ports.add(port);
 
-      reservePort(port);
+      reservedPorts.add(port);
+
+      let reserved = true;
 
       return {
         ...bridge,
         close: async () => {
-          if (ports.delete(port)) {
-            releasePort(port);
+          if (reserved) {
+            reserved = false;
+
+            ports.delete(port);
+
+            reservedPorts.delete(port);
           }
 
           await bridge.close();

@@ -3,12 +3,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import {
-  decodeOptions,
-  defaultDenyFiles,
-  keychainFolder,
-  expandHome,
-} from "../../src/options.ts";
+import { decodeOptions, expandHome } from "../../src/options.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt.ts";
 
@@ -23,6 +18,19 @@ const Segments = Schema.Array(Segment).check(Schema.isMinLength(1));
 const BadEnvName = Schema.String.check(
   Schema.isPattern(/^(?:[0-9][A-Z]*|[A-Z]*[-= .][A-Z]*)$/u)
 );
+
+const documentedDenyFiles = [
+  "~/.ssh",
+  "~/.aws",
+  "~/.azure",
+  "~/.config/gcloud",
+  "~/.config/gh",
+  "~/.docker",
+  "~/.git-credentials",
+  "~/.gnupg",
+  "~/.kube",
+  "~/.netrc",
+];
 
 const decoded = (options: SeatbeltSandboxOptions) =>
   Result.getOrThrow(decodeOptions(options));
@@ -67,13 +75,15 @@ describe("seatbeltSandbox() options", () => {
     [Schema.Array(Segments), Schema.Boolean],
     ([files, keychain]) => {
       const paths = files.map((segments) => `~/${segments.join("/")}`);
-      const config = decoded({ keychain, secrets: { deny: { files: paths } } });
+
+      const secrets = { deny: { files: paths } };
+      const config = decoded(keychain ? { keychain, secrets } : { secrets });
 
       return (
         config.denyFiles.join("\n") ===
         [
-          ...defaultDenyFiles,
-          ...(keychain ? [] : [keychainFolder]),
+          ...documentedDenyFiles,
+          ...(keychain ? [] : ["~/Library/Keychains"]),
           ...paths,
         ].join("\n")
       );
@@ -169,17 +179,13 @@ describe("seatbeltSandbox() options", () => {
     String.raw`a\b`,
     "a\nb",
     "x".repeat(151),
+    "a\0b",
+    "/a\uD800",
   ])("refuses the filesystem.denyWrite entry %j", (entry) => {
     expect(
       Result.isFailure(decodeOptions({ filesystem: { denyWrite: [entry] } }))
     ).toBeTruthy();
   });
-
-  it.prop(
-    "refuses a path that is neither absolute nor under ~/",
-    [Segments],
-    ([segments]) => Result.isFailure(decodeOptions({ dir: segments.join("/") }))
-  );
 
   it.prop(
     "refuses an environment name a shell cannot set",
@@ -206,10 +212,13 @@ describe("seatbeltSandbox() options", () => {
     );
   });
 
-  it("refuses a relative path and an option it does not know", () => {
+  it.each(["project", "/a\0b", "/a\uD800"])("refuses the dir %j", (dir) => {
+    expect(() => seatbeltSandbox({ dir })).toThrow(TypeError);
+  });
+
+  it("refuses an option it does not know", () => {
     const misspelled = { passEnv: [], secret: { deny: {} } };
 
-    expect(() => seatbeltSandbox({ dir: "project" })).toThrow(TypeError);
     expect(() => seatbeltSandbox(misspelled)).toThrow(/secret/u);
   });
 });

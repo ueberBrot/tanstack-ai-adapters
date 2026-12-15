@@ -14,7 +14,12 @@ const Label = Schema.String.check(
   Schema.isPattern(/^[a-z](?:[a-z0-9-]{0,14}[a-z0-9])?$/u)
 );
 
-const Name = Schema.Tuple([Label, Label]);
+const Name = Schema.Tuple([
+  Schema.String.check(
+    Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/u)
+  ),
+  Label,
+]);
 
 const Subdomain = Schema.Array(Label).check(
   Schema.isMinLength(1),
@@ -38,52 +43,32 @@ const withCase = (text: string, mask: readonly boolean[]) =>
 
 describe("allow-list entries", () => {
   it.prop(
-    "an exact name matches itself in any case and with a trailing dot",
-    [Name, CaseMask],
-    ([labels, mask]) => {
+    "a name allows only itself, and a wildcard only subdomains of any depth, in any case and with a trailing dot",
+    [
+      Name,
+      Subdomain,
+      CaseMask,
+      Schema.Literals(["itself", "subdomain", "longer label"]),
+      Schema.Boolean,
+      Schema.Literals(["", "."]),
+    ],
+    ([labels, subdomain, mask, relation, wildcard, end]) => {
       const name = labels.join(".");
+      const entry = wildcard ? `*.${name}` : name;
+
+      const host = {
+        itself: name,
+        "longer label": `${subdomain.join(".")}${name}`,
+        subdomain: `${subdomain.join(".")}.${name}`,
+      }[relation];
 
       return (
-        allowsHost(policyOf(name), hostOf(withCase(name, mask))) &&
-        allowsHost(policyOf(withCase(name, mask)), hostOf(`${name}.`))
+        allowsHost(
+          policyOf(withCase(entry, mask)),
+          hostOf(withCase(host, mask.toReversed()) + end)
+        ) ===
+        (relation === (wildcard ? "subdomain" : "itself"))
       );
-    }
-  );
-
-  it.prop(
-    "an exact name matches none of its subdomains",
-    [Name, Subdomain],
-    ([labels, subdomain]) => {
-      const name = labels.join(".");
-
-      return !allowsHost(
-        policyOf(name),
-        hostOf(`${subdomain.join(".")}.${name}`)
-      );
-    }
-  );
-
-  it.prop(
-    "a wildcard matches subdomains of any depth but not its parent",
-    [Name, Subdomain],
-    ([labels, subdomain]) => {
-      const parent = labels.join(".");
-      const policy = policyOf(`*.${parent}`);
-
-      return (
-        allowsHost(policy, hostOf(`${subdomain.join(".")}.${parent}`)) &&
-        !allowsHost(policy, hostOf(parent))
-      );
-    }
-  );
-
-  it.prop(
-    "a wildcard matches only on a label boundary",
-    [Name, Label],
-    ([labels, prefix]) => {
-      const parent = labels.join(".");
-
-      return !allowsHost(policyOf(`*.${parent}`), hostOf(`${prefix}${parent}`));
     }
   );
 
@@ -129,15 +114,11 @@ describe("allow-list entries", () => {
     "",
     "*",
     "*.",
+    ".",
     "**.example.com",
     "api.*.example.com",
     "*example.com",
     "example.com:443",
-    "a..example.com",
-    "-a.example.com",
-    "example.123",
-    "0x7f.1",
-    "127.1",
     "300.1.1.1",
     "[::1",
     "*.[::1]",

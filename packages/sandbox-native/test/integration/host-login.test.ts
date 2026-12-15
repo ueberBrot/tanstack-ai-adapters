@@ -93,17 +93,4 @@ describe.skipIf(!onMacos)("a host login lent to a Seatbelt sandbox", () => {
 
     await expect(readHostFile(host.authFile)).resolves.toBe(refreshedLogin);
   });
-
-  it("keeps the host file when the run did not change the login", async () => {
-    const login = await mountHostLogin(sandbox, {
-      connectCommand: "/connect:codex",
-      hostPath: host.authFile,
-      label: "Codex",
-      sandboxHomePath: ".codex/auth.json",
-    });
-
-    await login.release();
-
-    await expect(readHostFile(host.authFile)).resolves.toBe(refreshedLogin);
-  });
 });

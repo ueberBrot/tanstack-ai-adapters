@@ -33,7 +33,7 @@ export interface ProfileInput {
 const backslash = "\\";
 const quote = '"';
 
-export const sbplString = (text: string) =>
+const sbplString = (text: string) =>
   quote +
   text
     .replaceAll(backslash, backslash + backslash)

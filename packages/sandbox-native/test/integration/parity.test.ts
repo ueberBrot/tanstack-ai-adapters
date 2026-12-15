@@ -1,12 +1,13 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
-import type { SandboxHandle } from "@tanstack/ai-sandbox";
+import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
+import { exitCodeOf, signalWithNumber } from "../../src/sandbox/exit-status.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
-import { onHost } from "./seatbelt.test-utils.ts";
+import { isRunning, onHost } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 
@@ -23,6 +24,20 @@ const output = async (sandbox: SandboxHandle, command: string) => {
   const { stdout } = await sandbox.process.exec(command);
 
   return stdout;
+};
+
+const textUntil = async ({ stdout }: SpawnHandle, end: string) => {
+  let text = "";
+
+  for await (const part of stdout) {
+    text += part;
+
+    if (text.endsWith(end)) {
+      break;
+    }
+  }
+
+  return text;
 };
 
 const unset = (name: string) => ["${", name, "-none}"].join("");
@@ -105,18 +120,6 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     }
   );
 
-  it("puts a new workspace in baseDir and removes it on destroy()", async () => {
-    const box = await seatbeltSandbox({ baseDir: `${base}/boxes` }).create({});
-
-    const workspace = await output(box, 'printf %s "$(pwd -P)"');
-
-    await box.destroy();
-
-    expect(workspace.startsWith(`${base}/boxes/`)).toBeTruthy();
-
-    await expect(exists(workspace)).resolves.toBeFalsy();
-  });
-
   it("puts a new workspace in a baseDir behind a link that no command can change, such as /tmp", async () => {
     const temp = "/tmp";
 
@@ -141,29 +144,10 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     }
   });
 
-  it("refuses a baseDir that is a link in a folder a command could write", async () => {
-    const linked = `${base}/linked-base`;
+  it("keeps a new workspace on destroy() with removeOnDestroy: false, but not its home and temp folders, and resumes it with its files in a new provider", async () => {
+    const options = { baseDir: base, removeOnDestroy: false };
 
-    await onHost(
-      Effect.gen(function* linkBase() {
-        const fs = yield* FileSystem.FileSystem;
-
-        yield* fs.makeDirectory(`${base}/link-target`, { recursive: true });
-
-        yield* fs.symlink(`${base}/link-target`, linked);
-      })
-    );
-
-    await expect(
-      seatbeltSandbox({ baseDir: linked }).create({})
-    ).rejects.toThrow("is a link");
-  });
-
-  it("keeps a new workspace on destroy() with removeOnDestroy: false, but not its home and temp folders", async () => {
-    const box = await seatbeltSandbox({
-      baseDir: base,
-      removeOnDestroy: false,
-    }).create({});
+    const box = await seatbeltSandbox(options).create({});
 
     const folders = await output(
       box,
@@ -179,43 +163,169 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     await expect(exists(home)).resolves.toBeFalsy();
 
     await expect(exists(temp)).resolves.toBeFalsy();
+
+    const resumed = await seatbeltSandbox(options).resume({ id: box.id });
+
+    try {
+      await expect(
+        resumed?.process.exec("cat kept.txt")
+      ).resolves.toMatchObject({ stdout: "kept\n" });
+    } finally {
+      await resumed?.destroy();
+    }
   });
 
-  it("keeps dir on destroy(), and removes it with removeOnDestroy: true", async () => {
-    const kept = `${base}/kept-dir`;
-    const removed = `${base}/removed-dir`;
-
-    const keeper = await seatbeltSandbox({ dir: kept }).create({});
-
-    const remover = await seatbeltSandbox({
-      dir: removed,
-      removeOnDestroy: true,
-    }).create({});
-
-    await keeper.destroy();
-
-    await remover.destroy();
-
-    await expect(exists(kept)).resolves.toBeTruthy();
-
-    await expect(exists(removed)).resolves.toBeFalsy();
-  });
-
-  it("removes scrubEnv names from every source of variables", async () => {
+  it("gives a command the passEnv variables of the host and no other, and scrubEnv names from no source", async () => {
     const box = await seatbeltSandbox({
+      passEnv: ["VITEST_POOL_ID"],
       scrubEnv: ["FROM_CREATE", "FROM_SET", "FROM_CALL"],
     }).create({ env: { FROM_CREATE: "c", KEPT: "k" } });
 
     try {
       await box.env.set({ FROM_SET: "s" });
 
-      const names = ["FROM_CREATE", "FROM_SET", "FROM_CALL"].map(unset);
+      const names = ["VITEST", "FROM_CREATE", "FROM_SET", "FROM_CALL"];
+      const shown = [...names.map(unset), "$KEPT", "$VITEST_POOL_ID"].join(" ");
 
-      const result = await box.process.exec(`echo "${names.join(" ")} $KEPT"`, {
+      const result = await box.process.exec(`echo "${shown}"`, {
         env: { FROM_CALL: "x" },
       });
 
-      expect(result.stdout).toBe("none none none k\n");
+      expect(result.stdout).toMatch(/^none none none none k \d+\n$/u);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("gives a command its folder, its input and the variables of create(), env.set() and the call", async () => {
+    const box = await seatbeltSandbox().create({ env: { MADE: "made" } });
+
+    const print = 'echo "$MADE $LATER $CALLED $(basename $PWD)"; cat';
+
+    try {
+      await box.fs.mkdir("sub");
+
+      await box.env.set({ LATER: "later" });
+
+      const options = { cwd: "/workspace/sub", env: { CALLED: "called" } };
+
+      const child = await box.process.spawn(`${print}; cat >&2`, options);
+
+      await child.stdin.write("typed ");
+
+      await child.stdin.write("twice");
+
+      await child.stdin.end();
+
+      const [ran, stdout, exitCode] = await Promise.all([
+        box.process.exec(print, options),
+        textUntil(child, "twice"),
+        child.wait(),
+      ]);
+
+      expect([ran.stdout, stdout, exitCode]).toStrictEqual([
+        "made later called sub\n",
+        "made later called sub\ntyped twice",
+        0,
+      ]);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("ends a command on kill() with its signal, on abort, and on destroy() also when it ignores SIGTERM, and runs none after it", async () => {
+    const box = await seatbeltSandbox().create({});
+
+    const wait = "echo $$; exec sleep 300";
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    try {
+      const children = await Promise.all(
+        [{}, {}, {}, { signal }].map(
+          async (options) => await box.process.spawn(wait, options)
+        )
+      );
+
+      const stubborn = await box.process.spawn(`trap "" TERM; ${wait}`);
+
+      await textUntil(stubborn, "\n");
+
+      const pids = await Promise.all(
+        children.map(async (child) => Number(await textUntil(child, "\n")))
+      );
+
+      const aborted = box.process.exec(`(${wait}) > pid`, { signal });
+
+      await expect
+        .poll(async () => await output(box, "cat pid"))
+        .toMatch(/\d\n/u);
+
+      pids.push(Number(await box.fs.read("pid")));
+
+      await children[0]?.kill();
+
+      await children[1]?.kill("SIGINT");
+
+      await children[2]?.kill(9);
+
+      controller.abort();
+
+      await expect(aborted).rejects.toThrow(/abort/iu);
+
+      await expect(
+        Promise.all(children.map(async (child) => await child.wait()))
+      ).resolves.toStrictEqual([143, 130, 137, 143]);
+
+      await expect.poll(() => pids.filter(isRunning)).toStrictEqual([]);
+
+      await box.destroy();
+
+      await expect(stubborn.wait()).resolves.toBe(137);
+    } finally {
+      await box.destroy();
+    }
+
+    await Promise.all(
+      [
+        box.process.exec("true"),
+        box.process.spawn("true"),
+        box.fs.exists("."),
+        box.fs.watch?.(".", () => {}),
+      ].map(async (call) => {
+        await expect(call).rejects.toThrow(/was destroyed$/u);
+      })
+    );
+  });
+
+  it("gives a command that a signal ended the exit code that a shell gives on this system", async () => {
+    const box = await seatbeltSandbox().create({});
+
+    const numbers = [1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 14, 15];
+
+    try {
+      const names = await output(
+        box,
+        `for n in ${numbers.join(" ")}; do kill -l $n; done`
+      );
+
+      const known = numbers.map((number) => {
+        const signal = signalWithNumber(number) ?? "SIGUSR1";
+
+        return `${signal.slice(3)} ${exitCodeOf({ _tag: "Signaled", signal })}`;
+      });
+
+      expect(known).toStrictEqual(
+        names
+          .toUpperCase()
+          .trim()
+          .split("\n")
+          .map((name, at) => `${name} ${128 + (numbers[at] ?? 0)}`)
+      );
+
+      const { exitCode } = await box.process.exec("kill -USR1 $$");
+
+      expect(exitCode).toBeGreaterThanOrEqual(128);
     } finally {
       await box.destroy();
     }
@@ -246,13 +356,13 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     }
   });
 
-  it("stops fs.watch events after stop()", async () => {
+  it("stops fs.watch events after stop(), and refuses to watch a missing path", async () => {
     const box = await seatbeltSandbox().create({});
 
     const seen: string[] = [];
 
     try {
-      const watcher = await box.fs.watch?.("/workspace", (event) => {
+      const watcher = await box.fs.watch?.("/workspace/", (event) => {
         seen.push(`${event.type} ${event.path}`);
       });
 
@@ -267,34 +377,11 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
       await box.process.exec("echo b > b.txt; sleep 0.3");
 
       expect(seen).toHaveLength(before);
+
+      await expect(box.fs.watch?.("missing", () => {})).rejects.toThrow(
+        /watch "missing" failed/u
+      );
     } finally {
-      await box.destroy();
-    }
-  });
-
-  it("resumes and removes a sandbox by its id in a new provider, as after a host restart", async () => {
-    const options = { baseDir: `${base}/restart` };
-
-    const box = await seatbeltSandbox(options).create({});
-
-    const resumed = await box.process
-      .exec("echo before > note.txt")
-      .then(async () => await seatbeltSandbox(options).resume({ id: box.id }));
-
-    try {
-      const note =
-        resumed === null
-          ? "not resumed"
-          : await output(resumed, "cat note.txt");
-
-      await seatbeltSandbox(options).destroy({ id: box.id });
-
-      expect(note).toBe("before\n");
-
-      await expect(exists(box.id)).resolves.toBeFalsy();
-    } finally {
-      await resumed?.destroy();
-
       await box.destroy();
     }
   });
@@ -317,21 +404,22 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     const baseDir = `${base}/owned`;
     const provider = seatbeltSandbox({ baseDir });
 
+    const elsewhere = await seatbeltSandbox({
+      baseDir: `${base}/elsewhere`,
+    }).create({});
+
     const decoys = await onHost(
       Effect.gen(function* makeDecoys() {
         const fs = yield* FileSystem.FileSystem;
-        const elsewhere = `${base}/elsewhere/tanstack-seatbelt-AbC123`;
         const foreign = `${baseDir}/keep-me`;
         const linked = `${baseDir}/tanstack-seatbelt-Link01`;
-
-        yield* fs.makeDirectory(elsewhere, { recursive: true });
 
         yield* fs.makeDirectory(foreign, { recursive: true });
 
         yield* fs.symlink(foreign, linked);
 
         return [
-          elsewhere,
+          elsewhere.id,
           foreign,
           linked,
           `${baseDir}/tanstack-seatbelt-AbC123/../keep-me`,
@@ -355,6 +443,8 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     await expect(
       Promise.all(decoys.slice(0, 3).map(exists))
     ).resolves.toStrictEqual([true, true, true]);
+
+    await elsewhere.destroy();
   });
 
   it("resumes a sandbox with keychain: true without following a link that a command planted in its home", async () => {

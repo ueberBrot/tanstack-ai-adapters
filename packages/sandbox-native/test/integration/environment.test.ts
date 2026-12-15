@@ -1,182 +1,131 @@
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 
 import { commandEnvironment } from "../../src/environment.ts";
 
-const Name = Schema.Literals([
+const names = [
   "PATH",
   "HOME",
   "LANG",
+  "LC_ALL",
   "USER",
-  "ANTHROPIC_API_KEY",
   "GITHUB_TOKEN",
   "HTTP_PROXY",
-  "HTTPS_PROXY",
   "http_proxy",
+  "HTTPS_PROXY",
   "https_proxy",
   "ALL_PROXY",
   "all_proxy",
   "NO_PROXY",
   "no_proxy",
   "NODE_USE_ENV_PROXY",
+  "MY_HTTP_PROXY",
+  "HTTP_PROXY_LOG",
   "TMPDIR",
-  "EDITOR",
-]);
+  "TMP",
+  "TEMP",
+  "CLAUDE_CODE_TMPDIR",
+  "XDG_RUNTIME_DIR",
+] as const;
 
-const Variables = Schema.Record(Name, Schema.String);
-
-const Names = Schema.Array(Name);
-
-const Port = Schema.Int.check(
-  Schema.isBetween({ maximum: 65_535, minimum: 1 })
-);
+const Names = Schema.Array(Schema.Literals(names));
 
 const Input = Schema.Struct({
   denyEnv: Names,
-  given: Variables,
-  host: Variables,
-  localBinding: Schema.Boolean,
+  given: Names,
+  host: Names,
   passEnv: Names,
-  proxyPort: Port,
 });
 
-const withNetwork = ({
-  localBinding,
-  proxyPort,
-  ...rest
-}: typeof Input.Type) => ({
-  ...rest,
-  homeDirectory,
-  network: { localBinding, _tag: "Proxy", port: proxyPort } as const,
-  tempDirectory,
+const variables = (from: string, set: readonly string[]) =>
+  Object.fromEntries(set.map((name) => [name, `${from} ${name}`]));
+
+const fromSandbox = {
+  CLAUDE_CODE_TMPDIR: "/temp",
+  HOME: "/home",
+  TEMP: "/temp",
+  TMP: "/temp",
+  TMPDIR: "/temp",
+  XDG_RUNTIME_DIR: "/temp",
+};
+
+const proxy = "http://127.0.0.1:4000";
+
+const proxyVariables = (direct: string) => ({
+  HTTPS_PROXY: proxy,
+  HTTP_PROXY: proxy,
+  NODE_USE_ENV_PROXY: "1",
+  NO_PROXY: direct,
+  http_proxy: proxy,
+  https_proxy: proxy,
+  no_proxy: direct,
 });
 
-const tempDirectory = "/sandbox-temp";
+const onlyFromSandbox = new Set<string>([
+  ...Object.keys(fromSandbox),
+  ...Object.keys(proxyVariables("")),
+  "ALL_PROXY",
+  "all_proxy",
+]);
 
-const homeDirectory = "/sandbox-home";
-
-const proxyNames = [
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "http_proxy",
-  "https_proxy",
-] as const;
-
-const anyProxyName = (name: string) =>
-  /^(?:all|https?|no)_proxy$|^NODE_USE_ENV_PROXY$/iu.test(name);
+const environmentOf = (
+  network: Parameters<typeof commandEnvironment>[0]["network"],
+  { denyEnv, given, host, passEnv }: typeof Input.Type
+) =>
+  commandEnvironment({
+    given: variables("given", given),
+    homeDirectory: "/home",
+    host: variables("host", host),
+    tempDirectory: "/temp",
+    denyEnv,
+    network,
+    passEnv,
+  });
 
 describe("a command's environment", () => {
   it.prop(
-    "has no proxy variable when the sandbox has no network",
+    "holds the given variables, the host's kept and passed ones, no denied one, and no proxy, home or temp folder but the sandbox's",
     [Input],
     ([input]) => {
-      const environment = commandEnvironment({
-        ...withNetwork(input),
-        network: { _tag: "Offline" },
-      });
+      const environment = environmentOf({ _tag: "Offline" }, input);
 
-      return Object.keys(environment).every((name) => !anyProxyName(name));
-    }
-  );
+      const allowed = (name: string) =>
+        !onlyFromSandbox.has(name) &&
+        !input.denyEnv.some((denied) => denied === name);
 
-  it.prop(
-    "never holds a denied name, unless the sandbox sets it itself",
-    [Input],
-    ([input]) => {
-      const environment = commandEnvironment(withNetwork(input));
+      const passed = new Set(["PATH", "LANG", "LC_ALL", ...input.passEnv]);
 
-      return input.denyEnv.every(
-        (name) =>
-          !Object.hasOwn(environment, name) ||
-          anyProxyName(name) ||
-          name === "HOME" ||
-          name === "TMPDIR"
-      );
-    }
-  );
-
-  it.prop(
-    "always routes through this sandbox's proxy, home and temp folder",
-    [Input],
-    ([input]) => {
-      const environment = commandEnvironment(withNetwork(input));
-      const proxy = `http://127.0.0.1:${input.proxyPort}`;
-      const direct = input.localBinding ? "localhost,127.0.0.1,::1" : "";
-
-      const {
-        CLAUDE_CODE_TMPDIR,
-        HOME,
-        NODE_USE_ENV_PROXY,
-        NO_PROXY,
-        TMPDIR,
-        XDG_RUNTIME_DIR,
-        no_proxy,
-      } = environment;
-
-      const ownProxyNames = [
-        ...proxyNames,
-        "NODE_USE_ENV_PROXY",
-        "NO_PROXY",
-        "no_proxy",
-      ];
-
-      return (
-        Object.keys(environment).filter(anyProxyName).toSorted().join(",") ===
-          ownProxyNames.toSorted().join(",") &&
-        proxyNames.every((name) => environment[name] === proxy) &&
-        [
-          NODE_USE_ENV_PROXY,
-          NO_PROXY,
-          TMPDIR,
-          CLAUDE_CODE_TMPDIR,
-          XDG_RUNTIME_DIR,
-          HOME,
-          no_proxy,
-        ].join(",") ===
-          `1,${direct},${tempDirectory},${tempDirectory},${tempDirectory},${homeDirectory},${direct}`
-      );
-    }
-  );
-
-  it.prop(
-    "takes a host variable only when it is kept or passed",
-    [Input],
-    ([input]) => {
-      const environment = commandEnvironment(withNetwork(input));
-      const passed = new Set(["PATH", "LANG", ...input.passEnv]);
-
-      const overridden = new Set(["HOME", "TMPDIR"]);
-      const environmentValues = new Map(Object.entries(environment));
-
-      return Object.entries(input.host).every(([name, value]) => {
-        const fromHost =
-          passed.has(name) &&
-          !input.denyEnv.some((denied) => denied === name) &&
-          !Object.hasOwn(input.given, name);
-
-        return (
-          !fromHost ||
-          overridden.has(name) ||
-          anyProxyName(name) ||
-          environmentValues.get(name) === value
-        );
+      return Equal.equals(environment, {
+        ...variables(
+          "host",
+          input.host.filter((name) => allowed(name) && passed.has(name))
+        ),
+        ...variables("given", input.given.filter(allowed)),
+        ...fromSandbox,
       });
     }
   );
 
-  it.prop(
-    "leaves out a host variable that is neither kept nor passed",
-    [Input],
-    ([input]) => {
-      const environment = commandEnvironment({
-        ...withNetwork(input),
-        given: {},
-        passEnv: [],
-      });
-
-      return ["USER", "ANTHROPIC_API_KEY", "GITHUB_TOKEN", "EDITOR"].every(
-        (name) => !Object.hasOwn(environment, name)
+  it.each([
+    { direct: "", localBinding: false },
+    { direct: "localhost,127.0.0.1,::1", localBinding: true },
+  ])(
+    "routes through the sandbox's proxy and no proxy variable of the host, with local binding $localBinding",
+    ({ direct, localBinding }) => {
+      const environment = environmentOf(
+        { localBinding, _tag: "Proxy", port: 4000 },
+        { denyEnv: [], given: [], host: names, passEnv: names }
       );
+
+      expect(environment).toStrictEqual({
+        ...variables(
+          "host",
+          names.filter((name) => !onlyFromSandbox.has(name))
+        ),
+        ...fromSandbox,
+        ...proxyVariables(direct),
+      });
     }
   );
 });

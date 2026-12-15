@@ -425,6 +425,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       return;
     }
 
+    expect(handle).not.toBe(old.get(key(p, b))?.handle);
+
     held.set(key(p, b), handle);
 
     opened.push(handle);
@@ -655,7 +657,17 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         await failCreate(p, b);
       },
       createInDir: async ({ p }) => {
-        if (mounts[p] !== "dir-remove" || (await dirOf()) === "Removed") {
+        if (!mounts[p].startsWith("dir") || (await dirOf()) === "Removed") {
+          return;
+        }
+
+        if (mounts[p] === "dir-keep") {
+          const inDir = providerOf(mounts[p], { baseDir: `${root}/d1/boxes` });
+
+          const box = await inDir.create({});
+
+          await expect(box.destroy()).resolves.toBeUndefined();
+
           return;
         }
 
@@ -805,8 +817,6 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           destroyHandle(p, b, false, handle.destroy(), { byHandle: true }),
           providers[p].resume({ id }),
         ]);
-
-        expect(again).not.toBe(handle);
 
         resumed(p, b, again);
       },
@@ -1191,7 +1201,20 @@ describe.skipIf(!onMacos)(
             { _tag: "lock", b: "b1", p: "p1" },
             { _tag: "resume", abort: "before", b: "b1", p: "p1" },
             { _tag: "destroy", abort: "before", b: "b1", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+          ],
+          options: { p1: "clone-keep", p2: "dir-remove" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("leaves a resumed sandbox alone when its old handle is destroyed again", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
             { _tag: "destroyThenResume", b: "b1", p: "p1" },
+            { _tag: "destroyOld", b: "b1", p: "p1" },
             { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
           ],
           options: { p1: "clone-keep", p2: "dir-remove" },
@@ -1261,7 +1284,7 @@ describe.skipIf(!onMacos)(
       ).resolves.toStrictEqual(matches);
     });
 
-    it("gives every waiting destroy() the result of its own removal, and retries a removal that failed", async () => {
+    it("gives every waiting destroy() the result of its own removal, also once resume() handed back a newer handle, and retries a removal that failed", async () => {
       await expect(
         runAgainstSpec({
           ops: [
@@ -1270,6 +1293,7 @@ describe.skipIf(!onMacos)(
             { _tag: "stick", b: "b1" },
             { _tag: "destroyWaiters", b: "b1", p: "p1" },
             { _tag: "resume", abort: "none", b: "b1", p: "p1" },
+            { _tag: "destroyOld", b: "b1", p: "p1" },
             { _tag: "createNamed", abort: "none", p: "p1" },
             { _tag: "unstick", b: "b1" },
             { _tag: "createNamed", abort: "none", p: "p1" },
@@ -1291,20 +1315,6 @@ describe.skipIf(!onMacos)(
             { _tag: "resume", abort: "none", b: "b1", p: "p2" },
           ],
           options: { p1: "dir-keep", p2: "dir-keep" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
-
-    it("leaves the handle that resume() handed back alive when an old handle of the sandbox is destroyed again", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "destroyThenResume", b: "b1", p: "p1" },
-            { _tag: "destroyOld", b: "b1", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
-          ],
-          options: { p1: "clone-keep", p2: "dir-keep" },
         })
       ).resolves.toStrictEqual(matches);
     });
@@ -1356,13 +1366,16 @@ describe.skipIf(!onMacos)(
       ).resolves.toStrictEqual(matches);
     });
 
-    it("refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, and makes nothing there", async () => {
+    it("refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, makes nothing there, and makes dir again once destroy() removed it", async () => {
       await expect(
         runAgainstSpec({
           ops: [
             { _tag: "createInDir", p: "p1" },
+            { _tag: "createInDir", p: "p2" },
             { _tag: "create", abort: "none", p: "p1" },
             { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b2", p: "p1" },
           ],
           options: { p1: "dir-remove", p2: "dir-keep" },
         })

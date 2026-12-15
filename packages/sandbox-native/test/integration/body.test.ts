@@ -5,14 +5,20 @@ import * as Schema from "effect/Schema";
 import { advanceBody, startBody } from "../../src/body.ts";
 import type { BodyFraming, BodyProgress } from "../../src/body.ts";
 
-const ChunkData = Schema.String.check(Schema.isPattern(/^[a-z0\r\n]{1,40}$/u));
+const ChunkSize = Schema.Int.check(
+  Schema.isBetween({ maximum: 600, minimum: 1 })
+);
+
+const ContentLength = Schema.Int.check(
+  Schema.isBetween({ maximum: 600, minimum: 0 })
+);
 
 const Extension = Schema.String.check(
-  Schema.isPattern(/^(?:;[a-z]{1,8}(?:=[a-z0-9]{1,8})?)?$/u)
+  Schema.isPattern(/^(?:[ \t]{0,2};[a-z]{1,8}(?:=[a-z0-9]{1,8})?)?$/u)
 );
 
 const Chunks = Schema.Array(
-  Schema.Tuple([ChunkData, Extension, Schema.Boolean])
+  Schema.Tuple([ChunkSize, Extension, Schema.Boolean])
 ).check(Schema.isMaxLength(5));
 
 const Trailers = Schema.Array(
@@ -24,7 +30,7 @@ const Trailers = Schema.Array(
 const Extra = Schema.String.check(Schema.isPattern(/^[ -~\r\n]{0,40}$/u));
 
 const Cuts = Schema.Array(
-  Schema.Int.check(Schema.isBetween({ maximum: 400, minimum: 0 }))
+  Schema.Int.check(Schema.isBetween({ maximum: 4000, minimum: 0 }))
 ).check(Schema.isMaxLength(6));
 
 const encoder = new TextEncoder();
@@ -56,14 +62,23 @@ const bodyLength = (framing: BodyFraming, pieces: readonly Uint8Array[]) => {
   return { done: state._tag === "Done", length };
 };
 
-const refuses = (body: string) => {
-  const advanced = advanceBody(
-    startBody({ _tag: "Chunked" }),
-    encoder.encode(body)
+const dataOf = (size: number) => "a\r\n0\r\n\r\n".repeat(size).slice(0, size);
+
+const outcomeOf = (body: string) =>
+  Result.match(
+    advanceBody(
+      startBody({ _tag: "Chunked" }),
+      Uint8Array.from(body, (character) => character.codePointAt(0) ?? 0)
+    ),
+    {
+      onFailure: ({ status }) => status,
+      onSuccess: ({ state }) => state._tag,
+    }
   );
 
-  return Result.isFailure(advanced) && advanced.failure.status === 400;
-};
+const everyByte = Array.from({ length: 256 }, (_, byte) =>
+  String.fromCodePoint(byte)
+);
 
 describe("request bodies", () => {
   it.prop(
@@ -71,10 +86,10 @@ describe("request bodies", () => {
     [Chunks, Trailers, Extra, Cuts],
     ([chunks, trailers, extra, cuts]) => {
       const body = [
-        ...chunks.map(([data, extension, upper]) => {
-          const size = encoder.encode(data).length.toString(16);
+        ...chunks.map(([length, extension, upper]) => {
+          const size = length.toString(16);
 
-          return `${upper ? size.toUpperCase() : size}${extension}\r\n${data}\r\n`;
+          return `${upper ? size.toUpperCase() : size}${extension}\r\n${dataOf(length)}\r\n`;
         }),
         "0\r\n",
         ...trailers.map((trailer) => `${trailer}\r\n`),
@@ -96,40 +111,49 @@ describe("request bodies", () => {
 
   it.prop(
     "ends a body after its Content-Length, however the bytes arrive",
-    [ChunkData, Extra, Cuts],
-    ([data, extra, cuts]) => {
-      const { length } = encoder.encode(data);
-
-      return (
-        JSON.stringify(
-          bodyLength(
-            { _tag: "Length", length },
-            split(encoder.encode(data + extra), cuts)
-          )
-        ) === JSON.stringify({ done: true, length })
-      );
-    }
+    [ContentLength, Extra, Cuts],
+    ([length, extra, cuts]) =>
+      JSON.stringify(
+        bodyLength(
+          { _tag: "Length", length },
+          split(encoder.encode(dataOf(length) + extra), cuts)
+        )
+      ) === JSON.stringify({ done: true, length })
   );
 
-  it("has no body without Content-Length or Transfer-Encoding", () => {
+  it.each([
+    { before: "", name: "a hexadecimal digit as a size", valid: /[\da-f]/iu },
+    {
+      before: "1",
+      name: "a digit, whitespace, a semicolon or a line end after a size",
+      valid: /[\da-f\t ;\r]/iu,
+    },
+    {
+      before: "1;",
+      name: "text or a line end in a chunk extension",
+      valid: /[\t\r -~\u0080-ÿ]/u,
+    },
+    {
+      before: "0\r\nX-T: ",
+      name: "text or a line end in a trailer",
+      valid: /[\t\r -~\u0080-ÿ]/u,
+    },
+  ])("takes only $name", ({ before, valid }) => {
     expect(
-      bodyLength({ _tag: "Length", length: 0 }, [encoder.encode("GET / ")])
-    ).toStrictEqual({ done: true, length: 0 });
+      everyByte.filter((byte) => outcomeOf(before + byte) !== 400)
+    ).toStrictEqual(everyByte.filter((byte) => valid.test(byte)));
   });
 
   it.each([
     { body: "5\nhello\r\n0\r\n\r\n", name: "a bare line feed after the size" },
-    { body: "5\r\nhelloX\r\n0\r\n\r\n", name: "data longer than its size" },
-    { body: "g\r\nhello\r\n", name: "a size that is not hexadecimal" },
+    { body: "5\r\nhelloXY0\r\n\r\n", name: "data longer than its size" },
     { body: "\r\nhello\r\n", name: "an empty size" },
     { body: "5 x\r\nhello\r\n", name: "text after the size" },
     { body: "0\r\n\n", name: "a bare line feed at the end" },
+    { body: "0\r\n\rX", name: "a bare carriage return at the end" },
     { body: "0\r\nX-T: 1\n\r\n", name: "a bare line feed after a trailer" },
-    {
-      body: "10000000000000\r\n",
-      name: "a size above 2^52",
-    },
+    { body: "10000000000000\r\n", name: "a size above 2^52" },
   ])("refuses a chunked body with $name", ({ body }) => {
-    expect(refuses(body)).toBeTruthy();
+    expect(outcomeOf(body)).toBe(400);
   });
 });

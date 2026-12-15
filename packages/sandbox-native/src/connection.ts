@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import type * as Dns from "effect/net/Dns";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
@@ -21,7 +22,7 @@ import {
   parseRequestHead,
 } from "./request.ts";
 import type { Destination, ProxyRequest } from "./request.ts";
-import { isReservedPort } from "./reserved-ports.ts";
+import { reservedPorts } from "./reserved-ports.ts";
 import {
   concatBytes,
   copyAll,
@@ -66,11 +67,13 @@ const relayResponse: (
   upstream: Pull,
   writer: Socket.Writer,
   maxHeadBytes: number,
-  pending: Uint8Array
+  answered: Ref.Ref<boolean>,
+  pending?: Uint8Array
 ) => Effect.Effect<void, Refusal | Socket.SocketError> = (
   upstream,
   writer,
   maxHeadBytes,
+  answered,
   pending
 ) =>
   readHead(upstream, maxHeadBytes, pending).pipe(
@@ -89,14 +92,23 @@ const relayResponse: (
           const { final, text } = clientResponseHead(head);
 
           return final
-            ? writer
-                .write(concatBytes([encodeLatin1(text), rest]))
-                .pipe(Effect.andThen(copyAll(upstream, writer)))
+            ? Ref.set(answered, true).pipe(
+                Effect.andThen(
+                  writer.write(concatBytes([encodeLatin1(text), rest]))
+                ),
+                Effect.andThen(copyAll(upstream, writer))
+              )
             : writer
                 .write(encodeLatin1(text))
                 .pipe(
                   Effect.andThen(
-                    relayResponse(upstream, writer, maxHeadBytes, rest)
+                    relayResponse(
+                      upstream,
+                      writer,
+                      maxHeadBytes,
+                      answered,
+                      rest
+                    )
                   )
                 );
         },
@@ -158,7 +170,7 @@ const resolve = Effect.fnUntraced(function* resolve(
       : yield* lookup(context, host.name);
 
   if (
-    isReservedPort(port) &&
+    reservedPorts.has(port) &&
     addresses.some((address) => !isPublicAddress(address))
   ) {
     return yield* new Refusal({
@@ -169,6 +181,15 @@ const resolve = Effect.fnUntraced(function* resolve(
 
   return addresses;
 });
+
+const writerClosedOnInterrupt = (socket: Socket.Socket) =>
+  Effect.tap(socket.writer, (writer) =>
+    Effect.addFinalizer((exit) =>
+      Exit.hasInterrupts(exit)
+        ? Effect.ignore(writer.write(new Socket.CloseEvent()))
+        : Effect.void
+    )
+  );
 
 const connectTo = (
   address: NetAddress.IpAddress,
@@ -187,6 +208,8 @@ const connectTo = (
       });
 
       const pull = yield* Socket.readerBytes(socket);
+
+      yield* writerClosedOnInterrupt(socket);
 
       return { pull: untilClosed(pull), socket };
     }).pipe(
@@ -272,6 +295,8 @@ const sendBody = Effect.fnUntraced(function* sendBody(
   }
 });
 
+const unreadBytesDiscardedFor = "1 second";
+
 const discardAll = (pull: Pull): Effect.Effect<void, Socket.SocketError> =>
   pull.pipe(
     Effect.flatMap(
@@ -328,20 +353,40 @@ const handle = Effect.fnUntraced(function* handle(
     return;
   }
 
+  const answered = yield* Ref.make(false);
+
   yield* sendRequest(pull, upstream.socket, request, rest).pipe(
+    Effect.scoped,
+    Effect.catchTag("Refusal", (refusal) =>
+      Effect.flatMap(Ref.get(answered), (final) =>
+        final ? Effect.never : Effect.fail(refusal)
+      )
+    ),
     Effect.raceFirst(
-      Effect.scoped(
-        client.writer.pipe(
-          Effect.flatMap((writer) =>
-            relayResponse(
-              upstream.pull,
-              writer,
-              context.limits.maxHeadBytes,
-              new Uint8Array()
-            )
+      client.writer.pipe(
+        Effect.flatMap((writer) =>
+          relayResponse(
+            upstream.pull,
+            writer,
+            context.limits.maxHeadBytes,
+            answered
           )
         )
       )
+    )
+  );
+});
+
+const answer = Effect.fnUntraced(function* answer(
+  context: ConnectionContext,
+  client: Socket.Socket,
+  pull: Pull
+) {
+  const writer = yield* writerClosedOnInterrupt(client);
+
+  yield* handle(context, client, pull).pipe(
+    Effect.catchTag("Refusal", (refusal) =>
+      writer.write(refusalResponse(refusal))
     )
   );
 });
@@ -350,19 +395,12 @@ export const serveConnection =
   (context: ConnectionContext) => (client: Socket.Socket) =>
     Effect.scoped(
       Effect.gen(function* serve() {
-        const pull = yield* Socket.readerBytes(client);
-        const writer = yield* client.writer;
+        const pull = untilClosed(yield* Socket.readerBytes(client));
 
-        yield* Effect.addFinalizer((exit) =>
-          Exit.hasInterrupts(exit)
-            ? Effect.ignore(writer.write(new Socket.CloseEvent()))
-            : Effect.void
-        );
+        yield* Effect.scoped(answer(context, client, pull));
 
-        yield* handle(context, client, untilClosed(pull)).pipe(
-          Effect.catchTag("Refusal", (refusal) =>
-            writer.write(refusalResponse(refusal))
-          )
+        yield* discardAll(pull).pipe(
+          Effect.timeoutOption(unreadBytesDiscardedFor)
         );
       })
     ).pipe(Effect.catchTag("SocketError", () => Effect.void));

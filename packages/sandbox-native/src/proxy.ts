@@ -15,7 +15,7 @@ import type * as SocketServer from "effect/socket/SocketServer";
 import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
 import type { Policy } from "./policy.ts";
-import { releasePort, reservePort } from "./reserved-ports.ts";
+import { reservedPorts } from "./reserved-ports.ts";
 
 export type Listener =
   | { readonly _tag: "Tcp" }
@@ -61,13 +61,13 @@ const defaultLimits: Limits = {
 
 const holdPort = (port: number, socket: Scope.Closeable) =>
   Effect.sync(() => {
-    reservePort(port);
+    reservedPorts.add(port);
   }).pipe(
     Effect.andThen(
       Scope.addFinalizer(
         socket,
         Effect.sync(() => {
-          releasePort(port);
+          reservedPorts.delete(port);
         })
       )
     )

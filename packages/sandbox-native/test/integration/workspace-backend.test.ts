@@ -7,6 +7,7 @@ import {
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import { sandboxWorkspaceBackend } from "@tanstack/ai-sandbox/harness";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
@@ -24,7 +25,7 @@ describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
     box = await seatbeltSandbox().create({});
 
     await box.process.exec(
-      "mkdir -p sub; printf 12345 > sub/a.txt; ln -s sub/a.txt link; ln -s missing dangling"
+      "umask 022; mkdir -p sub; printf 12345 > sub/a.txt; chmod 640 sub/a.txt; chmod 750 sub; ln -s sub/a.txt link; ln -s missing dangling"
     );
   });
 
@@ -43,14 +44,12 @@ describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
       )
     );
 
-    expect(results.map((info) => info?.type)).toStrictEqual([
-      "file",
-      "dir",
-      "symlink",
+    expect(results).toStrictEqual([
+      { mode: 0o10_0640, size: 5, type: "file" },
+      { mode: 0o4_0750, type: "dir" },
+      { mode: 0o12_0755, type: "symlink" },
       undefined,
     ]);
-
-    expect(results[0]).toMatchObject({ size: 5, type: "file" });
   });
 
   it("gives undefined from fs.lstat only for a missing path, also when the name reads like an error, and fails below a file", async () => {
@@ -85,6 +84,8 @@ describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
     await expect(box.fs.read("sub/..hidden/../a.txt")).resolves.toBe("12345");
 
     await expect(box.fs.read("../x")).rejects.toThrow(/outside/u);
+
+    await expect(box.fs.exists("..")).resolves.toBeFalsy();
 
     await expect(box.fs.write("sub/../../x", "x")).rejects.toThrow(/outside/u);
   });
@@ -183,7 +184,19 @@ const Kind = Schema.Literals([
   "full folder",
 ]);
 
-const Renamed = Schema.Struct({ from: Kind, same: Schema.Boolean, to: Kind });
+const Changed = Schema.Struct({
+  change: Schema.Literals(["mkdir", "remove", "rename"]),
+  from: Kind,
+  to: Schema.Union([Kind, Schema.Literal("same path")]),
+});
+
+const linesOf = (
+  listing: readonly Readonly<Record<"name" | "path" | "type", string>>[]
+) =>
+  listing
+    .map(({ name, path, type }) => `${type} ${name} ${path}`)
+    .toSorted()
+    .join("\0");
 
 const contentOf = (at: string) => at.slice(at.lastIndexOf("/"));
 
@@ -291,18 +304,18 @@ describe.skipIf(!onMacos)("fs.list and fs.write of a sandbox", () => {
         }
       }
 
-      const got = yield* Effect.promise(async () => await box.fs.list(listed));
-
-      const described = got.map(
-        ({ name, path, type }) => `${type} ${name} ${path}`
+      const got = yield* Effect.promise(
+        async () =>
+          await Promise.all([box.fs.list(listed), box.fs.list(`${listed}/`)])
       );
 
-      const expected = entries.map(
-        ({ kind, name }) =>
-          `${kind === "folder" ? "dir" : "file"} ${name} ${listed}/${name}`
-      );
+      const expected = entries.map(({ kind, name }) => ({
+        path: `${listed}/${name}`,
+        type: kind === "folder" ? "dir" : "file",
+        name,
+      }));
 
-      return described.toSorted().join("\0") === expected.toSorted().join("\0");
+      return got.every((listing) => linesOf(listing) === linesOf(expected));
     });
 
   const writes = ({ bytes, folders }: typeof Written.Type) =>
@@ -328,11 +341,11 @@ describe.skipIf(!onMacos)("fs.list and fs.write of a sandbox", () => {
       );
     });
 
-  const renames = ({ from, same, to }: typeof Renamed.Type) =>
-    Effect.gen(function* renameOnBoth() {
+  const changes = ({ change, from, to }: typeof Changed.Type) =>
+    Effect.gen(function* changeOnBoth() {
       const fs = yield* FileSystem.FileSystem;
       const folder = nextCase();
-      const target = same ? "from" : "to";
+      const target = to === "same path" ? "from" : "to";
 
       for (const side of ["host", "box"]) {
         yield* fs.makeDirectory(`${dir}/${folder}/${side}`, {
@@ -341,39 +354,58 @@ describe.skipIf(!onMacos)("fs.list and fs.write of a sandbox", () => {
 
         yield* place(`${dir}/${folder}/${side}/from`, from);
 
-        if (!same) {
+        if (to !== "same path") {
           yield* place(`${dir}/${folder}/${side}/to`, to);
         }
       }
 
       const host = `${dir}/${folder}/host`;
+      const inBox = `${folder}/box`;
 
-      const onHost = yield* fs
-        .rename(`${host}/from`, `${host}/${target}`)
-        .pipe(Effect.isSuccess);
+      const onHost = {
+        mkdir: fs.makeDirectory(`${host}/from/new`, { recursive: true }),
+        remove: fs.remove(`${host}/from`, { force: true, recursive: true }),
+        rename: fs.rename(`${host}/from`, `${host}/${target}`),
+      }[change];
 
-      const inBox = yield* Effect.tryPromise(async () => {
-        await box.fs.rename(`${folder}/box/from`, `${folder}/box/${target}`);
-      }).pipe(Effect.isSuccess);
+      const throughBox = {
+        mkdir: async () => {
+          await box.fs.mkdir(`${inBox}/from/new`);
+        },
+        remove: async () => {
+          await box.fs.remove(`${inBox}/from`);
+        },
+        rename: async () => {
+          await box.fs.rename(`${inBox}/from`, `${inBox}/${target}`);
+        },
+      }[change];
 
-      const trees = yield* Effect.all([
-        treeOf(host),
-        treeOf(`${dir}/${folder}/box`),
+      const [expected, got] = yield* Effect.all([
+        Effect.all([
+          Effect.isSuccess(onHost),
+          treeOf(host),
+          fs.exists(`${host}/from`),
+        ]),
+        Effect.all([
+          Effect.isSuccess(Effect.tryPromise(throughBox)),
+          treeOf(`${dir}/${inBox}`),
+          Effect.promise(async () => await box.fs.exists(`${inBox}/from`)),
+        ]),
       ]);
 
-      return onHost === inBox && trees[0] === trees[1];
+      return Equal.equals(expected, got);
     });
 
   it.effect.prop(
-    "renames like rename(2) on the host: it fails for a missing source and never removes the destination before it renames",
+    "renames, removes and makes folders like the host: rename fails for a missing source and never removes the destination before it renames",
     [
-      Schema.Array(Renamed).check(
+      Schema.Array(Changed).check(
         Schema.isMinLength(casesPerRun),
         Schema.isMaxLength(casesPerRun)
       ),
     ],
-    ([renamed]) =>
-      Effect.all(renamed.map(renames), { concurrency: casesPerRun }).pipe(
+    ([changed]) =>
+      Effect.all(changed.map(changes), { concurrency: casesPerRun }).pipe(
         Effect.map((held) => held.every(Boolean)),
         Effect.provide(hostWithCommands)
       ),

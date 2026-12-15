@@ -3,9 +3,15 @@ import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Dns from "effect/net/Dns";
 import type * as NetAddress from "effect/net/NetAddress";
+import * as Option from "effect/Option";
+import * as Random from "effect/Random";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { makeSharedProxy } from "../../src/proxy.ts";
@@ -16,14 +22,18 @@ import {
   echoServer,
   exchange,
   greetingServer,
-  httpServer,
   openClient,
   policyOf,
   recordingServer,
   requestStatus,
+  stalledServer,
+  twoPieceServer,
 } from "./proxy.test-utils.ts";
 
 const tcp: Listener = { _tag: "Tcp" };
+
+const resolverOf = (hosts: Readonly<Record<string, readonly string[]>>) =>
+  Effect.succeed(Result.getOrThrow(Dns.makeStatic({ hosts })));
 
 const portOf = (address: NetAddress.SocketAddress) =>
   address._tag === "UnixPathAddress" ? 0 : address.port;
@@ -43,217 +53,143 @@ const run = async <A, E>(
     program.pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer))
   );
 
+const longText = `HTTP/1.1 200 OK\r\nX-Fill: ${"a".repeat(20_000)}\r\n\r\n`;
+
+interface Ports {
+  readonly channel: number;
+  readonly closed: number;
+  readonly silent: number;
+  readonly talkative: number;
+}
+
+const framings = {
+  chunked: (data: string) => {
+    const size = data.length.toString(16);
+    const chunk = data === "" ? "" : `${size};x=1\r\n${data}\r\n`;
+
+    return {
+      body: `${chunk}0\r\nX-T: 1\r\n\r\n`,
+      header: ["Transfer-Encoding: chunked"],
+    };
+  },
+  length: (data: string) => ({
+    body: data,
+    header: [`Content-Length: ${data.length}`],
+  }),
+  none: () => ({ body: "", header: [] }),
+};
+
+type Client = Effect.Success<ReturnType<typeof openClient>>;
+
+const afterRequest = {
+  "another request": (client: Client, origin: string) =>
+    client.send(
+      `GET http://${origin}/second HTTP/1.1\r\nX-Fill: ${"a".repeat(200_000)}\r\n\r\n`
+    ),
+  "half-close": (client: Client) => client.sendAndEnd(""),
+  nothing: () => Effect.void,
+};
+
+const Exchange = Schema.Struct({
+  after: Schema.Literals(["another request", "half-close", "nothing"]),
+  cuts: Schema.Array(
+    Schema.Int.check(Schema.isBetween({ maximum: 4000, minimum: 0 }))
+  ).check(Schema.isMaxLength(4)),
+  framing: Schema.Literals(["chunked", "length", "none"]),
+  host: Schema.Literals(["127.0.0.1", "inside.test"]),
+  interim: Schema.Boolean,
+  pipelined: Schema.Boolean,
+  size: Schema.Int.check(Schema.isBetween({ maximum: 100, minimum: 0 })),
+});
+
 describe("shared proxy", () => {
-  it("tunnels an allowed CONNECT to its destination", async () => {
-    const received = await run(
-      Effect.gen(function* tunnelAllowedConnect() {
-        const echo = yield* echoServer;
-        const proxy = yield* makeSharedProxy();
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const client = yield* openClient(channel.address);
-
-        yield* client.send(connectRequest(`127.0.0.1:${echo}`));
-
-        yield* client.readHead;
-
-        yield* client.send("ping");
-
-        return yield* client.readUntil((text) => text.endsWith("ping"));
-      })
-    );
-
-    expect(received).toBe(`${established}ping`);
-  });
-
-  it("forwards a plain HTTP request without proxy headers", async () => {
-    const response =
-      "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-
-    const { port, received, requestHead } = await run(
-      Effect.gen(function* forwardPlainRequest() {
-        const upstream = yield* httpServer(response);
-        const proxy = yield* makeSharedProxy();
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-
-        const answer = yield* exchange(
-          channel.address,
+  it.live.prop(
+    "forwards a plain request and its body as they arrive, however the client sends them, no byte after it, and the response",
+    [Exchange],
+    ([{ after, cuts, framing, host, interim, pipelined, size }]) =>
+      Effect.gen(function* forwardRequest() {
+        const upstream = yield* recordingServer(
           [
-            `GET http://127.0.0.1:${upstream.port}/path?q=1 HTTP/1.1`,
-            "Host: elsewhere.example",
-            "Proxy-Authorization: Basic eA==",
-            "Proxy-Connection: keep-alive",
-            "Accept: */*",
-            "",
-            "",
-          ].join("\r\n")
+            interim ? "HTTP/1.1 100 Continue\r\n\r\n" : "",
+            "HTTP/1.1 200 OK\r\nConnection: keep-alive, X-Hop\r\nKeep-Alive: timeout=5\r\n",
+            "X-Hop: 1\r\nContent-Length: 2\r\n\r\nok",
+          ].join("")
         );
 
-        return {
-          port: upstream.port,
-          received: answer,
-          requestHead: yield* upstream.requestHead,
-        };
-      })
-    );
+        const origin = `${host}:${upstream.port}`;
 
-    expect(received).toBe(response);
+        const { body, header } = framings[framing](
+          "a\r\n0\r\n\r\n".repeat(size)
+        );
 
-    expect(requestHead).toBe(
-      [
-        "GET /path?q=1 HTTP/1.1",
-        `Host: 127.0.0.1:${port}`,
-        "Accept: */*",
-        "Connection: close",
-      ].join("\r\n")
-    );
-  });
+        const head = [
+          "POST /path?q=1 HTTP/1.1",
+          `Host: ${origin}`,
+          ...header,
+          "Connection: close",
+          "",
+          "",
+        ].join("\r\n");
 
-  it.each([
-    {
-      expected:
-        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-      name: "a keep-alive response",
-      response:
-        "HTTP/1.1 200 OK\r\nConnection: keep-alive, X-Hop\r\nKeep-Alive: timeout=5\r\nX-Hop: 1\r\nContent-Length: 2\r\n\r\nok",
-    },
-    {
-      expected:
-        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-      name: "an interim response before the final one",
-      response:
-        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok",
-    },
-  ])(
-    "tells the client that the connection closes after $name",
-    async ({ expected, response }) => {
-      const received = await run(
-        Effect.gen(function* forwardKeepAliveResponse() {
-          const upstream = yield* httpServer(response);
-          const proxy = yield* makeSharedProxy();
-          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const proxy = yield* makeSharedProxy({
+          resolver: resolverOf({ "inside.test": ["127.0.0.1"] }),
+        });
 
-          return yield* exchange(
-            channel.address,
-            `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\nConnection: keep-alive\r\n\r\n`
-          );
-        })
-      );
+        const channel = yield* proxy.attach(
+          policyOf("127.0.0.1", "inside.test"),
+          tcp
+        );
 
-      expect(received).toBe(expected);
-    }
-  );
-
-  it("answers a client that closes its sending side after a plain request", async () => {
-    const response =
-      "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-
-    const received = await run(
-      Effect.gen(function* forwardHalfClosedRequest() {
-        const upstream = yield* httpServer(response);
-        const proxy = yield* makeSharedProxy();
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
         const client = yield* openClient(channel.address);
 
-        yield* client.sendAndEnd(
-          `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
+        const first = [
+          `POST http://${origin}/path?q=1 HTTP/1.1`,
+          "Host: elsewhere.example",
+          "Proxy-Authorization: Basic eA==",
+          ...header,
+          "",
+          "",
+        ].join("\r\n");
+
+        if (pipelined) {
+          yield* client.send(
+            `${first}${body}GET http://${origin}/ HTTP/1.1\r\n\r\n`
+          );
+        } else {
+          yield* client.send(first);
+
+          yield* upstream.arrived(head.length);
+        }
+
+        const ends = [
+          ...cuts.map((cut) => cut % (body.length + 1)),
+          body.length,
+        ].toSorted((left, right) => left - right);
+
+        for (const [index, end] of pipelined ? [] : ends.entries()) {
+          yield* client.send(body.slice(ends[index - 1] ?? 0, end));
+
+          yield* upstream.arrived(head.length + end);
+        }
+
+        yield* upstream.arrived(head.length + body.length);
+
+        yield* afterRequest[after](client, origin);
+
+        yield* upstream.answer;
+
+        const continued = interim ? "HTTP/1.1 100 Continue\r\n\r\n" : "";
+
+        return Equal.equals(
+          [yield* upstream.received, yield* client.readAll],
+          [
+            head + body,
+            `${continued}HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok`,
+          ]
         );
-
-        return yield* client.readAll;
-      })
-    );
-
-    expect(received).toBe(response);
-  });
-
-  it.each([
-    { body: "", framing: [], name: "a request without a body", pieces: [] },
-    {
-      body: "hello",
-      framing: ["Content-Length: 5"],
-      name: "a Content-Length body",
-      pieces: ["hel", "lo"],
-    },
-    {
-      body: "5;x=1\r\nhello\r\n0\r\nX-T: 1\r\n\r\n",
-      framing: ["Transfer-Encoding: chunked"],
-      name: "a chunked body",
-      pieces: ["5;x=1\r\nhel", "lo\r\n0\r\nX-T: 1\r", "\n\r\n"],
-    },
-  ])(
-    "forwards $name and no byte the client sends after it",
-    async ({ body, framing, pieces }) => {
-      const response =
-        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-
-      let expected = "";
-
-      const { forwarded, received } = await run(
-        Effect.gen(function* forwardOneRequest() {
-          const upstream = yield* recordingServer(
-            response,
-            (text) => text.length >= expected.length
-          );
-
-          expected = [
-            "POST /first HTTP/1.1",
-            `Host: 127.0.0.1:${upstream.port}`,
-            ...framing,
-            "Connection: close",
-            "",
-            body,
-          ].join("\r\n");
-
-          const proxy = yield* makeSharedProxy();
-          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-
-          const answer = yield* Effect.scoped(
-            Effect.gen(function* sendPipelined() {
-              const client = yield* openClient(channel.address);
-
-              for (const piece of [
-                [
-                  `POST http://127.0.0.1:${upstream.port}/first HTTP/1.1`,
-                  ...framing,
-                  "",
-                  "",
-                ].join("\r\n"),
-                ...pieces,
-                `GET http://127.0.0.1:${upstream.port}/second HTTP/1.1\r\nProxy-Authorization: Basic eA==\r\n\r\n`,
-              ]) {
-                yield* client.send(piece);
-              }
-
-              return yield* client.readAll;
-            })
-          );
-
-          return { forwarded: yield* upstream.received, received: answer };
-        })
-      );
-
-      expect({ forwarded, received }).toStrictEqual({
-        forwarded: expected,
-        received: response,
-      });
-    }
+      }).pipe(Effect.scoped),
+    { arbitrary: { runs: 40 } }
   );
-
-  it("answers 400 to a malformed chunked body", async () => {
-    const status = await run(
-      Effect.gen(function* refuseMalformedBody() {
-        const upstream = yield* recordingServer("", () => false);
-        const proxy = yield* makeSharedProxy();
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-
-        return yield* requestStatus(
-          channel.address,
-          `POST http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\nhello\r\n0\r\n\r\n`
-        );
-      })
-    );
-
-    expect(status).toBe(400);
-  });
 
   it("passes the client's half-close through a tunnel and keeps the reply", async () => {
     const received = await run(
@@ -263,11 +199,9 @@ describe("shared proxy", () => {
         const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
         const client = yield* openClient(channel.address);
 
-        yield* client.send(connectRequest(`127.0.0.1:${echo}`));
+        const request = connectRequest(`127.0.0.1:${echo}`);
 
-        yield* client.readHead;
-
-        yield* client.sendAndEnd("ping");
+        yield* client.sendAndEnd(`${request}ping`);
 
         return yield* client.readAll;
       })
@@ -302,66 +236,142 @@ describe("shared proxy", () => {
 
   it.each([
     {
-      allow: ["example.com"],
-      expected: 403,
+      expected: "403 Forbidden",
       name: "a host that is not on the allow-list",
-      request: (echo: number) => connectRequest(`127.0.0.1:${echo}`),
+      request: () => connectRequest("example.org:443"),
     },
     {
-      allow: ["localhost"],
-      expected: 403,
-      name: "an allowed name that resolves to a loopback address",
-      request: (echo: number) => connectRequest(`localhost:${echo}`),
-    },
-    {
-      allow: ["*.example.com"],
-      expected: 403,
-      name: "a plain request to an address that is not listed",
-      request: (echo: number) =>
-        `GET http://127.0.0.1:${echo}/ HTTP/1.1\r\n\r\n`,
-    },
-    {
-      allow: ["example.com"],
-      expected: 400,
-      name: "a request without an absolute URI",
-      request: () => "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n",
-    },
-    {
-      allow: ["example.com"],
-      expected: 431,
-      name: "a request head above the size limit",
+      expected: "403 Forbidden",
+      name: "a client that still sends its body",
       request: () =>
-        `GET http://example.com/ HTTP/1.1\r\nX-Fill: ${"a".repeat(20_000)}\r\n\r\n`,
+        `POST http://example.org/ HTTP/1.1\r\nContent-Length: 1000000\r\n\r\n${"a".repeat(1_000_000)}`,
     },
-  ])("answers $name with $expected", async ({ allow, expected, request }) => {
-    const status = await run(
+    {
+      expected: "403 Forbidden",
+      name: "an allowed name with an address that is not public",
+      request: ({ silent }) => connectRequest(`inside.test:${silent}`),
+    },
+    {
+      expected: "403 Forbidden",
+      name: "an allowed name with one local address and the port of a channel",
+      request: ({ channel }) => connectRequest(`mixed.test:${channel}`),
+    },
+    {
+      expected: "502 Bad Gateway",
+      name: "an allowed name without an address",
+      request: () => connectRequest("missing.test:443"),
+    },
+    {
+      expected: "502 Bad Gateway",
+      name: "a destination that refuses the connection",
+      request: ({ closed }) => connectRequest(`127.0.0.1:${closed}`),
+    },
+    {
+      expected: "502 Bad Gateway",
+      name: "a response head above the size limit",
+      request: ({ talkative }) =>
+        `GET http://127.0.0.1:${talkative}/ HTTP/1.1\r\n\r\n`,
+    },
+    {
+      expected: "400 Bad Request",
+      name: "a request without an absolute URI",
+      request: () => "GET / HTTP/1.1\r\nHost: inside.test\r\n\r\n",
+    },
+    {
+      expected: "400 Bad Request",
+      name: "a malformed chunked body",
+      request: ({ silent }) =>
+        `POST http://127.0.0.1:${silent}/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\nhello`,
+    },
+    {
+      expected: "400 Bad Request",
+      name: "a body that ends early",
+      request: ({ silent }) =>
+        `POST http://127.0.0.1:${silent}/ HTTP/1.1\r\nContent-Length: 5\r\n\r\nhell`,
+    },
+    {
+      expected: "431 Request Header Fields Too Large",
+      name: "a request head above the size limit",
+      request: () => `GET ${longText}`,
+    },
+  ] satisfies {
+    expected: string;
+    name: string;
+    request: (ports: Ports) => string;
+  }[])("answers $name with $expected", async ({ expected, request }) => {
+    const answer = await run(
       Effect.gen(function* refuseRequest() {
-        const echo = yield* echoServer;
-        const proxy = yield* makeSharedProxy();
-        const channel = yield* proxy.attach(policyOf(...allow), tcp);
+        const silent = yield* recordingServer("");
+        const talkative = yield* recordingServer(longText);
 
-        return yield* requestStatus(channel.address, request(echo));
+        yield* talkative.answer;
+
+        const proxy = yield* makeSharedProxy({
+          resolver: resolverOf({
+            "inside.test": ["127.0.0.1", "::1"],
+            "mixed.test": ["127.0.0.1", "2.5.0.1"],
+          }),
+        });
+
+        const channel = yield* proxy.attach(
+          policyOf("*.test", "127.0.0.1"),
+          tcp
+        );
+
+        const client = yield* openClient(channel.address);
+
+        yield* client.sendAndEnd(
+          request({
+            channel: portOf(channel.address),
+            closed: yield* closedPort,
+            silent: silent.port,
+            talkative: talkative.port,
+          })
+        );
+
+        return yield* client.readAll;
       })
     );
 
-    expect(status).toBe(expected);
+    const [head = "", body = ""] = answer.split("\r\n\r\n");
+
+    expect(head.split("\r\n")).toStrictEqual([
+      `HTTP/1.1 ${expected}`,
+      "Content-Type: text/plain; charset=utf-8",
+      `Content-Length: ${body.length}`,
+      "Connection: close",
+    ]);
+
+    expect(body).toMatch(/^\S.*\n$/u);
   });
 
-  it("answers 502 when the destination refuses the connection", async () => {
-    const status = await run(
-      Effect.gen(function* refuseUnreachable() {
-        const port = yield* closedPort;
+  it("finishes a response that started before the client ended its upload early, and writes no second one", async () => {
+    const received = await run(
+      Effect.gen(function* endUploadEarly() {
+        const upstream = yield* twoPieceServer(
+          "HTTP/1.1 413 Content Too Large\r\nContent-Length: 10\r\n\r\nfirst",
+          "final"
+        );
+
         const proxy = yield* makeSharedProxy();
         const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const client = yield* openClient(channel.address);
 
-        return yield* requestStatus(
-          channel.address,
-          connectRequest(`127.0.0.1:${port}`)
+        yield* client.send(
+          `POST http://127.0.0.1:${upstream}/ HTTP/1.1\r\nContent-Length: 100\r\n\r\nbody`
         );
+
+        yield* client.readUntil((text) => text.endsWith("first"));
+
+        yield* client.sendAndEnd("");
+
+        return yield* client.readAll;
       })
     );
 
-    expect(status).toBe(502);
+    expect(received).toBe(
+      "HTTP/1.1 413 Content Too Large\r\nContent-Length: 10\r\nConnection: close\r\n\r\nfirstfinal"
+    );
   });
 
   it("answers 408 to a client that never finishes its request head", async () => {
@@ -378,6 +388,28 @@ describe("shared proxy", () => {
     );
 
     expect(status).toBe(408);
+  });
+
+  it("serves the next client after one that sends nothing", async () => {
+    const status = await run(
+      Effect.gen(function* connectTwice() {
+        const echo = yield* echoServer;
+        const proxy = yield* makeSharedProxy();
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const silent = yield* openClient(channel.address);
+
+        yield* silent.sendAndEnd("");
+
+        yield* silent.readAll;
+
+        return yield* requestStatus(
+          channel.address,
+          connectRequest(`127.0.0.1:${echo}`)
+        );
+      })
+    );
+
+    expect(status).toBe(200);
   });
 
   it("applies the policy of the channel a request arrives on", async () => {
@@ -444,6 +476,38 @@ describe("shared proxy", () => {
       expect(reconnect).toBe("");
     }
   );
+
+  it("closes a tunnel whose destination does not read when the sandbox is removed", async () => {
+    const closed = await run(
+      Effect.gen(function* removeStalledSandbox() {
+        const stalled = yield* stalledServer;
+        const proxy = yield* makeSharedProxy();
+        const sandbox = yield* Scope.make();
+
+        const channel = yield* Scope.provide(
+          proxy.attach(policyOf("127.0.0.1"), tcp),
+          sandbox
+        );
+
+        const client = yield* openClient(channel.address);
+
+        yield* client.send(connectRequest(`127.0.0.1:${stalled.port}`));
+
+        yield* client
+          .send("a".repeat(8_000_000))
+          .pipe(
+            Effect.timeoutOption("300 millis"),
+            Effect.repeat({ until: Option.isNone })
+          );
+
+        yield* Scope.close(sandbox, Exit.void);
+
+        return yield* Effect.timeoutOption(stalled.closed, "2 seconds");
+      })
+    );
+
+    expect(closed).toStrictEqual(Option.some(true));
+  });
 
   it("runs while any sandbox is attached and stops after the last", async () => {
     const observed = await run(
@@ -517,10 +581,20 @@ describe("shared proxy", () => {
     expect(taken).toBe("refused");
   });
 
-  it("keeps the ports of only the most recent closed channels, so a later channel may take an older one", async () => {
+  it("keeps the ports of only the most recent closed channels, so another program may take an older one", async () => {
     const result = await run(
       Effect.gen(function* releaseOldPorts() {
-        const wanted: number[] = [];
+        const belowEphemeralPorts = yield* Random.nextIntBetween(
+          10_000,
+          30_000
+        ).pipe(
+          Effect.repeat({
+            until: (port) =>
+              Effect.map(listenOn(port), (outcome) => outcome === "taken"),
+          })
+        );
+
+        const wanted = [belowEphemeralPorts];
 
         const proxy = yield* makeSharedProxy({
           listen: () =>
@@ -554,6 +628,10 @@ describe("shared proxy", () => {
           laterChannels += 1;
         }
 
+        const open = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const request = connectRequest(`127.0.0.1:${first}`);
+        const status = yield* requestStatus(open.address, request);
+
         wanted.push(first);
 
         const later = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
@@ -561,10 +639,11 @@ describe("shared proxy", () => {
         return {
           kept: laterChannels > 0 && laterChannels < 1000,
           reused: portOf(later.address) === first,
+          status,
         };
       })
     );
 
-    expect(result).toStrictEqual({ kept: true, reused: true });
+    expect(result).toStrictEqual({ kept: true, reused: true, status: 502 });
   });
 });

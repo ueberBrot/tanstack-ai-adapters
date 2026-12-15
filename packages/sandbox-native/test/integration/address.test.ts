@@ -6,210 +6,88 @@ import { isPublicAddress } from "../../src/address.ts";
 
 const Octet = Schema.Int.check(Schema.isBetween({ maximum: 255, minimum: 0 }));
 
-const Segment = Schema.Int.check(
-  Schema.isBetween({ maximum: 0xff_ff, minimum: 0 })
-);
-
 const Ipv4 = Schema.Tuple([Octet, Octet, Octet, Octet]);
 
-const Ipv6 = Schema.Tuple([
-  Segment,
-  Segment,
-  Segment,
-  Segment,
-  Segment,
-  Segment,
-  Segment,
-  Segment,
-]);
+const isPublic = (address: string) =>
+  isPublicAddress(NetAddress.ipFromStringUnsafe(address));
 
-const ipv4 = (octets: readonly number[]) =>
-  NetAddress.ipFromStringUnsafe(octets.join("."));
+const specialPurpose = [
+  "0.0.0.0 to 0.255.255.255",
+  "10.0.0.0 to 10.255.255.255",
+  "100.64.0.0 to 100.127.255.255",
+  "127.0.0.0 to 127.255.255.255",
+  "169.254.0.0 to 169.254.255.255",
+  "172.16.0.0 to 172.31.255.255",
+  "192.0.0.0 to 192.0.0.255",
+  "192.0.2.0 to 192.0.2.255",
+  "192.88.99.0 to 192.88.99.255",
+  "192.168.0.0 to 192.168.255.255",
+  "198.18.0.0 to 198.19.255.255",
+  "198.51.100.0 to 198.51.100.255",
+  "203.0.113.0 to 203.0.113.255",
+  "224.0.0.0 to 239.255.255.255",
+  "240.0.0.0 to 255.255.255.255",
+  ":: to 1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2001:: to 2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2001:db8:: to 2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2002:: to 2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "3fff:: to 3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "4000:: to ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+];
 
-const ipv6 = (segments: readonly number[]) =>
-  NetAddress.ipFromStringUnsafe(
-    segments.map((segment) => segment.toString(16)).join(":")
+const otherForms =
+  "::1 ::7f00:1 ::101:101 ::fffe:101:101 ::ffff:0:7f00:1 64:ff9b::1:101:101 64:ff9b:1::1 2002:101:101::1 fc00::1 fe80::1 ff02::1".split(
+    " "
   );
 
-const mappedPrefix = [0, 0, 0, 0, 0, 0xff_ff];
+const between = [
+  "1.0.0.0 to 9.255.255.255",
+  "11.0.0.0 to 100.63.255.255",
+  "100.128.0.0 to 126.255.255.255",
+  "128.0.0.0 to 169.253.255.255",
+  "169.255.0.0 to 172.15.255.255",
+  "172.32.0.0 to 191.255.255.255",
+  "192.0.1.0 to 192.0.1.255",
+  "192.0.3.0 to 192.88.98.255",
+  "192.88.100.0 to 192.167.255.255",
+  "192.169.0.0 to 198.17.255.255",
+  "198.20.0.0 to 198.51.99.255",
+  "198.51.101.0 to 203.0.112.255",
+  "203.0.114.0 to 223.255.255.255",
+  "2000:: to 2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2001:200:: to 2001:db7:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2001:db9:: to 2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "2003:: to 3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  "3fff:1000:: to 3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+];
 
-const nat64Prefix = [0x64, 0xff_9b, 0, 0, 0, 0];
-
-const hasPrefix = (segments: readonly number[], prefix: readonly number[]) =>
-  prefix.every((segment, index) => segments[index] === segment);
-
-const lastOctets = (segments: readonly number[]) =>
-  segments
-    .slice(6)
-    .flatMap((segment) => [Math.floor(segment / 0x1_00), segment % 0x1_00]);
-
-const ipv4Ranges = [
-  { name: "0.0.0.0/8, this network", place: (o) => [0, o[1], o[2], o[3]] },
-  { name: "10.0.0.0/8, private", place: (o) => [10, o[1], o[2], o[3]] },
-  {
-    name: "100.64.0.0/10, shared address space",
-    place: (o) => [100, 64 + (o[1] % 64), o[2], o[3]],
-  },
-  { name: "127.0.0.0/8, loopback", place: (o) => [127, o[1], o[2], o[3]] },
-  {
-    name: "169.254.0.0/16, link-local and cloud metadata",
-    place: (o) => [169, 254, o[2], o[3]],
-  },
-  {
-    name: "172.16.0.0/12, private",
-    place: (o) => [172, 16 + (o[1] % 16), o[2], o[3]],
-  },
-  {
-    name: "192.168.0.0/16, private",
-    place: (o) => [192, 168, o[2], o[3]],
-  },
-  {
-    name: "224.0.0.0/3, multicast, reserved and broadcast",
-    place: (o) => [224 + (o[0] % 32), o[1], o[2], o[3]],
-  },
-] satisfies {
-  name: string;
-  place: (octets: readonly [number, number, number, number]) => number[];
-}[];
-
-const ipv6Ranges = [
-  {
-    name: "fc00::/7, unique local",
-    place: ([first, ...rest]) => [0xfc_00 + (first % 0x2_00), ...rest],
-  },
-  {
-    name: "fe80::/10, link-local",
-    place: ([first, ...rest]) => [0xfe_80 + (first % 0x40), ...rest],
-  },
-  {
-    name: "ff00::/8, multicast",
-    place: ([first, ...rest]) => [0xff_00 + (first % 0x1_00), ...rest],
-  },
-] satisfies {
-  name: string;
-  place: (segments: readonly [number, ...number[]]) => number[];
-}[];
+const ends = (ranges: readonly string[]) =>
+  ranges.flatMap((range) => range.split(" to "));
 
 describe("public addresses", () => {
-  for (const { name, place } of ipv4Ranges) {
-    it.prop(
-      `refuses every address in ${name}`,
-      [Ipv4],
-      ([octets]) => !isPublicAddress(ipv4(place(octets)))
+  it("refuses the first and the last address of every special-purpose range, and the IPv6 forms that lead to one", () => {
+    expect(
+      [...ends(specialPurpose), ...otherForms].filter(isPublic)
+    ).toStrictEqual([]);
+  });
+
+  it("accepts the addresses next to a special-purpose range", () => {
+    expect(ends(between).filter((address) => !isPublic(address))).toStrictEqual(
+      []
     );
-  }
-
-  for (const { name, place } of ipv6Ranges) {
-    it.prop(
-      `refuses every address in ${name}`,
-      [Ipv6],
-      ([segments]) => !isPublicAddress(ipv6(place(segments)))
-    );
-  }
-
-  it.prop(
-    "refuses every IPv6 address outside 2000::/3 unless it embeds a public IPv4 address",
-    [Ipv6],
-    ([[first, ...rest]]) => {
-      const head = first % 0xc0_00;
-      const segments = [head < 0x20_00 ? head : head + 0x20_00, ...rest];
-
-      const embedsIpv4 =
-        hasPrefix(segments, mappedPrefix) || hasPrefix(segments, nat64Prefix);
-
-      return (
-        isPublicAddress(ipv6(segments)) ===
-        (embedsIpv4 && isPublicAddress(ipv4(lastOctets(segments))))
-      );
-    }
-  );
+  });
 
   it.prop(
     "classifies an IPv4 address the same inside IPv4-mapped and NAT64 IPv6",
     [Ipv4],
     ([octets]) => {
-      const expected = isPublicAddress(ipv4(octets));
+      const address = octets.join(".");
+      const expected = isPublic(address);
 
       return (
-        isPublicAddress(
-          NetAddress.ipFromStringUnsafe(`::ffff:${octets.join(".")}`)
-        ) === expected &&
-        isPublicAddress(
-          NetAddress.ipFromStringUnsafe(`64:ff9b::${octets.join(".")}`)
-        ) === expected
+        isPublic(`::ffff:${address}`) === expected &&
+        isPublic(`64:ff9b::${address}`) === expected
       );
     }
   );
-
-  it.each([
-    { address: ipv4([1, 1, 1, 1]), expected: true, name: "Cloudflare DNS" },
-    { address: ipv4([151, 101, 1, 69]), expected: true, name: "a CDN host" },
-    {
-      address: ipv6([0x26_06, 0x47_00, 0x47_00, 0, 0, 0, 0, 0x11_11]),
-      expected: true,
-      name: "Cloudflare DNS over IPv6",
-    },
-    {
-      address: ipv6([0x20_01, 0x48_60, 0x48_60, 0, 0, 0, 0, 0x88_88]),
-      expected: true,
-      name: "Google DNS over IPv6",
-    },
-    {
-      address: ipv6([0, 0, 0, 0, 0, 0, 0, 1]),
-      expected: false,
-      name: "the IPv6 loopback",
-    },
-    {
-      address: ipv6([0, 0, 0, 0, 0, 0, 0, 0]),
-      expected: false,
-      name: "the IPv6 unspecified address",
-    },
-    {
-      address: ipv4([255, 255, 255, 255]),
-      expected: false,
-      name: "the IPv4 broadcast address",
-    },
-    {
-      address: ipv6([0x20_01, 0xd_b8, 0, 0, 0, 0, 0, 1]),
-      expected: false,
-      name: "an IPv6 documentation address",
-    },
-    {
-      address: ipv6([0, 0, 0, 0, 0xff_ff, 0, 0x7f_00, 1]),
-      expected: false,
-      name: "an IPv4-translated loopback address",
-    },
-    {
-      address: ipv6([0, 0, 0, 0, 0, 0, 0x7f_00, 1]),
-      expected: false,
-      name: "an IPv4-compatible loopback address",
-    },
-    {
-      address: ipv6([0, 0, 0, 0, 0, 0, 0x1_01, 0x1_01]),
-      expected: false,
-      name: "an IPv4-compatible public address",
-    },
-    {
-      address: ipv6([0x40_00, 0, 0, 0, 0, 0, 0, 1]),
-      expected: false,
-      name: "an address outside 2000::/3",
-    },
-    {
-      address: ipv6([0x20_01, 0, 0, 0, 0, 0, 0x7f_00, 1]),
-      expected: false,
-      name: "a Teredo address",
-    },
-    {
-      address: ipv6([0x20_02, 0x7f_00, 1, 0, 0, 0, 0, 1]),
-      expected: false,
-      name: "a 6to4 address",
-    },
-    {
-      address: ipv6([0x3f_ff, 0, 0, 0, 0, 0, 0, 1]),
-      expected: false,
-      name: "an address in the 3fff::/20 documentation range",
-    },
-  ])("classifies $name as public: $expected", ({ address, expected }) => {
-    expect(isPublicAddress(address)).toBe(expected);
-  });
 });
