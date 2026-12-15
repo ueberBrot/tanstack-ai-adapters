@@ -132,7 +132,7 @@ const direct = (world: World) => ({
   removeOnDestroy: true,
 });
 
-const copyName = "tanstack-seatbelt-Copy01";
+const copyName = "tanstack-sandbox-Copy01";
 
 const keepFile = (world: World) => [`${world.d1}/keep`];
 

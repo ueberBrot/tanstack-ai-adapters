@@ -137,7 +137,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
       );
 
       expect(
-        workspace.startsWith(`${realTemp}/tanstack-seatbelt-`)
+        workspace.startsWith(`${realTemp}/tanstack-sandbox-`)
       ).toBeTruthy();
     } finally {
       await box.destroy();
@@ -412,7 +412,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
       Effect.gen(function* makeDecoys() {
         const fs = yield* FileSystem.FileSystem;
         const foreign = `${baseDir}/keep-me`;
-        const linked = `${baseDir}/tanstack-seatbelt-Link01`;
+        const linked = `${baseDir}/tanstack-sandbox-Link01`;
 
         yield* fs.makeDirectory(foreign, { recursive: true });
 
@@ -422,8 +422,8 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
           elsewhere.id,
           foreign,
           linked,
-          `${baseDir}/tanstack-seatbelt-AbC123/../keep-me`,
-          "tanstack-seatbelt-AbC123",
+          `${baseDir}/tanstack-sandbox-AbC123/../keep-me`,
+          "tanstack-sandbox-AbC123",
         ];
       })
     );

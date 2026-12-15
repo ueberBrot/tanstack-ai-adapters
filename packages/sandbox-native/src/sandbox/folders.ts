@@ -9,7 +9,7 @@ import { Platform } from "./platform.ts";
 import { withCanonicalParent } from "./workspace.ts";
 
 export const sandboxFolderName = {
-  prefix: "tanstack-seatbelt-",
+  prefix: "tanstack-sandbox-",
   randomLength: 6,
 };
 

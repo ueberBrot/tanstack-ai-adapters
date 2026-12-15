@@ -110,14 +110,14 @@ describe("the Seatbelt profile", () => {
 
 const FolderName = Schema.Literals([
   "work",
-  "tanstack-seatbelt-Ab12Cd",
+  "tanstack-sandbox-Ab12Cd",
   "TANSTACK-SEATBELT-ab12cd",
-  "tanstack-seatbelt-Ab12C",
-  "tanstack-seatbelt-Ab12Cd7",
+  "tanstack-sandbox-Ab12C",
+  "tanstack-sandbox-Ab12Cd7",
 ]);
 
 const isSandboxFolderName = (name: string) =>
-  /^tanstack-seatbelt-[\da-z]{6}$/iu.test(name);
+  /^tanstack-sandbox-[\da-z]{6}$/iu.test(name);
 
 const NamesCase = Schema.Tuple([
   Schema.Array(FolderName).check(Schema.isMaxLength(2)),

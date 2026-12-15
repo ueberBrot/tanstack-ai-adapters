@@ -331,7 +331,7 @@ describe.skipIf(!onMacos)(
       const { writable } = foldersFor("named");
 
       const baseDir = `${writable}/boxes`;
-      const plugin = `${root}/named/code/tanstack-seatbelt-plugin`;
+      const plugin = `${root}/named/code/tanstack-sandbox-plugin`;
 
       await makeFolders(baseDir, plugin);
 
