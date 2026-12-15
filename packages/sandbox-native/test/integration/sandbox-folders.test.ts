@@ -655,7 +655,17 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         await failCreate(p, b);
       },
       createInDir: async ({ p }) => {
-        if (mounts[p] !== "dir-remove" || (await dirOf()) === "Removed") {
+        if (!mounts[p].startsWith("dir") || (await dirOf()) === "Removed") {
+          return;
+        }
+
+        if (mounts[p] === "dir-keep") {
+          const inDir = providerOf(mounts[p], { baseDir: `${root}/d1/boxes` });
+
+          const box = await inDir.create({});
+
+          await expect(box.destroy()).resolves.toBeUndefined();
+
           return;
         }
 
@@ -1356,13 +1366,16 @@ describe.skipIf(!onMacos)(
       ).resolves.toStrictEqual(matches);
     });
 
-    it("refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, and makes nothing there", async () => {
+    it("refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, makes nothing there, and makes dir again once destroy() removed it", async () => {
       await expect(
         runAgainstSpec({
           ops: [
             { _tag: "createInDir", p: "p1" },
+            { _tag: "createInDir", p: "p2" },
             { _tag: "create", abort: "none", p: "p1" },
             { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+            { _tag: "create", abort: "none", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b2", p: "p1" },
           ],
           options: { p1: "dir-remove", p2: "dir-keep" },
         })
