@@ -108,6 +108,15 @@ export const resumableRecord = Effect.fnUntraced(function* findResumable(
     : Option.none<SandboxRecord>();
 });
 
+const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
+  root,
+  rootFolder,
+}: SandboxRecord) {
+  if (Option.contains(yield* folderIdentity(root), rootFolder)) {
+    yield* removeFolders([root]);
+  }
+});
+
 export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   config: SeatbeltConfig,
   base: BaseFolder,
@@ -127,7 +136,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     return;
   }
 
-  const { home, root, temp, workspace } = yield* foldersOf(
+  const { home, temp, workspace } = yield* foldersOf(
     record.root,
     Option.some(record.workspace)
   );
@@ -140,11 +149,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
 
   if (whole && record.mount === "Direct" && record.removeOnDestroy) {
     yield* removeFolders([workspace]);
-
-    if (!Option.contains(yield* folderIdentity(root), record.rootFolder)) {
-      return;
-    }
   }
 
-  yield* removeFolders([root]);
+  yield* removeRoot(record);
 });
