@@ -103,6 +103,17 @@ export default defineConfig({
         },
       },
       {
+        files: ["packages/**"],
+        rules: {
+          "landmines/colocated-tests": "off",
+          "landmines/test-dir-only-cross-functional": "off",
+          "unicorn/filename-case": [
+            "error",
+            { cases: { camelCase: true, kebabCase: true, pascalCase: true } },
+          ],
+        },
+      },
+      {
         files: processEnvWriters,
         rules: { "no-restricted-properties": ["error", ...hostGlobals] },
       },
