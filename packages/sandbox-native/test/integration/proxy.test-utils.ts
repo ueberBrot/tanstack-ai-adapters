@@ -5,10 +5,11 @@ import * as Effect from "effect/Effect";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
 
 import { parseHostPattern } from "../../src/policy.ts";
-import { copyAll, readHead, untilClosed } from "../../src/stream.ts";
+import { concatBytes, copyAll, untilClosed } from "../../src/stream.ts";
 import type { Pull } from "../../src/stream.ts";
 
 export const policyOf = (...entries: string[]) => ({
@@ -97,58 +98,46 @@ export const greetingServer = (greeting: string) =>
     return { port, received: Deferred.await(received) };
   });
 
-export const recordingServer = (
-  response: string,
-  answerAfter: (text: string) => boolean
-) =>
+export const recordingServer = (response: string) =>
   Effect.gen(function* startRecordingServer() {
     const received = yield* Deferred.make<string>();
+    const answer = yield* Deferred.make<boolean>();
+    let text = "";
 
     const port = yield* listen((pull, _writer, socket) =>
       Effect.gen(function* record() {
-        const decoder = new TextDecoder();
-        let text = "";
+        yield* Effect.forkScoped(
+          Deferred.await(answer).pipe(
+            Effect.andThen(sendAndEnd(socket, response))
+          )
+        );
 
-        while (!answerAfter(text)) {
+        for (;;) {
           const chunks = yield* pull;
 
           if (Option.isNone(chunks)) {
             break;
           }
 
-          for (const chunk of chunks.value) {
-            text += decoder.decode(chunk, { stream: true });
-          }
+          text += new TextDecoder().decode(concatBytes(chunks.value));
         }
 
-        yield* sendAndEnd(socket, response);
-
-        yield* Deferred.succeed(received, text + (yield* readText(pull)));
-      })
+        yield* Deferred.succeed(received, text);
+      }).pipe(Effect.scoped)
     );
 
-    return { port, received: Deferred.await(received) };
-  });
-
-export const httpServer = (response: string) =>
-  Effect.gen(function* startHttpServer() {
-    const requestHead = yield* Deferred.make<string>();
-
-    const port = yield* listen((pull, writer) =>
-      readHead(pull, 65_536).pipe(
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.void,
-            onSome: ({ head }) =>
-              Deferred.succeed(requestHead, head).pipe(
-                Effect.andThen(writer.write(response))
-              ),
+    return {
+      answer: Deferred.succeed(answer, true),
+      arrived: (length: number) =>
+        Effect.sync(() => text.length).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 millis"),
+            until: (arrived) => arrived >= length,
           })
-        )
-      )
-    );
-
-    return { port, requestHead: Deferred.await(requestHead) };
+        ),
+      received: Deferred.await(received),
+      port,
+    };
   });
 
 export const closedPort = Effect.scoped(

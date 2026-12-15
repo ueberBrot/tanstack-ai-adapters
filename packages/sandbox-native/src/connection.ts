@@ -330,15 +330,13 @@ const handle = Effect.fnUntraced(function* handle(
 
   yield* sendRequest(pull, upstream.socket, request, rest).pipe(
     Effect.raceFirst(
-      Effect.scoped(
-        client.writer.pipe(
-          Effect.flatMap((writer) =>
-            relayResponse(
-              upstream.pull,
-              writer,
-              context.limits.maxHeadBytes,
-              new Uint8Array()
-            )
+      client.writer.pipe(
+        Effect.flatMap((writer) =>
+          relayResponse(
+            upstream.pull,
+            writer,
+            context.limits.maxHeadBytes,
+            new Uint8Array()
           )
         )
       )
