@@ -524,8 +524,8 @@ const observe = (
         )
       );
     },
-    connectHostSocket: async (box: Box) => {
-      const socket = [dir, "daemon.sock"].join("/");
+    connectHostSocket: async (box: Box, folder: string) => {
+      const socket = `${folder}/daemon.sock`;
 
       const daemon = await startUpstream(socket, "daemon");
 
@@ -748,7 +748,7 @@ describe.skipIf(process.platform !== "darwin")(
       try {
         await run.create("b1");
 
-        await run.create("b2");
+        await run.create("b2", false, "p2");
 
         await run.tunnel("b1", "h1", "b2");
 
@@ -846,12 +846,12 @@ describe.skipIf(process.platform !== "darwin")(
       }
     });
 
-    it("keeps a filesystem.denyWrite file in dir from sandbox.fs, and a unix socket of a host program in dir from a command", async () => {
+    it("keeps a filesystem.denyWrite file in dir from sandbox.fs, and a unix socket of a host program in dir or in a filesystem.allowWrite entry from a command", async () => {
       const upstreams = await bothUpstreams();
 
       const kept = await makeKept();
 
-      const dir = `${kept}/dir`;
+      const dir = await makeKept();
 
       const run = observe(upstreams, kept, dir);
 
@@ -862,7 +862,9 @@ describe.skipIf(process.platform !== "darwin")(
 
         await run.fsWriteDenied("b1");
 
-        await run.connectHostSocket("b1");
+        await run.connectHostSocket("b1", dir);
+
+        await run.connectHostSocket("b1", kept);
 
         await run.destroy("b1");
 
@@ -871,10 +873,12 @@ describe.skipIf(process.platform !== "darwin")(
         await closeUpstreams(upstreams);
 
         await removeKept(kept);
+
+        await removeKept(dir);
       }
     });
 
-    it("keeps a command of one provider out of the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite, so resume() gives no network", async () => {
+    it("keeps a command of one provider out of the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite, so resume() gives a sandbox the network it had", async () => {
       const upstreams = await bothUpstreams();
 
       const kept = await makeKept();
@@ -895,6 +899,12 @@ describe.skipIf(process.platform !== "darwin")(
         await run.resume("b2");
 
         await run.destroy("b2");
+
+        await run.destroy("b1");
+
+        await run.resume("b1");
+
+        await run.request("b1", "h1", "b1");
 
         await run.destroy("b1");
 

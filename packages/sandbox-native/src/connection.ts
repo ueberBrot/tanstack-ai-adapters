@@ -21,7 +21,7 @@ import {
   parseRequestHead,
 } from "./request.ts";
 import type { Destination, ProxyRequest } from "./request.ts";
-import { isReservedPort } from "./reserved-ports.ts";
+import { reservedPorts } from "./reserved-ports.ts";
 import {
   concatBytes,
   copyAll,
@@ -158,7 +158,7 @@ const resolve = Effect.fnUntraced(function* resolve(
       : yield* lookup(context, host.name);
 
   if (
-    isReservedPort(port) &&
+    reservedPorts.has(port) &&
     addresses.some((address) => !isPublicAddress(address))
   ) {
     return yield* new Refusal({

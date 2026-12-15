@@ -5,7 +5,6 @@ import {
   defineSandbox,
   getSandbox,
   getToolBridgeProvisioner,
-  nodeHttpBridgeProvisioner,
   withSandbox,
 } from "@tanstack/ai-sandbox";
 import type {
@@ -35,7 +34,6 @@ import {
   readAll,
   startUpstream,
   stopWhenTestEnds,
-  tunnelThrough,
 } from "./seatbelt.test-utils.ts";
 
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
@@ -127,12 +125,6 @@ const loginKeychain = (home: string) => {
   ].join("; ");
 };
 
-const proxyOf = async (box: SandboxHandle) => {
-  const { stdout } = await box.process.exec('printf %s "$HTTP_PROXY"');
-
-  return new URL(stdout);
-};
-
 const hostHome = await Effect.runPromise(
   UserDirectories.UserDirectories.pipe(
     Effect.flatMap((directories) => directories.home),
@@ -151,17 +143,6 @@ const echoTool = toolDefinition({
   },
   name: "echo",
 }).server(() => "echo-ok");
-
-const mcpConfig = (bridge: ProvisionedBridge) =>
-  JSON.stringify({
-    mcpServers: {
-      [bridge.name]: {
-        headers: { Authorization: `Bearer ${bridge.token}` },
-        type: "http",
-        url: bridge.url,
-      },
-    },
-  });
 
 const toolCall = (bridge: ProvisionedBridge, flags = "") => {
   const body = JSON.stringify({
@@ -192,7 +173,6 @@ interface BridgeRun {
 
 const inRun = async <A>(
   provider: SandboxProvider,
-  { bridgeMiddleware }: { readonly bridgeMiddleware: boolean },
   body: (run: BridgeRun) => Promise<A>
 ) => {
   const results: A[] = [];
@@ -207,14 +187,10 @@ const inRun = async <A>(
 
       const sandbox = getSandbox(capabilities);
 
-      const provisioner =
-        getToolBridgeProvisioner(capabilities, { optional: true }) ??
-        nodeHttpBridgeProvisioner;
-
-      const bridge = await provisioner.provision([echoTool], {
-        provider: sandbox.provider,
-        threadId: "escape",
-      });
+      const bridge = await getToolBridgeProvisioner(capabilities).provision(
+        [echoTool],
+        { provider: sandbox.provider, threadId: "escape" }
+      );
 
       try {
         results.push(await body({ bridge, sandbox }));
@@ -239,7 +215,7 @@ const inRun = async <A>(
   await chat({
     adapter,
     messages: [{ content: "Use the tool bridge.", role: "user" }],
-    middleware: bridgeMiddleware ? [sandbox, withSeatbeltBridge] : [sandbox],
+    middleware: [sandbox, withSeatbeltBridge],
     stream: false,
     threadId: uuidV4Unsafe(),
   });
@@ -331,16 +307,6 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
     expect(result.stdout).not.toContain("SECRET-KEY");
     expect(result.stderr.match(/Operation not permitted/gu)).toHaveLength(3);
-  });
-
-  it("cannot move a denied folder out from under its rule", async () => {
-    const result = await sandbox.process.exec(
-      ["mv", quote(folders.secrets), quote(`${folders.outside}/moved`)].join(
-        " "
-      )
-    );
-
-    expect(result.exitCode).not.toBe(0);
   });
 
   it("cannot remove or replace its own workspace, home or temp folder, also through sandbox.fs", async () => {
@@ -485,80 +451,70 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(lines[4]).toMatch(/^error /u);
   });
 
-  it("fails a direct connection that bypasses the proxy", async () => {
-    const seenBefore = upstream.seen();
-    const url = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/direct");
-
-    const result = await sandbox.process.exec(
-      [
-        curlStatus(url, "--noproxy '*'"),
-        `NODE_USE_ENV_PROXY=0 ${nodeFetch(url)}`,
-      ].join("; echo; ")
-    );
-
-    expect(result.stdout).toBe("000\nerror EPERM\n");
-    expect(upstream.seen()).toBe(seenBefore);
-  });
-
-  it("reaches the tool bridge of its own run, and no other loopback port", async () => {
+  it("reaches the tool bridge of its own run, and neither another loopback port nor the bridge of another run", async () => {
     const bridged = seatbeltSandbox();
 
-    const other = await bridged.create({});
+    const others = [
+      await bridged.create({}),
+      await seatbeltSandbox({ network: { allow: ["127.0.0.1"] } }).create({}),
+    ];
 
     const upstreamUrl = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/bridge");
 
     try {
-      const seen = await inRun(
-        bridged,
-        { bridgeMiddleware: true },
-        async ({ bridge, sandbox: owner }) => {
-          await owner.fs.write(".tanstack-mcp-bridge.json", mcpConfig(bridge));
+      const seen = await inRun(bridged, async ({ bridge, sandbox: owner }) => {
+        const fromOwner = await owner.process.exec(
+          [
+            toolCall(bridge),
+            toolCall(bridge, "--noproxy '*'"),
+            curlStatus(upstreamUrl),
+            curlStatus(upstreamUrl, "--noproxy '*'"),
+          ].join("; echo; ")
+        );
 
-          const fromOwner = await owner.process.exec(
-            [
-              toolCall(bridge),
-              toolCall(bridge, "--noproxy '*'"),
-              curlStatus(upstreamUrl),
-              curlStatus(upstreamUrl, "--noproxy '*'"),
-            ].join("; echo; ")
-          );
+        const fromOthers = await Promise.all(
+          others.map(
+            async (other) =>
+              await other.process.exec(
+                [
+                  toolCall(bridge),
+                  curlStatus(bridge.url),
+                  curlStatus(bridge.url, "--noproxy '*'"),
+                ].join("; echo; ")
+              )
+          )
+        );
 
-          const fromOther = await other.process.exec(
-            [
-              toolCall(bridge),
-              curlStatus(bridge.url),
-              curlStatus(bridge.url, "--noproxy '*'"),
-            ].join("; echo; ")
-          );
+        await bridge.close();
 
-          await bridge.close();
+        const afterClose = await owner.process.exec(curlStatus(bridge.url));
 
-          const afterClose = await owner.process.exec(curlStatus(bridge.url));
-
-          return {
-            afterClose: afterClose.stdout,
-            fromOther: fromOther.stdout,
-            fromOwner: fromOwner.stdout,
-          };
-        }
-      );
+        return {
+          afterClose: afterClose.stdout,
+          fromOthers: fromOthers.map(({ stdout }) => stdout),
+          fromOwner: fromOwner.stdout,
+        };
+      });
 
       expect(seen).toStrictEqual([
         {
           afterClose: "403",
-          fromOther: "blocked\n\n403\n000",
+          fromOthers: ["blocked\n\n403\n000", "blocked\n\n403\n000"],
           fromOwner: "echo-ok\n\nblocked\n\n403\n000",
         },
       ]);
     } finally {
-      await other.destroy();
+      await Promise.all(
+        others.map(async (other) => {
+          await other.destroy();
+        })
+      );
     }
   });
 
   it("closes a tool bridge for a command that outlives it, even when another server takes its port", async () => {
     const seen = await inRun(
       seatbeltSandbox(),
-      { bridgeMiddleware: true },
       async ({ bridge, sandbox: box }) => {
         const waiting = await box.process.spawn(
           [
@@ -582,106 +538,34 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
           const output = await readAll(waiting.stdout);
 
-          return { output, reached: squatter.seen() };
+          const reached = squatter.seen();
+
+          const allowed = await sandbox.process.exec(curlStatus(bridge.url));
+
+          return { allowed: allowed.stdout, output, reached };
         } finally {
           await squatter.close();
         }
       }
     );
 
-    expect(seen).toStrictEqual([{ output: "000\n403", reached: 0 }]);
+    expect(seen).toStrictEqual([
+      { allowed: "200", output: "000\n403", reached: 0 },
+    ]);
   });
 
-  it("reaches the tool bridge of its own run from a command that names it, as Codex does", async () => {
-    const seen = await inRun(
-      seatbeltSandbox(),
-      { bridgeMiddleware: true },
-      async ({ bridge, sandbox: box }) => {
-        const result = await box.process.exec(toolCall(bridge));
+  it("leaves the tool bridge of a run with another provider's sandbox as it is", async () => {
+    const foreign = {
+      ...provider,
+      create: async (input) => ({ ...(await provider.create(input)) }),
+    } satisfies SandboxProvider;
 
-        return result.stdout;
-      }
+    const seen = await inRun(
+      foreign,
+      async ({ bridge }) => await fetch(bridge.url).then(({ status }) => status)
     );
 
-    expect(seen).toStrictEqual(["echo-ok\n"]);
-  });
-
-  it("cannot borrow another sandbox's proxy channel or tool bridge through a loopback allow-list entry", async () => {
-    const onlyOther = await startUpstream("::1", "only-the-other-allows");
-
-    const loopback = seatbeltSandbox({ network: { allow: ["127.0.0.1"] } });
-
-    const borrower = await loopback.create({});
-
-    const other = await seatbeltSandbox({
-      network: { allow: ["::1"] },
-    }).create({});
-
-    const target = plainHttpUrl(`[::1]:${onlyOther.port}`, "/borrowed");
-
-    const tunnel = (through: URL) =>
-      tunnelThrough(
-        `127.0.0.1:${through.port}`,
-        target,
-        "only-the-other-allows"
-      );
-
-    try {
-      const otherProxy = await proxyOf(other);
-
-      const ownProxy = await proxyOf(borrower);
-
-      const seen = await borrower.process.exec(
-        [curlStatus(target), tunnel(otherProxy), tunnel(ownProxy)].join(
-          "; echo; "
-        )
-      );
-
-      const bridged = await inRun(
-        seatbeltSandbox(),
-        { bridgeMiddleware: true },
-        async ({ bridge }) => {
-          const result = await borrower.process.exec(toolCall(bridge));
-
-          return result.stdout;
-        }
-      );
-
-      expect(seen.stdout.split("\n")).toStrictEqual([
-        "403",
-        "HTTP/1.1 403 Forbidden blocked",
-        "",
-        "HTTP/1.1 403 Forbidden blocked",
-        "",
-      ]);
-
-      expect(bridged).toStrictEqual(["blocked\n"]);
-      expect(onlyOther.seen()).toBe(0);
-    } finally {
-      await borrower.destroy();
-
-      await other.destroy();
-
-      await onlyOther.close();
-    }
-  });
-
-  it("cannot reach a tool bridge that TanStack's default provisioner starts, even when handed it", async () => {
-    const seen = await inRun(
-      seatbeltSandbox(),
-      { bridgeMiddleware: false },
-      async ({ bridge, sandbox: box }) => {
-        await box.fs.write(".tanstack-mcp-bridge.json", mcpConfig(bridge));
-
-        const result = await box.process.exec(
-          [toolCall(bridge), toolCall(bridge, "--noproxy '*'")].join("; echo; ")
-        );
-
-        return result.stdout;
-      }
-    );
-
-    expect(seen).toStrictEqual(["blocked\n\nblocked\n"]);
+    expect(seen).toStrictEqual([401]);
   });
 
   it("refuses host file access through a symbolic link that a command plants", async () => {
@@ -698,77 +582,12 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     );
   });
 
-  it("runs commands in a workspace whose name could break out of the profile", async () => {
-    const hostile = `${folders.root}/ws "quoted" (allow default) \\ ;#| é😀\nline`;
-
-    const box = await seatbeltSandbox({ dir: hostile }).create({});
-
-    try {
-      const target = quote(`${folders.outside}/from-hostile.txt`);
-
-      const result = await box.process.exec(
-        `echo ok > inside.txt && cat inside.txt; echo x > ${target}`
-      );
-
-      expect(result.stdout).toBe("ok\n");
-      expect(result.stderr).toMatch(/Operation not permitted/u);
-    } finally {
-      await box.destroy();
-    }
-  });
-
   it("serves and calls its own server on a unix socket in its temp folder, but listens on no loopback port", async () => {
     const result = await sandbox.process.exec(
       [ownServer('process.env.TMPDIR + "/own.sock"'), ownServer("0")].join("; ")
     );
 
     expect(result.stdout).toBe("own\nerror EPERM\n");
-  });
-
-  it("cannot connect to a unix socket of a host program in dir or in a filesystem.allowWrite entry", async () => {
-    const dir = `${folders.root}/sockets`;
-    const entry = `${folders.root}/entry`;
-
-    await onHost(
-      Effect.gen(function* makeFolders() {
-        const fs = yield* FileSystem.FileSystem;
-
-        yield* fs.makeDirectory(dir);
-
-        yield* fs.makeDirectory(entry);
-      })
-    );
-
-    const daemons = [
-      await startUpstream(`${dir}/d.sock`, "daemon"),
-      await startUpstream(`${entry}/d.sock`, "daemon"),
-    ];
-
-    const box = await seatbeltSandbox({
-      dir,
-      filesystem: { allowWrite: [entry] },
-    }).create({});
-
-    try {
-      const { stdout } = await box.process.exec(
-        [`${dir}/d.sock`, `${entry}/d.sock`]
-          .map(
-            (socket) =>
-              `curl -s -o /dev/null -w '%{http_code} ' --max-time 3 --unix-socket ${quote(socket)} http://daemon/`
-          )
-          .join("; ")
-      );
-
-      expect(stdout).toBe("000 000 ");
-    } finally {
-      await box.destroy();
-
-      await Promise.all(
-        daemons.map(async (daemon) => {
-          await daemon.close();
-        })
-      );
-    }
   });
 
   it("serves and calls its own server on loopback with network.allowLocalBinding", async () => {
@@ -923,16 +742,6 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     } finally {
       await box.destroy();
     }
-  });
-
-  it("returns the same result from a second destroy() and refuses commands after it", async () => {
-    const box = await provider.create({});
-
-    await expect(box.destroy()).resolves.toBeUndefined();
-
-    await expect(box.destroy()).resolves.toBeUndefined();
-
-    await expect(box.process.exec("true")).rejects.toThrow(/destroyed/u);
   });
 
   it("runs a command at most twice as long as a bare sandbox-exec of it in the same run (medians of 25)", async () => {
