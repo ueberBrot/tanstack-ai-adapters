@@ -1,25 +1,44 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { parseHost } from "../../src/host.ts";
 import {
+  clientResponseHead,
   formatAuthority,
   forwardHead,
   parseRequestHead,
 } from "../../src/request.ts";
-
-const Label = Schema.String.check(
-  Schema.isPattern(/^[a-z](?:[a-z0-9-]{0,14}[a-z0-9])?$/u)
-);
+import { concatBytes, encodeLatin1, readHead } from "../../src/stream.ts";
 
 const Octet = Schema.Int.check(Schema.isBetween({ maximum: 255, minimum: 0 }));
 
 const Segment = Schema.Int.check(
   Schema.isBetween({ maximum: 0xff_ff, minimum: 0 })
 );
+
+const DomainName = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?\.[a-z]{2,8}$/u)
+);
+
+const Host = Schema.Union([
+  Schema.Tuple([DomainName]),
+  Schema.Tuple([Octet, Octet, Octet, Octet]),
+  Schema.Tuple([
+    Segment,
+    Segment,
+    Segment,
+    Segment,
+    Segment,
+    Segment,
+    Segment,
+    Segment,
+  ]),
+]);
 
 const Port = Schema.Int.check(
   Schema.isBetween({ maximum: 65_535, minimum: 1 })
@@ -29,127 +48,240 @@ const Token = Schema.String.check(
   Schema.isPattern(/^[A-Za-z][A-Za-z0-9-]{0,15}$/u)
 );
 
-const FieldValue = Schema.String.check(
-  Schema.isPattern(/^[!-~](?:[ -~]{0,30}[!-~])?$/u)
-);
-
 const Path = Schema.String.check(
-  Schema.isPattern(/^\/[\w.~/-]{0,20}(?:\?[\w=&]{0,20})?$/u)
+  Schema.isPattern(/^(?:\/[\w.~/-]{0,20})?(?:\?[\w=&]{0,20})?$/u)
 );
 
-const Headers = Schema.Array(Schema.Tuple([Token, FieldValue])).check(
-  Schema.isMaxLength(5)
-);
-
-const hostKinds = [
-  {
-    host: Schema.Tuple([Label, Label]),
-    name: "a domain name",
-    render: (parts: readonly (number | string)[]) => parts.join("."),
-  },
-  {
-    host: Schema.Tuple([Octet, Octet, Octet, Octet]),
-    name: "an IPv4 address",
-    render: (parts: readonly (number | string)[]) => parts.join("."),
-  },
-  {
-    host: Schema.Tuple([
-      Segment,
-      Segment,
-      Segment,
-      Segment,
-      Segment,
-      Segment,
-      Segment,
-      Segment,
-    ]),
-    name: "an IPv6 address",
-    render: (parts: readonly (number | string)[]) =>
-      parts.map((part) => part.toString(16)).join(":"),
-  },
-];
-
-const hopByHop = new Set([
-  "connection",
-  "host",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
+const hopByHop = [
+  "Connection",
+  "Host",
+  "Keep-Alive",
+  "PROXY-AUTHENTICATE",
+  "Proxy-Authorization",
   "proxy-connection",
-  "te",
-  "upgrade",
-  "x-hop",
-]);
+  "TE",
+  "Upgrade",
+  "X-Hop",
+] as const;
 
-const destinationOf = (host: string, port: number) => ({
-  host: Result.getOrThrow(parseHost(host)),
-  port,
-});
+const Spaces = Schema.String.check(Schema.isPattern(/^[ \t]{0,2}$/u));
+
+const Headers = Schema.Array(
+  Schema.Struct({
+    after: Spaces,
+    before: Spaces,
+    name: Schema.Union([Token, Schema.Literals(hopByHop)]),
+    value: Schema.String.check(
+      Schema.isPattern(/^(?:[!-+\--~](?:[ -+\--~]{0,30}[!-+\--~])?)?$/u)
+    ),
+  })
+).check(Schema.isMaxLength(6));
+
+const framings = {
+  chunked: {
+    body: { _tag: "Chunked" },
+    headers: ["Transfer-Encoding: gzip, Chunked"],
+  },
+  length: {
+    body: { _tag: "Length", length: 5 },
+    headers: ["Content-Length: 5", "Content-Length: 5, 5"],
+  },
+  none: { body: { _tag: "Length", length: 0 }, headers: [] },
+} as const;
+
+const textOf = (host: typeof Host.Type) => {
+  if (host.length < 8) {
+    return host.join(".");
+  }
+
+  const address = host.map((segment) => segment.toString(16)).join(":");
+
+  return `[${NetAddress.formatIp(NetAddress.ipFromStringUnsafe(address))}]`;
+};
+
+const connectionHeader =
+  "Connection: keep-alive, X-Hop, Content-Length, Transfer-Encoding";
+
+const isEndToEnd = ({ name }: { readonly name: string }) =>
+  !hopByHop.some((hop) => hop.toLowerCase() === name.toLowerCase());
+
+const lineOf = ({
+  after,
+  before,
+  name,
+  value,
+}: (typeof Headers.Type)[number]) => `${name}:${before}${value}${after}`;
 
 const statusOf = (head: string) =>
   Result.getFailure(parseRequestHead(head)).pipe(
     Option.map(({ status }) => status)
   );
 
-describe("request heads", () => {
-  for (const { host, name, render } of hostKinds) {
-    it.prop(
-      `parses CONNECT to ${name} back to the same destination`,
-      [host, Port],
-      ([parts, port]) => {
-        const destination = destinationOf(render(parts), port);
+describe("request and response heads", () => {
+  it.effect.prop(
+    "takes a head and the bytes after it out of any pieces, and refuses a head above the limit",
+    [
+      Schema.Array(Schema.Literals(["\r", "\n", "\r\n", "a", "\u00FF"])),
+      Schema.Array(Schema.Literals(["\r\n\r\n", "\r\n", "b"])),
+      Schema.Array(
+        Schema.Int.check(Schema.isBetween({ maximum: 40, minimum: 0 }))
+      ),
+      Schema.Boolean,
+    ],
+    ([start, end, cuts, tooLong]) =>
+      Effect.gen(function* splitHead() {
+        const text = `${start.join("")}x\r\n\r\n${end.join("")}`;
+        const length = text.indexOf("\r\n\r\n");
+        const bytes = encodeLatin1(text);
 
-        const request = Result.getOrThrow(
-          parseRequestHead(
-            `CONNECT ${formatAuthority(destination)} HTTP/1.1\r\nHost: x`
-          )
+        const ends = [...cuts, bytes.length].toSorted(
+          (left, right) => left - right
         );
 
-        return (
-          request._tag === "Connect" &&
-          request.destination.port === port &&
-          Equal.equals(request.destination.host, destination.host)
+        const [received = bytes, ...pieces] = ends.map((to, index) =>
+          bytes.slice(ends[index - 1] ?? 0, to)
         );
-      }
-    );
-  }
+
+        const tooEarly = tooLong && received.length < length + 4;
+
+        const read = yield* readHead(
+          Effect.sync(() =>
+            Option.map(Option.fromUndefinedOr(pieces.shift()), Arr.of)
+          ),
+          tooLong ? length - 1 : length + 3,
+          received
+        ).pipe(
+          Effect.map(
+            Option.map(({ head, rest }) => [
+              encodeLatin1(head),
+              concatBytes([rest, ...pieces]),
+            ])
+          ),
+          Effect.catchTag("Refusal", () => Effect.succeed("refused"))
+        );
+
+        return Equal.equals(
+          read,
+          tooEarly
+            ? "refused"
+            : Option.some([bytes.slice(0, length), bytes.slice(length + 4)])
+        );
+      })
+  );
 
   it.prop(
-    "forwards an absolute-form request to its origin without hop-by-hop headers",
-    [Schema.Tuple([Label, Label]), Port, Token, Path, Headers],
-    ([labels, port, method, path, headers]) => {
-      const destination = destinationOf(labels.join("."), port);
+    "reads the destination of a CONNECT request",
+    [Host, Port],
+    ([host, port]) => {
+      const authority = `${textOf(host)}:${port}`;
 
-      const endToEnd = headers.filter(
-        ([field]) => !hopByHop.has(field.toLowerCase())
+      const request = Result.getOrThrow(
+        parseRequestHead(`CONNECT ${authority} HTTP/1.1\r\nHost: x`)
       );
 
-      const head = [
-        `${method} http://${formatAuthority(destination)}${path} HTTP/1.1`,
-        "Host: elsewhere.example",
-        "Proxy-Authorization: Basic eA==",
-        "Proxy-Connection: keep-alive",
-        "Connection: keep-alive, X-Hop",
-        "X-Hop: 1",
-        ...endToEnd.map(([field, value]) => `${field}: ${value}`),
-      ].join("\r\n");
-
-      const request = Result.getOrThrow(parseRequestHead(head));
-
       return (
-        request._tag === "Forward" &&
-        forwardHead(request) ===
-          [
-            `${method} ${path} HTTP/1.1`,
-            `Host: ${formatAuthority(destination, 80)}`,
-            ...endToEnd.map(([field, value]) => `${field}: ${value}`),
-            "Connection: close",
-            "",
-            "",
-          ].join("\r\n")
+        request._tag === "Connect" &&
+        formatAuthority(request.destination) === authority
       );
     }
   );
+
+  it.prop(
+    "forwards an absolute-form request to its origin with its framing and without hop-by-hop headers",
+    [
+      Schema.Struct({
+        framing: Schema.Literals(["chunked", "length", "none"]),
+        headers: Headers,
+        host: Host,
+        method: Token,
+        path: Path,
+        port: Schema.Union([Port, Schema.Literals(["", 80])]),
+        scheme: Schema.Literals(["http", "HTTP"]),
+      }),
+    ],
+    ([{ framing, headers, host, method, path, port, scheme }]) => {
+      const { body, headers: framingHeaders } = framings[framing];
+      const name = textOf(host);
+      const origin = `${name}:${port === "" ? 80 : port}`;
+      const sentOrigin = port === "" ? name : origin;
+      const sentPath = path.startsWith("/") ? path : `/${path}`;
+
+      const request = Result.getOrThrow(
+        parseRequestHead(
+          [
+            `${method} ${scheme}://${sentOrigin}${path} HTTP/1.1`,
+            connectionHeader,
+            ...framingHeaders,
+            ...headers.map(lineOf),
+          ].join("\r\n")
+        )
+      );
+
+      if (request._tag !== "Forward") {
+        return false;
+      }
+
+      const forwarded = [
+        `${method} ${sentPath} HTTP/1.1`,
+        `Host: ${origin.endsWith(":80") ? name : origin}`,
+        ...framingHeaders,
+        ...headers
+          .filter(isEndToEnd)
+          .map((header) => `${header.name}: ${header.value}`),
+        "Connection: close",
+        "",
+        "",
+      ].join("\r\n");
+
+      return (
+        forwardHead(request) === forwarded &&
+        Equal.equals(request.body, body) &&
+        formatAuthority(request.destination) === origin
+      );
+    }
+  );
+
+  it.prop(
+    "gives the client a response without hop-by-hop headers, and an interim response as it is",
+    [Headers],
+    ([headers]) => {
+      const fields = [connectionHeader, ...headers.map(lineOf)];
+      const interim = ["HTTP/1.1 103 Early Hints", ...fields].join("\r\n");
+
+      const relayed = [
+        "HTTP/1.1 200 OK",
+        ...headers.filter(isEndToEnd).map(lineOf),
+        "Connection: close",
+        "",
+        "",
+      ].join("\r\n");
+
+      return (
+        Equal.equals(clientResponseHead(interim), {
+          final: false,
+          text: `${interim}\r\n\r\n`,
+        }) &&
+        Equal.equals(
+          clientResponseHead(["HTTP/1.1 200 OK", ...fields].join("\r\n")),
+          { final: true, text: relayed }
+        )
+      );
+    }
+  );
+
+  it("takes only text in a header value", () => {
+    const bytes = Array.from({ length: 256 }, (_, byte) =>
+      String.fromCodePoint(byte)
+    );
+
+    expect(
+      bytes.filter((byte) =>
+        Result.isSuccess(
+          parseRequestHead(`CONNECT example.com:443 HTTP/1.1\r\nX-A: a${byte}`)
+        )
+      )
+    ).toStrictEqual(bytes.filter((byte) => /[\t -~\u0080-\u00FF]/u.test(byte)));
+  });
 
   it.each([
     { head: "GET / HTTP/1.1", name: "an origin-form target" },
@@ -157,9 +289,23 @@ describe("request heads", () => {
     { head: "GET http://user@example.com/ HTTP/1.1", name: "user information" },
     { head: "GET http://example.com/#top HTTP/1.1", name: "a fragment" },
     { head: "GET http://example.com/ HTTP/2.0", name: "another version" },
+    {
+      head: "GET http://example.com/ HTTP/1.1 x",
+      name: "text after the version",
+    },
+    {
+      head: " GET http://example.com/ HTTP/1.1",
+      name: "a space before the method",
+    },
+    { head: "GET ftp://ab.example.com/ HTTP/1.1", name: "another scheme" },
+    {
+      head: "GET abcdefghttp://example.com/ HTTP/1.1",
+      name: "text before the scheme",
+    },
     { head: "CONNECT example.com HTTP/1.1", name: "CONNECT without a port" },
     { head: "CONNECT example.com:0 HTTP/1.1", name: "port 0" },
     { head: "CONNECT example.com:65536 HTTP/1.1", name: "a port above 65535" },
+    { head: "CONNECT example.com:0x50 HTTP/1.1", name: "a hexadecimal port" },
     { head: "CONNECT ::1:443 HTTP/1.1", name: "IPv6 without brackets" },
     {
       head: "CONNECT [::1]x443 HTTP/1.1",
@@ -180,12 +326,8 @@ describe("request heads", () => {
       name: "a space in a header name",
     },
     {
-      head: "GET http://example.com/ HTTP/1.1\r\nX-A: \u0001",
-      name: "a control character in a header value",
-    },
-    {
-      head: "GET http://example.com/ HTTP/1.1\r\nX-A: 1\nX-B: 2",
-      name: "a bare line feed",
+      head: "GET http://example.com/ HTTP/1.1\r\nX-A",
+      name: "a header line without a colon",
     },
     { head: "GET  http://example.com/ HTTP/1.1", name: "a double space" },
     {
@@ -193,7 +335,7 @@ describe("request heads", () => {
       name: "both Transfer-Encoding and Content-Length",
     },
     {
-      head: "POST http://example.com/ HTTP/1.1\r\nTransfer-Encoding: gzip",
+      head: "POST http://example.com/ HTTP/1.1\r\nTransfer-Encoding: chunked, gzip",
       name: "a Transfer-Encoding that does not end in chunked",
     },
     {
@@ -206,7 +348,11 @@ describe("request heads", () => {
     },
     {
       head: "POST http://example.com/ HTTP/1.1\r\nContent-Length: +5",
-      name: "a Content-Length that is not a number",
+      name: "a Content-Length with a sign",
+    },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nContent-Length: 5x",
+      name: "a Content-Length with a letter",
     },
   ])("refuses $name with 400", ({ head }) => {
     expect(statusOf(head)).toStrictEqual(Option.some(400));

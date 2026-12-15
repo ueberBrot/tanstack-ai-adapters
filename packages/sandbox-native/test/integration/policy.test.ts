@@ -14,7 +14,12 @@ const Label = Schema.String.check(
   Schema.isPattern(/^[a-z](?:[a-z0-9-]{0,14}[a-z0-9])?$/u)
 );
 
-const Name = Schema.Tuple([Label, Label]);
+const Name = Schema.Tuple([
+  Schema.String.check(
+    Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/u)
+  ),
+  Label,
+]);
 
 const Subdomain = Schema.Array(Label).check(
   Schema.isMinLength(1),
@@ -129,6 +134,7 @@ describe("allow-list entries", () => {
     "",
     "*",
     "*.",
+    ".",
     "**.example.com",
     "api.*.example.com",
     "*example.com",
