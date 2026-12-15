@@ -234,8 +234,8 @@ describe("shared proxy", () => {
     },
     {
       expected: "403 Forbidden",
-      name: "an allowed address with the port of a channel",
-      request: ({ channel }) => connectRequest(`127.0.0.1:${channel}`),
+      name: "an allowed name with one local address and the port of a channel",
+      request: ({ channel }) => connectRequest(`mixed.test:${channel}`),
     },
     {
       expected: "502 Bad Gateway",
@@ -288,11 +288,14 @@ describe("shared proxy", () => {
         yield* talkative.answer;
 
         const proxy = yield* makeSharedProxy({
-          resolver: resolverOf({ "inside.test": ["127.0.0.1", "::1"] }),
+          resolver: resolverOf({
+            "inside.test": ["127.0.0.1", "::1"],
+            "mixed.test": ["127.0.0.1", "2.5.0.1"],
+          }),
         });
 
         const channel = yield* proxy.attach(
-          policyOf("inside.test", "missing.test", "127.0.0.1"),
+          policyOf("*.test", "127.0.0.1"),
           tcp
         );
 
