@@ -6,11 +6,14 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 
+import { Platform } from "./platform.ts";
+
 class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
+  readonly provider: string;
 }> {
   override get message() {
-    return `seatbelt: ${JSON.stringify(this.path)} is outside the sandbox workspace or on its deny list`;
+    return `${this.provider}: ${JSON.stringify(this.path)} is outside the sandbox workspace or on its deny list`;
   }
 }
 
@@ -192,6 +195,7 @@ export const makeWorkspacePaths = (
 ) =>
   Effect.gen(function* workspacePaths() {
     const path = yield* Path.Path;
+    const { name: provider } = yield* Platform;
 
     const inSandbox = (host: string) =>
       isWithin(path, root, host) || isWithin(path, home, host);
@@ -213,7 +217,7 @@ export const makeWorkspacePaths = (
 
       return isWithin(path, root, host)
         ? Effect.succeed(host)
-        : Effect.fail(new OutsideWorkspace({ path: input }));
+        : Effect.fail(new OutsideWorkspace({ path: input, provider }));
     };
 
     const isDenied = (host: string) =>
@@ -222,7 +226,7 @@ export const makeWorkspacePaths = (
     const check = (input: string, resolved: string) =>
       inSandbox(resolved) && !isDenied(resolved)
         ? Effect.void
-        : Effect.fail(new OutsideWorkspace({ path: input }));
+        : Effect.fail(new OutsideWorkspace({ path: input, provider }));
 
     const watchedFrom = (folder: string) => {
       const watchRoot = isWithin(path, home, folder) ? home : root;

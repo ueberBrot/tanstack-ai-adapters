@@ -43,15 +43,15 @@ const processEnv = {
 
 const processEnvWriters = [
   "packages/isolate-agentos/src/isolate-driver.ts",
-  "packages/isolate-agentos/test/integration/escape-attempts.test.ts",
+  "packages/isolate-agentos/test/escape-attempts.test.ts",
 ];
 
 const publicApiFiles = [
   "packages/isolate-agentos/src/code-mode.ts",
   "packages/isolate-agentos/src/isolate-driver.ts",
-  "packages/sandbox-native/src/seatbelt-options.ts",
-  "packages/sandbox-native/src/seatbelt.ts",
-  "packages/sandbox-native/src/unavailable-error.ts",
+  "packages/sandbox-native/src/Seatbelt.ts",
+  "packages/sandbox-native/src/sandbox/UnavailableError.ts",
+  "packages/sandbox-native/src/seatbelt/SeatbeltOptions.ts",
 ];
 
 const quality = selectJsPlugins(["sonarjs", "tsdoc"]);
@@ -100,6 +100,17 @@ export default defineConfig({
           ],
           "no-restricted-imports": ["error", { patterns: [nodeBuiltIns] }],
           "no-restricted-properties": ["error", ...hostGlobals, processEnv],
+        },
+      },
+      {
+        files: ["packages/**"],
+        rules: {
+          "landmines/colocated-tests": "off",
+          "landmines/test-dir-only-cross-functional": "off",
+          "unicorn/filename-case": [
+            "error",
+            { cases: { camelCase: true, kebabCase: true, pascalCase: true } },
+          ],
         },
       },
       {

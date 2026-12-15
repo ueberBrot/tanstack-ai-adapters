@@ -1,18 +1,27 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as ChildProcess from "effect/process/ChildProcess";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { recordAttribute } from "../sandbox-folder-name.ts";
-import { collectText, exitCodeOf } from "./exit-status.ts";
+import type { BaseFolder } from "./baseFolder.ts";
+import {
+  folderIdentity,
+  foldersOf,
+  removeFolders,
+  sandboxFolderName,
+} from "./folders.ts";
+import type { SeatbeltConfig } from "./options.ts";
+import { Platform } from "./platform.ts";
 
-class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
+export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
+  readonly provider: string;
   readonly root: string;
   readonly stderr: string;
 }> {
   override get message() {
-    return `seatbelt: cannot write the record of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
+    return `${this.provider}: cannot write the record of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
   }
 }
 
@@ -30,55 +39,146 @@ const RecordFields = Schema.Struct({
 
 export type SandboxRecord = typeof RecordFields.Type;
 
-const RecordJson = Schema.fromJsonString(RecordFields);
+export const RecordJson = Schema.fromJsonString(RecordFields);
 
-const xattr = (args: readonly string[]) =>
-  Effect.scoped(
-    Effect.gen(function* runXattr() {
-      const handle = yield* ChildProcess.make("/usr/bin/xattr", args, {
-        env: {},
-        extendEnv: false,
-        stdin: "ignore",
-      });
+const ownName = new RegExp(
+  `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
+  "u"
+);
 
-      return yield* Effect.all(
-        {
-          exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
-          stderr: collectText(handle.stderr),
-          stdout: collectText(handle.stdout),
-        },
-        { concurrency: "unbounded" }
-      );
-    })
-  );
+const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
+  base: BaseFolder,
+  id: string
+) {
+  const path = yield* Path.Path;
+  const platform = yield* Platform;
+  const real = yield* Effect.option(base());
 
-export const writeRecord = (record: SandboxRecord) =>
-  Schema.encodeEffect(RecordJson)(record).pipe(
-    Effect.flatMap((encoded) =>
-      xattr(["-w", "-s", recordAttribute, encoded, record.root])
-    ),
-    Effect.flatMap(({ exitCode, stderr }) =>
-      exitCode === 0
-        ? Effect.void
-        : Effect.fail(new RecordNotWritten({ root: record.root, stderr }))
-    )
-  );
+  const owned =
+    path.isAbsolute(id) &&
+    Option.contains(real, path.dirname(id)) &&
+    ownName.test(path.basename(id));
 
-export const readRecord = Effect.fnUntraced(function* read(root: string) {
-  const { exitCode, stdout } = yield* xattr([
-    "-p",
-    "-s",
-    recordAttribute,
-    root,
+  return owned ? yield* platform.record.read(id) : Option.none<SandboxRecord>();
+});
+
+const assess = Effect.fnUntraced(function* matchRecord(
+  config: SeatbeltConfig,
+  record: SandboxRecord
+) {
+  const fs = yield* FileSystem.FileSystem;
+
+  const [root, workspace] = yield* Effect.all([
+    folderIdentity(record.root),
+    folderIdentity(record.workspace),
   ]);
 
-  const record =
-    exitCode === 0
-      ? yield* Schema.decodeUnknownEffect(RecordJson)(
-          stdout.replace(/\n$/u, ""),
-          { onExcessProperty: "error" }
-        ).pipe(Effect.option)
-      : Option.none();
+  const sameMount = Option.isNone(config.dir)
+    ? record.mount === "Clone"
+    : record.mount === "Direct" &&
+      Option.contains(
+        yield* Effect.option(fs.realPath(config.dir.value)),
+        record.workspace
+      );
 
-  return record.pipe(Option.filter(({ root: recorded }) => recorded === root));
+  const agrees = sameMount && record.removeOnDestroy === config.removeOnDestroy;
+
+  return {
+    own: Option.contains(root, record.rootFolder),
+    whole: agrees && Option.contains(workspace, record.workspaceFolder),
+  };
+});
+
+const typeIfThere = Effect.fnUntraced(function* typeOf(folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+
+  return yield* fs.lstat(folder).pipe(
+    Effect.map((info) => Option.some(info.type)),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(Option.none<FileSystem.File.Type>())
+    )
+  );
+});
+
+const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
+  const path = yield* Path.Path;
+  const { home, root, temp } = yield* foldersOf(record.root, Option.none());
+
+  const [homeType, tempType, appleDouble] = yield* Effect.all([
+    typeIfThere(home),
+    typeIfThere(temp),
+    typeIfThere(path.join(path.dirname(root), `._${path.basename(root)}`)),
+  ]);
+
+  return (
+    Option.isNone(appleDouble) &&
+    [homeType, tempType].every(
+      (type) => Option.getOrElse(type, () => "Directory") === "Directory"
+    )
+  );
+});
+
+export const resumableRecord = Effect.fnUntraced(function* findResumable(
+  config: SeatbeltConfig,
+  base: BaseFolder,
+  id: string
+) {
+  const record = yield* recordAt(base, id);
+
+  if (Option.isNone(record)) {
+    return record;
+  }
+
+  const { own, whole } = yield* assess(config, record.value);
+
+  return own && whole && (yield* isIntact(record.value))
+    ? record
+    : Option.none<SandboxRecord>();
+});
+
+const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
+  root,
+  rootFolder,
+}: SandboxRecord) {
+  if (Option.contains(yield* folderIdentity(root), rootFolder)) {
+    yield* removeFolders([root]);
+  }
+});
+
+export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
+  config: SeatbeltConfig,
+  base: BaseFolder,
+  known: Option.Option<SandboxRecord>,
+  id: string
+) {
+  const found = Option.isSome(known) ? known : yield* recordAt(base, id);
+
+  if (Option.isNone(found)) {
+    return;
+  }
+
+  const record = found.value;
+  const { own, whole } = yield* assess(config, record);
+
+  if (!own) {
+    return;
+  }
+
+  const { home, temp, workspace } = yield* foldersOf(
+    record.root,
+    Option.some(record.workspace)
+  );
+
+  if (record.mount === "Clone" && !record.removeOnDestroy) {
+    yield* removeFolders([temp, home]);
+
+    return;
+  }
+
+  if (whole && record.mount === "Direct" && record.removeOnDestroy) {
+    yield* removeFolders([workspace]);
+  }
+
+  yield* removeRoot(record);
 });

@@ -1,31 +1,28 @@
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
-import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 
-import { makeSharedProxy } from "../proxy.ts";
-import type { SharedProxy } from "../proxy.ts";
-import { locksLayer } from "./locks.ts";
+import { SharedProxy } from "../net/sharedProxy.ts";
+import { Locks } from "./locks.ts";
+import type { Platform } from "./platform.ts";
 
-export class ProxyService extends Context.Service<ProxyService, SharedProxy>()(
-  "@ueberbrot/tanstack-ai-sandbox-native/ProxyService"
-) {}
+const files = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 
-const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
-
-const services = Layer.mergeAll(
-  platform,
+const host = Layer.mergeAll(
+  files,
   UserDirectories.layer,
-  NodeChildProcessSpawner.layer.pipe(Layer.provide(platform)),
-  Layer.effect(ProxyService, makeSharedProxy()),
-  locksLayer
+  NodeChildProcessSpawner.layer.pipe(Layer.provide(files))
 );
 
-export type Services = Layer.Success<typeof services>;
+export type Host = Layer.Success<typeof host>;
+
+export type PlatformLayer = Layer.Layer<Platform, never, Host>;
+
+export type Services = Host | Locks | Platform | SharedProxy;
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Services, never>;
 
@@ -44,8 +41,12 @@ export const runWith =
     }
   };
 
-export const startRuntime = () => {
-  const runtime: Runtime = ManagedRuntime.make(services);
+export const startRuntime = (platform: PlatformLayer) => {
+  const runtime: Runtime = ManagedRuntime.make(
+    Layer.mergeAll(SharedProxy.layer, Locks.layer, platform).pipe(
+      Layer.provideMerge(host)
+    )
+  );
 
   return { run: runWith(runtime), runtime };
 };
