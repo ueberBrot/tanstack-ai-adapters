@@ -39,9 +39,9 @@ const NO_MOUNT_KIND: Bool;
 // resume() and destroy() trust the path of dir and do not check that it still holds the
 // folder that the record names. True only in a bug model.
 const NO_FOLDER_IDENTITY: Bool;
-// The record names dir by its device and inode only, not also by its birth time. A file system
-// such as ext4 gives a folder that the user removed and made again the old inode, so destroy()
-// takes the new folder for the old one. True only in a bug model.
+// The record names dir only by what a folder that the user removed and made again can share,
+// such as the inode on ext4, so destroy() takes the new folder for the old one. APFS gives no
+// inode twice. True only in a bug model.
 const IDENTITY_REUSED: Bool;
 // resume() makes a clone workspace again when the user moved it away. True only in a bug model.
 const RECREATE_WORKSPACE: Bool;
@@ -723,8 +723,8 @@ impl Life {
         }
     }
 
-    // The user removes dir and makes a folder of theirs at its path. That folder can get the
-    // inode of the old one, and it always has a later birth time.
+    // The user removes dir and makes a folder of theirs at its path. The record tells it from
+    // the old one.
     action recreate_dir(self, d: Dir) -> Life {
         require self.dirs[d] == Kept;
         require !self.stuck_dir[d];

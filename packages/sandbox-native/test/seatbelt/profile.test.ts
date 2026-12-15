@@ -111,7 +111,7 @@ describe("the Seatbelt profile", () => {
 const FolderName = Schema.Literals([
   "work",
   "tanstack-sandbox-Ab12Cd",
-  "TANSTACK-SEATBELT-ab12cd",
+  "TANSTACK-SANDBOX-ab12cd",
   "tanstack-sandbox-Ab12C",
   "tanstack-sandbox-Ab12Cd7",
 ]);

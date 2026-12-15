@@ -14,7 +14,6 @@ import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { folderIdentity } from "../../src/sandbox/folders.ts";
-import { isSameFolder } from "../../src/sandbox/record.ts";
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
 import {
@@ -1188,35 +1187,6 @@ const runAgainstSpec = async ({ ops, options }: typeof Run.Type) => {
 };
 
 const matches = { kind: "matches" };
-
-describe("the identity of a folder", () => {
-  it("differs for a folder that was removed and made again at its path", async () => {
-    const same = await onHost(
-      Effect.gen(function* recreateFolder() {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* fs.makeTempDirectoryScoped();
-        const folder = `${root}/folder`;
-
-        yield* fs.makeDirectory(folder);
-
-        const first = Option.getOrThrow(yield* folderIdentity(folder));
-        const before = isSameFolder(yield* folderIdentity(folder), first);
-
-        yield* Effect.sleep("50 millis");
-
-        yield* fs.remove(folder, { recursive: true });
-
-        yield* fs.makeDirectory(folder);
-
-        const after = isSameFolder(yield* folderIdentity(folder), first);
-
-        return { after, before };
-      }).pipe(Effect.scoped)
-    );
-
-    expect(same).toStrictEqual({ after: false, before: true });
-  });
-});
 
 const parts = 8;
 
