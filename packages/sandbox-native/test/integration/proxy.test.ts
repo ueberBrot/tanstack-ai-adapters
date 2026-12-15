@@ -28,6 +28,9 @@ import {
 
 const tcp: Listener = { _tag: "Tcp" };
 
+const resolverOf = (hosts: Readonly<Record<string, readonly string[]>>) =>
+  Effect.succeed(Result.getOrThrow(Dns.makeStatic({ hosts })));
+
 const portOf = (address: NetAddress.SocketAddress) =>
   address._tag === "UnixPathAddress" ? 0 : address.port;
 
@@ -89,6 +92,7 @@ const Exchange = Schema.Struct({
     Schema.Int.check(Schema.isBetween({ maximum: 4000, minimum: 0 }))
   ).check(Schema.isMaxLength(4)),
   framing: Schema.Literals(["chunked", "length", "none"]),
+  host: Schema.Literals(["127.0.0.1", "inside.test"]),
   interim: Schema.Boolean,
   size: Schema.Int.check(Schema.isBetween({ maximum: 100, minimum: 0 })),
 });
@@ -97,7 +101,7 @@ describe("shared proxy", () => {
   it.live.prop(
     "forwards a plain request and its body as they arrive, however the client sends them, no byte after it, and the response",
     [Exchange],
-    ([{ after, cuts, framing, interim, size }]) =>
+    ([{ after, cuts, framing, host, interim, size }]) =>
       Effect.gen(function* forwardRequest() {
         const upstream = yield* recordingServer(
           [
@@ -107,7 +111,7 @@ describe("shared proxy", () => {
           ].join("")
         );
 
-        const origin = `127.0.0.1:${upstream.port}`;
+        const origin = `${host}:${upstream.port}`;
 
         const { body, header } = framings[framing](
           "a\r\n0\r\n\r\n".repeat(size)
@@ -122,8 +126,12 @@ describe("shared proxy", () => {
           "",
         ].join("\r\n");
 
-        const channel = yield* (yield* makeSharedProxy()).attach(
-          policyOf("127.0.0.1"),
+        const proxy = yield* makeSharedProxy({
+          resolver: resolverOf({ "inside.test": ["127.0.0.1"] }),
+        });
+
+        const channel = yield* proxy.attach(
+          policyOf("127.0.0.1", "inside.test"),
           tcp
         );
 
@@ -280,13 +288,7 @@ describe("shared proxy", () => {
         yield* talkative.answer;
 
         const proxy = yield* makeSharedProxy({
-          resolver: Effect.succeed(
-            Result.getOrThrow(
-              Dns.makeStatic({
-                hosts: { "inside.test": ["127.0.0.1", "::1"] },
-              })
-            )
-          ),
+          resolver: resolverOf({ "inside.test": ["127.0.0.1", "::1"] }),
         });
 
         const channel = yield* proxy.attach(
