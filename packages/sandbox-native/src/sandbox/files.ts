@@ -2,8 +2,8 @@ import type { SandboxFs, SandboxFsStat } from "@tanstack/ai-sandbox";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 
-import { shell } from "./file-command.ts";
-import type { FileCommand } from "./file-command.ts";
+import { shell } from "./fileCommand.ts";
+import type { FileCommand } from "./fileCommand.ts";
 import type { Services } from "./runtime.ts";
 import type { makeWorkspacePaths } from "./workspace.ts";
 

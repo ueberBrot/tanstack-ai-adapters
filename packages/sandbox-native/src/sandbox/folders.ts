@@ -4,9 +4,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { fileProfile } from "../profile.ts";
-import { sandboxFolderPrefix } from "../sandbox-folder-name.ts";
-import { fileCommandRunner, shell } from "./file-command.ts";
+import { fileProfile } from "../seatbelt/profile.ts";
+import { fileCommandRunner, shell } from "./fileCommand.ts";
+import { sandboxFolderPrefix } from "./sandboxFolderName.ts";
 import { withCanonicalParent } from "./workspace.ts";
 
 export interface SandboxAccess {

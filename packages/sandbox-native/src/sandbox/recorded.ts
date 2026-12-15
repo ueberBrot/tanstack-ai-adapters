@@ -3,15 +3,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import type { SeatbeltConfig } from "../options.ts";
+import { readRecord } from "../seatbelt/record.ts";
+import type { SandboxRecord } from "../seatbelt/record.ts";
+import type { BaseFolder } from "./baseFolder.ts";
+import { folderIdentity, foldersOf, removeFolders } from "./folders.ts";
+import type { SeatbeltConfig } from "./options.ts";
 import {
   sandboxFolderNameLength,
   sandboxFolderPrefix,
-} from "../sandbox-folder-name.ts";
-import type { BaseFolder } from "./base-folder.ts";
-import { folderIdentity, foldersOf, removeFolders } from "./folders.ts";
-import { readRecord } from "./record.ts";
-import type { SandboxRecord } from "./record.ts";
+} from "./sandboxFolderName.ts";
 
 const ownName = new RegExp(
   `^${sandboxFolderPrefix}[\\dA-Za-z]{${sandboxFolderNameLength}}$`,

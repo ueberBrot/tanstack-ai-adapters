@@ -5,7 +5,7 @@ import type {
   ToolBridgeProvisioner,
 } from "@tanstack/ai-sandbox";
 
-import { reservedPorts } from "../reserved-ports.ts";
+import { reservedPorts } from "../net/reservedPorts.ts";
 
 const bridgePortsOf = new WeakMap<SandboxHandle, Set<number>>();
 

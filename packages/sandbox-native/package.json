@@ -18,14 +18,14 @@
   ],
   "type": "module",
   "exports": {
-    "./seatbelt": "./dist/seatbelt.mjs",
+    "./seatbelt": "./dist/Seatbelt.mjs",
     "./package.json": "./package.json"
   },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "build": "vp pack src/seatbelt.ts --no-exports"
+    "build": "vp pack src/Seatbelt.ts --no-exports"
   },
   "devDependencies": {
     "@effect/platform-node-shared": "catalog:",

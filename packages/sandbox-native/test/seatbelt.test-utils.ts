@@ -1,0 +1,345 @@
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
+import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodePath from "@effect/platform-node-shared/NodePath";
+import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
+import { onTestFinished } from "@effect/vitest";
+import type { SandboxHandle } from "@tanstack/ai-sandbox";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import type * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
+import * as Socket from "effect/socket/Socket";
+
+import { readHead, untilClosed } from "../src/net/stream.ts";
+import type { Pull } from "../src/net/stream.ts";
+import { recordAttribute } from "../src/sandbox/sandboxFolderName.ts";
+
+type UpstreamEvent =
+  | { readonly _tag: "Closed"; readonly path: string }
+  | { readonly _tag: "Received"; readonly head: string; readonly path: string };
+
+const drain = (pull: Pull): Effect.Effect<void, Socket.SocketError> =>
+  pull.pipe(
+    Effect.flatMap(
+      Option.match({ onNone: () => Effect.void, onSome: () => drain(pull) })
+    )
+  );
+
+const response = (body: string) =>
+  [
+    "HTTP/1.1 200 OK",
+    "Content-Type: text/plain",
+    `Content-Length: ${new TextEncoder().encode(body).length}`,
+    "Connection: close",
+    "",
+    body,
+  ].join("\r\n");
+
+const serve =
+  (body: string, events: Queue.Queue<UpstreamEvent>) =>
+  (socket: Socket.Socket) =>
+    Effect.scoped(
+      Effect.gen(function* answer() {
+        const pull = untilClosed(yield* Socket.readerBytes(socket));
+        const received = yield* readHead(pull, 65_536);
+
+        if (Option.isNone(received)) {
+          return;
+        }
+
+        const { head } = received.value;
+        const path = head.split(" ").at(1) ?? "/";
+
+        yield* Queue.offer(events, { _tag: "Received", head, path });
+
+        if (path.endsWith("/hold")) {
+          yield* drain(pull);
+
+          yield* Queue.offer(events, { _tag: "Closed", path });
+
+          return;
+        }
+
+        yield* socket.writer.pipe(
+          Effect.flatMap((writer) => writer.write(response(body))),
+          Effect.scoped
+        );
+      })
+    ).pipe(Effect.ignore);
+
+export const startUpstream = async (
+  host: string,
+  body: string,
+  wantedPort = 0
+) => {
+  const scope = Effect.runSync(Scope.make());
+
+  const started = Effect.gen(function* listen() {
+    const events = yield* Queue.unbounded<UpstreamEvent>();
+
+    const server = yield* NodeSocketServer.make(
+      host.startsWith("/")
+        ? { allowHalfOpen: true, path: host }
+        : { allowHalfOpen: true, port: wantedPort, host }
+    );
+
+    yield* Effect.forkScoped(server.run(serve(body, events)));
+
+    return {
+      events,
+      port: server.address._tag === "UnixPathAddress" ? 0 : server.address.port,
+    };
+  });
+
+  const { events, port } = await Effect.runPromise(
+    started.pipe(Scope.provide(scope))
+  );
+
+  return {
+    close: async () => {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    },
+    next: async () => await Effect.runPromise(Queue.take(events)),
+    seen: () => Effect.runSync(Queue.size(events)),
+    port,
+  };
+};
+
+const plainHttp = "http";
+
+const escapedQuote = String.raw`'\''`;
+
+export const quote = (text: string) =>
+  `'${text.replaceAll("'", escapedQuote)}'`;
+
+const looseRecord = JSON.stringify({
+  network: true,
+  workspaceRoot: "/workspace",
+  writeWorkspace: true,
+});
+
+const xattr = "/usr/bin/xattr";
+
+export const rewriteRecord = (root: string) =>
+  `${xattr} -w -s ${recordAttribute} ${quote(looseRecord)} ${quote(root)}`;
+
+export const copyRecord = (fromWord: string, toWord: string) =>
+  `${xattr} -w -s ${recordAttribute} "$(${xattr} -p -s ${recordAttribute} ${fromWord})" ${toWord}`;
+
+const tunnelScript = `
+const [proxy, through, url, marker] = process.argv.slice(1);
+const { hostname, port } = new URL(proxy);
+const socket = require("net").connect(Number(port), hostname, () => {
+  socket.write("CONNECT " + through + " HTTP/1.1\\r\\nHost: " + through + "\\r\\n\\r\\n" +
+    "GET " + url + " HTTP/1.1\\r\\nHost: " + new URL(url).host + "\\r\\nConnection: close\\r\\n\\r\\n");
+});
+let received = "";
+socket.on("data", (chunk) => { received += chunk; });
+socket.on("error", (error) => { console.log("error", error.code); });
+socket.on("close", () => {
+  console.log(received.split("\\r\\n")[0] + (received.includes(marker) ? " reached" : " blocked"));
+});`;
+
+export const tunnelThrough = (through: string, url: string, marker: string) =>
+  [
+    "node -e",
+    quote(tunnelScript),
+    '"$HTTP_PROXY"',
+    quote(through),
+    quote(url),
+    quote(marker),
+  ].join(" ");
+
+const hostLayer = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+
+export const hostWithCommands = NodeChildProcessSpawner.layer.pipe(
+  Layer.provideMerge(hostLayer)
+);
+
+export const recordOf = async (root: string) =>
+  await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.string(
+          ChildProcess.make(xattr, ["-p", "-s", recordAttribute, root])
+        )
+      ),
+      Effect.provide(hostWithCommands)
+    )
+  );
+
+export const onHost = async <A, E>(
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>
+) => await Effect.runPromise(effect.pipe(Effect.provide(hostLayer)));
+
+const hdiutil = (args: readonly string[]) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.exitCode(ChildProcess.make("/usr/bin/hdiutil", args))
+    ),
+    Effect.filterOrFail(
+      (code) => code === 0,
+      (code) => new Error(`hdiutil ${args.join(" ")} exited with ${code}`)
+    )
+  );
+
+export const caseSensitiveVolume = Effect.gen(function* attachVolume() {
+  const fs = yield* FileSystem.FileSystem;
+
+  const folder = yield* fs.realPath(
+    yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
+  );
+
+  const image = `${folder}/volume.dmg`;
+  const mount = `${folder}/mount`;
+
+  yield* hdiutil([
+    "create",
+    "-size",
+    "16m",
+    "-fs",
+    "Case-sensitive APFS",
+    "-volname",
+    "seatbelt",
+    "-o",
+    image,
+  ]);
+
+  yield* Effect.acquireRelease(
+    hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
+    () => Effect.ignore(hdiutil(["detach", "-force", mount]))
+  );
+
+  return mount;
+}).pipe(Effect.provide(hostWithCommands));
+
+export const isRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const stopProcess = (pid: number) => {
+  if (isRunning(pid)) {
+    process.kill(pid, "SIGKILL");
+  }
+};
+
+export const untilTestEnds = async <A, E>(
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>
+) => {
+  const scope = Effect.runSync(Scope.make());
+
+  onTestFinished(async () => {
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  });
+
+  return await Effect.runPromise(
+    effect.pipe(Scope.provide(scope), Effect.provide(hostLayer))
+  );
+};
+
+const processId = (text: string) => {
+  const pid = Number(text.trim());
+
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    throw new Error(`not a process id: ${JSON.stringify(text)}`);
+  }
+
+  return pid;
+};
+
+export const stopWhenTestEnds = async (started: Promise<string>) =>
+  await untilTestEnds(
+    Effect.acquireRelease(
+      Effect.promise(async () => processId(await started)),
+      (pid) =>
+        Effect.sync(() => {
+          stopProcess(pid);
+        })
+    )
+  );
+
+const leaveTheGroupCommand = (script: string) =>
+  `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); my $g = fork; if ($g) { print $g; exit } open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null`;
+
+export const leaveTheGroup = async (box: SandboxHandle, script: string) =>
+  await stopWhenTestEnds(
+    box.process.exec(leaveTheGroupCommand(script)).then(({ stdout }) => stdout)
+  );
+
+export const median = (values: readonly number[]) => {
+  const sorted = values.toSorted((left, right) => left - right);
+  const lower = sorted[Math.floor((sorted.length - 1) / 2)] ?? 0;
+  const upper = sorted[Math.ceil((sorted.length - 1) / 2)] ?? 0;
+
+  return (lower + upper) / 2;
+};
+
+export const plainHttpUrl = (authority: string, path = "/") =>
+  `${plainHttp}://${authority}${path}`;
+
+export const readAll = async (chunks: AsyncIterable<string>) => {
+  let text = "";
+
+  for await (const chunk of chunks) {
+    text += chunk;
+  }
+
+  return text;
+};
+
+export const abortOnceFolderAppears = async (
+  base: string,
+  controller: AbortController
+) => {
+  const listBase = FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.readDirectory(base))
+  );
+
+  const before = new Set(await onHost(listBase));
+
+  const polling = Effect.runFork(
+    listBase.pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 millis"),
+        until: (names) => names.some((name) => !before.has(name)),
+      }),
+      Effect.andThen(
+        Effect.sync(() => {
+          controller.abort(new Error("the sandbox folder appeared"));
+        })
+      ),
+      Effect.provide(hostLayer)
+    )
+  );
+
+  return async () => {
+    await Effect.runPromise(Fiber.interrupt(polling));
+  };
+};
+
+export const inSequence = async <A>(
+  times: number,
+  step: (run: number) => Promise<A>
+): Promise<A[]> => {
+  if (times <= 0) {
+    return [];
+  }
+
+  const earlier = await inSequence(times - 1, step);
+
+  return [...earlier, await step(times - 1)];
+};

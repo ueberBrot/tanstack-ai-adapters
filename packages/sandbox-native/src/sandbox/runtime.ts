@@ -7,8 +7,8 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 
-import { makeSharedProxy } from "../proxy.ts";
-import type { SharedProxy } from "../proxy.ts";
+import { makeSharedProxy } from "../net/sharedProxy.ts";
+import type { SharedProxy } from "../net/sharedProxy.ts";
 import { locksLayer } from "./locks.ts";
 
 export class ProxyService extends Context.Service<ProxyService, SharedProxy>()(

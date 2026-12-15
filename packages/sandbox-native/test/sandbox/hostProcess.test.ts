@@ -1,0 +1,111 @@
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
+import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodePath from "@effect/platform-node-shared/NodePath";
+import type * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Stream from "effect/Stream";
+import { beforeAll, describe, expect, it } from "vite-plus/test";
+
+const platform = NodeChildProcessSpawner.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
+);
+
+const fixture = (name: string) =>
+  Effect.runSync(
+    Path.Path.pipe(
+      Effect.flatMap((path) =>
+        path.fromFileUrl(new URL(`../fixtures/${name}`, import.meta.url))
+      ),
+      Effect.provide(NodePath.layer)
+    )
+  );
+
+const bunInstalled = await Effect.runPromise(
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.exitCode(ChildProcess.make("bun", ["--version"]))
+    ),
+    Effect.isSuccess,
+    Effect.provide(platform)
+  )
+);
+
+const outputOf = async (
+  command: string,
+  name: string,
+  timeout: Duration.Input
+) =>
+  await Effect.runPromise(
+    Effect.gen(function* runHost() {
+      const host = yield* ChildProcess.make(command, [fixture(name)], {
+        stderr: "inherit",
+      });
+
+      const [output, exitCode] = yield* Effect.all(
+        [Stream.mkString(Stream.decodeText(host.stdout)), host.exitCode],
+        { concurrency: "unbounded" }
+      );
+
+      if (exitCode !== 0) {
+        return yield* Effect.die(
+          new Error(`${command} exited with code ${exitCode}`)
+        );
+      }
+
+      return output;
+    }).pipe(Effect.scoped, Effect.timeout(timeout), Effect.provide(platform))
+  );
+
+const runtimes = [
+  { command: process.execPath, name: "Node.js" },
+  ...(bunInstalled ? [{ command: "bun", name: "Bun" }] : []),
+];
+
+describe.each(runtimes)("proxy in a $name host process", ({ command }) => {
+  let output = "";
+
+  beforeAll(async () => {
+    output = await outputOf(command, "hostProcess.ts", "9 seconds");
+  });
+
+  it("tunnels over TCP and a Unix socket and refuses a loopback name", () => {
+    expect(output).toBe("tcp ping\nunix ping\nloopback name 403\n");
+  });
+});
+
+describe.skipIf(process.platform !== "darwin").each(runtimes)(
+  "seatbeltSandbox() in a $name host process",
+  ({ command }) => {
+    let output = "";
+
+    beforeAll(async () => {
+      output = await outputOf(command, "seatbeltHost.ts", "20 seconds");
+    });
+
+    it("runs a sandboxed command, reads its file and exits on its own", () => {
+      expect(output).toBe("42 42\n");
+    });
+  }
+);
+
+describe.skipIf(process.platform !== "darwin").each(runtimes)(
+  "fs.watch on a case-insensitive volume in a $name host process",
+  ({ command }) => {
+    let output = "";
+
+    beforeAll(async () => {
+      output = await outputOf(command, "watchCase.ts", "20 seconds");
+    });
+
+    it("reports no name under a denied folder written in another case, and events of a folder named in another case", () => {
+      expect(JSON.parse(output)).toStrictEqual({
+        deniedName: false,
+        otherCase: true,
+      });
+    });
+  }
+);

@@ -12,18 +12,17 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Scope from "effect/Scope";
 
-import { missingSandboxExec, sandboxExec } from "../availability.ts";
-import { commandEnvironment, keptHostVariables } from "../environment.ts";
-import { expandHome } from "../options.ts";
-import type { SeatbeltConfig } from "../options.ts";
-import { fileProfile, seatbeltProfile } from "../profile.ts";
-import type { Network } from "../profile.ts";
-import type { SharedProxy } from "../proxy.ts";
-import { isRelativePattern } from "../write-deny.ts";
-import { BaseFolderMoved } from "./base-folder.ts";
-import type { BaseFolder } from "./base-folder.ts";
-import { outsideRemovedDir } from "./base-in-dir.ts";
-import { fileCommandRunner, shell } from "./file-command.ts";
+import type { SharedProxy } from "../net/sharedProxy.ts";
+import { missingSandboxExec, sandboxExec } from "../seatbelt/availability.ts";
+import { fileProfile, seatbeltProfile } from "../seatbelt/profile.ts";
+import type { Network } from "../seatbelt/profile.ts";
+import { writeRecord } from "../seatbelt/record.ts";
+import type { SandboxRecord } from "../seatbelt/record.ts";
+import { BaseFolderMoved } from "./baseFolder.ts";
+import type { BaseFolder } from "./baseFolder.ts";
+import { outsideRemovedDir } from "./baseInDir.ts";
+import { commandEnvironment, keptHostVariables } from "./environment.ts";
+import { fileCommandRunner, shell } from "./fileCommand.ts";
 import {
   folderIdentity,
   foldersOf,
@@ -31,9 +30,10 @@ import {
   removeFolders,
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
-import { writeRecord } from "./record.ts";
-import type { SandboxRecord } from "./record.ts";
+import { expandHome } from "./options.ts";
+import type { SeatbeltConfig } from "./options.ts";
 import { removeRecorded, resumableRecord } from "./recorded.ts";
+import { isRelativePattern } from "./rules.ts";
 import { makeFolderWatch } from "./watch.ts";
 import {
   addedWriteFolders,

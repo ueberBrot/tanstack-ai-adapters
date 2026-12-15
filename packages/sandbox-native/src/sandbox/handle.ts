@@ -17,9 +17,9 @@ import type * as ChildProcess from "effect/process/ChildProcess";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import type { SeatbeltConfig } from "../options.ts";
-import { collectText, exitCodeOf, signalWithNumber } from "./exit-status.ts";
+import { collectText, exitCodeOf, signalWithNumber } from "./exitStatus.ts";
 import { makeSandboxFs, requireExisting } from "./files.ts";
+import type { SeatbeltConfig } from "./options.ts";
 import { runWith } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
