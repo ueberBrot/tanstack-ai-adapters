@@ -305,6 +305,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
     const dir = `${root}/deny/dir`;
     const entry = `${root}/deny/entry`;
     const free = `${root}/deny/free`;
+    const link = `${root}/deny/link`;
 
     await writeHost({
       [`${dir}/.envrc`]: "keep",
@@ -317,6 +318,14 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
       [`${entry}/deep/secret/key`]: "keep",
       [`${free}/.envrc`]: "keep",
     });
+
+    await onHost(
+      Effect.gen(function* linkToEntry() {
+        const fs = yield* FileSystem.FileSystem;
+
+        yield* fs.symlink(entry, link);
+      })
+    );
 
     const watched = [
       `${dir}/.envrc`,
@@ -342,7 +351,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
             "a/b/.vs*",
             "x/q/b/y/*",
             `${entry}/secret`,
-            `${entry}/deep/secret`,
+            `${link}/deep/secret`,
           ],
         },
       },

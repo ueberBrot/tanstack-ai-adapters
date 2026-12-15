@@ -152,12 +152,14 @@ describe.skipIf(!onMacos)(
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });
 
-    it("cannot point dir elsewhere by renaming a folder above it inside filesystem.allowWrite", async () => {
+    it("cannot point dir elsewhere by renaming a folder or link above it inside filesystem.allowWrite", async () => {
       const { target, writable } = foldersFor("dir");
 
       const dir = `${writable}/a/work`;
 
-      await makeFolders(dir, target);
+      await makeFolders(writable, `${root}/dir/real/work`, target);
+
+      await linkTo(`${root}/dir/real`, `${writable}/a`);
 
       const options = { dir, filesystem: { allowWrite: [writable] } };
 

@@ -241,7 +241,11 @@ const hostFolders = onHost(
 
     yield* fs.writeFileString(path.join(secrets, "id_ed25519"), "SECRET-KEY");
 
-    return { outside, root, secrets };
+    const deniedLink = path.join(root, "link-to-ssh");
+
+    yield* fs.symlink(secrets, deniedLink);
+
+    return { deniedLink, outside, root, secrets };
   })
 );
 
@@ -258,7 +262,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
     provider = seatbeltSandbox({
       network: { allow: ["127.0.0.1"] },
-      secrets: { deny: { files: [folders.secrets] } },
+      secrets: { deny: { files: [folders.deniedLink] } },
     });
 
     sandbox = await provider.create({});
@@ -298,7 +302,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     expect(exists).toBeFalsy();
   });
 
-  it("cannot read a denied folder, nor the host's default ~/.ssh", async () => {
+  it("cannot read a folder denied through a link, nor the host's default ~/.ssh", async () => {
     const key = quote(`${folders.secrets}/id_ed25519`);
 
     const result = await sandbox.process.exec(
