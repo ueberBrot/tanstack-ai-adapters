@@ -1183,7 +1183,7 @@ describe.skipIf(!onMacos)(
       });
     });
 
-    it("keeps another project, a workspace moved away and a sandbox whose call aborted, and removes a read-only folder", async () => {
+    it("keeps a sandbox whose call aborted, and removes a read-only folder", async () => {
       await expect(
         runAgainstSpec({
           ops: [
@@ -1192,6 +1192,18 @@ describe.skipIf(!onMacos)(
             { _tag: "resume", abort: "before", b: "b1", p: "p1" },
             { _tag: "destroy", abort: "before", b: "b1", p: "p1" },
             { _tag: "destroyThenResume", b: "b1", p: "p1" },
+            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+          ],
+          options: { p1: "clone-keep", p2: "dir-remove" },
+        })
+      ).resolves.toStrictEqual(matches);
+    });
+
+    it("keeps another project and a workspace moved away", async () => {
+      await expect(
+        runAgainstSpec({
+          ops: [
+            { _tag: "create", abort: "none", p: "p1" },
             { _tag: "resume", abort: "none", b: "b1", p: "p2" },
             { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
             { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
