@@ -102,8 +102,17 @@ const textOf = (host: typeof Host.Type) => {
 const connectionHeader =
   "Connection: close, X-Hop, Content-Length, Transfer-Encoding";
 
-const isEndToEnd = ({ name }: { readonly name: string }) =>
-  !hopByHop.some((hop) => hop.toLowerCase() === name.toLowerCase());
+const endToEnd = (headers: typeof Headers.Type) => {
+  const listed = headers
+    .filter(({ name }) => name.toLowerCase() === "connection")
+    .flatMap(({ value }) => value.split(","));
+
+  const dropped = new Set(
+    [...hopByHop, "close", ...listed].map((name) => name.trim().toLowerCase())
+  );
+
+  return headers.filter(({ name }) => !dropped.has(name.toLowerCase()));
+};
 
 const lineOf = ({
   after,
@@ -227,9 +236,7 @@ describe("request and response heads", () => {
         `${method} ${sentPath} HTTP/1.1`,
         `Host: ${origin.endsWith(":80") ? name : origin}`,
         ...framingHeaders,
-        ...headers
-          .filter(isEndToEnd)
-          .map((header) => `${header.name}: ${header.value}`),
+        ...endToEnd(headers).map((header) => `${header.name}: ${header.value}`),
         "Connection: close",
         "",
         "",
@@ -252,7 +259,7 @@ describe("request and response heads", () => {
 
       const relayed = [
         "HTTP/1.1 200 OK",
-        ...headers.filter(isEndToEnd).map(lineOf),
+        ...endToEnd(headers).map(lineOf),
         "Connection: close",
         "",
         "",
