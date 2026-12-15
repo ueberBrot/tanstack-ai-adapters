@@ -27,10 +27,12 @@ const run = async (
     bindings = [],
     signal,
     timeout = 10_000,
+    warm = false,
   }: {
     bindings?: ToolBinding[];
     signal?: AbortSignal;
     timeout?: number;
+    warm?: boolean;
   } = {}
 ) => {
   const context = await createAgentOsIsolateDriver().createContext({
@@ -39,6 +41,10 @@ const run = async (
   });
 
   try {
+    if (warm) {
+      await context.execute("return 1");
+    }
+
     return await context.execute(code, signal ? { signal } : {});
   } finally {
     await context.dispose();
@@ -188,6 +194,21 @@ describe.concurrent("driver contract", () => {
     expect(sizes).toStrictEqual([2_000_000]);
   });
 
+  it.each([65_000, 66_000])(
+    "passes an argument of %i characters to a tool exactly once",
+    async (size) => {
+      const sizes: number[] = [];
+
+      const save = binding("save", (args) => sizes.push(String(args).length));
+
+      await expect(
+        run(`return await save('a'.repeat(${size}))`, { bindings: [save] })
+      ).resolves.toMatchObject({ success: true, value: 1 });
+
+      expect(sizes).toStrictEqual([size]);
+    }
+  );
+
   it("returns a tool result after the program cleared the temporary files", async () => {
     const started = Promise.withResolvers<null>();
     const cleared = Promise.withResolvers<null>();
@@ -213,7 +234,7 @@ describe.concurrent("driver contract", () => {
       run(
         `
           const { readdirSync, rmSync } = require("node:fs");
-          const result = load({});
+          const result = load("a".repeat(100_000));
           await waitForStart({});
           for (const file of readdirSync("/tmp")) rmSync("/tmp/" + file, { recursive: true });
           await finish({});
@@ -350,9 +371,9 @@ describe.concurrent("driver contract", () => {
   it("runs a command with a larger output limit", async () => {
     await expect(
       run(
-        'return require("node:child_process").execFileSync("head", ["-c", "3000000", "/dev/zero"], { maxBuffer: 10 * 1024 * 1024 }).length'
+        'return require("node:child_process").execFileSync("head", ["-c", "1100000", "/dev/zero"], { maxBuffer: 10 * 1024 * 1024 }).length'
       )
-    ).resolves.toMatchObject({ value: 3_000_000 });
+    ).resolves.toMatchObject({ value: 1_100_000 });
   });
 
   it("keeps the logs when the return value is too large", async () => {
@@ -440,7 +461,10 @@ describe.concurrent("driver contract", () => {
 
   it("keeps the logs of a program that times out", async () => {
     await expect(
-      run("console.log('before'); while (true) {}", { timeout: 2000 })
+      run("console.log('before'); while (true) {}", {
+        timeout: 1000,
+        warm: true,
+      })
     ).resolves.toMatchObject({
       error: { name: "TimeoutError" },
       logs: ["before"],
@@ -449,7 +473,7 @@ describe.concurrent("driver contract", () => {
 
   it("cuts off logs after 1 MiB and still returns the value", async () => {
     const result = await run(
-      "for (let i = 0; i < 300; i++) console.log('a'.repeat(9999)); return 1"
+      "for (let i = 0; i < 120; i++) console.log('a'.repeat(9999)); return 1"
     );
 
     const size = result.logs?.join("").length;
@@ -483,7 +507,7 @@ describe.concurrent("driver contract", () => {
       name: "MemoryLimitError",
       timeout: 10_000,
     },
-    { code: "while (true) {}", name: "TimeoutError", timeout: 2000 },
+    { code: "while (true) {}", name: "TimeoutError", timeout: 1000 },
   ])(
     "keeps every context usable after a $name",
     async ({ code, name, timeout }) => {

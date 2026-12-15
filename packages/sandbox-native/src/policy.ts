@@ -1,11 +1,13 @@
+import { hostForSandbox } from "@tanstack/ai-sandbox";
 import * as Equal from "effect/Equal";
 import type * as Host from "effect/net/Host";
-import type * as NetAddress from "effect/net/NetAddress";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
 import { canonicalAddress, isPublicAddress } from "./address.ts";
 import { InvalidHost, parseHost } from "./host.ts";
 import type { RequestHost } from "./host.ts";
+import type { Destination } from "./request.ts";
 
 export type HostPattern =
   | { readonly _tag: "Address"; readonly address: NetAddress.IpAddress }
@@ -14,6 +16,7 @@ export type HostPattern =
 
 export interface Policy {
   readonly allow: readonly HostPattern[];
+  readonly bridgePorts?: () => readonly number[];
 }
 
 const toPattern = (input: string, wildcard: boolean) => (host: RequestHost) => {
@@ -85,3 +88,9 @@ export const allowsAddress = (
     allowsHost(policy, { _tag: "Address", address: canonical })
   );
 };
+
+export const allowsBridge = (policy: Policy, { host, port }: Destination) =>
+  host._tag === "Address" &&
+  NetAddress.formatIp(canonicalAddress(host.address)) ===
+    hostForSandbox("seatbelt") &&
+  (policy.bridgePorts?.() ?? []).includes(port);

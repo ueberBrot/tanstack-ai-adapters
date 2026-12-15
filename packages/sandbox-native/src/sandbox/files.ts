@@ -1,0 +1,260 @@
+import type { SandboxFs, SandboxFsStat } from "@tanstack/ai-sandbox";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+
+import { shell } from "./file-command.ts";
+import type { FileCommand } from "./file-command.ts";
+import type { Services } from "./runtime.ts";
+import type { makeWorkspacePaths } from "./workspace.ts";
+
+export type WorkspacePaths = Effect.Success<
+  ReturnType<typeof makeWorkspacePaths>
+>;
+
+export type Runner = <A, E>(
+  effect: Effect.Effect<A, E, Services>,
+  signal?: AbortSignal
+) => Promise<A>;
+
+class FileOperationFailed extends Data.TaggedError("FileOperationFailed")<{
+  readonly operation: string;
+  readonly path: string;
+  readonly stderr: string;
+}> {
+  override get message() {
+    return `seatbelt: ${this.operation} ${JSON.stringify(this.path)} failed: ${this.stderr.trim()}`;
+  }
+}
+
+type FileResult = Effect.Success<ReturnType<FileCommand>>;
+
+const writeScript = '{ [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"';
+
+const withParent = (host: string) => [
+  host,
+  host.slice(0, host.lastIndexOf("/")),
+];
+
+const commands = {
+  exists: (hosts: readonly string[]) => ["/bin/test", "-e", ...hosts],
+  list: (hosts: readonly string[]) => [
+    "/usr/bin/find",
+    ...hosts.map((host) => `${host}/`),
+    "-mindepth",
+    "1",
+    "-maxdepth",
+    "1",
+    "(",
+    "-type",
+    "d",
+    "-print0",
+    "-print0",
+    ")",
+    "-o",
+    "-print0",
+  ],
+  lstat: (hosts: readonly string[]) => [
+    "/usr/bin/stat",
+    "-f",
+    "%HT%t%p%t%z",
+    "--",
+    ...hosts,
+  ],
+  mkdir: (hosts: readonly string[]) => ["/bin/mkdir", "-p", "--", ...hosts],
+  read: (hosts: readonly string[]) => ["/bin/cat", "--", ...hosts],
+  remove: (hosts: readonly string[]) => ["/bin/rm", "-rf", "--", ...hosts],
+  rename: (hosts: readonly string[]) => [
+    "/usr/bin/perl",
+    "-e",
+    'rename $ARGV[0], $ARGV[1] or die "$!\\n"',
+    "--",
+    ...hosts,
+  ],
+  write: (hosts: readonly string[]) =>
+    shell(writeScript, hosts.flatMap(withParent)),
+};
+
+const statType = (kind: string) => {
+  switch (kind) {
+    case "Directory": {
+      return "dir";
+    }
+
+    case "Regular File": {
+      return "file";
+    }
+
+    case "Symbolic Link": {
+      return "symlink";
+    }
+
+    default: {
+      return "other";
+    }
+  }
+};
+
+const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+
+const toStat = (output: string) => {
+  const [kind = "", mode = "0", size = "0"] = output.trim().split("\t");
+  const type = statType(kind);
+  const bits = Number.parseInt(mode, 8);
+
+  return (
+    type === "file"
+      ? { mode: bits, size: Number(size), type }
+      : { mode: bits, type }
+  ) satisfies SandboxFsStat;
+};
+
+export const requireExisting =
+  (file: FileCommand, path: string) => (host: string) =>
+    file(commands.exists([host])).pipe(
+      Effect.flatMap(({ exitCode }) =>
+        exitCode === 0
+          ? Effect.succeed(host)
+          : Effect.fail(
+              new FileOperationFailed({
+                operation: "watch",
+                stderr: "No such file or directory",
+                path,
+              })
+            )
+      )
+    );
+
+const entriesOf = (base: string, host: string, output: Uint8Array) => {
+  const names = decoder
+    .decode(output)
+    .split("\0")
+    .slice(0, -1)
+    .map((printed) => printed.slice(host.length + 1));
+
+  const entry = (name: string, type: "dir" | "file") => ({
+    name,
+    type,
+    path: `${base}/${name}`,
+  });
+
+  return names.flatMap((name, at) => {
+    if (names[at - 1] === name) {
+      return [];
+    }
+
+    return [entry(name, names[at + 1] === name ? "dir" : "file")];
+  });
+};
+
+export const makeSandboxFs = (
+  { follow, toHost }: WorkspacePaths,
+  file: FileCommand,
+  run: Runner
+) => {
+  const failed = Effect.fnUntraced(function* fail(
+    operation: keyof typeof commands,
+    paths: readonly string[],
+    { stderr }: FileResult
+  ) {
+    if (stderr.includes("Operation not permitted")) {
+      yield* Effect.all(paths.map(follow));
+    }
+
+    return yield* new FileOperationFailed({
+      path: paths.join(" -> "),
+      operation,
+      stderr,
+    });
+  });
+
+  const succeeded =
+    (operation: keyof typeof commands, paths: readonly string[]) =>
+    (result: FileResult) =>
+      result.exitCode === 0
+        ? Effect.succeed(result)
+        : failed(operation, paths, result);
+
+  const operate = (
+    operation: keyof typeof commands,
+    paths: readonly string[],
+    input?: Uint8Array
+  ) =>
+    Effect.gen(function* operateOnHost() {
+      const hosts = yield* Effect.all(paths.map(toHost));
+      const result = yield* file(commands[operation](hosts), input);
+
+      const { stdout } = yield* succeeded(operation, paths)(result);
+
+      return { hosts, stdout };
+    });
+
+  const bytes = async (path: string, signal?: AbortSignal) =>
+    await run(
+      operate("read", [path]).pipe(Effect.map(({ stdout }) => stdout)),
+      signal
+    );
+
+  return {
+    exists: async (path, options) =>
+      await run(
+        Effect.gen(function* exists() {
+          const host = yield* toHost(path);
+          const { exitCode } = yield* file(commands.exists([host]));
+
+          return exitCode === 0;
+        }).pipe(
+          Effect.catchTag("OutsideWorkspace", () => Effect.succeed(false))
+        ),
+        options?.signal
+      ),
+    list: async (path, options) =>
+      await run(
+        operate("list", [path]).pipe(
+          Effect.map(({ hosts: [host = ""], stdout }) =>
+            entriesOf(path.replace(/\/$/u, ""), host, stdout)
+          )
+        ),
+        options?.signal
+      ),
+    lstat: async (path, options) =>
+      await run(
+        Effect.gen(function* lstat() {
+          const host = yield* toHost(path);
+          const result = yield* file(commands.lstat([host]));
+          const missing = `stat: ${host}: stat: No such file or directory\n`;
+
+          return result.stderr === missing
+            ? undefined
+            : toStat(
+                decoder.decode(
+                  (yield* succeeded("lstat", [path])(result)).stdout
+                )
+              );
+        }),
+        options?.signal
+      ),
+    mkdir: async (path, options) => {
+      await run(operate("mkdir", [path]), options?.signal);
+    },
+    read: async (path, options) =>
+      decoder.decode(await bytes(path, options?.signal)),
+    readBytes: async (path, options) => await bytes(path, options?.signal),
+    remove: async (path, options) => {
+      await run(operate("remove", [path]), options?.signal);
+    },
+    rename: async (from, to, options) => {
+      await run(operate("rename", [from, to]), options?.signal);
+    },
+    write: async (path, data, options) => {
+      await run(
+        operate(
+          "write",
+          [path],
+          data instanceof Uint8Array ? data : encoder.encode(data)
+        ),
+        options?.signal
+      );
+    },
+  } satisfies SandboxFs;
+};

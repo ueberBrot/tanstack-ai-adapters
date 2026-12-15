@@ -9,6 +9,52 @@
 // every other request with an error. It hands a redirect back to the command and never
 // follows one itself, because the request may carry a real secret.
 //
+// An allow-list may name a loopback address. Every proxy channel and every tool bridge
+// also listens on loopback, so a request to such an address can name the channel or the
+// bridge of another sandbox. The proxy must refuse it: a request that enters another
+// sandbox's channel would run under that sandbox's allow-list.
+//
+// network.allowLocalBinding lets commands listen on ports and connect straight to any port of
+// the Mac, so a test suite can call its own server. Seatbelt cannot limit a listener to
+// loopback, so other machines may reach it; the spec does not model them. A command can also
+// connect straight to the channel of another sandbox, which no proxy check can refuse, because
+// the request arrives on that sandbox's channel. So the option is off by default, and a model
+// below shows what it costs. Unix sockets in the sandbox's own folders reach no channel and
+// stay allowed. Those in dir or a filesystem.allowWrite entry may belong to a program of the
+// host, such as a process manager that runs commands outside the sandbox on request, so no
+// command may connect there. Seatbelt checks the socket's path only when a command connects, and
+// a command may rename what lies in those folders, so it reaches such a socket by moving it, or
+// its folder, to its temp folder first. The spec assumes that no program of the host listens in
+// dir or a filesystem.allowWrite entry, and models only the direct connect. The README names that
+// limit.
+//
+// A process can leave its command's process group with setsid() and outlive destroy(). macOS
+// offers no way to find the processes of one Seatbelt sandbox without native code, so the
+// provider cannot stop such a process. It keeps its Seatbelt rights. destroy() closes the
+// sandbox's proxy channel, and the profile allows no other connection, so it reaches no host.
+// Its profile still names the port of the closed channel, so no later channel in the process
+// may listen on that port: the process would enter that channel and run under its allow-list.
+// The provider keeps the ports of its last 64 closed channels bound; the models here never
+// close more channels than that.
+//
+// A sandbox can be resumed after destroy(), also from a new process. The provider reads the
+// rights its creator gave it from a record in the sandbox's folder. No command may write
+// that record, or the resumed sandbox would get more rights than its creator gave it.
+//
+// With dir or filesystem.allowWrite, commands write folders of the host. They may change any
+// file there except the paths that filesystem.denyWrite names, also through a rename of a
+// folder above such a path. A path holds `*` only in its last name, so every folder above a
+// match is a fixed path that the profile keeps in place. A command can then move no match out
+// to a folder where the path does not hold, such as its temp folder. A `*` in a folder name
+// could never be held: a command makes a folder of a new name and moves it into place.
+//
+// Several providers may run in one host process, each with its own baseDir. A
+// filesystem.allowWrite entry of one provider may hold the baseDir of another, so a command
+// could write the folders of the other provider's sandboxes, such as a workspace that the
+// other provider resumes later. The provider denies writes to every folder named like a
+// sandbox folder below an entry, except the sandbox's own folders. The spec lets every entry
+// hold every other provider's baseDir.
+//
 // Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
 // in requests to the hosts that the sandbox lists for that secret. The spec assumes a
@@ -21,6 +67,8 @@ type Host;
 
 type Secret;
 
+type Prov;
+
 // The proxy stops the moment any sandbox is destroyed. True only in a bug model.
 const STOP_ON_DESTROY: Bool;
 // The proxy checks one allow-list, merged from every live sandbox. True only in a bug model.
@@ -32,7 +80,11 @@ const INJECT_ALL_ALLOWED: Bool;
 // a bug model.
 const SHARED_MASKS: Bool;
 // A command inherits the host's environment, so a denied secret passes. True only in a
-// bug model.
+// bug model. The spec models only the environment that the provider gives a command. A
+// command can also read the environment of every process of the same user, the host process
+// included, through sysctl KERN_PROCARGS2, and no Seatbelt rule stops that. So the spec
+// assumes the host process holds no denied secret in its own environment. The README names
+// that limit.
 const INHERIT_ENV: Bool;
 // The proxy trusts the sandbox that a request claims to come from. True only in a bug model.
 const TRUST_CLAIM: Bool;
@@ -40,6 +92,50 @@ const TRUST_CLAIM: Bool;
 const FOLLOW_REDIRECTS: Bool;
 // The proxy stops while a sandbox is still being created. True only in a bug model.
 const STOP_WHILE_CREATING: Bool;
+// The proxy connects a request to a loopback address on to another sandbox's channel. True
+// only in a bug model.
+const TUNNEL_TO_CHANNELS: Bool;
+// destroy() leaves the sandbox's proxy channel open. True only in a bug model.
+const KEEP_CHANNEL: Bool;
+// A new channel listens on the port of a channel that an earlier destroy() closed. True only
+// in a bug model.
+const REUSE_PORT: Bool;
+// A command may rewrite the record that a resumed sandbox takes its rights from. True only in
+// a bug model.
+const TAMPER_RECORD: Bool;
+// A command may write a path that filesystem.denyWrite names. True only in a bug model.
+const WRITE_DENIED: Bool;
+// network.allowLocalBinding is on, so a command may connect to every loopback port. A user's
+// choice, not a bug; its model shows what the option costs.
+const LOCAL_BINDING: Bool;
+// The provider leaves a folder above a filesystem.denyWrite match free to rename, as a `**` or a
+// `*` in a folder name would, so a command moves it to its temp folder, where the path does not
+// hold, changes the match there and moves the folder back. True only in a bug model.
+const ABOVE_MATCH_FREE: Bool;
+// sandbox.fs writes under a profile without the filesystem.denyWrite rules, so a write through
+// TanStack's file tools changes a path that filesystem.denyWrite names. True only in a bug model.
+const FILES_IGNORE_DENY: Bool;
+// Commands may connect to unix sockets in dir and the filesystem.allowWrite entries, not only in
+// the sandbox's own folders. True only in a bug model.
+const SOCKETS_IN_HOST_FOLDERS: Bool;
+// A provider denies writes only to the sandbox folders in its own baseDir, so a command
+// writes the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
+// True only in a bug model.
+const OWN_BASE_ONLY: Bool;
+// create() follows a baseDir that a command of another provider's sandbox replaced with a link
+// into a folder it writes. True only in a bug model.
+const BASE_FOLLOWS_LINK: Bool;
+// create() checks baseDir before it makes the sandbox folder, not after, so a link that a command
+// swaps in between still leads the folder into a folder the command writes. True only in a bug
+// model.
+const CHECK_BEFORE_MAKE: Bool;
+// A create() that refuses a baseDir keeps the folder that baseDir led to as the one it expects,
+// so once the user turned baseDir back into a folder, every later create() refuses it too. True
+// only in a bug model.
+const PIN_REFUSED_BASE: Bool;
+// A command may replace another provider's baseDir with a link. No proxy or secret action reads
+// baseDir, so only the model base_folders turns this on, with one host, to keep both models small.
+const BASE_MOVES: Bool;
 
 type Phase =
     | Absent
@@ -68,6 +164,9 @@ struct Request {
     payload: Payload,
     // The sandbox the request claims to come from. The command chooses it freely.
     claim: Box,
+    // The sandbox whose channel the request names through a loopback address, or None for
+    // a request straight to its host.
+    through: Option<Box>,
 }
 
 type Command =
@@ -87,6 +186,8 @@ struct State {
     proxy: ProxyPhase,
     phase: Map<Box, Phase>,
     allowed: Map<Box, Set<Host>>,
+    // The allow-list names a loopback address.
+    loopback: Map<Box, Bool>,
     secrets: Map<Box, Map<Secret, Rule>>,
     // The values a command in the sandbox can read from its environment.
     env: Map<Box, Set<Payload>>,
@@ -94,6 +195,29 @@ struct State {
     wire: Option<Delivery>,
     // How often the caller called destroy() for each sandbox, counted up to 2.
     destroys: Map<Box, 0..=2>,
+    // A process of the sandbox left its command's group, so destroy() does not stop it.
+    escaped: Map<Box, Bool>,
+    // The hosts that the creator of the sandbox allowed.
+    granted: Map<Box, Set<Host>>,
+    // The hosts that the record in the sandbox's folder allows. resume() takes them.
+    record: Map<Box, Set<Host>>,
+    // A command of the sandbox, or a sandbox.fs call, changed a path that filesystem.denyWrite
+    // names.
+    denied_written: Map<Box, Bool>,
+    // The provider that created the sandbox, in its own baseDir.
+    provider: Map<Box, Option<Prov>>,
+    // A command of another sandbox wrote the sandbox's folder.
+    written_by_other: Map<Box, Bool>,
+    // A command replaced the provider's baseDir with a link into a folder it writes.
+    base_moved: Map<Prov, Bool>,
+    // Which baseDirs were moved when create() of the sandbox began.
+    moved_at_begin: Map<Box, Map<Prov, Bool>>,
+    // The provider expects its baseDir to lead to the folder a refused create() saw.
+    pinned_moved: Map<Prov, Bool>,
+    // create() refused a baseDir that leads to its own folder.
+    refused_own_base: Bool,
+    // A command of the sandbox connected to a unix socket of a program of the host.
+    reached_host_program: Map<Box, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -111,11 +235,23 @@ impl State {
             proxy: Stopped,
             phase: {b -> Absent for b: Box},
             allowed: {b -> {} for b: Box},
+            loopback: {b -> false for b: Box},
             secrets: {b -> {s -> Denied for s: Secret} for b: Box},
             env: {b -> {} for b: Box},
             command: {b -> Idle for b: Box},
             wire: None,
             destroys: {b -> 0 for b: Box},
+            escaped: {b -> false for b: Box},
+            granted: {b -> {} for b: Box},
+            record: {b -> {} for b: Box},
+            denied_written: {b -> false for b: Box},
+            provider: {b -> None for b: Box},
+            written_by_other: {b -> false for b: Box},
+            base_moved: {p -> false for p: Prov},
+            moved_at_begin: {b -> {p -> false for p: Prov} for b: Box},
+            pinned_moved: {p -> false for p: Prov},
+            refused_own_base: false,
+            reached_host_program: {b -> false for b: Box},
         }
     }
 
@@ -148,20 +284,81 @@ impl State {
         Self {
             ..self,
             phase: self.phase.update(b, Creating),
+            moved_at_begin: self.moved_at_begin.update(b, self.base_moved),
         }
     }
 
-    // provider.create() resolves with a sandbox, its own allow-list and its own secrets.
+    // provider.create() of one of the providers resolves with a sandbox, its own allow-list
+    // and its own secrets.
     action create(self, b: Box) -> State {
         require self.phase[b] == Creating;
+        let provider = one_of({p for p: Prov});
         let allowed = one_of(hosts().subsets());
+        let loopback = one_of({true, false});
         let secrets = one_of(maps({s for s: Secret}, rules()));
+        require BASE_FOLLOWS_LINK
+        || !(
+            if CHECK_BEFORE_MAKE {
+                self.moved_at_begin[b][provider]
+            } else {
+                self.base_moved[provider]
+            }
+        );
+        require !self.pinned_moved[provider];
         Self {
             ..self,
+            written_by_other: self.written_by_other.update(b, self.base_moved[provider]),
             phase: self.phase.update(b, Live),
             allowed: self.allowed.update(b, allowed),
+            granted: self.granted.update(b, allowed),
+            record: self.record.update(b, allowed),
+            loopback: self.loopback.update(b, loopback),
             secrets: self.secrets.update(b, secrets),
             env: self.env.update(b, environment(secrets)),
+            provider: self.provider.update(b, Some(provider)),
+        }
+    }
+
+    // provider.create() fails or its signal aborts, and leaves no sandbox.
+    action fail_create(self, b: Box) -> State {
+        require self.phase[b] == Creating;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Absent),
+        }
+    }
+
+    // create() refuses a baseDir that a command replaced with a link, or that no longer leads
+    // to the folder the provider expects, and leaves no sandbox.
+    action refuse_create(self, b: Box, p: Prov) -> State {
+        require self.phase[b] == Creating;
+        require self.base_moved[p] || self.pinned_moved[p];
+        Self {
+            ..self,
+            phase: self.phase.update(b, Absent),
+            pinned_moved: self.pinned_moved.update(p, self.pinned_moved[p] || PIN_REFUSED_BASE),
+            refused_own_base: self.refused_own_base || !self.base_moved[p],
+        }
+    }
+
+    // The user turns the moved baseDir back into a folder.
+    action restore_base(self, p: Prov) -> State {
+        require self.base_moved[p];
+        Self {
+            ..self,
+            base_moved: self.base_moved.update(p, false),
+        }
+    }
+
+    // A command replaces the baseDir of another provider with a link into a folder it writes,
+    // such as its workspace, through a filesystem.allowWrite entry that holds that baseDir.
+    action move_base(self, b: Box, p: Prov) -> State {
+        require BASE_MOVES;
+        require self.command[b] == Running;
+        require self.provider[b] != Some(p);
+        Self {
+            ..self,
+            base_moved: self.base_moved.update(p, true),
         }
     }
 
@@ -186,7 +383,40 @@ impl State {
         };
         Self {
             ..self,
-            command: self.command.update(b, Waiting(Request { host: h, payload: p, claim: c })),
+            command:
+                self.command.update(
+                    b,
+                    Waiting(Request { host: h, payload: p, claim: c, through: None })
+                ),
+        }
+    }
+
+    // The command sends a request for `h` to a loopback address of its allow-list, at the
+    // port of sandbox `t`'s channel.
+    action send_through(self, b: Box, h: Host, t: Box) -> State {
+        require self.command[b] == Running;
+        require self.loopback[b];
+        Self {
+            ..self,
+            command:
+                self.command.update(
+                    b,
+                    Waiting(Request { host: h, payload: Plain, claim: b, through: Some(t) })
+                ),
+        }
+    }
+
+    // The command connects straight to sandbox `t`'s channel, which serves the request under
+    // `t`'s allow-list. The profile refuses the connection unless network.allowLocalBinding
+    // is on.
+    action connect_channel(self, b: Box, h: Host, t: Box) -> State {
+        require LOCAL_BINDING;
+        require self.command[b] == Running;
+        require self.phase[t] == Live;
+        require h in self.allowed[t];
+        Self {
+            ..self,
+            wire: Some(Delivery { from: b, host: h, payload: Plain }),
         }
     }
 
@@ -194,15 +424,17 @@ impl State {
     action forward(self, b: Box) -> State {
         require self.proxy == Up;
         require let Waiting(r) = self.command[b];
-        let sender = self.sender(b, r);
+        require let Some(sender) = self.served_as(b, r);
         require self.permits(sender, r.host);
         Self {
             ..self,
             command: self.command.update(b, Running),
             wire:
-                Some(
-                    Delivery { from: b, host: r.host, payload: self.swap(sender, r.host, r.payload), }
-                ),
+                Some(Delivery {
+                    from: b,
+                    host: r.host,
+                    payload: self.swap(sender, r.host, r.payload),
+                }),
         }
     }
 
@@ -222,10 +454,132 @@ impl State {
     action block(self, b: Box) -> State {
         require self.proxy == Up;
         require let Waiting(r) = self.command[b];
-        require !self.permits(self.sender(b, r), r.host);
+        require match self.served_as(b, r) {
+            Some(sender) => !self.permits(sender, r.host),
+            None => true,
+        };
         Self {
             ..self,
             command: self.command.update(b, Running),
+        }
+    }
+
+    // A process of the command calls setsid() and leaves the command's group.
+    action leave_group(self, b: Box) -> State {
+        require self.command[b] == Running;
+        Self {
+            ..self,
+            escaped: self.escaped.update(b, true),
+        }
+    }
+
+    // A process that left its group sends a request after destroy(). The proxy channel is
+    // closed, so the request fails, unless the channel stays open.
+    action orphan_request(self, b: Box, h: Host) -> State {
+        require self.phase[b] == Destroyed;
+        require self.escaped[b];
+        require KEEP_CHANNEL && h in self.allowed[b];
+        Self {
+            ..self,
+            wire: Some(Delivery { from: b, host: h, payload: Plain }),
+        }
+    }
+
+    // A process that left its group connects to the port of its closed channel. No channel
+    // listens there, so the connection fails, unless sandbox `t`'s channel took that port.
+    action orphan_through(self, b: Box, t: Box, h: Host) -> State {
+        require REUSE_PORT;
+        require b != t;
+        require self.phase[b] == Destroyed;
+        require self.escaped[b];
+        require self.phase[t] == Live;
+        require h in self.allowed[t];
+        Self {
+            ..self,
+            wire: Some(Delivery { from: b, host: h, payload: Plain }),
+        }
+    }
+
+    // A command, or a process that left its group, rewrites the record of sandbox `t` so that
+    // it allows every host. Possible only in a bug model.
+    action tamper_record(self, b: Box, t: Box) -> State {
+        require TAMPER_RECORD;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            record: self.record.update(t, hosts()),
+        }
+    }
+
+    // A command, or a process that left its group, writes a path that filesystem.denyWrite names.
+    // Possible only in a bug model.
+    action write_denied(self, b: Box) -> State {
+        require WRITE_DENIED;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            denied_written: self.denied_written.update(b, true),
+        }
+    }
+
+    // A command, or a process that left its group, moves a folder above a path that
+    // filesystem.denyWrite names to its temp folder, changes the path there and moves the folder
+    // back. Possible only in a bug model.
+    action move_denied_out(self, b: Box) -> State {
+        require ABOVE_MATCH_FREE;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            denied_written: self.denied_written.update(b, true),
+        }
+    }
+
+    // A sandbox.fs call of a live sandbox writes a path that filesystem.denyWrite names. Possible
+    // only in a bug model.
+    action fs_write_denied(self, b: Box) -> State {
+        require FILES_IGNORE_DENY;
+        require self.phase[b] == Live;
+        Self {
+            ..self,
+            denied_written: self.denied_written.update(b, true),
+        }
+    }
+
+    // A command, or a process that left its group, connects to a unix socket that a program of
+    // the host listens on in dir. Possible only in a bug model.
+    action connect_host_socket(self, b: Box) -> State {
+        require SOCKETS_IN_HOST_FOLDERS;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            reached_host_program: self.reached_host_program.update(b, true),
+        }
+    }
+
+    // A command, or a process that left its group, writes the folder of sandbox `t` of another
+    // provider through a filesystem.allowWrite entry that holds that provider's baseDir.
+    // Possible only in a bug model.
+    action write_other_sandbox(self, b: Box, t: Box) -> State {
+        require OWN_BASE_ONLY;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        require let Some(p) = self.provider[t];
+        require self.provider[b] != Some(p);
+        Self {
+            ..self,
+            written_by_other: self.written_by_other.update(t, true),
+        }
+    }
+
+    // resume() opens a destroyed sandbox again with the rights from its record. It is a new
+    // handle, so destroy() counts from zero again.
+    action resume(self, b: Box) -> State {
+        require self.proxy == Up;
+        require self.phase[b] == Destroyed;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Live),
+            allowed: self.allowed.update(b, self.record[b]),
+            destroys: self.destroys.update(b, 0),
         }
     }
 
@@ -269,11 +623,25 @@ impl State {
             any b: Box {
                 self.begin_create(b),
                 self.create(b),
+                self.fail_create(b),
                 self.run(b),
                 self.forward(b),
                 self.block(b),
                 self.finish(b),
+                self.leave_group(b),
                 self.destroy(b),
+                self.resume(b),
+                self.write_denied(b),
+                self.move_denied_out(b),
+                self.fs_write_denied(b),
+                self.connect_host_socket(b),
+            },
+            any b: Box,
+            t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
+            any b: Box,
+            p: Prov { self.move_base(b, p), self.refuse_create(b, p) },
+            any p: Prov {
+                self.restore_base(p)
             },
             any b: Box,
             h: Host,
@@ -284,12 +652,33 @@ impl State {
             any h: Host {
                 self.follow_redirect(h)
             },
+            any b: Box,
+            h: Host,
+            t: Box { self.send_through(b, h, t), self.connect_channel(b, h, t) },
+            any b: Box,
+            h: Host {
+                self.orphan_request(b, h)
+            },
+            any b: Box,
+            t: Box,
+            h: Host {
+                self.orphan_through(b, t, h)
+            },
         }
     }
 
     // The sandbox whose rules the proxy applies to a request from `b`.
     fn sender(self, b: Box, r: Request) -> Box {
         if TRUST_CLAIM { r.claim } else { b }
+    }
+
+    // The sandbox whose rules serve a request from `b`, or None when the proxy refuses it
+    // before any allow-list: a request into a channel, its own included.
+    fn served_as(self, b: Box, r: Request) -> Option<Box> {
+        match r.through {
+            None => Some(self.sender(b, r)),
+            Some(t) => if TUNNEL_TO_CHANNELS && self.phase[t] == Live { Some(t) } else { None },
+        }
     }
 
     fn permits(self, b: Box, h: Host) -> Bool {
@@ -337,7 +726,8 @@ impl State {
         }
     }
 
-    // A sandbox that is not live runs nothing.
+    // A sandbox that is not live runs no command. A process that left its command's group
+    // may still run; `escaped` tracks it.
     fn destroyed_runs_nothing(self) -> Bool {
         all b: Box {
             self.phase[b] != Live ==> self.command[b] == Idle
@@ -376,6 +766,48 @@ impl State {
         }
     }
 
+    // No command changes a path that filesystem.denyWrite names.
+    fn denied_paths_unchanged(self) -> Bool {
+        all b: Box {
+            !self.denied_written[b]
+        }
+    }
+
+    // No command connects to a unix socket of a program of the host where it lies.
+    fn no_host_program_reached(self) -> Bool {
+        all b: Box {
+            !self.reached_host_program[b]
+        }
+    }
+
+    // create() refuses only a baseDir that is moved right now.
+    fn refuses_only_a_moved_base(self) -> Bool {
+        !self.refused_own_base
+    }
+
+    // No command writes the folder of another sandbox, of any provider.
+    fn sandboxes_written_only_by_their_own_commands(self) -> Bool {
+        all b: Box {
+            !self.written_by_other[b]
+        }
+    }
+
+    // A sandbox never allows a host that its creator did not allow, also after resume().
+    fn rights_only_from_its_creator(self) -> Bool {
+        all b: Box {
+            self.allowed[b] <= self.granted[b]
+        }
+    }
+
+    // Only a live sandbox gets a request to a host.
+    fn only_live_sandboxes_reach_hosts(self, next: State) -> Bool {
+        next.wire != self.wire
+        ==> match next.wire {
+            Some(d) => self.phase[d.from] == Live,
+            None => true,
+        }
+    }
+
     // A second destroy() changes nothing.
     fn second_destroy_changes_nothing(self, next: State) -> Bool {
         all b: Box {
@@ -402,6 +834,128 @@ fn environment(secrets: Map<Secret, Rule>) -> Set<Payload> {
     masked | inherited
 }
 
+// filesystem.allowWrite, for one entry whose path passes through a link. The provider looks
+// the entry up once while it creates a sandbox, following links and `..` as macOS does, also
+// past a folder that does not exist yet, and grants the folder that this lookup reached. The
+// host, or a command that may write the folder of the link, can point the link elsewhere at any
+// time, also between the lookup and the end of create().
+
+type Folder;
+
+// The provider grants the folder that a second lookup of the entry reaches, not the folder that
+// its first lookup reached and checked. True only in a bug model.
+const LOOK_UP_TWICE: Bool;
+
+struct Entry {
+    // The folder that the entry's path leads to now.
+    leads_to: Folder,
+    phase: Map<Box, Phase>,
+    // The folder that the lookup of the entry reached while the provider created the sandbox.
+    reached: Map<Box, Option<Folder>>,
+    // The folder that the sandbox's profile lets commands write for the entry.
+    granted: Map<Box, Option<Folder>>,
+}
+
+fn folders() -> Set<Folder> {
+    {f for f: Folder}
+}
+
+impl Entry {
+    action init() -> Entry {
+        let leads_to = one_of(folders());
+        Entry {
+            leads_to,
+            phase: {b -> Absent for b: Box},
+            reached: {b -> None for b: Box},
+            granted: {b -> None for b: Box},
+        }
+    }
+
+    // A link on the entry's path is pointed at another folder.
+    action relink(self, f: Folder) -> Entry {
+        require f != self.leads_to;
+        Self {
+            ..self,
+            leads_to: f,
+        }
+    }
+
+    // provider.create() starts.
+    action begin_create(self, b: Box) -> Entry {
+        require self.phase[b] == Absent;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Creating),
+        }
+    }
+
+    // The provider looks the entry up.
+    action look_up(self, b: Box) -> Entry {
+        require self.phase[b] == Creating;
+        require self.reached[b] == None;
+        Self {
+            ..self,
+            reached: self.reached.update(b, Some(self.leads_to)),
+        }
+    }
+
+    // provider.create() writes the profile and resolves.
+    action create(self, b: Box) -> Entry {
+        require self.phase[b] == Creating;
+        require let Some(f) = self.reached[b];
+        Self {
+            ..self,
+            phase: self.phase.update(b, Live),
+            granted: self.granted.update(b, Some(if LOOK_UP_TWICE { self.leads_to } else { f })),
+        }
+    }
+
+    action destroy(self, b: Box) -> Entry {
+        require self.phase[b] == Live;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Destroyed),
+        }
+    }
+
+    action next(self) -> Entry {
+        any {
+            any f: Folder {
+                self.relink(f)
+            },
+            any b: Box { self.begin_create(b), self.look_up(b), self.create(b), self.destroy(b), },
+        }
+    }
+
+    // A live sandbox's profile grants the folder that the lookup reached, wherever the link
+    // points since.
+    fn grants_what_it_reached(self) -> Bool {
+        all b: Box {
+            self.phase[b] == Live ==> self.granted[b] == self.reached[b]
+        }
+    }
+}
+
+model allow_write {
+    ..provider;
+    init = Entry::init;
+    next = Entry::next;
+    invariants = [Entry::grants_what_it_reached];
+    step_properties = [];
+    symmetry = [
+        Box,
+        Folder,
+    ];
+}
+
+// The provider looks the entry up again when it writes the profile, and grants a folder that
+// its first lookup did not reach.
+model look_up_twice {
+    ..allow_write;
+    const LOOK_UP_TWICE = true;
+    expect = invariant(Entry::grants_what_it_reached);
+}
+
 model provider {
     type Box = {b1, b2};
     type Host = {h1, h2};
@@ -414,6 +968,23 @@ model provider {
     const TRUST_CLAIM = false;
     const FOLLOW_REDIRECTS = false;
     const STOP_WHILE_CREATING = false;
+    const TUNNEL_TO_CHANNELS = false;
+    const KEEP_CHANNEL = false;
+    const REUSE_PORT = false;
+    const TAMPER_RECORD = false;
+    const WRITE_DENIED = false;
+    const ABOVE_MATCH_FREE = false;
+    const FILES_IGNORE_DENY = false;
+    const SOCKETS_IN_HOST_FOLDERS = false;
+    const LOCAL_BINDING = false;
+    const OWN_BASE_ONLY = false;
+    const BASE_FOLLOWS_LINK = false;
+    const CHECK_BEFORE_MAKE = false;
+    const PIN_REFUSED_BASE = false;
+    const BASE_MOVES = false;
+    type Prov = {p1, p2};
+    type Folder = {f1, f2};
+    const LOOK_UP_TWICE = false;
     init = State::init;
     next = State::next;
     invariants = [
@@ -423,11 +994,20 @@ model provider {
         State::reaches_only_its_allow_list,
         State::no_real_secret_in_env,
         State::real_secret_only_to_its_hosts,
+        State::rights_only_from_its_creator,
+        State::denied_paths_unchanged,
+        State::sandboxes_written_only_by_their_own_commands,
+        State::refuses_only_a_moved_base,
+        State::no_host_program_reached,
     ];
-    step_properties = [State::second_destroy_changes_nothing];
+    step_properties = [
+        State::second_destroy_changes_nothing,
+        State::only_live_sandboxes_reach_hosts,
+    ];
     symmetry = [
         Box,
         Host,
+        Prov,
     ];
     deadlock = false;
 }
@@ -492,4 +1072,136 @@ model follow_redirects {
     ..provider;
     const FOLLOW_REDIRECTS = true;
     expect = invariant(State::real_secret_only_to_its_hosts);
+}
+
+// A command names another sandbox's channel through a loopback address on its allow-list,
+// and reaches a host that only the other sandbox allows.
+model tunnel_to_channels {
+    ..provider;
+    const TUNNEL_TO_CHANNELS = true;
+    expect = invariant(State::reaches_only_its_allow_list);
+}
+
+// destroy() leaves the proxy channel open, and a process that left its group reaches an
+// allowed host after the sandbox is gone.
+model keep_channel {
+    ..provider;
+    const KEEP_CHANNEL = true;
+    invariants = [];
+    step_properties = [State::only_live_sandboxes_reach_hosts];
+    expect = step_property(State::only_live_sandboxes_reach_hosts);
+}
+
+// A new sandbox's channel listens on the port of a destroyed sandbox's channel, and a process
+// that left the destroyed sandbox's group enters it and reaches a host on the new sandbox's
+// allow-list.
+model reuse_port {
+    ..provider;
+    const REUSE_PORT = true;
+    invariants = [];
+    step_properties = [State::only_live_sandboxes_reach_hosts];
+    expect = step_property(State::only_live_sandboxes_reach_hosts);
+}
+
+// A command rewrites the record of a sandbox, and resume() gives that sandbox a host that its
+// creator did not allow.
+model tamper_record {
+    ..provider;
+    const TAMPER_RECORD = true;
+    invariants = [State::rights_only_from_its_creator];
+    step_properties = [];
+    expect = invariant(State::rights_only_from_its_creator);
+}
+
+// A command writes a path that filesystem.denyWrite names, in a folder the host lets it write.
+model write_denied {
+    ..provider;
+    const WRITE_DENIED = true;
+    invariants = [State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(State::denied_paths_unchanged);
+}
+
+// With network.allowLocalBinding, a command connects straight to another sandbox's channel and
+// reaches a host that only the other sandbox allows. This is why the option is off by default.
+model local_binding {
+    ..provider;
+    const LOCAL_BINDING = true;
+    expect = invariant(State::reaches_only_its_allow_list);
+}
+
+// A command moves a folder above a filesystem.denyWrite match to its temp folder, where the
+// path does not hold, changes the match and moves the folder back.
+model above_match_free {
+    ..provider;
+    const ABOVE_MATCH_FREE = true;
+    invariants = [State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(State::denied_paths_unchanged);
+}
+
+// TanStack's file tools write a filesystem.denyWrite path in dir through sandbox.fs.
+model files_ignore_deny {
+    ..provider;
+    const FILES_IGNORE_DENY = true;
+    invariants = [State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(State::denied_paths_unchanged);
+}
+
+// A command connects to the unix socket of a process manager in dir and has it run a command
+// outside the sandbox.
+model sockets_in_host_folders {
+    ..provider;
+    const SOCKETS_IN_HOST_FOLDERS = true;
+    invariants = [State::no_host_program_reached];
+    step_properties = [];
+    expect = invariant(State::no_host_program_reached);
+}
+
+// A command of one provider writes the folder of another provider's sandbox through a
+// filesystem.allowWrite entry that holds the other provider's baseDir.
+model own_base_only {
+    ..provider;
+    const OWN_BASE_ONLY = true;
+    invariants = [State::sandboxes_written_only_by_their_own_commands];
+    step_properties = [];
+    expect = invariant(State::sandboxes_written_only_by_their_own_commands);
+}
+
+// Commands replace the baseDir of other providers with links, and the user puts them back.
+model base_folders {
+    ..provider;
+    type Host = {h1};
+    const BASE_MOVES = true;
+}
+
+// A command of one provider replaces the baseDir of another provider with a link into its own
+// workspace, and the other provider's next sandbox lands there.
+model base_follows_link {
+    ..base_folders;
+    const BASE_FOLLOWS_LINK = true;
+    invariants = [State::sandboxes_written_only_by_their_own_commands];
+    step_properties = [];
+    expect = invariant(State::sandboxes_written_only_by_their_own_commands);
+}
+
+// create() checks baseDir and then makes the folder in it, so a command that swaps in a link
+// between the two still gets the other provider's next sandbox in its workspace (N4).
+model check_before_make {
+    ..base_folders;
+    const CHECK_BEFORE_MAKE = true;
+    invariants = [State::sandboxes_written_only_by_their_own_commands];
+    step_properties = [];
+    expect = invariant(State::sandboxes_written_only_by_their_own_commands);
+}
+
+// A create() that refused a moved baseDir keeps expecting the folder it saw, so the provider
+// refuses baseDir after the user turned it back into a folder (R10).
+model pin_refused_base {
+    ..base_folders;
+    const PIN_REFUSED_BASE = true;
+    invariants = [State::refuses_only_a_moved_base];
+    step_properties = [];
+    expect = invariant(State::refuses_only_a_moved_base);
 }

@@ -1,0 +1,215 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+import {
+  decodeOptions,
+  defaultDenyFiles,
+  keychainFolder,
+  expandHome,
+} from "../../src/options.ts";
+import { seatbeltSandbox } from "../../src/seatbelt.ts";
+import type { SeatbeltSandboxOptions } from "../../src/seatbelt.ts";
+
+const EnvName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,12}$/u)
+);
+
+const Segment = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,8}$/u));
+
+const Segments = Schema.Array(Segment).check(Schema.isMinLength(1));
+
+const BadEnvName = Schema.String.check(
+  Schema.isPattern(/^(?:[0-9][A-Z]*|[A-Z]*[-= .][A-Z]*)$/u)
+);
+
+const decoded = (options: SeatbeltSandboxOptions) =>
+  Result.getOrThrow(decodeOptions(options));
+
+describe("seatbeltSandbox() options", () => {
+  it.prop(
+    "keeps the environment names as given",
+    [Schema.Array(EnvName), Schema.Array(EnvName)],
+    ([passEnv, deny]) => {
+      const config = decoded({ passEnv, secrets: { deny: { env: deny } } });
+
+      return (
+        config.passEnv.join(",") === passEnv.join(",") &&
+        config.denyEnv.join(",") === deny.join(",")
+      );
+    }
+  );
+
+  it.prop(
+    "denies the scrubEnv names like secrets.deny.env",
+    [Schema.Array(EnvName), Schema.Array(EnvName)],
+    ([scrubEnv, deny]) => {
+      const config = decoded({ scrubEnv, secrets: { deny: { env: deny } } });
+
+      return config.denyEnv.join(",") === [...deny, ...scrubEnv].join(",");
+    }
+  );
+
+  it("removes the workspace on destroy() by default only when dir is not set", () => {
+    expect(
+      [
+        decoded({}),
+        decoded({ dir: "/work" }),
+        decoded({ removeOnDestroy: false }),
+        decoded({ dir: "/work", removeOnDestroy: true }),
+      ].map(({ removeOnDestroy }) => removeOnDestroy)
+    ).toStrictEqual([true, false, false, true]);
+  });
+
+  it.prop(
+    "always denies the default secret files and, without keychain, the Keychains folder, and adds the caller's",
+    [Schema.Array(Segments), Schema.Boolean],
+    ([files, keychain]) => {
+      const paths = files.map((segments) => `~/${segments.join("/")}`);
+      const config = decoded({ keychain, secrets: { deny: { files: paths } } });
+
+      return (
+        config.denyFiles.join("\n") ===
+        [
+          ...defaultDenyFiles,
+          ...(keychain ? [] : [keychainFolder]),
+          ...paths,
+        ].join("\n")
+      );
+    }
+  );
+
+  it.prop(
+    "expands ~/ to the home folder and leaves absolute paths alone",
+    [Segments, Segments],
+    ([home, segments]) => {
+      const homeFolder = `/${home.join("/")}`;
+      const relative = segments.join("/");
+
+      const config = expandHome(
+        decoded({
+          filesystem: { allowWrite: [`~/${relative}`, `/${relative}`] },
+          baseDir: `~/${relative}`,
+          dir: `~/${relative}`,
+        }),
+        homeFolder
+      );
+
+      const expanded = `${homeFolder}/${relative}`;
+
+      const writesExpanded =
+        config.allowWrite.join("\n") === `${expanded}\n/${relative}`;
+
+      return (
+        writesExpanded &&
+        Option.getOrUndefined(config.dir) === expanded &&
+        Option.getOrUndefined(config.baseDir) === expanded &&
+        config.denyFiles.includes(`${homeFolder}/.ssh`)
+      );
+    }
+  );
+
+  it("keeps the filesystem.denyWrite patterns and expands its ~/ paths", () => {
+    const denyWrite = [
+      ".envrc",
+      ".vscode/*.json",
+      ".github/work*",
+      "~/x",
+      "/y",
+    ];
+
+    expect(
+      expandHome(decoded({ filesystem: { denyWrite } }), "/home").denyWrite
+    ).toStrictEqual([
+      ".envrc",
+      ".vscode/*.json",
+      ".github/work*",
+      "/home/x",
+      "/y",
+    ]);
+  });
+
+  it.each(["**/.envrc", ".husky/**", "src/**/key.pem", "a/b**"])(
+    "refuses ** in the filesystem.denyWrite entry %j and says why",
+    (entry) => {
+      expect(() =>
+        seatbeltSandbox({ filesystem: { denyWrite: [entry] } })
+      ).toThrow(/\*\* is not supported/u);
+    }
+  );
+
+  it.each(["*/.envrc", "a/*/b", "x*/y", "*/*"])(
+    "refuses * in a folder of the filesystem.denyWrite entry %j and says why",
+    (entry) => {
+      expect(() =>
+        seatbeltSandbox({ filesystem: { denyWrite: [entry] } })
+      ).toThrow(/\* works only in the last name/u);
+    }
+  );
+
+  it.each(["a?b", ".envr?", "?/x", "~/a?"])(
+    "refuses ? in the filesystem.denyWrite entry %j and says why",
+    (entry) => {
+      expect(() =>
+        seatbeltSandbox({ filesystem: { denyWrite: [entry] } })
+      ).toThrow(/\? is not supported/u);
+    }
+  );
+
+  it.each([
+    "../outside",
+    "a//b",
+    "./a",
+    "a/",
+    "/abs/*.env",
+    "~/a?",
+    'a"b',
+    "a[b]",
+    String.raw`a\b`,
+    "a\nb",
+    "x".repeat(151),
+  ])("refuses the filesystem.denyWrite entry %j", (entry) => {
+    expect(
+      Result.isFailure(decodeOptions({ filesystem: { denyWrite: [entry] } }))
+    ).toBeTruthy();
+  });
+
+  it.prop(
+    "refuses a path that is neither absolute nor under ~/",
+    [Segments],
+    ([segments]) => Result.isFailure(decodeOptions({ dir: segments.join("/") }))
+  );
+
+  it.prop(
+    "refuses an environment name a shell cannot set",
+    [BadEnvName],
+    ([name]) => Result.isFailure(decodeOptions({ passEnv: [name] }))
+  );
+
+  it("parses the allow-list into the sandbox's policy", () => {
+    expect(
+      decoded({
+        network: { allow: ["api.github.com", "*.npmjs.org", "::1"] },
+      }).policy.allow.map(({ _tag }) => _tag)
+    ).toStrictEqual(["Exact", "Subdomains", "Address"]);
+  });
+
+  it("names every invalid option in one error", () => {
+    expect(() =>
+      seatbeltSandbox({
+        network: { allow: ["*.*.example.com"] },
+        passEnv: ["1BAD"],
+      })
+    ).toThrow(
+      /allow-list entry[\s\S]*environment variable name|environment variable name[\s\S]*allow-list entry/u
+    );
+  });
+
+  it("refuses a relative path and an option it does not know", () => {
+    const misspelled = { passEnv: [], secret: { deny: {} } };
+
+    expect(() => seatbeltSandbox({ dir: "project" })).toThrow(TypeError);
+    expect(() => seatbeltSandbox(misspelled)).toThrow(/secret/u);
+  });
+});

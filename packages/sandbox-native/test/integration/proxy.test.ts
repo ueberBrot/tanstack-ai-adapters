@@ -1,9 +1,11 @@
 import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import type * as NetAddress from "effect/net/NetAddress";
 import * as Scope from "effect/Scope";
 
 import { makeSharedProxy } from "../../src/proxy.ts";
@@ -22,6 +24,15 @@ import {
 } from "./proxy.test-utils.ts";
 
 const tcp: Listener = { _tag: "Tcp" };
+
+const portOf = (address: NetAddress.SocketAddress) =>
+  address._tag === "UnixPathAddress" ? 0 : address.port;
+
+const listenOn = (port: number) =>
+  NodeSocketServer.make({ host: "127.0.0.1", port }).pipe(
+    Effect.scoped,
+    Effect.match({ onFailure: () => "refused", onSuccess: () => "taken" })
+  );
 
 const established = "HTTP/1.1 200 Connection Established\r\n\r\n";
 
@@ -96,6 +107,41 @@ describe("shared proxy", () => {
       ].join("\r\n")
     );
   });
+
+  it.each([
+    {
+      expected:
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+      name: "a keep-alive response",
+      response:
+        "HTTP/1.1 200 OK\r\nConnection: keep-alive, X-Hop\r\nKeep-Alive: timeout=5\r\nX-Hop: 1\r\nContent-Length: 2\r\n\r\nok",
+    },
+    {
+      expected:
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+      name: "an interim response before the final one",
+      response:
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok",
+    },
+  ])(
+    "tells the client that the connection closes after $name",
+    async ({ expected, response }) => {
+      const received = await run(
+        Effect.gen(function* forwardKeepAliveResponse() {
+          const upstream = yield* httpServer(response);
+          const proxy = yield* makeSharedProxy();
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+          return yield* exchange(
+            channel.address,
+            `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\nConnection: keep-alive\r\n\r\n`
+          );
+        })
+      );
+
+      expect(received).toBe(expected);
+    }
+  );
 
   it("answers a client that closes its sending side after a plain request", async () => {
     const response =
@@ -385,19 +431,17 @@ describe("shared proxy", () => {
           yield* Scope.close(sandbox, Exit.void);
 
           return {
-            reconnect: yield* Effect.exit(
-              requestStatus(
-                channel.address,
-                connectRequest(`127.0.0.1:${echo}`)
-              )
-            ),
+            reconnect: yield* exchange(
+              channel.address,
+              connectRequest(`127.0.0.1:${echo}`)
+            ).pipe(Effect.orElseSucceed(() => "")),
             tunnel: yield* client.readAll,
           };
         })
       );
 
       expect(tunnel).toBe(established);
-      expect(Exit.isFailure(reconnect)).toBeTruthy();
+      expect(reconnect).toBe("");
     }
   );
 
@@ -451,5 +495,76 @@ describe("shared proxy", () => {
       again: ["start", "stop", "start"],
       status: 200,
     });
+  });
+
+  it("keeps the port of a closed channel, so no other listener takes it", async () => {
+    const taken = await run(
+      Effect.gen(function* takeClosedPort() {
+        const proxy = yield* makeSharedProxy();
+        const sandbox = yield* Scope.make();
+
+        const channel = yield* Scope.provide(
+          proxy.attach(policyOf("127.0.0.1"), tcp),
+          sandbox
+        );
+
+        yield* Scope.close(sandbox, Exit.void);
+
+        return yield* listenOn(portOf(channel.address));
+      })
+    );
+
+    expect(taken).toBe("refused");
+  });
+
+  it("keeps the ports of only the most recent closed channels, so a later channel may take an older one", async () => {
+    const result = await run(
+      Effect.gen(function* releaseOldPorts() {
+        const wanted: number[] = [];
+
+        const proxy = yield* makeSharedProxy({
+          listen: () =>
+            NodeSocketServer.make({
+              allowHalfOpen: true,
+              host: "127.0.0.1",
+              port: wanted.shift() ?? 0,
+            }),
+        });
+
+        const attachThenClose = Effect.gen(function* attachOnce() {
+          const sandbox = yield* Scope.make();
+
+          const channel = yield* Scope.provide(
+            proxy.attach(policyOf("127.0.0.1"), tcp),
+            sandbox
+          );
+
+          yield* Scope.close(sandbox, Exit.void);
+
+          return portOf(channel.address);
+        });
+
+        const first = yield* attachThenClose;
+
+        let laterChannels = 0;
+
+        while (laterChannels < 1000 && (yield* listenOn(first)) === "refused") {
+          yield* attachThenClose;
+
+          laterChannels += 1;
+        }
+
+        wanted.push(first);
+
+        const later = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+        return {
+          kept: laterChannels > 0 && laterChannels < 1000,
+          reused: portOf(later.address) === first,
+        };
+      })
+    );
+
+    expect(result).toStrictEqual({ kept: true, reused: true });
   });
 });

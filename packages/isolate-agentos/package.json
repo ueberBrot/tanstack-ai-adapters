@@ -36,18 +36,18 @@
     "@copilotkit/aimock": "^1.49.2",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@tanstack/ai": "^1.11.0",
+    "@tanstack/ai": "catalog:",
     "@tanstack/ai-anthropic": "^1.2.4",
-    "@tanstack/ai-claude-code": "^1.1.0",
+    "@tanstack/ai-claude-code": "catalog:",
     "@tanstack/ai-code-mode": "^1.2.0",
-    "@tanstack/ai-codex": "^1.2.0",
+    "@tanstack/ai-codex": "catalog:",
     "@tanstack/ai-isolate-node": "^1.1.0",
     "@tanstack/ai-isolate-quickjs": "^1.1.0",
     "@tanstack/ai-isolate-quickjs-bun": "^1.1.0",
     "@tanstack/ai-openai": "^1.2.1",
-    "@tanstack/ai-sandbox": "^1.7.0",
+    "@tanstack/ai-sandbox": "catalog:",
     "@tanstack/ai-sandbox-local-process": "^1.0.1",
-    "vitest-spock": "0.15.0"
+    "vitest-spock": "catalog:"
   },
   "peerDependencies": {
     "@tanstack/ai-code-mode": "^1.2.0"

@@ -50,16 +50,20 @@ export const guestProgram = String.raw`(async () => {
     }
   };
 
+  const callHost = async (args) => {
+    const { stdout } = await runCommand("agentos-tanstack", ["call", ...args], {
+      maxBuffer: Infinity,
+    });
+    return JSON.parse(JSON.parse(stdout).result);
+  };
+
   const sendRequest = async (request) => {
+    const json = JSON.stringify(request);
+    if (Buffer.byteLength(json) <= 65_536) return await callHost(["--json", json]);
     const file = "/tmp/tanstack-" + randomUUID() + ".json";
-    writeFileSync(file, JSON.stringify(request));
+    writeFileSync(file, json);
     try {
-      const { stdout } = await runCommand(
-        "agentos-tanstack",
-        ["call", "--json-file", file],
-        { maxBuffer: Infinity }
-      );
-      return JSON.parse(JSON.parse(stdout).result);
+      return await callHost(["--json-file", file]);
     } finally {
       rmSync(file, { force: true });
     }

@@ -8,13 +8,20 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
+import { isPublicAddress } from "./address.ts";
 import { advanceBody, startBody } from "./body.ts";
 import type { BodyFraming, BodyProgress } from "./body.ts";
-import { allowsAddress, allowsHost } from "./policy.ts";
+import { allowsAddress, allowsBridge, allowsHost } from "./policy.ts";
 import type { Policy } from "./policy.ts";
 import { Refusal, refusalResponse } from "./refusal.ts";
-import { formatAuthority, forwardHead, parseRequestHead } from "./request.ts";
+import {
+  clientResponseHead,
+  formatAuthority,
+  forwardHead,
+  parseRequestHead,
+} from "./request.ts";
 import type { Destination, ProxyRequest } from "./request.ts";
+import { isReservedPort } from "./reserved-ports.ts";
 import {
   concatBytes,
   copyAll,
@@ -55,33 +62,62 @@ const relay = (pull: Pull, to: Socket.Socket, first: Uint8Array) =>
     })
   );
 
+const relayResponse: (
+  upstream: Pull,
+  writer: Socket.Writer,
+  maxHeadBytes: number,
+  pending: Uint8Array
+) => Effect.Effect<void, Refusal | Socket.SocketError> = (
+  upstream,
+  writer,
+  maxHeadBytes,
+  pending
+) =>
+  readHead(upstream, maxHeadBytes, pending).pipe(
+    Effect.catchTag("Refusal", () =>
+      Effect.fail(
+        new Refusal({
+          reason: `The response head is larger than ${maxHeadBytes} bytes`,
+          status: 502,
+        })
+      )
+    ),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: ({ head, rest }) => {
+          const { final, text } = clientResponseHead(head);
+
+          return final
+            ? writer
+                .write(concatBytes([encodeLatin1(text), rest]))
+                .pipe(Effect.andThen(copyAll(upstream, writer)))
+            : writer
+                .write(encodeLatin1(text))
+                .pipe(
+                  Effect.andThen(
+                    relayResponse(upstream, writer, maxHeadBytes, rest)
+                  )
+                );
+        },
+      })
+    )
+  );
+
 const describe = (destination: Destination) =>
   destination.host._tag === "Name"
     ? destination.host.name
     : NetAddress.formatIp(destination.host.address);
 
-const resolve = Effect.fnUntraced(function* resolve(
+const lookup = Effect.fnUntraced(function* lookup(
   { dns, policy }: ConnectionContext,
-  destination: Destination
+  name: string
 ) {
-  const { host } = destination;
-
-  if (!allowsHost(policy, host)) {
-    return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${describe(destination)} is not on the allow-list`,
-      status: 403,
-    });
-  }
-
-  if (host._tag === "Address") {
-    return [host.address] as const;
-  }
-
-  const addresses = yield* dns.lookup(host.name).pipe(
+  const addresses = yield* dns.lookup(name).pipe(
     Effect.mapError(
       (dnsError) =>
         new Refusal({
-          reason: `Cannot resolve ${host.name}: ${dnsError.reason}`,
+          reason: `Cannot resolve ${name}: ${dnsError.reason}`,
           status: 502,
         })
     )
@@ -91,7 +127,42 @@ const resolve = Effect.fnUntraced(function* resolve(
 
   if (refused !== undefined) {
     return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${host.name} resolves to ${NetAddress.formatIp(refused)}, which is not a public address`,
+      reason: `Blocked by the sandbox network policy: ${name} resolves to ${NetAddress.formatIp(refused)}, which is not a public address`,
+      status: 403,
+    });
+  }
+
+  return addresses;
+});
+
+const resolve = Effect.fnUntraced(function* resolve(
+  context: ConnectionContext,
+  destination: Destination
+) {
+  const { host, port } = destination;
+
+  if (host._tag === "Address" && allowsBridge(context.policy, destination)) {
+    return [host.address] as const;
+  }
+
+  if (!allowsHost(context.policy, host)) {
+    return yield* new Refusal({
+      reason: `Blocked by the sandbox network policy: ${describe(destination)} is not on the allow-list`,
+      status: 403,
+    });
+  }
+
+  const addresses =
+    host._tag === "Address"
+      ? [host.address]
+      : yield* lookup(context, host.name);
+
+  if (
+    isReservedPort(port) &&
+    addresses.some((address) => !isPublicAddress(address))
+  ) {
+    return yield* new Refusal({
+      reason: `Blocked by the sandbox network policy: ${formatAuthority(destination)} is a sandbox proxy channel or another sandbox's tool bridge`,
       status: 403,
     });
   }
@@ -258,7 +329,20 @@ const handle = Effect.fnUntraced(function* handle(
   }
 
   yield* sendRequest(pull, upstream.socket, request, rest).pipe(
-    Effect.raceFirst(relay(upstream.pull, client, new Uint8Array()))
+    Effect.raceFirst(
+      Effect.scoped(
+        client.writer.pipe(
+          Effect.flatMap((writer) =>
+            relayResponse(
+              upstream.pull,
+              writer,
+              context.limits.maxHeadBytes,
+              new Uint8Array()
+            )
+          )
+        )
+      )
+    )
   );
 });
 

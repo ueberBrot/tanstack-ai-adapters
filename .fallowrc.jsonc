@@ -4,6 +4,8 @@
     "packages/isolate-agentos/bench/run.ts",
     "packages/isolate-agentos/bench/worker.ts",
     "packages/sandbox-native/test/integration/host-process.fixture.ts",
+    "packages/sandbox-native/test/integration/seatbelt-host.fixture.ts",
+    "packages/sandbox-native/test/integration/watch-case.fixture.ts",
   ],
   // `vp pack` loads both packages, so no file imports them.
   "ignoreDependencies": ["@arethetypeswrong/cli", "publint"],
