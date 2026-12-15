@@ -171,5 +171,6 @@ export default defineConfig({
   },
   test: {
     include: ["packages/*/test/**/*.test.ts", "lint/*.test.ts"],
+    maxWorkers: "50%",
   },
 });
