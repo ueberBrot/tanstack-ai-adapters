@@ -1,13 +1,13 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
-import type { SandboxHandle } from "@tanstack/ai-sandbox";
+import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { exitCodeOf, signalWithNumber } from "../../src/sandbox/exit-status.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
-import { onHost } from "./seatbelt.test-utils.ts";
+import { isRunning, onHost } from "./seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 
@@ -24,6 +24,20 @@ const output = async (sandbox: SandboxHandle, command: string) => {
   const { stdout } = await sandbox.process.exec(command);
 
   return stdout;
+};
+
+const textUntil = async ({ stdout }: SpawnHandle, end: string) => {
+  let text = "";
+
+  for await (const part of stdout) {
+    text += part;
+
+    if (text.endsWith(end)) {
+      break;
+    }
+  }
+
+  return text;
 };
 
 const unset = (name: string) => ["${", name, "-none}"].join("");
@@ -170,6 +184,99 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     } finally {
       await box.destroy();
     }
+  });
+
+  it("gives a command its folder, its input and the variables of create(), env.set() and the call", async () => {
+    const box = await seatbeltSandbox().create({ env: { MADE: "made" } });
+
+    const print = 'echo "$MADE $LATER $CALLED $(basename $PWD)"; cat';
+
+    try {
+      await box.fs.mkdir("sub");
+
+      await box.env.set({ LATER: "later" });
+
+      const options = { cwd: "/workspace/sub", env: { CALLED: "called" } };
+
+      const child = await box.process.spawn(`${print}; cat >&2`, options);
+
+      await child.stdin.write("typed ");
+
+      await child.stdin.write("twice");
+
+      await child.stdin.end();
+
+      const [ran, stdout, exitCode] = await Promise.all([
+        box.process.exec(print, options),
+        textUntil(child, "twice"),
+        child.wait(),
+      ]);
+
+      expect([ran.stdout, stdout, exitCode]).toStrictEqual([
+        "made later called sub\n",
+        "made later called sub\ntyped twice",
+        0,
+      ]);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("ends a command on kill() with its signal and on abort, and runs none after destroy()", async () => {
+    const box = await seatbeltSandbox().create({});
+
+    const wait = "echo $$; exec sleep 300";
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    try {
+      const children = await Promise.all(
+        [{}, {}, {}, { signal }].map(
+          async (options) => await box.process.spawn(wait, options)
+        )
+      );
+
+      const pids = await Promise.all(
+        children.map(async (child) => Number(await textUntil(child, "\n")))
+      );
+
+      const aborted = box.process.exec(`(${wait}) > pid`, { signal });
+
+      await expect
+        .poll(async () => await output(box, "cat pid"))
+        .toMatch(/\d\n/u);
+
+      pids.push(Number(await box.fs.read("pid")));
+
+      await children[0]?.kill();
+
+      await children[1]?.kill("SIGINT");
+
+      await children[2]?.kill(9);
+
+      controller.abort();
+
+      await expect(aborted).rejects.toThrow(/abort/iu);
+
+      await expect(
+        Promise.all(children.map(async (child) => await child.wait()))
+      ).resolves.toStrictEqual([143, 130, 137, 143]);
+
+      await expect.poll(() => pids.filter(isRunning)).toStrictEqual([]);
+    } finally {
+      await box.destroy();
+    }
+
+    await Promise.all(
+      [
+        box.process.exec("true"),
+        box.process.spawn("true"),
+        box.fs.exists("."),
+        box.fs.watch?.(".", () => {}),
+      ].map(async (call) => {
+        await expect(call).rejects.toThrow(/was destroyed$/u);
+      })
+    );
   });
 
   it("gives a command that a signal ended the exit code that a shell gives on this system", async () => {
