@@ -39,10 +39,10 @@
     "vitest-spock": "catalog:"
   },
   "peerDependencies": {
-    "@effect/platform-node-shared": "^4.2.1",
+    "@effect/platform-node-shared": "catalog:",
     "@tanstack/ai": "catalog:",
     "@tanstack/ai-sandbox": "catalog:",
-    "effect": "^4.2.1"
+    "effect": "catalog:"
   },
   "devEngines": {
     "packageManager": {

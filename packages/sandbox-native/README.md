@@ -13,7 +13,7 @@ This is a community package. It is not affiliated with TanStack or Anthropic.
 pnpm add @tanstack/ai @tanstack/ai-sandbox @ueberbrot/tanstack-ai-sandbox-native
 ```
 
-The package uses [Effect](https://effect.website) 4 as a peer dependency. npm, pnpm and Bun install it with the package. An app that already uses Effect 4.2.1 or newer keeps its one copy.
+The package uses [Effect](https://effect.website) 4 as a peer dependency. You do not need to add it: npm, pnpm and Bun install it with the package. Yarn does not, so there also add `effect` and `@effect/platform-node-shared`. An app that already uses Effect 4.2.1 or newer keeps its one copy.
 
 ## Usage
 
