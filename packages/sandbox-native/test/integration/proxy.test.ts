@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Dns from "effect/net/Dns";
 import type * as NetAddress from "effect/net/NetAddress";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -24,6 +25,8 @@ import {
   policyOf,
   recordingServer,
   requestStatus,
+  stalledServer,
+  twoPieceServer,
 } from "./proxy.test-utils.ts";
 
 const tcp: Listener = { _tag: "Tcp" };
@@ -332,6 +335,35 @@ describe("shared proxy", () => {
     expect(body).toMatch(/^\S.*\n$/u);
   });
 
+  it("finishes a response that started before the client ended its upload early, and writes no second one", async () => {
+    const received = await run(
+      Effect.gen(function* endUploadEarly() {
+        const upstream = yield* twoPieceServer(
+          "HTTP/1.1 413 Content Too Large\r\nContent-Length: 10\r\n\r\nfirst",
+          "final"
+        );
+
+        const proxy = yield* makeSharedProxy();
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const client = yield* openClient(channel.address);
+
+        yield* client.send(
+          `POST http://127.0.0.1:${upstream}/ HTTP/1.1\r\nContent-Length: 100\r\n\r\nbody`
+        );
+
+        yield* client.readUntil((text) => text.endsWith("first"));
+
+        yield* client.sendAndEnd("");
+
+        return yield* client.readAll;
+      })
+    );
+
+    expect(received).toBe(
+      "HTTP/1.1 413 Content Too Large\r\nContent-Length: 10\r\nConnection: close\r\n\r\nfirstfinal"
+    );
+  });
+
   it("answers 408 to a client that never finishes its request head", async () => {
     const status = await run(
       Effect.gen(function* timeOutSlowClient() {
@@ -434,6 +466,41 @@ describe("shared proxy", () => {
       expect(reconnect).toBe("");
     }
   );
+
+  it("closes a tunnel whose destination does not read when the sandbox is removed", async () => {
+    const result = await run(
+      Effect.gen(function* removeStalledSandbox() {
+        const stalled = yield* stalledServer;
+        const proxy = yield* makeSharedProxy();
+        const sandbox = yield* Scope.make();
+
+        const channel = yield* Scope.provide(
+          proxy.attach(policyOf("127.0.0.1"), tcp),
+          sandbox
+        );
+
+        const client = yield* openClient(channel.address);
+
+        yield* client.send(connectRequest(`127.0.0.1:${stalled.port}`));
+
+        const sent = yield* client
+          .send("a".repeat(8_000_000))
+          .pipe(Effect.timeoutOption("300 millis"));
+
+        yield* Scope.close(sandbox, Exit.void);
+
+        return {
+          closed: yield* Effect.timeoutOption(stalled.closed, "2 seconds"),
+          sent,
+        };
+      })
+    );
+
+    expect(result).toStrictEqual({
+      closed: Option.some(true),
+      sent: Option.none(),
+    });
+  });
 
   it("runs while any sandbox is attached and stops after the last", async () => {
     const observed = await run(

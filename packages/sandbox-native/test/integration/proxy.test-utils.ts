@@ -98,6 +98,37 @@ export const greetingServer = (greeting: string) =>
     return { port, received: Deferred.await(received) };
   });
 
+export const twoPieceServer = (first: string, second: string) =>
+  listen((pull, writer) =>
+    writer
+      .write(first)
+      .pipe(
+        Effect.andThen(readText(pull)),
+        Effect.andThen(writer.write(second))
+      )
+  );
+
+export const stalledServer = Effect.gen(function* startStalledServer() {
+  const closed = yield* Deferred.make<boolean>();
+
+  const port = yield* listen(() =>
+    Effect.serviceOption(NodeSocket.NetSocket).pipe(
+      Effect.flatMap(Effect.fromOption),
+      Effect.flatMap((connection) =>
+        Effect.sync(() => connection.destroyed || !connection.write("x")).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 millis"),
+            until: (done) => done,
+          })
+        )
+      ),
+      Effect.andThen(Deferred.succeed(closed, true))
+    )
+  );
+
+  return { closed: Deferred.await(closed), port };
+});
+
 export const recordingServer = (response: string) =>
   Effect.gen(function* startRecordingServer() {
     const received = yield* Deferred.make<string>();
