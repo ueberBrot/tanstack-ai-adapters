@@ -14,7 +14,14 @@ export class NativeSandboxUnavailableError extends Error {
   /** A shell command that fixes the host, when one exists. */
   readonly fixCommand: string | undefined;
 
-  /** Creates the error; `fixCommand` stays unset when no command fixes the host. */
+  /**
+   * Creates the error.
+   *
+   * @param reason - Why the sandbox cannot run.
+   * @param message - The text for the user.
+   * @param fixCommand - The command that fixes the host. Leave it out when
+   * none does.
+   */
   constructor(reason: UnavailableReason, message: string, fixCommand?: string) {
     super(message);
 

@@ -33,7 +33,7 @@
     "@tanstack/ai": "catalog:",
     "@tanstack/ai-claude-code": "catalog:",
     "@tanstack/ai-codex": "catalog:",
-    "@tanstack/ai-harness": "^0.6.2",
+    "@tanstack/ai-harness": "^0.8.0",
     "@tanstack/ai-sandbox": "catalog:",
     "effect": "catalog:",
     "vitest-spock": "catalog:"
@@ -47,7 +47,7 @@
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": "12.26.0",
+      "version": "12.29.0",
       "onFail": "download"
     }
   }
