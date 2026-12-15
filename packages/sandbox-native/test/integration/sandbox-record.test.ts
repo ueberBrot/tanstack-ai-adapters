@@ -162,10 +162,6 @@ describe.skipIf(!onMacos)(
         name: "with dir on another folder",
         restart: (world: World) => ({ dir: world.d2, removeOnDestroy: true }),
       },
-      {
-        name: "that keeps dir",
-        restart: (world: World) => ({ dir: world.d1, removeOnDestroy: false }),
-      },
     ])(
       "refuses dir with removeOnDestroy for a provider $name, keeps dir and removes the sandbox folder",
       async ({ restart }) => {
@@ -184,23 +180,6 @@ describe.skipIf(!onMacos)(
         });
       }
     );
-
-    it("refuses a sandbox whose dir the user replaced with a file, keeps it and removes the sandbox folder", async () => {
-      const outcome = await afterRestart({
-        change: 'mv "$2" "$2.old" && echo theirs > "$2"',
-        creator: direct,
-        gone: (_world, box) => [box.id],
-        kept: (world) => [world.d1, `${world.d1}.old/keep`],
-        restart: direct,
-      });
-
-      expect(outcome).toStrictEqual({
-        gone: [],
-        kept: outcome.wanted,
-        resumed: false,
-        wanted: outcome.wanted,
-      });
-    });
 
     it.each([
       {

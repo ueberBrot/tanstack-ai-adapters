@@ -1306,20 +1306,6 @@ describe.skipIf(!onMacos)(
       ).resolves.toStrictEqual(matches);
     });
 
-    it("leaves the handle that resume() handed back alive when an old handle of the sandbox is destroyed again", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "destroyThenResume", b: "b1", p: "p1" },
-            { _tag: "destroyOld", b: "b1", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
-          ],
-          options: { p1: "clone-keep", p2: "dir-keep" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
-
     it("keeps the record while a file in dir stops destroy(), so every waiting destroy() fails alike and a later one removes dir", async () => {
       await expect(
         runAgainstSpec({

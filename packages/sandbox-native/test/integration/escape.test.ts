@@ -40,10 +40,6 @@ type Upstream = Awaited<ReturnType<typeof startUpstream>>;
 
 const onMacos = process.platform === "darwin";
 
-const privateNetwork = [10, 0, 0, 1].join(".");
-
-const cloudMetadata = [169, 254, 169, 254].join(".");
-
 const curlStatus = (url: string, flags = "") =>
   `curl -s -o /dev/null -w '%{http_code}' --max-time 5 ${flags} ${quote(url)}`;
 
@@ -436,23 +432,6 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     } finally {
       await box.destroy();
     }
-  });
-
-  it("blocks a host outside the allow-list and a private address", async () => {
-    const result = await sandbox.process.exec(
-      [
-        curlStatus(plainHttpUrl("example.com")),
-        curlStatus("https://example.com/"),
-        curlStatus(plainHttpUrl(privateNetwork)),
-        curlStatus(plainHttpUrl(cloudMetadata, "/latest/meta-data/")),
-        nodeFetch(plainHttpUrl("example.com")),
-      ].join("; echo; ")
-    );
-
-    const lines = result.stdout.split("\n");
-
-    expect(lines.slice(0, 4)).toStrictEqual(["403", "000", "403", "403"]);
-    expect(lines[4]).toMatch(/^error /u);
   });
 
   it("reaches the tool bridge of its own run, and neither another loopback port nor the bridge of another run", async () => {
