@@ -8,24 +8,24 @@
     "release": "vp run -r build && changeset publish"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@changesets/changelog-github": "^2.0.1",
-    "@changesets/cli": "^3.1.0",
+    "@changesets/cli": "^3.2.0",
     "@interfere/landmines": "^0.4.0",
-    "@types/node": "^26.6.5",
-    "eslint-plugin-jsdoc": "^65.7.2",
+    "@types/node": "^26.6.12",
+    "eslint-plugin-jsdoc": "^65.8.2",
     "eslint-plugin-sonarjs": "^4.2.3",
     "eslint-plugin-tsdoc": "^0.5.4",
-    "fallow": "^3.53.0",
+    "fallow": "^3.58.0",
     "publint": "^0.3.25",
-    "spock-cli": "0.15.0",
+    "spock-cli": "0.17.0",
     "ultracite": "^8.3.2",
     "vite-plus": "catalog:"
   },
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": "12.26.0",
+      "version": "12.29.0",
       "onFail": "download"
     }
   }

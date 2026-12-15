@@ -13,6 +13,8 @@ This is a community package. It is not affiliated with TanStack or Anthropic.
 pnpm add @tanstack/ai @tanstack/ai-sandbox @ueberbrot/tanstack-ai-sandbox-native
 ```
 
+The package uses [Effect](https://effect.website) 4 as a peer dependency. npm, pnpm and Bun install it with the package. An app that already uses Effect 4.2.1 or newer keeps its one copy.
+
 ## Usage
 
 This example also needs `@tanstack/ai-claude-code`, the `claude` CLI and a token from `claude setup-token` in `CLAUDE_CODE_OAUTH_TOKEN`.
