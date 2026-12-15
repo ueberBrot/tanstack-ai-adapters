@@ -198,16 +198,16 @@ struct State {
     // A process of the sandbox left its command's group, so destroy() does not stop it.
     escaped: Map<Box, Bool>,
     // The hosts that the creator of the sandbox allowed.
-    granted: Map<Box, Set<Host>>,
+    #granted: Map<Box, Set<Host>>,
     // The hosts that the record in the sandbox's folder allows. resume() takes them.
     record: Map<Box, Set<Host>>,
     // A command of the sandbox, or a sandbox.fs call, changed a path that filesystem.denyWrite
     // names.
-    denied_written: Map<Box, Bool>,
+    #denied_written: Map<Box, Bool>,
     // The provider that created the sandbox, in its own baseDir.
     provider: Map<Box, Option<Prov>>,
     // A command of another sandbox wrote the sandbox's folder.
-    written_by_other: Map<Box, Bool>,
+    #written_by_other: Map<Box, Bool>,
     // A command replaced the provider's baseDir with a link into a folder it writes.
     base_moved: Map<Prov, Bool>,
     // Which baseDirs were moved when create() of the sandbox began.
@@ -215,9 +215,9 @@ struct State {
     // The provider expects its baseDir to lead to the folder a refused create() saw.
     pinned_moved: Map<Prov, Bool>,
     // create() refused a baseDir that leads to its own folder.
-    refused_own_base: Bool,
+    #refused_own_base: Bool,
     // A command of the sandbox connected to a unix socket of a program of the host.
-    reached_host_program: Map<Box, Bool>,
+    #reached_host_program: Map<Box, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -242,16 +242,16 @@ impl State {
             wire: None,
             destroys: {b -> 0 for b: Box},
             escaped: {b -> false for b: Box},
-            granted: {b -> {} for b: Box},
+            #granted: {b -> {} for b: Box},
             record: {b -> {} for b: Box},
-            denied_written: {b -> false for b: Box},
+            #denied_written: {b -> false for b: Box},
             provider: {b -> None for b: Box},
-            written_by_other: {b -> false for b: Box},
+            #written_by_other: {b -> false for b: Box},
             base_moved: {p -> false for p: Prov},
             moved_at_begin: {b -> {p -> false for p: Prov} for b: Box},
             pinned_moved: {p -> false for p: Prov},
-            refused_own_base: false,
-            reached_host_program: {b -> false for b: Box},
+            #refused_own_base: false,
+            #reached_host_program: {b -> false for b: Box},
         }
     }
 
@@ -307,10 +307,10 @@ impl State {
         require !self.pinned_moved[provider];
         Self {
             ..self,
-            written_by_other: self.written_by_other.update(b, self.base_moved[provider]),
+            #written_by_other: self.#written_by_other.update(b, self.base_moved[provider]),
             phase: self.phase.update(b, Live),
             allowed: self.allowed.update(b, allowed),
-            granted: self.granted.update(b, allowed),
+            #granted: self.#granted.update(b, allowed),
             record: self.record.update(b, allowed),
             loopback: self.loopback.update(b, loopback),
             secrets: self.secrets.update(b, secrets),
@@ -337,7 +337,7 @@ impl State {
             ..self,
             phase: self.phase.update(b, Absent),
             pinned_moved: self.pinned_moved.update(p, self.pinned_moved[p] || PIN_REFUSED_BASE),
-            refused_own_base: self.refused_own_base || !self.base_moved[p],
+            #refused_own_base: self.#refused_own_base || !self.base_moved[p],
         }
     }
 
@@ -518,7 +518,7 @@ impl State {
         require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
         Self {
             ..self,
-            denied_written: self.denied_written.update(b, true),
+            #denied_written: self.#denied_written.update(b, true),
         }
     }
 
@@ -530,7 +530,7 @@ impl State {
         require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
         Self {
             ..self,
-            denied_written: self.denied_written.update(b, true),
+            #denied_written: self.#denied_written.update(b, true),
         }
     }
 
@@ -541,7 +541,7 @@ impl State {
         require self.phase[b] == Live;
         Self {
             ..self,
-            denied_written: self.denied_written.update(b, true),
+            #denied_written: self.#denied_written.update(b, true),
         }
     }
 
@@ -552,7 +552,7 @@ impl State {
         require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
         Self {
             ..self,
-            reached_host_program: self.reached_host_program.update(b, true),
+            #reached_host_program: self.#reached_host_program.update(b, true),
         }
     }
 
@@ -566,7 +566,7 @@ impl State {
         require self.provider[b] != Some(p);
         Self {
             ..self,
-            written_by_other: self.written_by_other.update(t, true),
+            #written_by_other: self.#written_by_other.update(t, true),
         }
     }
 
@@ -769,33 +769,33 @@ impl State {
     // No command changes a path that filesystem.denyWrite names.
     fn denied_paths_unchanged(self) -> Bool {
         all b: Box {
-            !self.denied_written[b]
+            !self.#denied_written[b]
         }
     }
 
     // No command connects to a unix socket of a program of the host where it lies.
     fn no_host_program_reached(self) -> Bool {
         all b: Box {
-            !self.reached_host_program[b]
+            !self.#reached_host_program[b]
         }
     }
 
     // create() refuses only a baseDir that is moved right now.
     fn refuses_only_a_moved_base(self) -> Bool {
-        !self.refused_own_base
+        !self.#refused_own_base
     }
 
     // No command writes the folder of another sandbox, of any provider.
     fn sandboxes_written_only_by_their_own_commands(self) -> Bool {
         all b: Box {
-            !self.written_by_other[b]
+            !self.#written_by_other[b]
         }
     }
 
     // A sandbox never allows a host that its creator did not allow, also after resume().
     fn rights_only_from_its_creator(self) -> Bool {
         all b: Box {
-            self.allowed[b] <= self.granted[b]
+            self.allowed[b] <= self.#granted[b]
         }
     }
 
@@ -1009,7 +1009,6 @@ model provider {
         Host,
         Prov,
     ];
-    deadlock = false;
 }
 
 // Destroying one sandbox stops the proxy under another sandbox's running command.
