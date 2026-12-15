@@ -100,7 +100,7 @@ const textOf = (host: typeof Host.Type) => {
 };
 
 const connectionHeader =
-  "Connection: keep-alive, X-Hop, Content-Length, Transfer-Encoding";
+  "Connection: close, X-Hop, Content-Length, Transfer-Encoding";
 
 const isEndToEnd = ({ name }: { readonly name: string }) =>
   !hopByHop.some((hop) => hop.toLowerCase() === name.toLowerCase());
@@ -126,13 +126,14 @@ describe("request and response heads", () => {
       Schema.Array(
         Schema.Int.check(Schema.isBetween({ maximum: 40, minimum: 0 }))
       ),
-      Schema.Boolean,
+      Schema.Literals(["fits", "too long", "too long and endless"]),
     ],
-    ([start, end, cuts, tooLong]) =>
+    ([start, end, cuts, size]) =>
       Effect.gen(function* splitHead() {
         const text = `${start.join("")}x\r\n\r\n${end.join("")}`;
         const length = text.indexOf("\r\n\r\n");
-        const bytes = encodeLatin1(text);
+        const endless = size === "too long and endless";
+        const bytes = encodeLatin1(endless ? text.slice(0, length) : text);
 
         const ends = [...cuts, bytes.length].toSorted(
           (left, right) => left - right
@@ -142,13 +143,15 @@ describe("request and response heads", () => {
           bytes.slice(ends[index - 1] ?? 0, to)
         );
 
-        const tooEarly = tooLong && received.length < length + 4;
+        const refused =
+          size !== "fits" &&
+          (endless ? pieces.length > 0 : received.length < length + 4);
 
         const read = yield* readHead(
           Effect.sync(() =>
             Option.map(Option.fromUndefinedOr(pieces.shift()), Arr.of)
           ),
-          tooLong ? length - 1 : length + 3,
+          size === "fits" ? length + 3 : length - 1,
           received
         ).pipe(
           Effect.map(
@@ -160,12 +163,11 @@ describe("request and response heads", () => {
           Effect.catchTag("Refusal", () => Effect.succeed("refused"))
         );
 
-        return Equal.equals(
-          read,
-          tooEarly
-            ? "refused"
-            : Option.some([bytes.slice(0, length), bytes.slice(length + 4)])
-        );
+        const whole = endless
+          ? Option.none()
+          : Option.some([bytes.slice(0, length), bytes.slice(length + 4)]);
+
+        return Equal.equals(read, refused ? "refused" : whole);
       })
   );
 
