@@ -1,0 +1,132 @@
+// filesystem.allowWrite of the native sandbox provider (packages/sandbox-native), for one entry
+// whose path passes through a link. The provider looks the entry up once while it creates a
+// sandbox, following links and `..` as macOS does, also past a folder that does not exist yet,
+// and grants the folder that this lookup reached. The host, or a command that may write the
+// folder of the link, can point the link elsewhere at any time, also between the lookup and the
+// end of create().
+
+type Box;
+
+type Folder;
+
+// The provider grants the folder that a second lookup of the entry reaches, not the folder that
+// its first lookup reached and checked. True only in a bug model.
+const LOOK_UP_TWICE: Bool;
+
+type Phase =
+    | Absent
+    // provider.create() has started but not resolved yet.
+    | Creating
+    | Live
+    | Destroyed
+
+struct Entry {
+    // The folder that the entry's path leads to now.
+    leads_to: Folder,
+    phase: Map<Box, Phase>,
+    // The folder that the lookup of the entry reached while the provider created the sandbox.
+    reached: Map<Box, Option<Folder>>,
+    // The folder that the sandbox's profile lets commands write for the entry.
+    granted: Map<Box, Option<Folder>>,
+}
+
+fn folders() -> Set<Folder> {
+    {f for f: Folder}
+}
+
+impl Entry {
+    action init() -> Entry {
+        let leads_to = one_of(folders());
+        Entry {
+            leads_to,
+            phase: {b -> Absent for b: Box},
+            reached: {b -> None for b: Box},
+            granted: {b -> None for b: Box},
+        }
+    }
+
+    // A link on the entry's path is pointed at another folder.
+    action relink(self, f: Folder) -> Entry {
+        require f != self.leads_to;
+        Self {
+            ..self,
+            leads_to: f,
+        }
+    }
+
+    // provider.create() starts.
+    action begin_create(self, b: Box) -> Entry {
+        require self.phase[b] == Absent;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Creating),
+        }
+    }
+
+    // The provider looks the entry up.
+    action look_up(self, b: Box) -> Entry {
+        require self.phase[b] == Creating;
+        require self.reached[b] == None;
+        Self {
+            ..self,
+            reached: self.reached.update(b, Some(self.leads_to)),
+        }
+    }
+
+    // provider.create() writes the profile and resolves.
+    action create(self, b: Box) -> Entry {
+        require self.phase[b] == Creating;
+        require let Some(f) = self.reached[b];
+        Self {
+            ..self,
+            phase: self.phase.update(b, Live),
+            granted: self.granted.update(b, Some(if LOOK_UP_TWICE { self.leads_to } else { f })),
+        }
+    }
+
+    action destroy(self, b: Box) -> Entry {
+        require self.phase[b] == Live;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Destroyed),
+        }
+    }
+
+    action next(self) -> Entry {
+        any {
+            any f: Folder {
+                self.relink(f)
+            },
+            any b: Box { self.begin_create(b), self.look_up(b), self.create(b), self.destroy(b), },
+        }
+    }
+
+    // A live sandbox's profile grants the folder that the lookup reached, wherever the link
+    // points since.
+    fn grants_what_it_reached(self) -> Bool {
+        all b: Box {
+            self.phase[b] == Live ==> self.granted[b] == self.reached[b]
+        }
+    }
+}
+
+model allow_write {
+    type Box = {b1, b2};
+    type Folder = {f1, f2};
+    const LOOK_UP_TWICE = false;
+    init = Entry::init;
+    next = Entry::next;
+    invariants = [Entry::grants_what_it_reached];
+    symmetry = [
+        Box,
+        Folder,
+    ];
+}
+
+// The provider looks the entry up again when it writes the profile, and grants a folder that
+// its first lookup did not reach.
+model look_up_twice {
+    ..allow_write;
+    const LOOK_UP_TWICE = true;
+    expect = invariant(Entry::grants_what_it_reached);
+}

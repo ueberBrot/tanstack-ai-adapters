@@ -608,7 +608,7 @@ describe.skipIf(!onMacos)(
       expect(result.stdout).toBe("done\n");
     });
 
-    it("grants the folder that the lookup reached at create, also after a link on the entry's path points elsewhere, as spec/sandbox-native.spock says", async () => {
+    it("grants the folder that the lookup reached at create, also after a link on the entry's path points elsewhere, as spec/sandbox-native-allow-write.spock says", async () => {
       const folders = {
         f1: `${root}/relink/one/target`,
         f2: `${root}/relink/two/target`,
@@ -693,7 +693,7 @@ describe.skipIf(!onMacos)(
           {
             model: "allow_write",
             ndjson: trace.toNdjson(),
-            spec: "spec/sandbox-native.spock",
+            spec: "spec/sandbox-native-allow-write.spock",
           },
           { rootDir: repository }
         );
