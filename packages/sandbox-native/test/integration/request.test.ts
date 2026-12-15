@@ -278,8 +278,10 @@ describe("request and response heads", () => {
 
     expect(
       bytes.filter((byte) =>
-        Result.isSuccess(
-          parseRequestHead(`CONNECT example.com:443 HTTP/1.1\r\nX-A: a${byte}`)
+        [byte, `a${byte}`].some((value) =>
+          Result.isSuccess(
+            parseRequestHead(`CONNECT example.com:443 HTTP/1.1\r\nX-A:${value}`)
+          )
         )
       )
     ).toStrictEqual(bytes.filter((byte) => /[\t -~\u0080-\u00FF]/u.test(byte)));
