@@ -212,8 +212,8 @@ catalogs:
       specifier: 1.9.0
       version: 1.9.0
     vitest-spock:
-      specifier: 0.15.0
-      version: 0.15.0
+      specifier: 0.17.0
+      version: 0.17.0
 
 overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@8.4.0
@@ -253,8 +253,8 @@ importers:
         specifier: ^0.3.25
         version: 0.3.25
       spock-cli:
-        specifier: 0.15.0
-        version: 0.15.0
+        specifier: 0.17.0
+        version: 0.17.0
       ultracite:
         specifier: ^8.3.2
         version: 8.3.2(eslint@10.16.0)(oxfmt@0.81.0)(oxlint@1.96.0)
@@ -318,7 +318,7 @@ importers:
         version: 4.2.1
       vitest-spock:
         specifier: 'catalog:'
-        version: 0.15.0(vitest@5.1.2)
+        version: 0.17.0(vitest@5.1.2)
 
   packages/sandbox-native:
     devDependencies:
@@ -348,7 +348,7 @@ importers:
         version: 4.2.1
       vitest-spock:
         specifier: 'catalog:'
-        version: 0.15.0(vitest@5.1.2)
+        version: 0.17.0(vitest@5.1.2)
 
 packages:
 
@@ -3304,8 +3304,8 @@ packages:
     resolution: {integrity: sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==}
     engines: {node: '>= 10.x'}
 
-  spock-cli@0.15.0:
-    resolution: {integrity: sha512-X6aoPysIgP370LtLP5GPKNtuTdhZJcvgjBNuhejLvdXsApRzQ3wc8eK+inbsu4Tk7qp4E076ivWOrFK9tUP8HQ==}
+  spock-cli@0.17.0:
+    resolution: {integrity: sha512-qAKApvrx4WZPaaNOWGI6d7JKUSEqm/0evMUNRlnPp5a7N3X0uABJyNTSL6TOiHrtqaWFbxzYY1YNvWhlmegf0Q==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -3512,8 +3512,8 @@ packages:
       playwright:
         optional: true
 
-  vitest-spock@0.15.0:
-    resolution: {integrity: sha512-j83Y1He3U4zykUM2THGyvFTzDEvGn3bXmQXCkVBqWNR4iNQF6YByNpBJDBw8GG4DbrzWjEAo3eAMCu/wGMo2nA==}
+  vitest-spock@0.17.0:
+    resolution: {integrity: sha512-oxxZIthqb9TqJCayhGGSXCfbegMN9G9mPVepy3gSEbQqJIYGDYB45eS/SR3qcL5TRknTXPS7ec19TeOsAE1cvw==}
     engines: {node: '>=18'}
     peerDependencies:
       vitest: '>=2.0.0'
@@ -6329,7 +6329,7 @@ snapshots:
 
   split2@4.2.0: {}
 
-  spock-cli@0.15.0: {}
+  spock-cli@0.17.0: {}
 
   standardwebhooks@1.4.2: {}
 
@@ -6563,7 +6563,7 @@ snapshots:
       - vue-tsc
       - yaml
 
-  vitest-spock@0.15.0(vitest@5.1.2):
+  vitest-spock@0.17.0(vitest@5.1.2):
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.0)
 

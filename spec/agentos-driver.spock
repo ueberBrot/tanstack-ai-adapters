@@ -308,7 +308,7 @@ impl State {
     // Once dispose() is called, it resolves without waiting for a binding to return or a
     // program to time out.
     fn dispose_completes() -> Temporal {
-        leads_to(|s: State| s.phase == Disposing, |s: State| s.phase == Disposed)
+        leads_to(fn(s: State) { s.phase == Disposing }, fn(s: State) { s.phase == Disposed })
     }
 }
 
@@ -329,7 +329,7 @@ model driver {
 model disposes {
     ..driver;
     properties = [State::dispose_completes];
-    fairness = [weakly_fair(|s: State| s.teardown())];
+    fairness = [weakly_fair(fn(s: State) { s.teardown() })];
 }
 
 // Without the release, a binding that returns while the VM still runs the program hands
