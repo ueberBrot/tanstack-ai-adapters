@@ -29,7 +29,6 @@
   },
   "dependencies": {
     "@rivet-dev/agentos": "0.5.0-rc.6",
-    "effect": "catalog:",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -47,10 +46,12 @@
     "@tanstack/ai-openai": "^1.2.1",
     "@tanstack/ai-sandbox": "catalog:",
     "@tanstack/ai-sandbox-local-process": "^1.0.1",
+    "effect": "catalog:",
     "vitest-spock": "catalog:"
   },
   "peerDependencies": {
-    "@tanstack/ai-code-mode": "^1.2.0"
+    "@tanstack/ai-code-mode": "^1.2.0",
+    "effect": "^4.2.1"
   },
   "devEngines": {
     "packageManager": {

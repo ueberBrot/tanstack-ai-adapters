@@ -27,22 +27,22 @@
   "scripts": {
     "build": "vp pack src/seatbelt.ts --no-exports"
   },
-  "dependencies": {
-    "@effect/platform-node-shared": "catalog:",
-    "effect": "catalog:"
-  },
   "devDependencies": {
+    "@effect/platform-node-shared": "catalog:",
     "@effect/vitest": "catalog:",
     "@tanstack/ai": "catalog:",
     "@tanstack/ai-claude-code": "catalog:",
     "@tanstack/ai-codex": "catalog:",
     "@tanstack/ai-harness": "^0.6.2",
     "@tanstack/ai-sandbox": "catalog:",
+    "effect": "catalog:",
     "vitest-spock": "catalog:"
   },
   "peerDependencies": {
+    "@effect/platform-node-shared": "^4.2.1",
     "@tanstack/ai": "catalog:",
-    "@tanstack/ai-sandbox": "catalog:"
+    "@tanstack/ai-sandbox": "catalog:",
+    "effect": "^4.2.1"
   },
   "devEngines": {
     "packageManager": {
