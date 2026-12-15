@@ -35,6 +35,15 @@ Run `vp check --fix --continue-on-error` to fix what it can and list every error
 
 Specs live in `spec/`. Read `vp exec spock skill` before you write or change a `.spock` file. Run `vp run spec` after you change a protocol, a state machine, or its code. If a trace diverges from the spec, fix the code or the spec. Never weaken an invariant to hide a bug.
 
+## Structure
+
+- `packages/sandbox-native/src/` has one folder for each domain: `net/`, `sandbox/` (every platform) and `seatbelt/` (macOS only). Only the public entries, such as `Seatbelt.ts`, lie at its top level.
+- Public modules have PascalCase names, internal ones camelCase. Do not add an `internal/` folder or a file that only re-exports.
+- No test lies in `src/`. `test/` has the folders of `src/`, and a test has the name of its module: `test/net/policy.test.ts` tests `src/net/policy.ts`. A test of a whole sandbox lies in the domain it is mainly about.
+- Programs that a test starts lie in `test/fixtures/`. Helpers are `*.test-utils.ts` files next to the tests that use them.
+- A service is a `Context.Service` class. `SharedProxy` and `Locks` have a `static readonly layer`. Each platform provides its own layer for `Platform`.
+- `sandbox/` imports at most types from a platform folder. What differs between platforms goes through `Platform`.
+
 ## Effect
 
 Before you write or change Effect code, read `packages/<package>/node_modules/effect/AGENTS.md` and follow it.
