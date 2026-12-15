@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
@@ -11,6 +12,7 @@ import {
   NativeSandboxUnavailableError,
   seatbeltSandbox,
 } from "../../src/Seatbelt.ts";
+import * as SeatbeltPlatform from "../../src/seatbelt/platform.ts";
 
 const realPlatform = process.platform;
 
@@ -40,7 +42,7 @@ describe("the host check", () => {
   });
 
   it("rejects create() when the host has no sandbox-exec", async () => {
-    const refused = await startRuntime().run(
+    const refused = await startRuntime(SeatbeltPlatform.layer).run(
       Effect.gen(function* createWithoutSandboxExec() {
         const fs = yield* FileSystem.FileSystem;
 
@@ -57,10 +59,17 @@ describe("the host check", () => {
             base: () => Effect.die("made a folder"),
           }
         ).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            access: (_path, options) => fs.access("/missing", options),
-          }),
+          Effect.provide(
+            SeatbeltPlatform.layer.pipe(
+              Layer.provide(
+                Layer.succeed(FileSystem.FileSystem, {
+                  ...fs,
+                  access: (_path, options) => fs.access("/missing", options),
+                })
+              )
+            ),
+            { local: true }
+          ),
           Effect.flip
         );
       })

@@ -4,14 +4,16 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import type { SeatbeltConfig } from "./options.ts";
+import { Platform } from "./platform.ts";
 import { canonicalPath, isWithinOnDisk } from "./workspace.ts";
 
 class BaseFolderInDir extends Data.TaggedError("BaseFolderInDir")<{
   readonly base: string;
   readonly dir: string;
+  readonly provider: string;
 }> {
   override get message() {
-    return `seatbelt: baseDir ${JSON.stringify(this.base)} is dir ${JSON.stringify(this.dir)} or lies in it, and destroy() removes dir with removeOnDestroy: choose a baseDir outside dir`;
+    return `${this.provider}: baseDir ${JSON.stringify(this.base)} is dir ${JSON.stringify(this.dir)} or lies in it, and destroy() removes dir with removeOnDestroy: choose a baseDir outside dir`;
   }
 }
 
@@ -29,7 +31,11 @@ export const outsideRemovedDir = Effect.fnUntraced(function* checkBase(
   const dir = removed.value;
 
   if (isWithinOnDisk(path, yield* canonicalPath(dir), base)) {
-    return yield* new BaseFolderInDir({ base, dir });
+    return yield* new BaseFolderInDir({
+      provider: (yield* Platform).name,
+      base,
+      dir,
+    });
   }
 
   return base;

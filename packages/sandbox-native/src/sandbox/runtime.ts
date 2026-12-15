@@ -8,18 +8,21 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 
 import { SharedProxy } from "../net/sharedProxy.ts";
 import { Locks } from "./locks.ts";
+import type { Platform } from "./platform.ts";
 
-const platform = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+const files = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 
-const services = Layer.mergeAll(
-  platform,
+const host = Layer.mergeAll(
+  files,
   UserDirectories.layer,
-  NodeChildProcessSpawner.layer.pipe(Layer.provide(platform)),
-  SharedProxy.layer,
-  Locks.layer
+  NodeChildProcessSpawner.layer.pipe(Layer.provide(files))
 );
 
-export type Services = Layer.Success<typeof services>;
+export type Host = Layer.Success<typeof host>;
+
+export type PlatformLayer = Layer.Layer<Platform, never, Host>;
+
+export type Services = Host | Locks | Platform | SharedProxy;
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Services, never>;
 
@@ -38,8 +41,12 @@ export const runWith =
     }
   };
 
-export const startRuntime = () => {
-  const runtime: Runtime = ManagedRuntime.make(services);
+export const startRuntime = (platform: PlatformLayer) => {
+  const runtime: Runtime = ManagedRuntime.make(
+    Layer.mergeAll(SharedProxy.layer, Locks.layer, platform).pipe(
+      Layer.provideMerge(host)
+    )
+  );
 
   return { run: runWith(runtime), runtime };
 };

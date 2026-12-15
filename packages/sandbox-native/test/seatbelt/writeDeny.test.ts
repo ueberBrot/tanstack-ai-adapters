@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { fileCommandRunner, shell } from "../../src/sandbox/fileCommand.ts";
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
+import { underProfile } from "../../src/seatbelt/platform.ts";
 import { seatbeltProfile } from "../../src/seatbelt/profile.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
 import {
@@ -190,7 +191,7 @@ const writesUnderPattern = ([folders, last, names]: typeof WriteCase.Type) =>
       });
 
       yield* fileCommandRunner(
-        profile,
+        underProfile(profile),
         "/"
       )(shell(detourScript, [root, other, names.join("/"), ...detours(names)]));
 

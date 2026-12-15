@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 
 import { shell } from "./fileCommand.ts";
 import type { FileCommand } from "./fileCommand.ts";
+import { Platform } from "./platform.ts";
 import type { Services } from "./runtime.ts";
 import type { makeWorkspacePaths } from "./workspace.ts";
 
@@ -19,10 +20,11 @@ export type Runner = <A, E>(
 class FileOperationFailed extends Data.TaggedError("FileOperationFailed")<{
   readonly operation: string;
   readonly path: string;
+  readonly provider: string;
   readonly stderr: string;
 }> {
   override get message() {
-    return `seatbelt: ${this.operation} ${JSON.stringify(this.path)} failed: ${this.stderr.trim()}`;
+    return `${this.provider}: ${this.operation} ${JSON.stringify(this.path)} failed: ${this.stderr.trim()}`;
   }
 }
 
@@ -111,19 +113,20 @@ const toStat = (output: string) => {
 
 export const requireExisting =
   (file: FileCommand, path: string) => (host: string) =>
-    file(commands.exists([host])).pipe(
-      Effect.flatMap(({ exitCode }) =>
-        exitCode === 0
-          ? Effect.succeed(host)
-          : Effect.fail(
-              new FileOperationFailed({
-                operation: "watch",
-                stderr: "No such file or directory",
-                path,
-              })
-            )
-      )
-    );
+    Effect.gen(function* existing() {
+      const { exitCode } = yield* file(commands.exists([host]));
+
+      if (exitCode !== 0) {
+        return yield* new FileOperationFailed({
+          operation: "watch",
+          provider: (yield* Platform).name,
+          stderr: "No such file or directory",
+          path,
+        });
+      }
+
+      return host;
+    });
 
 const entriesOf = (base: string, host: string, output: Uint8Array) => {
   const names = decoder
@@ -163,6 +166,7 @@ export const makeSandboxFs = (
 
     return yield* new FileOperationFailed({
       path: paths.join(" -> "),
+      provider: (yield* Platform).name,
       operation,
       stderr,
     });

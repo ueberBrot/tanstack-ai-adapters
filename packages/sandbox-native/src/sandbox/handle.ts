@@ -24,8 +24,6 @@ import { runWith } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
 
-export const providerName = "seatbelt";
-
 const isSignal = (name: string | undefined): name is ChildProcess.Signal =>
   name?.startsWith("SIG") === true;
 
@@ -57,6 +55,7 @@ export interface HandleInput {
   readonly createEnv: Readonly<Record<string, string>>;
   readonly destroy: () => Promise<void>;
   readonly isLive: () => boolean;
+  readonly provider: string;
   readonly runtime: Runtime;
   readonly sandbox: Sandbox;
 }
@@ -66,6 +65,7 @@ export const makeHandle = ({
   createEnv,
   destroy,
   isLive,
+  provider,
   runtime,
   sandbox,
 }: HandleInput) => {
@@ -75,7 +75,7 @@ export const makeHandle = ({
 
   const ensureLive = () => {
     if (!isLive()) {
-      throw new Error(`seatbelt: sandbox ${id} was destroyed`);
+      throw new Error(`${provider}: sandbox ${id} was destroyed`);
     }
   };
 
@@ -218,13 +218,13 @@ export const makeHandle = ({
       connect: async () => {
         await Promise.resolve();
 
-        throw new UnsupportedCapabilityError(providerName, "ports");
+        throw new UnsupportedCapabilityError(provider, "ports");
       },
     },
-    provider: providerName,
     workspaceRoot: sandbox.workspace,
     destroy,
     id,
     process,
+    provider,
   } satisfies SandboxHandle;
 };

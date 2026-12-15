@@ -4,8 +4,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { fileCommandRunner, shell } from "../../src/sandbox/fileCommand.ts";
+import type { ProfileInput } from "../../src/sandbox/rules.ts";
+import { underProfile } from "../../src/seatbelt/platform.ts";
 import { seatbeltProfile } from "../../src/seatbelt/profile.ts";
-import type { ProfileInput } from "../../src/seatbelt/profile.ts";
 import { hostWithCommands } from "../seatbelt.test-utils.ts";
 
 const emptyProfile = {
@@ -82,7 +83,7 @@ const usesOfFolders = ([
       });
 
       const { stdout } = yield* fileCommandRunner(
-        profile,
+        underProfile(profile),
         "/"
       )(
         shell(
@@ -141,7 +142,7 @@ const writesBelowEntry = ([entryNames, belowNames]: typeof NamesCase.Type) =>
       const profile = seatbeltProfile({ ...emptyProfile, allowWrite: [entry] });
 
       const { exitCode } = yield* fileCommandRunner(
-        profile,
+        underProfile(profile),
         "/"
       )(
         shell('mkdir -p -- "$1" && echo x > "$1/written"', [

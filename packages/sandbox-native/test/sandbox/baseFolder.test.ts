@@ -1,5 +1,3 @@
-import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
-import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -13,7 +11,8 @@ import { pinnedBaseFolder } from "../../src/sandbox/baseFolder.ts";
 import { decodeOptions } from "../../src/sandbox/options.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
-import { onHost } from "../seatbelt.test-utils.ts";
+import * as SeatbeltPlatform from "../../src/seatbelt/platform.ts";
+import { hostWithCommands, onHost } from "../seatbelt.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 
@@ -71,10 +70,8 @@ describe("the baseDir without the option", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(
-          Layer.mergeAll(
-            NodeFileSystem.layer,
-            NodePath.layer,
-            UserDirectories.layer
+          Layer.mergeAll(SeatbeltPlatform.layer, UserDirectories.layer).pipe(
+            Layer.provideMerge(hostWithCommands)
           )
         )
       )
@@ -110,7 +107,7 @@ describe.skipIf(!onMacos)("the baseDir that create() pinned", () => {
       })
     );
 
-    const { run } = startRuntime();
+    const { run } = startRuntime(SeatbeltPlatform.layer);
     const config = Result.getOrThrow(decodeOptions({}));
 
     const outcome = await run(

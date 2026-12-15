@@ -13,11 +13,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as Scope from "effect/Scope";
 
 import type { SharedProxy } from "../net/sharedProxy.ts";
-import { missingSandboxExec, sandboxExec } from "../seatbelt/availability.ts";
-import { fileProfile, seatbeltProfile } from "../seatbelt/profile.ts";
-import type { Network } from "../seatbelt/profile.ts";
-import { writeRecord } from "../seatbelt/record.ts";
-import type { SandboxRecord } from "../seatbelt/record.ts";
 import { BaseFolderMoved } from "./baseFolder.ts";
 import type { BaseFolder } from "./baseFolder.ts";
 import { outsideRemovedDir } from "./baseInDir.ts";
@@ -32,8 +27,12 @@ import {
 import type { SandboxAccess } from "./folders.ts";
 import { expandHome } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
+import { Platform } from "./platform.ts";
+import type { ArgvOf } from "./platform.ts";
 import { removeRecorded, resumableRecord } from "./record.ts";
+import type { SandboxRecord } from "./record.ts";
 import { isRelativePattern } from "./rules.ts";
+import type { Network } from "./rules.ts";
 import { makeFolderWatch } from "./watch.ts";
 import {
   addedWriteFolders,
@@ -45,11 +44,12 @@ import {
 const sigtermToSigkillGrace = "1 second";
 
 class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
+  readonly provider: string;
   readonly root: string;
   readonly stderr: string;
 }> {
   override get message() {
-    return `seatbelt: cannot set up the folders of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
+    return `${this.provider}: cannot set up the folders of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
   }
 }
 
@@ -75,6 +75,7 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directories = yield* UserDirectories.UserDirectories;
+  const platform = yield* Platform;
 
   const library = path.join(home, "Library");
   const inRoot = isWithin(path, root, workspace);
@@ -84,7 +85,7 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
     : "";
 
   const prepareInRoot = fileCommandRunner(
-    fileProfile({
+    platform.fileCommand({
       folders: [root],
       linkFree: [],
       pinned: [],
@@ -105,7 +106,11 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
 
   if (prepared.exitCode !== 0) {
     return yield* Effect.fail(
-      new FolderSetupFailed({ root, stderr: prepared.stderr })
+      new FolderSetupFailed({
+        provider: platform.name,
+        stderr: prepared.stderr,
+        root,
+      })
     );
   }
 
@@ -132,23 +137,21 @@ const hostVariables = (names: readonly string[]) =>
 const preparedConfig = Effect.fnUntraced(function* prepareConfig(
   config: SeatbeltConfig
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const directories = yield* UserDirectories.UserDirectories;
+  const platform = yield* Platform;
 
-  yield* fs
-    .access(sandboxExec, { ok: true })
-    .pipe(Effect.mapError(missingSandboxExec));
+  yield* platform.check;
 
   return expandHome(config, yield* directories.home);
 });
 
 interface CommandRunner {
+  readonly argvOf: ArgvOf<string>;
   readonly commands: Scope.Closeable;
   readonly config: SeatbeltConfig;
   readonly home: string;
   readonly host: Readonly<Record<string, string>>;
   readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
-  readonly profile: string;
   readonly network: Network;
   readonly temp: string;
   readonly workspace: string;
@@ -172,26 +175,28 @@ const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
     Scope.close(commandScope, Exit.failCause(cause))
   );
 
-  const handle = yield* ChildProcess.make(
-    sandboxExec,
-    ["-p", runner.profile, "/bin/sh", "-c", command],
-    {
-      cwd,
-      detached: true,
-      env: commandEnvironment({
-        denyEnv: config.denyEnv,
-        given: { ...settings.given, ...settings.env },
-        homeDirectory: runner.home,
-        host: runner.host,
-        passEnv: config.passEnv,
-        network: runner.network,
-        tempDirectory: runner.temp,
-      }),
-      extendEnv: false,
-      forceKillAfter: sigtermToSigkillGrace,
-      stdin: settings.stdin,
-    }
-  ).pipe(Scope.provide(commandScope), closeOnFailure);
+  const handle = yield* runner.argvOf(command, cwd).pipe(
+    Effect.flatMap(([program, ...args]) =>
+      ChildProcess.make(program, args, {
+        cwd,
+        detached: true,
+        env: commandEnvironment({
+          denyEnv: config.denyEnv,
+          given: { ...settings.given, ...settings.env },
+          homeDirectory: runner.home,
+          host: runner.host,
+          passEnv: config.passEnv,
+          network: runner.network,
+          tempDirectory: runner.temp,
+        }),
+        extendEnv: false,
+        forceKillAfter: sigtermToSigkillGrace,
+        stdin: settings.stdin,
+      })
+    ),
+    Scope.provide(commandScope),
+    closeOnFailure
+  );
 
   const stopProcessGroup = Scope.close(commandScope, Exit.void);
 
@@ -238,7 +243,10 @@ const newRoot = Effect.fnUntraced(function* makeRootInBase(
   const root = yield* Effect.acquireRelease(makeRoot(pinned), rollBack);
 
   if (path.dirname(root) !== pinned) {
-    return yield* new BaseFolderMoved({ base: pinned });
+    return yield* new BaseFolderMoved({
+      base: pinned,
+      provider: (yield* Platform).name,
+    });
   }
 
   return root;
@@ -282,7 +290,7 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
     workspaceFolder: yield* identityOf(prepared.workspace),
   } satisfies SandboxRecord;
 
-  yield* writeRecord(record);
+  yield* (yield* Platform).record.write(record);
 
   return { ...prepared, record, root };
 });
@@ -297,6 +305,8 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   const bridgePorts = new Set<number>();
 
   return yield* Effect.gen(function* attachThenBuild() {
+    const platform = yield* Platform;
+
     const access = place._tag === "New" ? place.access : place.record;
 
     const network = access.network
@@ -373,7 +383,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       roots: hostRoots,
     };
 
-    const profile = seatbeltProfile({
+    const argvOf = platform.command({
       allowWrite: listed,
       keychain: config.keychain,
       pinned: own,
@@ -386,7 +396,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     });
 
     const file = fileCommandRunner(
-      fileProfile({
+      platform.fileCommand({
         folders: own,
         pinned: own,
         linkFree,
@@ -408,13 +418,13 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const watch = yield* makeFolderWatch(commands, paths);
 
     const runner: CommandRunner = {
+      argvOf,
       commands,
       config,
       home,
       host,
       paths,
       network,
-      profile,
       temp,
       workspace,
     };

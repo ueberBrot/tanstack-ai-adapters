@@ -1,34 +1,11 @@
+import { sandboxFolderName } from "../sandbox/folders.ts";
 import { patternRegex, prefixesOf } from "../sandbox/rules.ts";
-import {
-  recordAttribute,
-  sandboxFolderNameLength,
-  sandboxFolderPrefix,
-} from "../sandbox/sandboxFolderName.ts";
-
-export type Network =
-  | { readonly _tag: "Offline" }
-  | {
-      readonly _tag: "Proxy";
-      readonly localBinding: boolean;
-      readonly port: number;
-    };
-
-export interface ProfileInput {
-  readonly allowWrite: readonly string[];
-  readonly keychain: boolean;
-  readonly linkFree: readonly string[];
-  readonly network: Network;
-  readonly pinned: readonly string[];
-  readonly sockets: readonly string[];
-  readonly writable: readonly string[];
-  readonly unreadable: readonly string[];
-  readonly writeDenied: {
-    readonly except: readonly string[];
-    readonly paths: readonly string[];
-    readonly patterns: readonly string[];
-    readonly roots: readonly string[];
-  };
-}
+import type {
+  FileProfileInput,
+  Network,
+  ProfileInput,
+} from "../sandbox/rules.ts";
+import { recordAttribute } from "./record.ts";
 
 const backslash = "\\";
 const quote = '"';
@@ -133,7 +110,7 @@ const folderCount = (path: string) =>
   path.split("/").filter((part) => part.length > 0).length;
 
 const sandboxFolderBelow = (folder: string) =>
-  `(regex #"^${"/[^/]+".repeat(folderCount(folder))}(/[^/]+)*/${sandboxFolderPrefix}${nameCharacter.repeat(sandboxFolderNameLength)}(/|$)")`;
+  `(regex #"^${"/[^/]+".repeat(folderCount(folder))}(/[^/]+)*/${sandboxFolderName.prefix}${nameCharacter.repeat(sandboxFolderName.randomLength)}(/|$)")`;
 
 const isBelow = (folder: string, path: string) =>
   foldersAbove(path).includes(folder);
@@ -287,14 +264,6 @@ export const seatbeltProfile = ({
     ...networkRules(network),
     "",
   ].join("\n");
-
-export interface FileProfileInput {
-  readonly folders: readonly string[];
-  readonly writeDenied?: ProfileInput["writeDenied"] | undefined;
-  readonly linkFree: readonly string[];
-  readonly pinned: readonly string[];
-  readonly unreadable: readonly string[];
-}
 
 const systemFiles = [
   '(literal "/")',

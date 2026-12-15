@@ -9,12 +9,14 @@ import * as Ref from "effect/Ref";
 
 import { expandHome } from "./options.ts";
 import type { SeatbeltConfig } from "./options.ts";
+import { Platform } from "./platform.ts";
 
 export class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
   readonly base: string;
+  readonly provider: string;
 }> {
   override get message() {
-    return `seatbelt: baseDir ${JSON.stringify(this.base)} is a link in a folder that commands could write, or no longer leads to the folder it led to first`;
+    return `${this.provider}: baseDir ${JSON.stringify(this.base)} is a link in a folder that commands could write, or no longer leads to the folder it led to first`;
   }
 }
 
@@ -39,6 +41,7 @@ export const pinnedBaseFolder = (config: SeatbeltConfig) => {
   return Effect.fnUntraced(function* pinnedBase() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const platform = yield* Platform;
     const directories = yield* UserDirectories.UserDirectories;
     const base = yield* baseFolder(expandHome(config, yield* directories.home));
 
@@ -54,7 +57,7 @@ export const pinnedBaseFolder = (config: SeatbeltConfig) => {
       ));
 
     if (movableLink) {
-      return yield* new BaseFolderMoved({ base });
+      return yield* new BaseFolderMoved({ provider: platform.name, base });
     }
 
     const pinned = yield* Ref.modify(first, (seen) => {
@@ -64,7 +67,7 @@ export const pinnedBaseFolder = (config: SeatbeltConfig) => {
     });
 
     if (pinned !== real) {
-      return yield* new BaseFolderMoved({ base });
+      return yield* new BaseFolderMoved({ provider: platform.name, base });
     }
 
     return real;

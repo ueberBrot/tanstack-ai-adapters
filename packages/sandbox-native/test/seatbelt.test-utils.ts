@@ -20,7 +20,7 @@ import * as Socket from "effect/socket/Socket";
 
 import { readHead, untilClosed } from "../src/net/stream.ts";
 import type { Pull } from "../src/net/stream.ts";
-import { recordAttribute } from "../src/sandbox/sandboxFolderName.ts";
+import { recordAttribute } from "../src/seatbelt/record.ts";
 
 type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }

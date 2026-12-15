@@ -1,4 +1,4 @@
-import type { Network } from "../seatbelt/profile.ts";
+import type { Network } from "./rules.ts";
 
 export interface EnvironmentInput {
   readonly host: Readonly<Record<string, string>>;

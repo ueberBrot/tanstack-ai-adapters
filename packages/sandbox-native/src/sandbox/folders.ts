@@ -4,10 +4,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { fileProfile } from "../seatbelt/profile.ts";
 import { fileCommandRunner, shell } from "./fileCommand.ts";
-import { sandboxFolderPrefix } from "./sandboxFolderName.ts";
+import { Platform } from "./platform.ts";
 import { withCanonicalParent } from "./workspace.ts";
+
+export const sandboxFolderName = {
+  prefix: "tanstack-seatbelt-",
+  randomLength: 6,
+};
 
 export interface SandboxAccess {
   readonly network: boolean;
@@ -17,10 +21,11 @@ export interface SandboxAccess {
 
 class FoldersNotRemoved extends Data.TaggedError("FoldersNotRemoved")<{
   readonly folders: readonly string[];
+  readonly provider: string;
   readonly stderr: string;
 }> {
   override get message() {
-    return `seatbelt: cannot remove ${this.folders.map((folder) => JSON.stringify(folder)).join(", ")}: ${this.stderr.trim()}`;
+    return `${this.provider}: cannot remove ${this.folders.map((folder) => JSON.stringify(folder)).join(", ")}: ${this.stderr.trim()}`;
   }
 }
 
@@ -61,7 +66,7 @@ export const makeRoot = Effect.fnUntraced(function* makeRootFolder(
   return yield* fs.realPath(
     yield* fs.makeTempDirectory({
       directory: base,
-      prefix: sandboxFolderPrefix,
+      prefix: sandboxFolderName.prefix,
     })
   );
 });
@@ -69,10 +74,16 @@ export const makeRoot = Effect.fnUntraced(function* makeRootFolder(
 export const removeFolders = Effect.fnUntraced(function* remove(
   folders: readonly string[]
 ) {
+  const platform = yield* Platform;
   const own = yield* Effect.all(folders.map(withCanonicalParent));
 
   const removeOwn = fileCommandRunner(
-    fileProfile({ folders: own, linkFree: [], pinned: [], unreadable: [] }),
+    platform.fileCommand({
+      folders: own,
+      linkFree: [],
+      pinned: [],
+      unreadable: [],
+    }),
     "/"
   );
 
@@ -84,7 +95,8 @@ export const removeFolders = Effect.fnUntraced(function* remove(
   ).pipe(
     Effect.filterOrFail(
       ({ exitCode }) => exitCode === 0,
-      ({ stderr }) => new FoldersNotRemoved({ folders: own, stderr })
+      ({ stderr }) =>
+        new FoldersNotRemoved({ folders: own, provider: platform.name, stderr })
     )
   );
 });

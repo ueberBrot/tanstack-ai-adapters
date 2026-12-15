@@ -1,36 +1,13 @@
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Schema from "effect/Schema";
 
 import { collectText, exitCodeOf } from "../sandbox/exitStatus.ts";
-import { recordAttribute } from "../sandbox/sandboxFolderName.ts";
+import { RecordJson, RecordNotWritten } from "../sandbox/record.ts";
+import type { SandboxRecord } from "../sandbox/record.ts";
 
-class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
-  readonly root: string;
-  readonly stderr: string;
-}> {
-  override get message() {
-    return `seatbelt: cannot write the record of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
-  }
-}
-
-const RecordFields = Schema.Struct({
-  mount: Schema.Literals(["Clone", "Direct"]),
-  network: Schema.Boolean,
-  removeOnDestroy: Schema.Boolean,
-  root: Schema.String,
-  rootFolder: Schema.String,
-  workspace: Schema.String,
-  workspaceFolder: Schema.String,
-  workspaceRoot: Schema.String,
-  writeWorkspace: Schema.Boolean,
-});
-
-export type SandboxRecord = typeof RecordFields.Type;
-
-const RecordJson = Schema.fromJsonString(RecordFields);
+export const recordAttribute = "tanstack-seatbelt.record";
 
 const xattr = (args: readonly string[]) =>
   Effect.scoped(
@@ -60,7 +37,13 @@ export const writeRecord = (record: SandboxRecord) =>
     Effect.flatMap(({ exitCode, stderr }) =>
       exitCode === 0
         ? Effect.void
-        : Effect.fail(new RecordNotWritten({ root: record.root, stderr }))
+        : Effect.fail(
+            new RecordNotWritten({
+              provider: "seatbelt",
+              root: record.root,
+              stderr,
+            })
+          )
     )
   );
 

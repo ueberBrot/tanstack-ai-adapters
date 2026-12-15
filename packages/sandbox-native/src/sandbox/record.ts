@@ -1,20 +1,48 @@
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
-import { readRecord } from "../seatbelt/record.ts";
-import type { SandboxRecord } from "../seatbelt/record.ts";
 import type { BaseFolder } from "./baseFolder.ts";
-import { folderIdentity, foldersOf, removeFolders } from "./folders.ts";
-import type { SeatbeltConfig } from "./options.ts";
 import {
-  sandboxFolderNameLength,
-  sandboxFolderPrefix,
-} from "./sandboxFolderName.ts";
+  folderIdentity,
+  foldersOf,
+  removeFolders,
+  sandboxFolderName,
+} from "./folders.ts";
+import type { SeatbeltConfig } from "./options.ts";
+import { Platform } from "./platform.ts";
+
+export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
+  readonly provider: string;
+  readonly root: string;
+  readonly stderr: string;
+}> {
+  override get message() {
+    return `${this.provider}: cannot write the record of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
+  }
+}
+
+const RecordFields = Schema.Struct({
+  mount: Schema.Literals(["Clone", "Direct"]),
+  network: Schema.Boolean,
+  removeOnDestroy: Schema.Boolean,
+  root: Schema.String,
+  rootFolder: Schema.String,
+  workspace: Schema.String,
+  workspaceFolder: Schema.String,
+  workspaceRoot: Schema.String,
+  writeWorkspace: Schema.Boolean,
+});
+
+export type SandboxRecord = typeof RecordFields.Type;
+
+export const RecordJson = Schema.fromJsonString(RecordFields);
 
 const ownName = new RegExp(
-  `^${sandboxFolderPrefix}[\\dA-Za-z]{${sandboxFolderNameLength}}$`,
+  `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
   "u"
 );
 
@@ -23,6 +51,7 @@ const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
   id: string
 ) {
   const path = yield* Path.Path;
+  const platform = yield* Platform;
   const real = yield* Effect.option(base());
 
   const owned =
@@ -30,7 +59,7 @@ const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
     Option.contains(real, path.dirname(id)) &&
     ownName.test(path.basename(id));
 
-  return owned ? yield* readRecord(id) : Option.none<SandboxRecord>();
+  return owned ? yield* platform.record.read(id) : Option.none<SandboxRecord>();
 });
 
 const assess = Effect.fnUntraced(function* matchRecord(
