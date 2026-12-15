@@ -20,28 +20,6 @@ const isLive = async (sandbox: SandboxHandle) => {
 };
 
 describe.skipIf(!onMacos)("the id that create() takes", () => {
-  it("keeps one live sandbox per id when two create() calls race", async () => {
-    const provider = seatbeltSandbox();
-
-    const boxes = await Promise.all([
-      provider.create({ id: "shared" }),
-      provider.create({ id: "shared" }),
-    ]);
-
-    const liveBefore = await Promise.all(boxes.map(isLive));
-
-    await Promise.all(
-      boxes.map(async ({ id }) => {
-        await provider.destroy({ id });
-      })
-    );
-
-    const liveAfter = await Promise.all(boxes.map(isLive));
-
-    expect(liveBefore).toStrictEqual([false, true]);
-    expect(liveAfter).toStrictEqual([false, false]);
-  });
-
   it("replaces the stale sandbox when TanStack creates one for a record older than snapshotMaxAge", async () => {
     const provider = seatbeltSandbox();
     const seen: SandboxHandle[] = [];

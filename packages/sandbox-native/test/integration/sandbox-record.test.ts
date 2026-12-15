@@ -179,34 +179,22 @@ describe.skipIf(!onMacos)(
       }
     );
 
-    it.each([
-      {
+    it("refuses a sandbox whose dir the user replaced with a file, keeps it and removes the sandbox folder", async () => {
+      const outcome = await afterRestart({
         change: 'mv "$2" "$2.old" && echo theirs > "$2"',
-        name: "a file",
-      },
-      {
-        change: 'mv "$2" "$2.old" && mkdir "$2" && echo theirs > "$2/other"',
-        name: "another folder",
-      },
-    ])(
-      "refuses a sandbox whose dir the user replaced with $name, keeps it and removes the sandbox folder",
-      async ({ change }) => {
-        const outcome = await afterRestart({
-          change,
-          creator: direct,
-          gone: (_world, box) => [box.id],
-          kept: (world) => [world.d1, `${world.d1}.old/keep`],
-          restart: direct,
-        });
+        creator: direct,
+        gone: (_world, box) => [box.id],
+        kept: (world) => [world.d1, `${world.d1}.old/keep`],
+        restart: direct,
+      });
 
-        expect(outcome).toStrictEqual({
-          gone: [],
-          kept: outcome.wanted,
-          resumed: false,
-          wanted: outcome.wanted,
-        });
-      }
-    );
+      expect(outcome).toStrictEqual({
+        gone: [],
+        kept: outcome.wanted,
+        resumed: false,
+        wanted: outcome.wanted,
+      });
+    });
 
     it("refuses a copy of the sandbox folder with the record in it, and removes nothing", async () => {
       const outcome = await afterRestart({

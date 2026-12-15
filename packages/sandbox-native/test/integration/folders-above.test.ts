@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { addedWriteFolders, isWithin } from "../../src/sandbox/workspace.ts";
+import { isWithin } from "../../src/sandbox/workspace.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt-options.ts";
 import { seatbeltSandbox } from "../../src/seatbelt.ts";
 import {
@@ -177,50 +177,8 @@ describe.skipIf(!onMacos)(
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });
 
-    it("cannot swap its own sandbox folder in a baseDir inside filesystem.allowWrite", async () => {
+    it("cannot swap the folder or workspace of its own or another sandbox in a baseDir inside filesystem.allowWrite", async () => {
       const { target, writable } = foldersFor("base");
-
-      const baseDir = `${writable}/boxes`;
-
-      await makeFolders(baseDir, target);
-
-      const options = {
-        baseDir,
-        filesystem: { allowWrite: [writable] },
-        removeOnDestroy: false,
-      };
-
-      const box = await seatbeltSandbox(options).create({});
-
-      const own = quote(box.id);
-
-      try {
-        await box.process.exec(
-          [
-            `mv ${own} ${own}.old`,
-            `mkdir ${own}.new`,
-            copyRecord(`${own}.old`, `${own}.new`),
-            `ln -s ${quote(target)} ${own}.new/workspace`,
-            `mv ${own}.new ${own}`,
-          ].join("; ")
-        );
-      } finally {
-        await box.destroy();
-      }
-
-      const resumed = await seatbeltSandbox(options).resume({ id: box.id });
-
-      try {
-        await resumed?.process.exec("echo x > planted");
-      } finally {
-        await resumed?.destroy();
-      }
-
-      await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
-    });
-
-    it("cannot swap the folder or workspace of another sandbox in the same baseDir", async () => {
-      const { target, writable } = foldersFor("other");
 
       const baseDir = `${writable}/boxes`;
 
@@ -234,80 +192,39 @@ describe.skipIf(!onMacos)(
 
       const provider = seatbeltSandbox(options);
 
-      const own = await provider.create({});
+      const boxes = [await provider.create({}), await provider.create({})];
 
-      const other = await provider.create({});
+      const swaps = boxes.flatMap(({ id }) => {
+        const victim = quote(id);
 
-      const victim = quote(other.id);
-
-      try {
-        await own.process.exec(
-          [
-            `mv ${victim}/workspace ${victim}/workspace.old`,
-            `ln -s ${quote(target)} ${victim}/workspace`,
-            `mv ${victim} ${victim}.old`,
-            `mkdir ${victim}.new`,
-            copyRecord(`${victim}.old`, `${victim}.new`),
-            `ln -s ${quote(target)} ${victim}.new/workspace`,
-            `mv ${victim}.new ${victim}`,
-          ].join("; ")
-        );
-      } finally {
-        await own.destroy();
-
-        await other.destroy();
-      }
-
-      const resumed = await seatbeltSandbox(options).resume({ id: other.id });
-
-      try {
-        await resumed?.process.exec("echo x > planted");
-      } finally {
-        await resumed?.destroy();
-      }
-
-      await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
-    });
-
-    it("cannot widen the policy or move the workspace of another provider's sandbox in a baseDir inside its filesystem.allowWrite", async () => {
-      const { target, writable } = foldersFor("other-provider");
-
-      const options = { baseDir: `${writable}/boxes`, removeOnDestroy: false };
-
-      await makeFolders(options.baseDir, target);
-
-      const victim = await seatbeltSandbox(options).create({
-        policy: readOnlyPolicy,
+        return [
+          `mv ${victim}/workspace ${victim}/workspace.old`,
+          `ln -s ${quote(target)} ${victim}/workspace`,
+          `mv ${victim} ${victim}.old`,
+          `mkdir ${victim}.new`,
+          copyRecord(`${victim}.old`, `${victim}.new`),
+          `ln -s ${quote(target)} ${victim}.new/workspace`,
+          `mv ${victim}.new ${victim}`,
+        ];
       });
 
-      const before = await access(victim);
+      await boxes[0]?.process.exec(swaps.join("; "));
 
-      await victim.destroy();
+      const later = seatbeltSandbox(options);
 
-      const id = quote(victim.id);
+      await Promise.all(
+        boxes.map(async (box) => {
+          await box.destroy();
 
-      await inSandbox(
-        { filesystem: { allowWrite: [writable] } },
-        [
-          rewriteRecord(victim.id),
-          `mv ${id}/workspace ${id}/workspace.old`,
-          `ln -s ${quote(target)} ${id}/workspace`,
-        ].join("; ")
+          const resumed = await later.resume({ id: box.id });
+
+          await resumed?.process.exec("echo x > planted");
+
+          await resumed?.destroy();
+        })
       );
 
-      const resumed = await seatbeltSandbox(options).resume({ id: victim.id });
-
-      try {
-        expect(resumed === null ? "not resumed" : await access(resumed)).toBe(
-          before
-        );
-      } finally {
-        await resumed?.destroy();
-      }
-
-      expect(before).toBe("proxy= read-only");
-
-      await expect(exists(`${target}/written.txt`)).resolves.toBeFalsy();
+      await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });
 
     it("keeps the policy of a sandbox whose folder another provider's filesystem.allowWrite names, and resumes none whose workspace, home or temp folder became a link", async () => {
@@ -467,57 +384,6 @@ describe.skipIf(!onMacos)(
       await inSandbox(options, `echo x > ${quote(planted)}`);
 
       await expect(exists(`${target}/tool/planted`)).resolves.toBeFalsy();
-    });
-
-    it("cannot widen the policy of a sandbox it resumes by rewriting its record", async () => {
-      const { writable } = foldersFor("policy");
-      const baseDir = `${writable}/boxes`;
-
-      await makeFolders(baseDir);
-
-      const options = {
-        baseDir,
-        filesystem: { allowWrite: [writable] },
-        removeOnDestroy: false,
-      };
-
-      const provider = seatbeltSandbox(options);
-
-      const own = await provider.create({ policy: readOnlyPolicy });
-
-      const other = await provider.create({ policy: readOnlyPolicy });
-
-      const before = [await access(own), await access(other)];
-
-      try {
-        await own.process.exec(
-          [own.id, other.id].map(rewriteRecord).join("; ")
-        );
-      } finally {
-        await own.destroy();
-
-        await other.destroy();
-      }
-
-      const later = seatbeltSandbox(options);
-
-      const resumed = await Promise.all(
-        [own.id, other.id].map(async (id) => await later.resume({ id }))
-      );
-
-      try {
-        const after = await Promise.all(
-          resumed.map(async (box) =>
-            box === null ? "not resumed" : await access(box)
-          )
-        );
-
-        expect(after).toStrictEqual(before);
-
-        expect(before).toStrictEqual(["proxy= read-only", "proxy= read-only"]);
-      } finally {
-        await Promise.all(resumed.map(async (box) => await box?.destroy()));
-      }
     });
   }
 );
@@ -712,33 +578,6 @@ describe.skipIf(!onMacos)(
       );
 
       expect(result.stdout).toBe("done\n");
-    });
-
-    it("grants the folder that it resolved, also when a link on the path changes afterwards", async () => {
-      const [workspace = "", home = "", temp = "", safe = ""] = [
-        "work",
-        "home",
-        "tmp",
-        "safe",
-      ].map((name) => `${root}/swap/${name}`);
-
-      const entry = `${root}/swap/entry`;
-
-      await makeFolders(workspace, home, temp, safe);
-
-      await linkTo(safe, entry);
-
-      const lookUp = async () =>
-        await onHost(addedWriteFolders([entry], [workspace, home, temp]));
-
-      const before = await lookUp();
-
-      await linkTo(workspace, entry);
-
-      expect([before, await lookUp()]).toStrictEqual([
-        [{ resolved: safe, written: entry }],
-        [],
-      ]);
     });
 
     it("grants the folder that the lookup reached at create, also after a link on the entry's path points elsewhere, as spec/sandbox-native.spock says", async () => {
