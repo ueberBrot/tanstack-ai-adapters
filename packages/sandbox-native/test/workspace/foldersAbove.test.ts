@@ -451,7 +451,9 @@ const EntryPath = Schema.Array(
   Schema.makeFilter((steps) => steps.filter(({ up }) => up).length <= 3)
 );
 
-const entriesPerRun = 8;
+const parts = 5;
+
+const entriesPerPart = 8;
 
 const entryAlong = (steps: typeof EntryPath.Type) =>
   Effect.gen(function* makeWorld() {
@@ -761,23 +763,25 @@ describe.skipIf(!isSupported)(
       }
     });
 
-    it.live.prop(
-      "grants the folder that an entry leads to through links, .. and missing folders, and not the folder above it, and on Linux refuses an entry that leads through a link in the folder it grants",
-      [
-        Schema.Array(EntryPath).check(
-          Schema.isMinLength(entriesPerRun),
-          Schema.isMaxLength(entriesPerRun)
-        ),
-      ],
-      ([entries]) =>
-        Effect.forEach(entries, grantsWhereItLeads, {
-          concurrency: entriesPerRun,
-        }).pipe(
-          Effect.map((held) => held.every(Boolean)),
-          Effect.provide(hostWithCommands)
-        ),
-      { arbitrary: { runs: 5 } }
-    );
+    for (const part of Array.from({ length: parts }, (_, index) => index + 1)) {
+      it.live.prop(
+        `grants the folder that an entry leads to through links, .. and missing folders, and not the folder above it, and on Linux refuses an entry that leads through a link in the folder it grants, part ${part} of ${parts}`,
+        [
+          Schema.Array(EntryPath).check(
+            Schema.isMinLength(entriesPerPart),
+            Schema.isMaxLength(entriesPerPart)
+          ),
+        ],
+        ([entries]) =>
+          Effect.forEach(entries, grantsWhereItLeads, {
+            concurrency: entriesPerPart,
+          }).pipe(
+            Effect.map((held) => held.every(Boolean)),
+            Effect.provide(hostWithCommands)
+          ),
+        { arbitrary: { runs: 1 } }
+      );
+    }
 
     it("keeps dir read-only under a file write deny when an entry differs from it only in case, also on a case-sensitive volume, where Seatbelt still matches paths without case and Linux tells the two folders apart", async () => {
       await makeFolders(`${volume}/Work`, `${volume}/work`);
