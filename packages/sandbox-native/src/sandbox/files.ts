@@ -2,8 +2,8 @@ import type { SandboxFs, SandboxFsStat } from "@tanstack/ai-sandbox";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 
-import { shell } from "./fileCommand.ts";
-import type { FileCommand } from "./fileCommand.ts";
+import { shell } from "./command.ts";
+import type { FileCommand } from "./command.ts";
 import { Platform } from "./platform.ts";
 import type { Services } from "./runtime.ts";
 import type { makeWorkspacePaths } from "./workspace.ts";
@@ -28,6 +28,8 @@ class FileOperationFailed extends Data.TaggedError("FileOperationFailed")<{
   }
 }
 
+type FileTools = Platform["Service"]["fileTools"];
+
 type FileResult = Effect.Success<ReturnType<FileCommand>>;
 
 const writeScript = '{ [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"';
@@ -37,10 +39,12 @@ const withParent = (host: string) => [
   host.slice(0, host.lastIndexOf("/")),
 ];
 
-const commands = {
-  exists: (hosts: readonly string[]) => ["/bin/test", "-e", ...hosts],
+const existsCommand = (hosts: readonly string[]) => ["test", "-e", ...hosts];
+
+const commandsOf = ({ rename, stat }: FileTools) => ({
+  exists: existsCommand,
   list: (hosts: readonly string[]) => [
-    "/usr/bin/find",
+    "find",
     ...hosts.map((host) => `${host}/`),
     "-mindepth",
     "1",
@@ -55,38 +59,28 @@ const commands = {
     "-o",
     "-print0",
   ],
-  lstat: (hosts: readonly string[]) => [
-    "/usr/bin/stat",
-    "-f",
-    "%HT%t%p%t%z",
-    "--",
-    ...hosts,
-  ],
-  mkdir: (hosts: readonly string[]) => ["/bin/mkdir", "-p", "--", ...hosts],
-  read: (hosts: readonly string[]) => ["/bin/cat", "--", ...hosts],
-  remove: (hosts: readonly string[]) => ["/bin/rm", "-rf", "--", ...hosts],
-  rename: (hosts: readonly string[]) => [
-    "/usr/bin/perl",
-    "-e",
-    'rename $ARGV[0], $ARGV[1] or die "$!\\n"',
-    "--",
-    ...hosts,
-  ],
+  lstat: (hosts: readonly string[]) => [...stat, ...hosts],
+  mkdir: (hosts: readonly string[]) => ["mkdir", "-p", "--", ...hosts],
+  read: (hosts: readonly string[]) => ["cat", "--", ...hosts],
+  remove: (hosts: readonly string[]) => ["rm", "-rf", "--", ...hosts],
+  rename: ([from = "", to = ""]: readonly string[]) => rename(from, to),
   write: (hosts: readonly string[]) =>
     shell(writeScript, hosts.flatMap(withParent)),
-};
+});
 
-const statType = (kind: string) => {
-  switch (kind) {
-    case "Directory": {
+type Operation = keyof ReturnType<typeof commandsOf>;
+
+const statType = (mode: number) => {
+  switch (mode - (mode % 0o1_0000)) {
+    case 0o4_0000: {
       return "dir";
     }
 
-    case "Regular File": {
+    case 0o10_0000: {
       return "file";
     }
 
-    case "Symbolic Link": {
+    case 0o12_0000: {
       return "symlink";
     }
 
@@ -100,9 +94,9 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 const toStat = (output: string) => {
-  const [kind = "", mode = "0", size = "0"] = output.trim().split("\t");
-  const type = statType(kind);
-  const bits = Number.parseInt(mode, 8);
+  const [mode = "0", size = "0"] = output.trim().split(" ");
+  const bits = Number(mode);
+  const type = statType(bits);
 
   return (
     type === "file"
@@ -114,7 +108,7 @@ const toStat = (output: string) => {
 export const requireExisting =
   (file: FileCommand, path: string) => (host: string) =>
     Effect.gen(function* existing() {
-      const { exitCode } = yield* file(commands.exists([host]));
+      const { exitCode } = yield* file(existsCommand([host]));
 
       if (exitCode !== 0) {
         return yield* new FileOperationFailed({
@@ -153,14 +147,17 @@ const entriesOf = (base: string, host: string, output: Uint8Array) => {
 export const makeSandboxFs = (
   { follow, toHost }: WorkspacePaths,
   file: FileCommand,
+  fileTools: Platform["Service"]["fileTools"],
   run: Runner
 ) => {
+  const commands = commandsOf(fileTools);
+
   const failed = Effect.fnUntraced(function* fail(
-    operation: keyof typeof commands,
+    operation: Operation,
     paths: readonly string[],
     { stderr }: FileResult
   ) {
-    if (stderr.includes("Operation not permitted")) {
+    if (fileTools.refused.test(stderr)) {
       yield* Effect.all(paths.map(follow));
     }
 
@@ -173,14 +170,13 @@ export const makeSandboxFs = (
   });
 
   const succeeded =
-    (operation: keyof typeof commands, paths: readonly string[]) =>
-    (result: FileResult) =>
+    (operation: Operation, paths: readonly string[]) => (result: FileResult) =>
       result.exitCode === 0
         ? Effect.succeed(result)
         : failed(operation, paths, result);
 
   const operate = (
-    operation: keyof typeof commands,
+    operation: Operation,
     paths: readonly string[],
     input?: Uint8Array
   ) =>
@@ -226,9 +222,8 @@ export const makeSandboxFs = (
         Effect.gen(function* lstat() {
           const host = yield* toHost(path);
           const result = yield* file(commands.lstat([host]));
-          const missing = `stat: ${host}: stat: No such file or directory\n`;
 
-          return result.stderr === missing
+          return result.stderr.endsWith(": No such file or directory\n")
             ? undefined
             : toStat(
                 decoder.decode(

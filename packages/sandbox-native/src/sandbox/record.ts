@@ -12,7 +12,7 @@ import {
   removeFolders,
   sandboxFolderName,
 } from "./folders.ts";
-import type { SeatbeltConfig } from "./options.ts";
+import type { SandboxConfig } from "./options.ts";
 import { Platform } from "./platform.ts";
 
 export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
@@ -63,7 +63,7 @@ const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
 });
 
 const assess = Effect.fnUntraced(function* matchRecord(
-  config: SeatbeltConfig,
+  config: SandboxConfig,
   record: SandboxRecord
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -120,7 +120,7 @@ const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
 });
 
 export const resumableRecord = Effect.fnUntraced(function* findResumable(
-  config: SeatbeltConfig,
+  config: SandboxConfig,
   base: BaseFolder,
   id: string
 ) {
@@ -143,11 +143,13 @@ const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
 }: SandboxRecord) {
   if (Option.contains(yield* folderIdentity(root), rootFolder)) {
     yield* removeFolders([root]);
+
+    yield* (yield* Platform).record.remove(root);
   }
 });
 
 export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
-  config: SeatbeltConfig,
+  config: SandboxConfig,
   base: BaseFolder,
   known: Option.Option<SandboxRecord>,
   id: string

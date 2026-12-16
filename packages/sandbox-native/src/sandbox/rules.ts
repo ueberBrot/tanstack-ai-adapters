@@ -4,6 +4,10 @@ export type Network =
       readonly _tag: "Proxy";
       readonly localBinding: boolean;
       readonly port: number;
+      readonly relay?: {
+        readonly bridgePorts: () => readonly number[];
+        readonly socket: string;
+      };
     };
 
 export interface ProfileInput {
@@ -30,9 +34,6 @@ export interface FileProfileInput {
   readonly pinned: readonly string[];
   readonly unreadable: readonly string[];
 }
-
-export const isRelativePattern = (entry: string) =>
-  !entry.startsWith("/") && !entry.startsWith("~/");
 
 const literal = (text: string) =>
   text.replaceAll(/[$()+.^{|}]/gu, (character) => `\\${character}`);

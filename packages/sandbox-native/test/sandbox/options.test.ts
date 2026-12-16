@@ -3,9 +3,10 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { decodeOptions, expandHome } from "../../src/sandbox/options.ts";
+import { expandHome } from "../../src/sandbox/options.ts";
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
 import type { SeatbeltSandboxOptions } from "../../src/Seatbelt.ts";
+import { decodeOptions } from "../../src/seatbelt/options.ts";
 
 const EnvName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,12}$/u)

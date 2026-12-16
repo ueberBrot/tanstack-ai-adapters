@@ -1,5 +1,4 @@
 import * as Arr from "effect/Array";
-import type * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -9,15 +8,16 @@ import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
-import * as ChildProcess from "effect/process/ChildProcess";
 import * as Scope from "effect/Scope";
 
+import { relayPort } from "../net/reservedPorts.ts";
 import type { SharedProxy } from "../net/sharedProxy.ts";
 import { BaseFolderMoved } from "./baseFolder.ts";
 import type { BaseFolder } from "./baseFolder.ts";
 import { outsideRemovedDir } from "./baseInDir.ts";
-import { commandEnvironment, keptHostVariables } from "./environment.ts";
-import { fileCommandRunner, shell } from "./fileCommand.ts";
+import { startCommand, fileCommandRunner, shell } from "./command.ts";
+import type { CommandRunner, CommandSettings } from "./command.ts";
+import { keptHostVariables } from "./environment.ts";
 import {
   folderIdentity,
   foldersOf,
@@ -25,14 +25,12 @@ import {
   removeFolders,
 } from "./folders.ts";
 import type { SandboxAccess } from "./folders.ts";
-import { expandHome } from "./options.ts";
-import type { SeatbeltConfig } from "./options.ts";
+import { expandHome, isRelativePattern } from "./options.ts";
+import type { SandboxConfig } from "./options.ts";
 import { Platform } from "./platform.ts";
-import type { ArgvOf } from "./platform.ts";
 import { removeRecorded, resumableRecord } from "./record.ts";
 import type { SandboxRecord } from "./record.ts";
-import { isRelativePattern } from "./rules.ts";
-import type { Network } from "./rules.ts";
+import type { Network, ProfileInput } from "./rules.ts";
 import { makeFolderWatch } from "./watch.ts";
 import {
   addedWriteFolders,
@@ -40,8 +38,6 @@ import {
   isWithin,
   makeWorkspacePaths,
 } from "./workspace.ts";
-
-const sigtermToSigkillGrace = "1 second";
 
 class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
   readonly provider: string;
@@ -51,13 +47,6 @@ class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
   override get message() {
     return `${this.provider}: cannot set up the folders of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
   }
-}
-
-interface CommandSettings {
-  readonly cwd?: string | undefined;
-  readonly env?: Readonly<Record<string, string>> | undefined;
-  readonly given: Readonly<Record<string, string>>;
-  readonly stdin: ChildProcess.CommandInput;
 }
 
 const prepareScript = [
@@ -88,7 +77,7 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
     platform.fileCommand({
       folders: [root],
       linkFree: [],
-      pinned: [],
+      pinned: [root],
       unreadable: [],
     }),
     "/"
@@ -135,7 +124,7 @@ const hostVariables = (names: readonly string[]) =>
   ).pipe(Effect.map((entries) => Object.fromEntries(Arr.getSomes(entries))));
 
 const preparedConfig = Effect.fnUntraced(function* prepareConfig(
-  config: SeatbeltConfig
+  config: SandboxConfig
 ) {
   const directories = yield* UserDirectories.UserDirectories;
   const platform = yield* Platform;
@@ -145,78 +134,20 @@ const preparedConfig = Effect.fnUntraced(function* prepareConfig(
   return expandHome(config, yield* directories.home);
 });
 
-interface CommandRunner {
-  readonly argvOf: ArgvOf<string>;
-  readonly commands: Scope.Closeable;
-  readonly config: SeatbeltConfig;
-  readonly home: string;
-  readonly host: Readonly<Record<string, string>>;
-  readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
-  readonly network: Network;
-  readonly temp: string;
-  readonly workspace: string;
-}
-
-const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
-  runner: CommandRunner,
-  command: string,
-  settings: CommandSettings
-) {
-  const { commands, config } = runner;
-
-  const cwd =
-    settings.cwd === undefined
-      ? runner.workspace
-      : yield* runner.paths.follow(settings.cwd);
-
-  const commandScope = yield* Scope.fork(commands, "sequential");
-
-  const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
-    Scope.close(commandScope, Exit.failCause(cause))
-  );
-
-  const handle = yield* runner.argvOf(command, cwd).pipe(
-    Effect.flatMap(([program, ...args]) =>
-      ChildProcess.make(program, args, {
-        cwd,
-        detached: true,
-        env: commandEnvironment({
-          denyEnv: config.denyEnv,
-          given: { ...settings.given, ...settings.env },
-          homeDirectory: runner.home,
-          host: runner.host,
-          passEnv: config.passEnv,
-          network: runner.network,
-          tempDirectory: runner.temp,
-        }),
-        extendEnv: false,
-        forceKillAfter: sigtermToSigkillGrace,
-        stdin: settings.stdin,
-      })
-    ),
-    Scope.provide(commandScope),
-    closeOnFailure
-  );
-
-  const stopProcessGroup = Scope.close(commandScope, Exit.void);
-
-  yield* handle.exitStatus.pipe(
-    Effect.exit,
-    Effect.andThen(stopProcessGroup),
-    Effect.forkIn(commands)
-  );
-
-  return { handle, stop: stopProcessGroup };
-});
-
 const offline = { _tag: "Offline" } satisfies Network;
 
 const proxyNetwork = (
   address: NetAddress.SocketAddress,
-  localBinding: boolean
+  localBinding: boolean,
+  bridgePorts: () => readonly number[]
 ) =>
   (address._tag === "UnixPathAddress"
-    ? offline
+    ? {
+        _tag: "Proxy",
+        port: relayPort,
+        relay: { socket: address.path, bridgePorts },
+        localBinding,
+      }
     : { localBinding, _tag: "Proxy", port: address.port }) satisfies Network;
 
 export type Place =
@@ -231,10 +162,17 @@ export type Place =
     };
 
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
-  Exit.isFailure(exit) ? Effect.ignore(removeFolders([root])) : Effect.void;
+  Exit.isFailure(exit)
+    ? removeFolders([root]).pipe(
+        Effect.andThen(
+          Platform.pipe(Effect.flatMap(({ record }) => record.remove(root)))
+        ),
+        Effect.ignore
+      )
+    : Effect.void;
 
 const newRoot = Effect.fnUntraced(function* makeRootInBase(
-  config: SeatbeltConfig,
+  config: SandboxConfig,
   base: BaseFolder
 ) {
   const path = yield* Path.Path;
@@ -256,7 +194,7 @@ const identityOf = (folder: string) =>
   Effect.flatMap(folderIdentity(folder), Effect.fromOption);
 
 const placeFolders = Effect.fnUntraced(function* placeSandbox(
-  config: SeatbeltConfig,
+  config: SandboxConfig,
   access: SandboxAccess,
   place: Place
 ) {
@@ -296,13 +234,14 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
 });
 
 export const makeSandbox = Effect.fnUntraced(function* createSandbox(
-  options: SeatbeltConfig,
+  options: SandboxConfig,
   proxy: SharedProxy["Service"],
   place: Place
 ) {
   const scope = yield* Scope.make("sequential");
 
   const bridgePorts = new Set<number>();
+  const openBridgePorts = () => [...bridgePorts];
 
   return yield* Effect.gen(function* attachThenBuild() {
     const platform = yield* Platform;
@@ -312,12 +251,16 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const network = access.network
       ? yield* proxy
           .attach(
-            { ...options.policy, bridgePorts: () => [...bridgePorts] },
-            { _tag: "Tcp" }
+            { ...options.policy, bridgePorts: openBridgePorts },
+            yield* platform.listener
           )
           .pipe(
             Effect.map((channel) =>
-              proxyNetwork(channel.address, options.localBinding)
+              proxyNetwork(
+                channel.address,
+                options.localBinding,
+                openBridgePorts
+              )
             )
           )
       : offline;
@@ -383,7 +326,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       roots: hostRoots,
     };
 
-    const argvOf = platform.command({
+    const rules = {
       allowWrite: listed,
       keychain: config.keychain,
       pinned: own,
@@ -393,7 +336,9 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       network,
       unreadable,
       writable,
-    });
+    } satisfies ProfileInput;
+
+    yield* platform.prepare(rules);
 
     const file = fileCommandRunner(
       platform.fileCommand({
@@ -418,7 +363,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const watch = yield* makeFolderWatch(commands, paths);
 
     const runner: CommandRunner = {
-      argvOf,
+      launchOf: platform.command(rules),
       commands,
       config,
       home,
@@ -431,6 +376,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     return {
       close: Scope.close(scope, Exit.void),
+      fileTools: platform.fileTools,
       start: (command: string, settings: CommandSettings) =>
         startCommand(runner, command, settings),
       watch,
@@ -451,7 +397,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 export type Sandbox = Effect.Success<ReturnType<typeof makeSandbox>>;
 
 const expanded = Effect.fnUntraced(function* expandConfig(
-  config: SeatbeltConfig
+  config: SandboxConfig
 ) {
   const directories = yield* UserDirectories.UserDirectories;
 
@@ -459,7 +405,7 @@ const expanded = Effect.fnUntraced(function* expandConfig(
 });
 
 export const resumeSandbox = Effect.fnUntraced(function* resume(
-  options: SeatbeltConfig,
+  options: SandboxConfig,
   base: BaseFolder,
   proxy: SharedProxy["Service"],
   id: string
@@ -479,7 +425,7 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
 });
 
 export const isResumable = Effect.fnUntraced(function* recordStillOpens(
-  options: SeatbeltConfig,
+  options: SandboxConfig,
   base: BaseFolder,
   id: string
 ) {
@@ -489,7 +435,7 @@ export const isResumable = Effect.fnUntraced(function* recordStillOpens(
 });
 
 export const removeSandbox = Effect.fnUntraced(function* remove(
-  options: SeatbeltConfig,
+  options: SandboxConfig,
   base: BaseFolder,
   known: Option.Option<SandboxRecord>,
   id: string

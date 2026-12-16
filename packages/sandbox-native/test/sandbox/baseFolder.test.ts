@@ -8,9 +8,9 @@ import * as Result from "effect/Result";
 
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { pinnedBaseFolder } from "../../src/sandbox/baseFolder.ts";
-import { decodeOptions } from "../../src/sandbox/options.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
+import { decodeOptions } from "../../src/seatbelt/options.ts";
 import * as SeatbeltPlatform from "../../src/seatbelt/platform.ts";
 import { hostWithCommands, onHost } from "../seatbelt.test-utils.ts";
 

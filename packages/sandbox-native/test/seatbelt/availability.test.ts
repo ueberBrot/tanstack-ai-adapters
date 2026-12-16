@@ -5,13 +5,13 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
-import { decodeOptions } from "../../src/sandbox/options.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
 import {
   NativeSandboxUnavailableError,
   seatbeltSandbox,
 } from "../../src/Seatbelt.ts";
+import { decodeOptions } from "../../src/seatbelt/options.ts";
 import * as SeatbeltPlatform from "../../src/seatbelt/platform.ts";
 
 const realPlatform = process.platform;

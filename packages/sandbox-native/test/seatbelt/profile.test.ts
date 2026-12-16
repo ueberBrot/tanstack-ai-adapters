@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { fileCommandRunner, shell } from "../../src/sandbox/fileCommand.ts";
+import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
 import type { ProfileInput } from "../../src/sandbox/rules.ts";
 import { underProfile } from "../../src/seatbelt/platform.ts";
 import { seatbeltProfile } from "../../src/seatbelt/profile.ts";

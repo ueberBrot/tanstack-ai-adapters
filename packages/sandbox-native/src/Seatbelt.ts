@@ -8,9 +8,9 @@ import type { SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Result from "effect/Result";
 
 import { runBridgeProvisioner } from "./sandbox/bridges.ts";
-import { decodeOptions } from "./sandbox/options.ts";
 import { makeProvider } from "./sandbox/provider.ts";
 import { unsupportedPlatform } from "./seatbelt/availability.ts";
+import { decodeOptions } from "./seatbelt/options.ts";
 import * as SeatbeltPlatform from "./seatbelt/platform.ts";
 import type { SeatbeltSandboxOptions } from "./seatbelt/SeatbeltOptions.ts";
 

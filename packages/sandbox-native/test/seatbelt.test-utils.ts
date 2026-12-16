@@ -20,6 +20,8 @@ import * as Socket from "effect/socket/Socket";
 
 import { readHead, untilClosed } from "../src/net/stream.ts";
 import type { Pull } from "../src/net/stream.ts";
+import type { Platform } from "../src/sandbox/platform.ts";
+import * as SeatbeltPlatform from "../src/seatbelt/platform.ts";
 import { recordAttribute } from "../src/seatbelt/record.ts";
 
 type UpstreamEvent =
@@ -164,6 +166,10 @@ export const hostWithCommands = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(hostLayer)
 );
 
+const hostWithPlatform = SeatbeltPlatform.layer.pipe(
+  Layer.provideMerge(hostWithCommands)
+);
+
 export const recordOf = async (root: string) =>
   await Effect.runPromise(
     ChildProcessSpawner.ChildProcessSpawner.pipe(
@@ -177,8 +183,8 @@ export const recordOf = async (root: string) =>
   );
 
 export const onHost = async <A, E>(
-  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>
-) => await Effect.runPromise(effect.pipe(Effect.provide(hostLayer)));
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Platform>
+) => await Effect.runPromise(effect.pipe(Effect.provide(hostWithPlatform)));
 
 const hdiutil = (args: readonly string[]) =>
   ChildProcessSpawner.ChildProcessSpawner.pipe(

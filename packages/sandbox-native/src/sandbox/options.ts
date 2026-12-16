@@ -7,10 +7,11 @@ import * as SchemaIssue from "effect/SchemaIssue";
 
 import { parseHostPattern } from "../net/policy.ts";
 import type { HostPattern, Policy } from "../net/policy.ts";
-import type { SeatbeltSandboxOptions } from "../seatbelt/SeatbeltOptions.ts";
-import { isRelativePattern } from "./rules.ts";
 
-export interface SeatbeltConfig {
+export const isRelativePattern = (entry: string) =>
+  !entry.startsWith("/") && !entry.startsWith("~/");
+
+export interface SandboxConfig {
   readonly baseDir: Option.Option<string>;
   readonly dir: Option.Option<string>;
   readonly removeOnDestroy: boolean;
@@ -63,7 +64,7 @@ const HostPath = Schema.String.check(
 const patternLength = 150;
 
 const noQuestionMark =
-  "? is not supported: Seatbelt matches it against one byte, not one character";
+  "? is not supported: name each file, or use * in the last name";
 
 const patternRules = (pattern: string) => {
   const parts = pattern.split("/");
@@ -94,7 +95,7 @@ const patternRules = (pattern: string) => {
   );
 };
 
-const DenyWriteEntry = Schema.String.check(
+export const DenyWriteEntry = Schema.String.check(
   Schema.makeFilter(
     (entry) => !entry.includes("\0") || "a path cannot contain a NUL character"
   ),
@@ -146,14 +147,13 @@ const AllowEntry = Schema.String.pipe(
 const list = <S extends Schema.Top>(item: S) =>
   Schema.optionalKey(Schema.Array(item));
 
-const Options = Schema.Struct({
+export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
   filesystem: Schema.optionalKey(
     Schema.Struct({
       allowWrite: list(HostPath),
-      denyWrite: list(DenyWriteEntry),
+      denyWrite: list(DenyWrite),
     })
   ),
-  keychain: Schema.optionalKey(Schema.Boolean),
   network: Schema.optionalKey(
     Schema.Struct({
       allow: list(AllowEntry),
@@ -174,17 +174,23 @@ const Options = Schema.Struct({
   dir: Schema.optionalKey(HostPath),
 });
 
+const SharedOptions = Schema.Struct(optionFields(DenyWriteEntry));
+
+interface DecodedOptions extends Readonly<typeof SharedOptions.Type> {
+  readonly keychain?: boolean;
+}
+
 const withDefaults = ({
   baseDir,
   dir,
   filesystem = {},
-  keychain = false,
+  keychain,
   network = {},
   passEnv = [],
   removeOnDestroy = dir === undefined,
   scrubEnv = [],
   secrets = {},
-}: typeof Options.Type) => {
+}: DecodedOptions) => {
   const { deny = {} } = secrets;
 
   return {
@@ -194,32 +200,38 @@ const withDefaults = ({
     denyEnv: [...(deny.env ?? []), ...scrubEnv],
     denyFiles: [
       ...defaultDenyFiles,
-      ...(keychain ? [] : [keychainFolder]),
+      ...(keychain === false ? [keychainFolder] : []),
       ...(deny.files ?? []),
     ],
     dir: Option.fromUndefinedOr(dir),
     policy: { allow: network.allow ?? [] },
     localBinding: network.allowLocalBinding ?? false,
-    keychain,
+    keychain: keychain === true,
     passEnv,
     removeOnDestroy,
-  } satisfies SeatbeltConfig;
+  } satisfies SandboxConfig;
 };
 
-export const decodeOptions = (input: SeatbeltSandboxOptions) =>
+export const decodeWith = (
+  Options: Schema.Decoder<
+    Readonly<typeof SharedOptions.Type> & { readonly keychain?: boolean }
+  >,
+  provider: string,
+  input: Readonly<typeof SharedOptions.Encoded>
+) =>
   Schema.decodeUnknownResult(Options)(input, {
     errors: "all",
     onExcessProperty: "error",
   }).pipe(
     Result.mapError(
       ({ message }) =>
-        new TypeError(`Invalid seatbeltSandbox() options:
+        new TypeError(`Invalid ${provider} options:
 ${message}`)
     ),
     Result.map(withDefaults)
   );
 
-export const expandHome = (config: SeatbeltConfig, home: string) => {
+export const expandHome = (config: SandboxConfig, home: string) => {
   const expand = (path: string) =>
     path.startsWith("~/") ? `${home}${path.slice(1)}` : path;
 
@@ -230,5 +242,5 @@ export const expandHome = (config: SeatbeltConfig, home: string) => {
     baseDir: config.baseDir.pipe(Option.map(expand)),
     denyFiles: config.denyFiles.map(expand),
     dir: config.dir.pipe(Option.map(expand)),
-  } satisfies SeatbeltConfig;
+  } satisfies SandboxConfig;
 };

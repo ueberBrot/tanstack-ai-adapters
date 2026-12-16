@@ -1,34 +1,62 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
 import type * as Option from "effect/Option";
 import type { PlatformError } from "effect/PlatformError";
+import type * as ChildProcess from "effect/process/ChildProcess";
+import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
 
+import type { Listener } from "../net/sharedProxy.ts";
 import type { RecordNotWritten, SandboxRecord } from "./record.ts";
 import type { FileProfileInput, ProfileInput } from "./rules.ts";
 import type { NativeSandboxUnavailableError } from "./UnavailableError.ts";
 
-export type Argv = readonly [program: string, ...args: string[]];
+export interface Launch {
+  readonly argv: readonly [program: string, ...args: string[]];
+  readonly options: ChildProcess.CommandOptions;
+}
 
-export type ArgvOf<Command> = (
+export interface Surroundings {
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+}
+
+export type LaunchOf<Command> = (
   command: Command,
-  cwd: string
-) => Effect.Effect<Argv, PlatformError, Scope.Scope>;
+  surroundings: Surroundings
+) => Effect.Effect<Launch, PlatformError, Scope.Scope>;
 
 export class Platform extends Context.Service<
   Platform,
   {
     readonly check: Effect.Effect<void, NativeSandboxUnavailableError>;
-    readonly command: (rules: ProfileInput) => ArgvOf<string>;
+    readonly command: (rules: ProfileInput) => LaunchOf<string>;
     readonly fileCommand: (
       rules: FileProfileInput
-    ) => ArgvOf<readonly string[]>;
+    ) => LaunchOf<readonly string[]>;
+    readonly fileTools: {
+      readonly refused: RegExp;
+      readonly rename: (from: string, to: string) => readonly string[];
+      readonly stat: readonly string[];
+    };
+    readonly groupOf: (
+      handle: ChildProcessHandle
+    ) => Effect.Effect<Option.Option<number>>;
+    readonly identityOf: (info: FileSystem.File.Info) => Option.Option<string>;
+    readonly ignoresCase: boolean;
+    readonly listener: Effect.Effect<Listener, PlatformError, Scope.Scope>;
     readonly name: string;
+    readonly prepare: (
+      rules: ProfileInput
+    ) => Effect.Effect<void, NativeSandboxUnavailableError | PlatformError>;
     readonly record: {
       readonly read: (
         root: string
       ) => Effect.Effect<Option.Option<SandboxRecord>, PlatformError>;
+      readonly remove: (root: string) => Effect.Effect<void, PlatformError>;
       readonly write: (
         record: SandboxRecord
       ) => Effect.Effect<
@@ -36,5 +64,9 @@ export class Platform extends Context.Service<
         PlatformError | RecordNotWritten | Schema.SchemaError
       >;
     };
+    readonly watch: (
+      root: string,
+      onReady: () => void
+    ) => Stream.Stream<FileSystem.WatchEvent, PlatformError>;
   }
 >()("@ueberbrot/tanstack-ai-sandbox-native/sandbox/Platform") {}

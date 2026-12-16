@@ -8,7 +8,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Ref from "effect/Ref";
 
 import { expandHome } from "./options.ts";
-import type { SeatbeltConfig } from "./options.ts";
+import type { SandboxConfig } from "./options.ts";
 import { Platform } from "./platform.ts";
 
 export class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
@@ -29,13 +29,13 @@ const systemTemp = Config.String("TMPDIR").pipe(
   )
 );
 
-const baseFolder = (config: SeatbeltConfig) =>
+const baseFolder = (config: SandboxConfig) =>
   Option.match(config.baseDir, {
     onNone: () => systemTemp,
     onSome: Effect.succeed,
   });
 
-export const pinnedBaseFolder = (config: SeatbeltConfig) => {
+export const pinnedBaseFolder = (config: SandboxConfig) => {
   const first = Ref.makeUnsafe(Option.none<string>());
 
   return Effect.fnUntraced(function* pinnedBase() {
