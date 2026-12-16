@@ -18,11 +18,15 @@ import { reportHost, reportPath } from "../net/blocked.ts";
 import { reservedPorts } from "../net/reservedPorts.ts";
 import type { Sandbox } from "./sandbox.ts";
 
-type Channel = Pick<Sandbox, "bridgePorts" | "network">;
+const channelOf = new WeakMap<
+  SandboxHandle,
+  Pick<Sandbox, "bridgePorts" | "network">
+>();
 
-const channelOf = new WeakMap<SandboxHandle, Channel>();
-
-export const acceptBridges = (handle: SandboxHandle, channel: Channel) => {
+export const acceptBridges = (
+  handle: SandboxHandle,
+  channel: Pick<Sandbox, "bridgePorts" | "network">
+) => {
   channelOf.set(handle, channel);
 };
 

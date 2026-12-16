@@ -13,14 +13,14 @@ import type { HostPattern, Policy } from "../net/policy.ts";
 export const isRelativePattern = (entry: string) =>
   !entry.startsWith("/") && !entry.startsWith("~/");
 
-type OnBlocked = (blocked: BlockedRequest) => void | Promise<void>;
-
 export interface SandboxConfig {
   readonly baseDir: Option.Option<string>;
   readonly dir: Option.Option<string>;
   readonly removeOnDestroy: boolean;
   readonly policy: Policy;
-  readonly onBlocked: OnBlocked | undefined;
+  readonly onBlocked:
+    | ((blocked: BlockedRequest) => void | Promise<void>)
+    | undefined;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
   readonly denyFiles: readonly string[];
@@ -149,7 +149,8 @@ const AllowEntry = Schema.String.pipe(
 );
 
 const OnBlockedType = Schema.declare(
-  (input): input is OnBlocked => Predicate.isFunction(input),
+  (input): input is NonNullable<SandboxConfig["onBlocked"]> =>
+    Predicate.isFunction(input),
   { expected: "a function" }
 );
 
