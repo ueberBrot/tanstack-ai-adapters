@@ -13,14 +13,12 @@ import { concatBytes } from "../net/stream.ts";
 import { commandEnvironment } from "./environment.ts";
 import { collectText, exitCodeOf } from "./exitStatus.ts";
 import type { SandboxConfig } from "./options.ts";
-import { Platform } from "./platform.ts";
+import { Platform, startRetries } from "./platform.ts";
 import type { LaunchOf } from "./platform.ts";
 import type { Network } from "./rules.ts";
 import type { makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
-
-const startRetries = 3;
 
 export interface CommandSettings {
   readonly cwd?: string | undefined;

@@ -1,21 +1,7 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { chat, toolDefinition } from "@tanstack/ai";
-import {
-  defineSandbox,
-  getSandbox,
-  getToolBridgeProvisioner,
-  nodeHttpBridgeProvisioner,
-  withSandbox,
-} from "@tanstack/ai-sandbox";
-import type {
-  ProvisionedBridge,
-  SandboxHandle,
-  SandboxProvider,
-} from "@tanstack/ai-sandbox";
-import { fakeText } from "@tanstack/ai/testing";
+import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Config from "effect/Config";
-import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -23,6 +9,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { inRun, toolCall } from "../bridge.test-utils.ts";
 import { quote } from "../native.test-utils.ts";
 import {
   isLinux,
@@ -132,100 +119,6 @@ const hostHome = await Effect.runPromise(
 );
 
 const hostSsh = `${hostHome}/.ssh`;
-
-const echoTool = toolDefinition({
-  description: "Returns the text it gets.",
-  inputSchema: {
-    properties: { text: { type: "string" } },
-    required: ["text"],
-    type: "object",
-  },
-  name: "echo",
-}).server(() => "echo-ok");
-
-const toolCall = (bridge: ProvisionedBridge, flags = "") => {
-  const body = JSON.stringify({
-    id: 1,
-    jsonrpc: "2.0",
-    method: "tools/call",
-    params: { arguments: { text: "hi" }, name: "echo" },
-  });
-
-  const authorization = `Authorization: Bearer ${bridge.token}`;
-
-  return [
-    "curl -s --max-time 5",
-    flags,
-    "-H 'Content-Type: application/json'",
-    "-H 'Accept: application/json, text/event-stream'",
-    `-H ${quote(authorization)}`,
-    `-d ${quote(body)}`,
-    quote(bridge.url),
-    "| grep -o echo-ok || echo blocked",
-  ].join(" ");
-};
-
-interface BridgeRun {
-  readonly bridge: ProvisionedBridge;
-  readonly sandbox: SandboxHandle;
-}
-
-const inRun = async <A>(
-  provider: SandboxProvider,
-  body: (run: BridgeRun) => Promise<A>,
-  withBridge = true
-) => {
-  const results: A[] = [];
-
-  const adapter = fakeText();
-
-  adapter.setResponses([
-    async ({ request: { capabilities } }) => {
-      if (capabilities === undefined) {
-        return { error: "chat() gave the adapter no capabilities" };
-      }
-
-      const sandbox = getSandbox(capabilities);
-
-      const provisioner =
-        getToolBridgeProvisioner(capabilities, { optional: true }) ??
-        nodeHttpBridgeProvisioner;
-
-      const bridge = await provisioner.provision([echoTool], {
-        provider: sandbox.provider,
-        threadId: "escape",
-      });
-
-      try {
-        results.push(await body({ bridge, sandbox }));
-      } finally {
-        await bridge.close();
-      }
-
-      return { text: "done" };
-    },
-  ]);
-
-  const sandbox = withSandbox(
-    defineSandbox({
-      fileEvents: false,
-      id: "seatbelt-escape",
-      lifecycle: { destroyOnComplete: true, reuse: "none", snapshot: "none" },
-      workspace: { source: { type: "none" } },
-      provider,
-    })
-  );
-
-  await chat({
-    adapter,
-    messages: [{ content: "Use the tool bridge.", role: "user" }],
-    middleware: withBridge ? [sandbox, native.bridge] : [sandbox],
-    stream: false,
-    threadId: uuidV4Unsafe(),
-  });
-
-  return results;
-};
 
 const hostFolders = onHost(
   Effect.gen(function* folders() {

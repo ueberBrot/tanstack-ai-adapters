@@ -3,6 +3,8 @@
   "supportEntry": [
     "packages/isolate-agentos/bench/run.ts",
     "packages/isolate-agentos/bench/worker.ts",
+    "packages/sandbox-native/test/fixtures/bridgeHost.ts",
+    "packages/sandbox-native/test/fixtures/bubblewrapHost.ts",
     "packages/sandbox-native/test/fixtures/hostProcess.ts",
     "packages/sandbox-native/test/fixtures/sandboxHost.ts",
     "packages/sandbox-native/test/fixtures/watchCase.ts",

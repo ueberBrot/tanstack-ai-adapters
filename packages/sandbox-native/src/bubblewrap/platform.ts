@@ -13,8 +13,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { collectText, exitCodeOf } from "../sandbox/exitStatus.ts";
-import { Platform } from "../sandbox/platform.ts";
-import type { LaunchOf } from "../sandbox/platform.ts";
+import { Platform, startRetries } from "../sandbox/platform.ts";
+import type { Launch, LaunchOf } from "../sandbox/platform.ts";
 import type { FileProfileInput, ProfileInput } from "../sandbox/rules.ts";
 import type { Host } from "../sandbox/runtime.ts";
 import {
@@ -154,12 +154,12 @@ const makeAllowedFolders = Effect.fnUntraced(function* makeMissing(
   }
 });
 
-const tryCommand = Effect.fnUntraced(function* runTrue(rules: ProfileInput) {
-  const {
-    argv: [program, ...args],
-    options,
-  } = yield* launchCommand(rules, "true", { cwd: "/", env: {} });
+const nowhere = { cwd: "/", env: {} };
 
+const tryCommand = Effect.fnUntraced(function* runOnce({
+  argv: [program, ...args],
+  options,
+}: Launch) {
   const handle = yield* ChildProcess.make(program, args, {
     ...options,
     extendEnv: false,
@@ -178,6 +178,18 @@ const tryCommand = Effect.fnUntraced(function* runTrue(rules: ProfileInput) {
     yield* Effect.fail(blockedBubblewrap(stderr, yield* appArmorRestriction));
   }
 });
+
+const tryBubblewrap = launchFileCommand(
+  { folders: [], linkFree: [], pinned: [], unreadable: [] },
+  ["/bin/sh", "-c", ":"],
+  nowhere
+).pipe(Effect.flatMap(tryCommand), Effect.scoped);
+
+const tryRules = (rules: ProfileInput) =>
+  launchCommand(rules, "true", nowhere).pipe(
+    Effect.flatMap(tryCommand),
+    Effect.scoped
+  );
 
 const isSingleExecutable = () => process.getBuiltinModule("node:sea")?.isSea();
 
@@ -201,6 +213,8 @@ export const layer = Layer.effect(
           .pipe(
             Effect.catchTag("PlatformError", () => onHost(missingBubblewrap))
           );
+
+        yield* onHost(tryBubblewrap);
       }),
       command: (rules) => (command, surroundings) =>
         onHost(launchCommand(rules, command, surroundings)),
@@ -249,7 +263,7 @@ export const layer = Layer.effect(
         onHost(
           makeAllowedFolders(rules.allowWrite).pipe(
             Effect.andThen(
-              Effect.retry(Effect.scoped(tryCommand(rules)), { times: 2 })
+              Effect.retry(tryRules(rules), { times: startRetries })
             )
           )
         ),

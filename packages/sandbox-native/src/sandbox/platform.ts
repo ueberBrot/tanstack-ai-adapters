@@ -29,10 +29,15 @@ export type LaunchOf<Command> = (
   surroundings: Surroundings
 ) => Effect.Effect<Launch, PlatformError | RulesRefused, Scope.Scope>;
 
+export const startRetries = 10;
+
 export class Platform extends Context.Service<
   Platform,
   {
-    readonly check: Effect.Effect<void, NativeSandboxUnavailableError>;
+    readonly check: Effect.Effect<
+      void,
+      NativeSandboxUnavailableError | PlatformError | RulesRefused
+    >;
     readonly command: (rules: ProfileInput) => LaunchOf<string>;
     readonly fileCommand: (
       rules: FileProfileInput

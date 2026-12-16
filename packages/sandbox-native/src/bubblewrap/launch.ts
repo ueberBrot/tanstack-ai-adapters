@@ -24,18 +24,23 @@ type Places = Effect.Success<ReturnType<typeof placesOf>>;
 const mountOf = Effect.fnUntraced(function* mount([at, place]: Places[number]) {
   const fs = yield* FileSystem.FileSystem;
 
+  const unlessGone = ["--ro-bind", at, at];
+
   switch (place._tag) {
     case "Absent":
     case "Other": {
-      return { args: ["--tmpfs", at], sealed: [at] };
+      return { args: [...unlessGone, "--tmpfs", at], sealed: [at] };
     }
 
     case "Hidden": {
       const { type } = yield* fs.lstat(at);
 
       return type === "Directory"
-        ? { args: ["--perms", "0000", "--tmpfs", at], sealed: [at] }
-        : { args: ["--ro-bind", "/dev/null", at], sealed: [] };
+        ? {
+            args: [...unlessGone, "--perms", "0000", "--tmpfs", at],
+            sealed: [at],
+          }
+        : { args: [...unlessGone, "--ro-bind", "/dev/null", at], sealed: [] };
     }
 
     case "Link": {
@@ -47,7 +52,7 @@ const mountOf = Effect.fnUntraced(function* mount([at, place]: Places[number]) {
     }
 
     case "Read": {
-      return { args: ["--ro-bind", at, at], sealed: [] };
+      return { args: unlessGone, sealed: [] };
     }
 
     case "Write": {

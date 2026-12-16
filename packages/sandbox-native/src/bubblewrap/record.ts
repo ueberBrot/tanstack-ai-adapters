@@ -71,7 +71,8 @@ export const recordedRoots = Effect.gen(function* everyRoot() {
   const records = yield* Effect.all(
     names
       .filter((name) => name.endsWith(extension))
-      .map((name) => recordIn(path.join(state, name)))
+      .map((name) => recordIn(path.join(state, name))),
+    { concurrency: "unbounded" }
   );
 
   return Arr.getSomes(records).map(({ root }) => root);

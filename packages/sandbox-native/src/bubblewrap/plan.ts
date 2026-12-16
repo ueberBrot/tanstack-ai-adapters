@@ -9,7 +9,7 @@ import { patternRegex, RulesRefused } from "../sandbox/rules.ts";
 import type { FileProfileInput } from "../sandbox/rules.ts";
 import { canonicalPath } from "../sandbox/workspace.ts";
 import type { Placeholder } from "./placeholders.ts";
-import { hostSockets } from "./sockets.ts";
+import { canReach, hostSockets } from "./sockets.ts";
 import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
 import type { TypeOf } from "./walk.ts";
 
@@ -307,6 +307,12 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets({
   places,
   typeOf,
 }: Planner) {
+  const isOpenSocket = Effect.fnUntraced(function* isSocket(at: string) {
+    return (
+      (yield* canReach(at)) && Option.contains(yield* typeOf(at), "Socket")
+    );
+  });
+
   for (const named of yield* hostSockets) {
     if (nearest(places, named)?._tag === "Private") {
       continue;
@@ -322,7 +328,7 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets({
       place?._tag !== "Private" &&
       !isOpaque(place) &&
       !sockets.some((own) => isIn(own, at)) &&
-      Option.contains(yield* typeOf(at), "Socket")
+      (yield* isOpenSocket(at))
     ) {
       places.set(at, { _tag: "Hidden" });
     }

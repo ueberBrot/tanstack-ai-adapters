@@ -1,0 +1,149 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
+import { launch } from "../../src/bubblewrap/launch.ts";
+import type { PlanInput } from "../../src/bubblewrap/plan.ts";
+import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
+import { isLinux } from "../platform.test-utils.ts";
+import { hostWithCommands, inSequence } from "../sandbox.test-utils.ts";
+import {
+  makeVisibleFolder,
+  sandboxOf,
+  sh,
+  visibleFolder,
+} from "./linux.test-utils.ts";
+
+interface World {
+  readonly folder: string;
+  readonly outside: string;
+}
+
+interface ChangedStart {
+  readonly change: string;
+  readonly rules?: (world: World) => Partial<PlanInput>;
+}
+
+const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
+  await Effect.runPromise(
+    Effect.gen(function* changeBeforeStart() {
+      const temp = yield* makeVisibleFolder;
+      const world = { folder: `${temp}/folder`, outside: `${temp}/outside` };
+
+      const onHost = (script: string) =>
+        Effect.promise(
+          async () => await sh(script, [world.folder, world.outside])
+        );
+
+      yield* onHost(
+        'mkdir "$1" "$2" "$1/below"; echo before | tee "$2/file" > "$1/file"'
+      );
+
+      const { exitCode, stderr } = yield* fileCommandRunner(
+        (command, surroundings) =>
+          launch({
+            plan: {
+              allowWrite: [world.folder],
+              everything: false,
+              hostPath: "",
+              linkFree: [],
+              otherSandboxes: [],
+              readable: [],
+              sockets: [],
+              unreadable: [],
+              writable: [],
+              writeDenied: { except: [], paths: [], patterns: [], roots: [] },
+              ...rules(world),
+            },
+            script: (guard, started) => [
+              `${guard}\n${started}\nexec "$@"`,
+              "sh",
+              ...command,
+            ],
+            surroundings,
+          }).pipe(
+            Effect.tap(() => onHost(change)),
+            Effect.provide(hostWithCommands)
+          ),
+        "/"
+      )(shell('echo evil > "$1/file"; echo evil > "$1/ran"', [world.folder]));
+
+      return {
+        exitCode,
+        stderr,
+        files: yield* onHost(
+          'cd "$1/.." && find . -mindepth 2 | sort; cat outside/file'
+        ),
+      };
+    }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
+  );
+
+describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
+  it("runs nothing when a writable folder became a link after the rules were read", async () => {
+    const { exitCode, files, stderr } = await startAfter({
+      change: 'rm -r "$1" && ln -s "$2" "$1"',
+    });
+
+    expect(exitCode).toBe(125);
+    expect(stderr).toContain("was replaced while the command started");
+    expect(files).toBe("./outside/file\nbefore\n");
+  });
+
+  it.each<ChangedStart & { readonly left: string; readonly name: string }>([
+    {
+      change: 'rm -r "$1/below"',
+      left: "./folder/file\n./outside/file\nbefore\n",
+      name: "the folder of another sandbox",
+      rules: ({ folder }) => ({ otherSandboxes: [`${folder}/below`] }),
+    },
+    {
+      change: 'rm -r "$1/below"',
+      left: "./folder/file\n./outside/file\nbefore\n",
+      name: "a denied folder",
+      rules: ({ folder }) => ({ unreadable: [`${folder}/below`] }),
+    },
+    {
+      change: 'mv "$1/file" "$1/moved"',
+      left: "./folder/below\n./folder/moved\n./outside/file\nbefore\n",
+      name: "a denied file",
+      rules: ({ folder }) => ({ unreadable: [`${folder}/file`] }),
+    },
+  ])(
+    "runs nothing and makes nothing on the host when $name vanished after the rules were read",
+    async ({ change, left, rules = () => ({}) }) => {
+      const { exitCode, files, stderr } = await startAfter({ change, rules });
+
+      expect(exitCode).not.toBe(0);
+      expect(stderr).toContain("Can't find source path");
+
+      expect(files).toBe(left);
+    }
+  );
+
+  it("succeeds while other sandboxes in a writable folder come and go", async () => {
+    const baseDir = await visibleFolder();
+
+    const box = await sandboxOf({ filesystem: { allowWrite: [baseDir] } });
+
+    const others = bubblewrapSandbox({ baseDir });
+
+    const comeAndGo = inSequence(6, async () => {
+      const other = await others.create({});
+
+      await other.destroy();
+    });
+
+    const results = await inSequence(
+      12,
+      async (run) => await box.process.exec(`echo ${run}`)
+    );
+
+    await comeAndGo;
+
+    await expect(sh('ls "$1"', [baseDir])).resolves.toBe("");
+
+    expect(results.map(({ stdout }) => stdout)).toStrictEqual(
+      results.map((_result, run) => `${run}\n`)
+    );
+  });
+});

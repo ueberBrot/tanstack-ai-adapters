@@ -95,6 +95,21 @@ describe.skipIf(!isSupported).each(runtimes)(
 );
 
 describe.skipIf(!isSupported).each(runtimes)(
+  "a tool bridge with network.allowLocalBinding in a $name host process",
+  ({ command }) => {
+    let output = "";
+
+    beforeAll(async () => {
+      output = await outputOf(command, "bridgeHost.ts", "20 seconds");
+    });
+
+    it("answers a command through the proxy and on its own loopback port", () => {
+      expect(output).toBe("echo-ok\necho-ok\n");
+    });
+  }
+);
+
+describe.skipIf(!isSupported).each(runtimes)(
   "fs.watch on the volume of the system in a $name host process",
   ({ command }) => {
     let output = "";
