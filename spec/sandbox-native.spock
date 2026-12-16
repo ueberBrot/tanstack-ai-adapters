@@ -1049,6 +1049,10 @@ model base_folders {
     ..provider;
     type Host = {h1};
     const BASE_MOVES = true;
+    symmetry = [
+        Box,
+        Prov,
+    ];
 }
 
 // A command of one provider replaces the baseDir of another provider with a link into its own
