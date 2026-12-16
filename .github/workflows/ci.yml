@@ -46,8 +46,11 @@ jobs:
       - *checkout
       - *setup
       - run: pnpm runtime set bun 1.4.5 --global
+      # The tests also start Node.js as other users, and it lies in the home folder of this one.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap
+          chmod o+x "$HOME"
       # The errors of hosts that cannot run the sandbox: a default Docker container, and Ubuntu
       # 24.04, whose AppArmor needs the fix that the error names. Ubuntu 26.04 needs no fix.
       - if: matrix.os == 'ubuntu-24.04'
