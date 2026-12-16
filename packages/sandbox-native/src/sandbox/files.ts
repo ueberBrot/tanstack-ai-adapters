@@ -70,6 +70,8 @@ const commandsOf = ({ rename, stat }: FileTools) => ({
 
 type Operation = keyof ReturnType<typeof commandsOf>;
 
+const actOnLinks = new Set<Operation>(["lstat", "remove", "rename"]);
+
 const statType = (mode: number) => {
   switch (mode - (mode % 0o1_0000)) {
     case 0o4_0000: {
@@ -145,7 +147,7 @@ const entriesOf = (base: string, host: string, output: Uint8Array) => {
 };
 
 export const makeSandboxFs = (
-  { follow, toHost }: WorkspacePaths,
+  { follow, followToEntry, toHost }: WorkspacePaths,
   file: FileCommand,
   fileTools: Platform["Service"]["fileTools"],
   run: Runner
@@ -157,7 +159,9 @@ export const makeSandboxFs = (
     paths: readonly string[],
     { stderr }: FileResult
   ) {
-    yield* Effect.all(paths.map(follow)).pipe(
+    const followed = actOnLinks.has(operation) ? followToEntry : follow;
+
+    yield* Effect.all(paths.map(followed)).pipe(
       Effect.catchTag("PlatformError", () => Effect.void)
     );
 

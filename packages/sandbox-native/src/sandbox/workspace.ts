@@ -260,14 +260,19 @@ export const makeWorkspacePaths = (
       };
     };
 
-    const follow = (input: string) =>
+    const followWith = (resolve: typeof canonicalPath, input: string) =>
       Effect.gen(function* followPath() {
-        const resolved = yield* canonicalPath(yield* toHost(input));
+        const resolved = yield* resolve(yield* toHost(input));
 
         yield* check(input, resolved);
 
         return resolved;
       });
 
-    return { follow, toHost, watchedFrom };
+    return {
+      follow: (input: string) => followWith(canonicalPath, input),
+      followToEntry: (input: string) => followWith(withCanonicalParent, input),
+      toHost,
+      watchedFrom,
+    };
   });

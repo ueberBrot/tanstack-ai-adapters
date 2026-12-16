@@ -521,6 +521,26 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     );
   });
 
+  it("names the cause when a link that leads outside cannot be renamed, because a rename acts on the link itself", async () => {
+    await sandbox.process.exec(`ln -s ${quote(folders.outside)} leads-out`);
+
+    await expect(
+      sandbox.fs.rename("leads-out", "missing/renamed")
+    ).rejects.toThrow(/rename "leads-out -> missing\/renamed" failed: /u);
+
+    await sandbox.fs.mkdir("present");
+
+    await sandbox.fs.rename("leads-out", "present/renamed");
+
+    await expect(sandbox.fs.lstat?.("present/renamed")).resolves.toMatchObject({
+      type: "symlink",
+    });
+
+    await expect(
+      sandbox.fs.rename("present/renamed/escaped", "taken")
+    ).rejects.toThrow(/outside/u);
+  });
+
   it("runs commands in a dir whose name could break out of the profile", async () => {
     const hostile = `${folders.root}/ws "quoted" (allow default) \\ ;#| é😀\nline`;
 
