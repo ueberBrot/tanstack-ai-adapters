@@ -1,12 +1,21 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Stream from "effect/Stream";
 
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { launch } from "../../src/bubblewrap/launch.ts";
 import type { PlanInput } from "../../src/bubblewrap/plan.ts";
+import { watchFolder } from "../../src/bubblewrap/watch.ts";
 import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { hostWithCommands, inSequence } from "../sandbox.test-utils.ts";
+import {
+  hostWithCommands,
+  inSequence,
+  startUpstream,
+} from "../sandbox.test-utils.ts";
 import {
   makeVisibleFolder,
   sandboxOf,
@@ -119,6 +128,47 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
       expect(files).toBe(left);
     }
   );
+
+  it("starts a watcher again when the socket of a host program vanished after the rules were read", async () => {
+    const folder = await visibleFolder();
+
+    const socket = `${folder}/socket`;
+
+    const program = await startUpstream(socket, "daemon");
+
+    let starts = 0;
+
+    await Effect.runPromise(
+      Effect.gen(function* watchOnceReady() {
+        const fs = yield* FileSystem.FileSystem;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const ready = yield* Deferred.make<boolean>();
+
+        const watching = watchFolder(folder, "", [], () => {
+          Deferred.doneUnsafe(ready, Effect.succeed(true));
+        }).pipe(
+          Stream.unwrap,
+          Stream.runDrain,
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, {
+            ...spawner,
+            spawn: (command) => {
+              starts += 1;
+
+              return fs
+                .remove(socket, { force: true })
+                .pipe(Effect.andThen(spawner.spawn(command)));
+            },
+          })
+        );
+
+        yield* Effect.raceFirst(Deferred.await(ready), watching);
+      }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
+    );
+
+    await program.close();
+
+    expect(starts).toBe(2);
+  });
 
   it("succeeds while other sandboxes in a writable folder come and go", async () => {
     const baseDir = await visibleFolder();

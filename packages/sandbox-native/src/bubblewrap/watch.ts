@@ -1,13 +1,15 @@
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { collectText } from "../sandbox/exitStatus.ts";
+import { startRetries } from "../sandbox/platform.ts";
 import { RulesRefused } from "../sandbox/rules.ts";
-import { launch } from "./launch.ts";
+import { awaitStart, launch } from "./launch.ts";
 
 const watcher = `
 const fs = require("node:fs");
@@ -24,11 +26,10 @@ const Line = Schema.fromJsonString(
 
 const decodeLine = Schema.decodeUnknownResult(Line);
 
-export const watchFolder = Effect.fnUntraced(function* watchInBubblewrap(
+const startWatcher = Effect.fnUntraced(function* startInBubblewrap(
   root: string,
   hostPath: string,
-  hidden: readonly string[],
-  onReady: () => void
+  hidden: readonly string[]
 ) {
   const {
     argv: [program, ...args],
@@ -64,6 +65,22 @@ export const watchFolder = Effect.fnUntraced(function* watchInBubblewrap(
     ...options,
     extendEnv: false,
     stdin: "ignore",
+  });
+
+  yield* awaitStart(handle);
+
+  return handle;
+});
+
+export const watchFolder = Effect.fnUntraced(function* watchInBubblewrap(
+  root: string,
+  hostPath: string,
+  hidden: readonly string[],
+  onReady: () => void
+) {
+  const handle = yield* Effect.retry(startWatcher(root, hostPath, hidden), {
+    times: startRetries,
+    while: Predicate.isTagged("PlatformError"),
   });
 
   const ended = collectText(handle.stderr).pipe(

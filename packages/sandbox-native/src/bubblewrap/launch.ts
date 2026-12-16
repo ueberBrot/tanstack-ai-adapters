@@ -1,8 +1,11 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import { systemError } from "effect/PlatformError";
+import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
+import { collectText } from "../sandbox/exitStatus.ts";
 import type { Launch, Surroundings } from "../sandbox/platform.ts";
 import { RulesRefused } from "../sandbox/rules.ts";
 import { hold } from "./placeholders.ts";
@@ -93,6 +96,19 @@ const guardOf = Effect.fnUntraced(function* guardMounts(places: Places) {
 const started = "echo ok >&5; exec 5>&-";
 
 export const statusFds = { info: 3, started: 5 };
+
+export const awaitStart = Effect.fnUntraced(function* untilStarted(
+  handle: ChildProcessHandle
+) {
+  if ((yield* collectText(handle.getOutputFd(statusFds.started))) === "") {
+    yield* systemError({
+      _tag: "Unknown",
+      description: yield* collectText(handle.stderr),
+      method: "start",
+      module: "bubblewrap",
+    });
+  }
+});
 
 export interface LaunchInput {
   readonly extra?: readonly string[];

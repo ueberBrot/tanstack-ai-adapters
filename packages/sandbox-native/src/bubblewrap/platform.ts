@@ -5,7 +5,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { systemError } from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
@@ -23,7 +22,7 @@ import {
   missingBubblewrap,
   singleExecutable,
 } from "./availability.ts";
-import { bwrap, launch, statusFds } from "./launch.ts";
+import { awaitStart, bwrap, launch, statusFds } from "./launch.ts";
 import {
   readRecord,
   recordedRoots,
@@ -126,14 +125,7 @@ const Info = Schema.fromJsonString(
 const groupOf = Effect.fnUntraced(function* groupOnceStarted(
   handle: ChildProcessHandle
 ) {
-  if ((yield* collectText(handle.getOutputFd(statusFds.started))) === "") {
-    return yield* systemError({
-      _tag: "Unknown",
-      description: yield* collectText(handle.stderr),
-      method: "start",
-      module: name,
-    });
-  }
+  yield* awaitStart(handle);
 
   return yield* collectText(handle.getOutputFd(statusFds.info)).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Info)),
