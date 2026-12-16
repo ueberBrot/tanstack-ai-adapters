@@ -86,6 +86,9 @@ const listProcesses = (
     return [pid, ...descendants.flat()];
   });
 
+const pssOf = (rollup: string) =>
+  Number(/^Pss: +(?<size>\d+)/mu.exec(rollup)?.groups?.["size"]);
+
 const readMemory = async () =>
   await Effect.runPromise(
     Effect.gen(function* sumMemory() {
@@ -94,13 +97,7 @@ const readMemory = async () =>
 
       const kilobytes = yield* Effect.all(
         pids.map((pid) =>
-          fs
-            .readFileString(`/proc/${pid}/smaps_rollup`)
-            .pipe(
-              Effect.map((text) =>
-                Number(/^Pss: +(?<size>\d+)/mu.exec(text)?.groups?.["size"])
-              )
-            )
+          fs.readFileString(`/proc/${pid}/smaps_rollup`).pipe(Effect.map(pssOf))
         )
       );
 

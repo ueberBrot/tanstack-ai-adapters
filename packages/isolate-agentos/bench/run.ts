@@ -85,7 +85,9 @@ const measure = async ([setup, ...rest]: typeof setups): Promise<void> => {
     return;
   }
 
-  for (const [name, values] of Object.entries(await runWorker(setup))) {
+  const measured = await runWorker(setup);
+
+  for (const [name, values] of Object.entries(measured)) {
     setup.results.set(name, [
       ...(setup.results.get(name) ?? []),
       median(values),
