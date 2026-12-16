@@ -158,12 +158,42 @@ describe("the host check of bubblewrapSandbox()", () => {
     {
       appArmor: "0\n",
       hint: "cannot run a command in bubblewrap",
+      stderr:
+        "bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)\n",
+    },
+    {
+      appArmor: "0\n",
+      hint: "cannot run a command in bubblewrap",
+      stderr: "bwrap: setting up uid map: Permission denied\n",
+    },
+    {
+      appArmor: "0\n",
+      hint: "cannot run a command in bubblewrap",
+      stderr: "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n",
+    },
+    {
+      appArmor: "0\n",
+      cause: "failed-test-command",
+      hint: "cannot run a command in bubblewrap",
       stderr: "bwrap: something else\n",
     },
-  ])("explains $stderr", ({ appArmor, fix, hint, stderr }) => {
+    {
+      appArmor: "1\n",
+      cause: "failed-test-command",
+      hint: "cannot run a command in bubblewrap",
+      stderr: "bubblewrap: the relay to the proxy did not start\n",
+    },
+    {
+      appArmor: "0\n",
+      cause: "failed-test-command",
+      hint: "cannot run a command in bubblewrap",
+      stderr:
+        "bwrap: Can't create file at /srv/namespace/key: Read-only file system\n",
+    },
+  ])("explains $stderr", ({ appArmor, cause, fix, hint, stderr }) => {
     const { fixCommand, message, reason } = blockedBubblewrap(stderr, appArmor);
 
-    expect(reason).toBe("blocked-user-namespaces");
+    expect(reason).toBe(cause ?? "blocked-user-namespaces");
     expect(message).toContain(hint);
     expect(message).toContain(stderr.trim());
     expect(fixCommand ?? "").toContain(fix ?? "");

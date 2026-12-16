@@ -66,11 +66,21 @@ const appArmorFix = [
   "sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict",
 ].join(" && ");
 
+const namespaceText =
+  /^bwrap: (?:(?:Creating|No permissions to create(?: a)?) new namespace|setting up [gu]id map|error writing to setgroups|unshare |loopback: |Can't mount proc|Failed to make \/ slave)/mu;
+
 const containerText =
   /No permissions to create (?:a )?new namespace|Can't mount proc|Failed to make \/ slave/u;
 
 export const blockedBubblewrap = (stderr: string, appArmor: string) => {
   const text = stderr.trim();
+
+  if (!namespaceText.test(stderr)) {
+    return new NativeSandboxUnavailableError(
+      "failed-test-command",
+      `bubblewrapSandbox() cannot run a command in bubblewrap: ${text}`
+    );
+  }
 
   if (
     appArmor.trim() === "1" &&

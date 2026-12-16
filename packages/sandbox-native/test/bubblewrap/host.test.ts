@@ -210,6 +210,24 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     }
   });
 
+  it("refuses create() without a word about namespaces when the relay does not start", async () => {
+    const folder = await visibleFolder();
+
+    await sh('cp "$2" "$1/runtime"', [folder, process.execPath]);
+
+    const { output, stateLeft } = await inHost({
+      command: ":",
+      options: { secrets: { deny: { files: [folder] } } },
+      runtime: `${folder}/runtime`,
+    });
+
+    expect(output).toMatch(
+      /^\{"message":".*the relay to the proxy did not start.*","reason":"failed-test-command"\}$/u
+    );
+
+    expect(stateLeft).toBe("");
+  });
+
   it("hides a denied file from a command of root", async () => {
     const root = await visibleFolder();
 
