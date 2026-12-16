@@ -176,15 +176,17 @@ export const createAgentOsIsolateDriver: (
       process.env["AGENTOS_LOG_LEVEL"] =
         config.logLevel ?? process.env["AGENTOS_LOG_LEVEL"] ?? "error";
 
+      const tools = { ...bindings };
+
       return await runtime.runPromise(
         makeAgentOsIsolateContext({
           createVm: async (released) =>
             await AgentOs.create({
               ...config.vm,
-              hostFunctions: createHostFunctions(runtime, bindings, released),
+              hostFunctions: createHostFunctions(runtime, tools, released),
               limits: createLimits(config.vm?.limits, { memoryLimit, timeout }),
             }),
-          names: Record.keys(bindings),
+          names: Record.keys(tools),
           runtime,
           timeout,
         })

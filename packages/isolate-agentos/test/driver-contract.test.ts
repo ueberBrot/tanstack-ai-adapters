@@ -254,6 +254,24 @@ describe.concurrent("driver contract", () => {
     ).resolves.toMatchObject({ success: true, value: 1 });
   });
 
+  it("keeps the tools a context was created with", async () => {
+    const bindings = { load: binding("load", () => "first") };
+
+    const context = await createAgentOsIsolateDriver().createContext({
+      bindings,
+    });
+
+    bindings.load = binding("load", () => "second");
+
+    try {
+      await expect(
+        context.execute("return await load({})")
+      ).resolves.toMatchObject({ success: true, value: "first" });
+    } finally {
+      await context.dispose();
+    }
+  });
+
   it("survives a tool error that is not valid Unicode", async () => {
     const fail = binding("fail", (args) => {
       throw new Error(`unknown item ${String(args)}`);
