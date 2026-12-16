@@ -1,52 +1,32 @@
-import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as Bytes from "effect/Bytes";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import type * as Dns from "effect/net/Dns";
-import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Pull from "effect/Pull";
 import * as Ref from "effect/Ref";
-import * as Scope from "effect/Scope";
-import * as Socket from "effect/socket/Socket";
+import type * as Result from "effect/Result";
+import type * as Socket from "effect/socket/Socket";
 
-import { isPublicAddress } from "./address.ts";
 import { advanceBody, startBody } from "./body.ts";
 import type { BodyFraming, BodyProgress } from "./body.ts";
-import { allowsAddress, allowsBridge, allowsHost } from "./policy.ts";
+import { clientResponseHead, forwardHead } from "./heads.ts";
 import type { Policy } from "./policy.ts";
 import { Refusal, refusalResponse } from "./refusal.ts";
-import {
-  clientResponseHead,
-  formatAuthority,
-  forwardHead,
-  parseRequestHead,
+import { parseRequestHead, parseTunneledHead } from "./request.ts";
+import type {
+  Destination,
+  ForwardRequest,
+  NamedDestination,
 } from "./request.ts";
-import type { Destination, ProxyRequest } from "./request.ts";
-import { reservedPorts } from "./reservedPorts.ts";
-import {
-  copyAll,
-  discardAll,
-  encodeLatin1,
-  readHead,
-  untilClosed,
-} from "./stream.ts";
+import { copyAll, discardAll, encodeLatin1, readHead } from "./stream.ts";
 import type { BytePull } from "./stream.ts";
+import { connect, openReader, writerClosedOnInterrupt } from "./upstream.ts";
+import type { ConnectionContext, Limits } from "./upstream.ts";
 
-export interface Limits {
-  readonly connectTimeout: Duration.Input;
-  readonly headTimeout: Duration.Input;
-  readonly maxHeadBytes: number;
+interface Client extends Effect.Success<ReturnType<typeof openReader>> {
+  readonly socket: Socket.Socket;
+  readonly writer: Socket.Writer;
 }
-
-export interface ConnectionContext {
-  readonly dns: Dns.Dns["Service"];
-  readonly limits: Limits;
-  readonly policy: Policy;
-}
-
-type ForwardRequest = Extract<ProxyRequest, { readonly _tag: "Forward" }>;
 
 const connectionEstablished = new TextEncoder().encode(
   "HTTP/1.1 200 Connection Established\r\n\r\n"
@@ -119,128 +99,6 @@ const relayResponse: (
     )
   );
 
-const describe = (destination: Destination) =>
-  destination.host._tag === "Name"
-    ? destination.host.name
-    : NetAddress.formatIp(destination.host.address);
-
-const lookup = Effect.fnUntraced(function* lookup(
-  { dns, policy }: ConnectionContext,
-  name: string
-) {
-  const addresses = yield* dns.lookup(name).pipe(
-    Effect.mapError(
-      (dnsError) =>
-        new Refusal({
-          reason: `Cannot resolve ${name}: ${dnsError.reason}`,
-          status: 502,
-        })
-    )
-  );
-
-  const refused = addresses.find((address) => !allowsAddress(policy, address));
-
-  if (refused !== undefined) {
-    return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${name} resolves to ${NetAddress.formatIp(refused)}, which is not a public address`,
-      status: 403,
-    });
-  }
-
-  return addresses;
-});
-
-const resolve = Effect.fnUntraced(function* resolve(
-  context: ConnectionContext,
-  destination: Destination
-) {
-  const { host, port } = destination;
-
-  if (host._tag === "Address" && allowsBridge(context.policy, destination)) {
-    return [host.address] as const;
-  }
-
-  if (!allowsHost(context.policy, host)) {
-    return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${describe(destination)} is not on the allow-list`,
-      status: 403,
-    });
-  }
-
-  const addresses =
-    host._tag === "Address"
-      ? [host.address]
-      : yield* lookup(context, host.name);
-
-  if (
-    reservedPorts.has(port) &&
-    addresses.some((address) => !isPublicAddress(address))
-  ) {
-    return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${formatAuthority(destination)} is a sandbox proxy channel or another sandbox's tool bridge`,
-      status: 403,
-    });
-  }
-
-  return addresses;
-});
-
-const writerClosedOnInterrupt = (socket: Socket.Socket) =>
-  Effect.tap(socket.writer, (writer) =>
-    Effect.addFinalizer((exit) =>
-      Exit.hasInterrupts(exit)
-        ? Effect.ignore(writer.write(new Socket.CloseEvent()))
-        : Effect.void
-    )
-  );
-
-const connectTo = Effect.fnUntraced(function* connectToAddress(
-  address: NetAddress.IpAddress,
-  port: number,
-  timeout: Duration.Input
-) {
-  const attempt = yield* Scope.fork(yield* Effect.scope);
-
-  return yield* Effect.gen(function* openSocket() {
-    const socket = yield* NodeSocket.makeNet({
-      allowHalfOpen: true,
-      host: NetAddress.formatIp(address),
-      openTimeout: timeout,
-      port,
-    });
-
-    const pull = yield* Socket.readerBytes(socket);
-
-    yield* writerClosedOnInterrupt(socket);
-
-    return { pull: untilClosed(pull), socket };
-  }).pipe(
-    Scope.provide(attempt),
-    Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause)))
-  );
-});
-
-const connect = Effect.fnUntraced(function* connect(
-  context: ConnectionContext,
-  destination: Destination
-) {
-  const addresses = yield* resolve(context, destination);
-
-  return yield* Effect.firstSuccessOf(
-    addresses.map((address) =>
-      connectTo(address, destination.port, context.limits.connectTimeout)
-    )
-  ).pipe(
-    Effect.mapError(
-      (socketError) =>
-        new Refusal({
-          reason: `Cannot connect to ${formatAuthority(destination)}: ${socketError.message}`,
-          status: 502,
-        })
-    )
-  );
-});
-
 const headTimeout = (limits: Limits) =>
   Effect.timeoutOrElse({
     duration: limits.headTimeout,
@@ -312,34 +170,35 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
   return yield* Effect.never;
 });
 
-const handle = Effect.fnUntraced(function* handle(
-  context: ConnectionContext,
-  client: Socket.Socket,
-  pull: BytePull
-) {
-  const received = yield* readHead(pull, context.limits.maxHeadBytes).pipe(
-    headTimeout(context.limits)
+const receive = <Request>(
+  { limits }: ConnectionContext,
+  pull: BytePull,
+  parse: (head: string) => Result.Result<Request, Refusal>
+) =>
+  readHead(pull, limits.maxHeadBytes).pipe(
+    headTimeout(limits),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.succeedNone,
+        onSome: ({ head, rest }) =>
+          Effect.fromResult(parse(head)).pipe(
+            Effect.map((request) => Option.some({ request, rest }))
+          ),
+      })
+    )
   );
 
-  if (Option.isNone(received)) {
-    return;
-  }
-
-  const { head, rest } = received.value;
-  const request = yield* Effect.fromResult(parseRequestHead(head));
-  const upstream = yield* connect(context, request.destination);
-
-  if (request._tag === "Connect") {
-    yield* Effect.all(
-      [
-        relay(pull, upstream.socket, rest),
-        relay(upstream.pull, client, connectionEstablished),
-      ],
-      { concurrency: 2, discard: true }
-    );
-
-    return;
-  }
+const forward = Effect.fnUntraced(function* forwardRequest(
+  context: ConnectionContext,
+  { pull, writer }: Client,
+  request: ForwardRequest,
+  rest: Uint8Array
+) {
+  const upstream = yield* connect(
+    context,
+    request.destination,
+    request.encrypted
+  );
 
   const answered = yield* Ref.make(false);
 
@@ -351,28 +210,99 @@ const handle = Effect.fnUntraced(function* handle(
       )
     ),
     Effect.raceFirst(
-      client.writer.pipe(
-        Effect.flatMap((writer) =>
-          relayResponse(
-            upstream.pull,
-            writer,
-            context.limits.maxHeadBytes,
-            answered
-          )
-        )
+      relayResponse(
+        upstream.pull,
+        writer,
+        context.limits.maxHeadBytes,
+        answered
       )
     )
   );
 });
 
+const tunnel = Effect.fnUntraced(function* tunnelTo(
+  context: ConnectionContext,
+  { pull, socket }: Client,
+  destination: Destination,
+  rest: Uint8Array
+) {
+  const upstream = yield* connect(context, destination, false);
+
+  yield* Effect.all(
+    [
+      relay(pull, upstream.socket, rest),
+      relay(upstream.pull, socket, connectionEstablished),
+    ],
+    { concurrency: 2, discard: true }
+  );
+});
+
+const unmask = Effect.fnUntraced(function* endTlsAndForward(
+  context: ConnectionContext,
+  client: Client,
+  { identityOf, masks }: NonNullable<Policy["masking"]>,
+  destination: NamedDestination,
+  rest: Uint8Array
+) {
+  if (rest.length > 0) {
+    yield* new Refusal({
+      reason: `Wait for the answer to CONNECT before the TLS handshake with ${destination.host.name}`,
+      status: 400,
+    });
+  }
+
+  yield* client.writer.write(connectionEstablished);
+
+  yield* client
+    .upgrade({
+      ...(yield* identityOf(destination.host.name)),
+      alpnProtocols: ["http/1.1"],
+    })
+    .pipe(headTimeout(context.limits));
+
+  const received = yield* receive(
+    context,
+    client.pull,
+    parseTunneledHead(destination)
+  );
+
+  if (Option.isSome(received)) {
+    const { request, rest: body } = received.value;
+
+    yield* forward(context, client, masks.reveal(request), body);
+  }
+});
+
+const handle = Effect.fnUntraced(function* handle(
+  context: ConnectionContext,
+  client: Client
+) {
+  const received = yield* receive(context, client.pull, parseRequestHead);
+
+  if (Option.isNone(received)) {
+    return;
+  }
+
+  const { request, rest } = received.value;
+  const { masking } = context.policy;
+
+  if (request._tag === "Forward") {
+    yield* forward(context, client, request, rest);
+  } else if (masking?.masks.covers(request.destination) === true) {
+    yield* unmask(context, client, masking, request.destination, rest);
+  } else {
+    yield* tunnel(context, client, request.destination, rest);
+  }
+});
+
 const answer = Effect.fnUntraced(function* answer(
   context: ConnectionContext,
-  client: Socket.Socket,
-  pull: BytePull
+  socket: Socket.Socket,
+  reader: Effect.Success<ReturnType<typeof openReader>>
 ) {
-  const writer = yield* writerClosedOnInterrupt(client);
+  const writer = yield* writerClosedOnInterrupt(socket);
 
-  yield* handle(context, client, pull).pipe(
+  yield* handle(context, { ...reader, socket, writer }).pipe(
     Effect.catchTag("Refusal", (refusal) =>
       writer.write(refusalResponse(refusal))
     )
@@ -382,11 +312,11 @@ const answer = Effect.fnUntraced(function* answer(
 export const serveConnection = (context: ConnectionContext) =>
   Effect.fnUntraced(
     function* serve(client: Socket.Socket) {
-      const pull = untilClosed(yield* Socket.readerBytes(client));
+      const reader = yield* openReader(client);
 
-      yield* Effect.scoped(answer(context, client, pull));
+      yield* Effect.scoped(answer(context, client, reader));
 
-      yield* discardAll(pull).pipe(
+      yield* discardAll(reader.pull).pipe(
         Effect.timeoutOption(unreadBytesDiscardedFor)
       );
     },

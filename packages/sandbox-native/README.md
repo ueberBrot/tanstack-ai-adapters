@@ -134,6 +134,7 @@ All options are optional. A path is absolute or starts with `~/`.
 | `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |
 | `secrets.deny.env` | Environment variables that are never in a command's environment, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. A command can still read them from the environment of your process, see [What it does not protect](#what-it-does-not-protect). |
 | `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`, `~/.kube`, `~/.netrc` and, on macOS unless `keychain` is `true`, `~/Library/Keychains`. `create()` refuses an entry that holds `dir` or `baseDir`. |
+| `secrets.mask` | Secrets that commands use but never see: a variable's name with the exact host names that may receive its value. See [Secrets that commands never see](#secrets-that-commands-never-see). Every host must be covered by `network.allow`. `secrets.deny.env` wins over it. |
 | `filesystem.allowWrite` | More folders and files that commands may write. Commands cannot put a symbolic link in place of an entry, and cannot create, remove or rename a folder above it. The provider resolves each entry once, following links and `..` as the system does, and grants the folder it reaches. It drops an entry that the sandbox reaches through its workspace, home or temp folder or through another entry, also when a link there points outside: a command could point that link elsewhere for a later sandbox. List the target of such a link instead. The folders above it stay free, so on macOS `npm ci` can still remove `node_modules` when an entry lies inside it. On Linux, the folders between an entry and the writable folder around it stay in place, `create()` makes a missing entry as a folder, and a command can change a listed file but not replace it with another one. |
 | `filesystem.denyWrite` | Files and folders that commands and `sandbox.fs` may not write in `dir` and in the `filesystem.allowWrite` entries, also when the policy denies file writes. They can neither create, change, remove, rename, link nor change extended attributes of them, nor remove or rename a folder above them or `dir` or the `filesystem.allowWrite` entry they lie in. An entry is a path. An absolute or `~/` path applies as given. Any other path applies only in `dir` and in each `filesystem.allowWrite` entry. Its last name may hold `*` for any part of that name, as in `.github/workflows/*.yml`, so every folder above a match is a path that the provider keeps in place. `*` never matches `/`. It is refused in a folder name, because a command could make a folder of a new name and move it into place, and so is `?`. On macOS paths ignore case, also on a case-sensitive volume. On Linux case counts, commands can create no new name at all in a folder of a `*` entry, and a `*` entry directly in `dir`, such as `.env*`, is refused: name the files instead. |
 | `keychain` | Only on macOS. Lets commands use your login Keychain. Defaults to `false`. See the warning below. |
@@ -145,6 +146,29 @@ All options are optional. A path is absolute or starts with `~/`.
 > With `keychain: true`, every command can ask macOS for any item in your login Keychain that a command line tool may read without a prompt. That includes the logins that `gh`, `git` or Claude Code keep there, not only the login of the agent you run. Use a token in the environment instead when you can.
 
 An invalid option, or one the provider does not know, throws a `TypeError` that names it. `dir`, `baseDir`, `removeOnDestroy`, `scrubEnv` and `passEnv` work as in `localProcessSandbox`. `sandbox.fs.watch` reports file events as there, so TanStack's `watchWorkspace` gets native events.
+
+## Secrets that commands never see
+
+With `secrets.mask`, an agent calls an API with a token that it cannot read:
+
+```ts
+seatbeltSandbox({
+  network: { allow: ["api.anthropic.com", "github.com", "registry.npmjs.org"] },
+  secrets: {
+    mask: {
+      ANTHROPIC_API_KEY: ["api.anthropic.com"],
+      GITHUB_TOKEN: ["github.com"],
+    },
+  },
+});
+```
+
+The value comes from where the command would have got it: the sandbox's or the command's `env`, or the environment of your process. You do not need to list the variable in `passEnv`. The command gets a random placeholder such as `masked-3f0c…` in its place. When it sends the placeholder to a listed host, the proxy puts in the real value. A request to any other host carries only the placeholder.
+
+- **Where the value goes.** Only into HTTPS requests, and there only into headers that carry credentials: `Authorization`, also inside `Basic`, as `git` sends a token, and headers named `token`, `api-key` or `apikey`, or ending in one of these after a `-` or `_`, such as `x-api-key` and `PRIVATE-TOKEN`. A placeholder in the URL, in the body, in another header or in a plain HTTP request stays a placeholder, because many hosts repeat those parts in their answers, and others can read plain HTTP on the way.
+- **How the proxy does it.** For the listed hosts alone, it ends the TLS connection of the command with a certificate of its own, and opens another one to the real host, whose certificate it checks. Connections to all other hosts stay encrypted from the command to the host. The certificates come from an authority that exists only in the memory of your process. The sandbox trusts it through a file that commands cannot change, named by `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and `REQUESTS_CA_BUNDLE`. The file also holds the root certificates of your system, and the variables replace ones that you pass.
+- **What works.** Tested with Claude Code, `curl`, `git`, Python, and `fetch` in Node.js and Bun. A request takes about 1.5 ms longer than through the tunnel. A program that ignores these variables, such as Go programs like `gh` on macOS, or Java, cannot reach a listed host, and neither can one that pins certificates. The proxy speaks HTTP/1.1 with a listed host, without WebSockets.
+- **Lifetime.** Every sandbox has its own placeholders, and a resumed sandbox gets new ones. A placeholder that a command wrote into a file does not work after that.
 
 ## What `create()` takes from TanStack
 
@@ -191,7 +215,7 @@ On an Apple Silicon Mac, a command takes about 15 ms (median of 25 runs of `true
 - **launchd's list of services (macOS).** Commands can read the services that launchd runs, for example with `launchctl print system`. A Seatbelt profile cannot deny this: `launchctl` talks to launchd over the bootstrap port, not over a Mach lookup that a profile controls.
 - **Other tools than HTTP.** There is no SOCKS proxy, so `git` over SSH does not work. Use HTTPS.
 - **The temp folder (macOS).** Programs that ignore `TMPDIR` and write to the per-user temp folder, such as `mktemp` without a template, fail.
-- **Masked secrets.** A secret can only be withheld for now. A later release adds `secrets.mask`, which lets the proxy put a real token into requests to the hosts that may receive it.
+- **Masked secrets.** A command never sees the value, but it can use it: it can send any request that the token allows to a listed host. Give the token only the rights that the agent needs. A listed host that repeats credential headers in its answers gives the value to the command, so list only real API hosts, never an echo or debugging service. On macOS, a command can read the environment of your process, see above: pass the value in the sandbox's `env` and start your process without it.
 
 ## Limits on Linux
 

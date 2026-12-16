@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
@@ -79,6 +80,7 @@ const environmentOf = (
     homeDirectory: "/home",
     host: variables("host", host),
     tempDirectory: "/temp",
+    trustFile: Option.none(),
     denyEnv,
     network,
     passEnv,
@@ -129,4 +131,30 @@ describe("a command's environment", () => {
       });
     }
   );
+
+  it("names the file with the trusted certificates in every variable that a common client reads, over the host's and a given value", () => {
+    const trusting = [
+      "CURL_CA_BUNDLE",
+      "GIT_SSL_CAINFO",
+      "NODE_EXTRA_CA_CERTS",
+      "REQUESTS_CA_BUNDLE",
+      "SSL_CERT_FILE",
+    ];
+
+    const environment = commandEnvironment({
+      denyEnv: [],
+      given: variables("given", trusting),
+      homeDirectory: "/home",
+      host: variables("host", trusting),
+      network: { _tag: "Offline" },
+      passEnv: trusting,
+      tempDirectory: "/temp",
+      trustFile: Option.some("/trust.pem"),
+    });
+
+    expect(environment).toStrictEqual({
+      ...fromSandbox,
+      ...Record.fromEntries(trusting.map((name) => [name, "/trust.pem"])),
+    });
+  });
 });

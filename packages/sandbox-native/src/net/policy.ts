@@ -6,8 +6,10 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
 import { canonicalAddress, isPublicAddress } from "./address.ts";
+import type { Authority } from "./authority.ts";
 import { InvalidHost, parseHost } from "./host.ts";
 import type { RequestHost } from "./host.ts";
+import type { Masks } from "./masks.ts";
 import type { Destination } from "./request.ts";
 
 export type HostPattern =
@@ -18,6 +20,10 @@ export type HostPattern =
 export interface Policy {
   readonly allow: readonly HostPattern[];
   readonly bridgePorts?: () => readonly number[];
+  readonly masking?: {
+    readonly identityOf: Authority["Service"]["identityOf"];
+    readonly masks: Masks;
+  };
 }
 
 const toPattern = (input: string, wildcard: boolean) => (host: RequestHost) => {

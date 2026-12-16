@@ -4,7 +4,7 @@ import * as Result from "effect/Result";
 
 import { Platform } from "../../src/platform/platform.ts";
 import { makeProvider } from "../../src/sandbox/provider.ts";
-import { isSupported, native } from "../platform.test-utils.ts";
+import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
 
 const tooLarge = "x".repeat(1_500_000);
 
@@ -61,4 +61,21 @@ describe.skipIf(!isSupported)("a command that cannot start", () => {
       }
     }
   );
+
+  it("is refused when a masked value does not fit into a header, without repeating the value", async () => {
+    const box = await nativeSandbox({
+      network: { allow: ["api.example.com"] },
+      secrets: { mask: { KEY: ["api.example.com"] } },
+    }).create({});
+
+    try {
+      await expect(
+        box.process.exec(":", { env: { KEY: "real\nvalue" } })
+      ).rejects.toThrow(
+        /^secrets\.mask: the value of KEY cannot go into a request header, because it has a line break or another character that is not printable ASCII$/u
+      );
+    } finally {
+      await box.destroy();
+    }
+  });
 });

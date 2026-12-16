@@ -34,6 +34,7 @@ const harnesses = [
     allow: ["api.anthropic.com"],
     cli: "Claude Code",
     keychain: Option.isNone(claudeToken),
+    mask: { CLAUDE_CODE_OAUTH_TOKEN: ["api.anthropic.com"] },
   },
   {
     adapter: codexText("gpt-6.2-sol", {
@@ -43,6 +44,7 @@ const harnesses = [
     allow: ["chatgpt.com", "auth.openai.com", "api.openai.com"],
     cli: "Codex",
     keychain: false,
+    mask: {},
   },
 ];
 
@@ -50,7 +52,7 @@ const live = Effect.runSync(Config.String("LIVE").pipe(Config.withDefault("")));
 
 describe.skipIf(live !== "1" || !isSupported).each(harnesses)(
   "$cli in a Seatbelt sandbox",
-  ({ adapter, allow, keychain }) => {
+  ({ adapter, allow, keychain, mask }) => {
     const marker = uuidV4Unsafe();
 
     const markerTool = toolDefinition({
@@ -80,6 +82,7 @@ Then reply with the output of: cat marker.txt`;
       const options = {
         network: { allow },
         passEnv: ["USER"],
+        secrets: { mask },
         dir: workspace,
       };
 

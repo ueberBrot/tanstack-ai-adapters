@@ -1,12 +1,15 @@
 import * as Effect from "effect/Effect";
+import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaIssue from "effect/SchemaIssue";
 
-import { parseHostPattern } from "../net/policy.ts";
+import type { MaskedHosts } from "../net/masks.ts";
+import { allowsHost, parseHostPattern } from "../net/policy.ts";
 import type { HostPattern, Policy } from "../net/policy.ts";
 
 export const isRelativePattern = (entry: string) =>
@@ -20,6 +23,7 @@ export interface SandboxConfig {
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
   readonly denyFiles: readonly string[];
+  readonly mask: MaskedHosts;
   readonly allowWrite: readonly string[];
   readonly denyWrite: readonly string[];
   readonly keychain: boolean;
@@ -144,6 +148,14 @@ const AllowEntry = Schema.String.pipe(
   })
 );
 
+const MaskedHost = AllowEntry.check(
+  Schema.makeFilter(
+    (pattern) =>
+      pattern._tag === "Exact" ||
+      "a masked secret goes to exact host names, such as api.github.com, not to a wildcard or an address"
+  )
+);
+
 const list = <S extends Schema.Top>(item: S) =>
   Schema.optionalKey(Schema.Array(item));
 
@@ -168,6 +180,9 @@ export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
       deny: Schema.optionalKey(
         Schema.Struct({ env: list(EnvName), files: list(HostPath) })
       ),
+      mask: Schema.optionalKey(
+        Schema.Record(EnvName, Schema.Array(MaskedHost))
+      ),
     })
   ),
   baseDir: Schema.optionalKey(HostPath),
@@ -191,7 +206,7 @@ const withDefaults = ({
   scrubEnv = [],
   secrets = {},
 }: DecodedOptions) => {
-  const { deny = {} } = secrets;
+  const { deny = {}, mask = {} } = secrets;
 
   return {
     allowWrite: filesystem.allowWrite ?? [],
@@ -204,13 +219,33 @@ const withDefaults = ({
       ...(deny.files ?? []),
     ],
     dir: Option.fromUndefinedOr(dir),
+    mask: pipe(
+      mask,
+      Record.map((hosts) =>
+        hosts.flatMap((host) => (host._tag === "Exact" ? [host.name] : []))
+      )
+    ),
     policy: { allow: network.allow ?? [] },
     localBinding: network.allowLocalBinding ?? false,
     keychain: keychain === true,
-    passEnv,
+    passEnv: [...passEnv, ...Record.keys(mask)],
     removeOnDestroy,
   } satisfies SandboxConfig;
 };
+
+const maskedButNotAllowed = ({ mask, policy }: SandboxConfig) =>
+  Record.toEntries(mask).flatMap(([variable, hosts]) =>
+    hosts
+      .filter((name) => !allowsHost(policy, { _tag: "Name", name }))
+      .map(
+        (name) =>
+          `network.allow does not cover ${JSON.stringify(name)}, which secrets.mask lists for ${variable}`
+      )
+  );
+
+const invalidOptions = (provider: string, reason: string) =>
+  new TypeError(`Invalid ${provider} options:
+${reason}`);
 
 export const decodeWith = (
   Options: Schema.Decoder<
@@ -223,12 +258,15 @@ export const decodeWith = (
     errors: "all",
     onExcessProperty: "error",
   }).pipe(
-    Result.mapError(
-      ({ message }) =>
-        new TypeError(`Invalid ${provider} options:
-${message}`)
-    ),
-    Result.map(withDefaults)
+    Result.mapError(({ message }) => invalidOptions(provider, message)),
+    Result.map(withDefaults),
+    Result.flatMap((config) => {
+      const uncovered = maskedButNotAllowed(config);
+
+      return uncovered.length === 0
+        ? Result.succeed(config)
+        : Result.fail(invalidOptions(provider, uncovered.join("\n")));
+    })
   );
 
 export const expandHome = (config: SandboxConfig, home: string) => {

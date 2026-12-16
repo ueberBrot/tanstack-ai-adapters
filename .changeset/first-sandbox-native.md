@@ -11,6 +11,7 @@ First release. `seatbeltSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/s
 - On macOS, commands cannot use your login Keychain unless you set `keychain: true`.
 - `sandbox.fs` runs every call in its own small sandbox, so a command cannot redirect it with a symbolic link.
 - Commands get only the host environment variables you pass, never a denied one.
+- With `secrets.mask`, a command gets a placeholder for a secret, and the proxy puts the real value into the credential headers of HTTPS requests to the hosts you list for it.
 - `destroy()` stops every process group a sandbox started. On macOS, a process that leaves its group with `setsid()` can outlive it, without network. On Linux, every process ends with its command.
 - `dir`, `baseDir`, `removeOnDestroy`, `scrubEnv`, `passEnv`, `sandbox.fs.watch` and resuming or destroying a sandbox by its folder after a restart work as in `localProcessSandbox`.
 - When the host cannot run the sandbox, `create()` rejects with a `NativeSandboxUnavailableError` that names the cause and, when there is one, the command that fixes it.

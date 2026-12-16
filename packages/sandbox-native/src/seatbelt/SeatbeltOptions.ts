@@ -82,6 +82,30 @@ export interface SeatbeltSandboxOptions {
        */
       readonly files?: readonly string[];
     };
+    /**
+     * Secrets that commands use but never see: a variable's name, and the
+     * exact host names that may receive its value, such as
+     * `{ ANTHROPIC_API_KEY: ["api.anthropic.com"] }`. The value comes from
+     * the sandbox's or a command's `env`, or from the host environment.
+     * Commands get a random placeholder instead. The proxy puts the real
+     * value in its place in requests to the listed hosts, which
+     * `network.allow` must cover.
+     *
+     * @remarks
+     * Only HTTPS requests get the real value, and only in a header that
+     * carries credentials: `Authorization`, also inside `Basic`, and headers
+     * named `token`, `api-key` or `apikey`, or ending in one of these after a
+     * `-` or `_`, such as `x-api-key`. To read such a request, the proxy
+     * answers as the listed host with a certificate that
+     * only this sandbox trusts, through `SSL_CERT_FILE`,
+     * `NODE_EXTRA_CA_CERTS`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and
+     * `REQUESTS_CA_BUNDLE`. A program that ignores these variables cannot
+     * reach a listed host. Connections to every other host stay encrypted
+     * end to end.
+     * A command can read the environment of your process, see `deny.env`, so
+     * pass the value in `env` and start your process without it.
+     */
+    readonly mask?: Readonly<Record<string, readonly string[]>>;
   };
   /**
    * Lets commands use your login Keychain. Defaults to `false`.

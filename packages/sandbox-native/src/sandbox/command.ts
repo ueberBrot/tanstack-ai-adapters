@@ -6,6 +6,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 
+import type { Masks } from "../net/masks.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
 import type { LaunchOf } from "../platform/platform.ts";
@@ -28,9 +29,11 @@ export interface CommandRunner {
   readonly home: string;
   readonly host: Readonly<Record<string, string>>;
   readonly launchOf: LaunchOf<string>;
+  readonly masks: Masks;
   readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
   readonly network: Network;
   readonly temp: string;
+  readonly trustFile: Option.Option<string>;
   readonly workspace: string;
 }
 
@@ -83,12 +86,15 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
 
   const env = commandEnvironment({
     denyEnv: config.denyEnv,
-    given: { ...settings.given, ...settings.env },
+    given: yield* Effect.fromResult(
+      runner.masks.hide({ ...settings.given, ...settings.env })
+    ),
     homeDirectory: runner.home,
     host: runner.host,
     passEnv: config.passEnv,
     network: runner.network,
     tempDirectory: runner.temp,
+    trustFile: runner.trustFile,
   });
 
   const launch = Effect.gen(function* launchOnce() {

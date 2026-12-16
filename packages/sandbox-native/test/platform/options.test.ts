@@ -206,6 +206,41 @@ describe("nativeSandbox() options", () => {
     ).toStrictEqual(["Exact", "Subdomains", "Address"]);
   });
 
+  it("passes a masked variable on like passEnv, with the hosts that may get it", () => {
+    const { mask, passEnv } = decoded({
+      network: { allow: ["*.github.com", "github.com"] },
+      secrets: { mask: { GH_TOKEN: ["API.github.com", "github.com"] } },
+    });
+
+    expect({ mask, passEnv }).toStrictEqual({
+      mask: { GH_TOKEN: ["api.github.com", "github.com"] },
+      passEnv: ["GH_TOKEN"],
+    });
+  });
+
+  it.each(["*.example.com", "::1"])(
+    "refuses to send a masked secret to %j, which names no single host",
+    (host) => {
+      expect(() =>
+        nativeSandbox({
+          network: { allow: [host] },
+          secrets: { mask: { KEY: [host] } },
+        })
+      ).toThrow(/a masked secret goes to exact host names/u);
+    }
+  );
+
+  it("refuses a masked secret for a host that commands cannot reach, and names both", () => {
+    expect(() =>
+      nativeSandbox({
+        network: { allow: ["*.example.com"] },
+        secrets: { mask: { KEY: ["api.example.com", "example.com"] } },
+      })
+    ).toThrow(
+      /network\.allow does not cover "example\.com", which secrets\.mask lists for KEY$/u
+    );
+  });
+
   it("names every invalid option in one error", () => {
     expect(() =>
       nativeSandbox({

@@ -12,6 +12,8 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Record from "effect/Record";
 import * as Scope from "effect/Scope";
 
+import { Authority } from "../net/authority.ts";
+import { makeMasks } from "../net/masks.ts";
 import { relayPort } from "../net/reservedPorts.ts";
 import type { SharedProxy } from "../net/sharedProxy.ts";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
@@ -44,6 +46,7 @@ import { makeFolderWatch } from "../workspace/watch.ts";
 import { startCommand } from "./command.ts";
 import type { CommandRunner, CommandSettings } from "./command.ts";
 import { keptHostVariables } from "./environment.ts";
+import { writeTrustFile } from "./trust.ts";
 
 class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
   readonly provider: string;
@@ -263,6 +266,9 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 ) {
   const scope = yield* Scope.make("sequential");
 
+  const authority = yield* Authority;
+  const masks = makeMasks(options.mask);
+
   const bridgePorts = new Set<number>();
   const openBridgePorts = () => [...bridgePorts];
 
@@ -276,7 +282,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const network = access.network
       ? yield* proxy
           .attach(
-            { ...options.policy, bridgePorts: openBridgePorts },
+            {
+              ...options.policy,
+              bridgePorts: openBridgePorts,
+              masking: { identityOf: authority.identityOf, masks },
+            },
             yield* platform.listener
           )
           .pipe(
@@ -296,10 +306,19 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       place
     );
 
+    const trustFile = yield* authority.certificate.pipe(
+      Effect.flatMap((certificate) => writeTrustFile(root, certificate)),
+      Effect.when(
+        Effect.succeed(access.network && !Record.isEmptyRecord(config.mask))
+      )
+    );
+
     const host = yield* hostVariables([
       ...keptHostVariables,
       ...config.passEnv,
-    ]);
+    ]).pipe(
+      Effect.flatMap((variables) => Effect.fromResult(masks.hide(variables)))
+    );
 
     const unreadable = Arr.dedupe([
       ...config.denyFiles,
@@ -392,9 +411,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       config,
       home,
       host,
+      masks,
       paths,
       network,
       temp,
+      trustFile,
       workspace,
     };
 

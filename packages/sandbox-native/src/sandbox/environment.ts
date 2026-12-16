@@ -1,4 +1,5 @@
 import { pipe } from "effect/Function";
+import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 
 import type { Network } from "../platform/rules.ts";
@@ -10,6 +11,7 @@ export interface EnvironmentInput {
   readonly given: Readonly<Record<string, string>>;
   readonly network: Network;
   readonly tempDirectory: string;
+  readonly trustFile: Option.Option<string>;
   readonly homeDirectory: string;
 }
 
@@ -37,6 +39,14 @@ const proxyVariables = (network: Network) => {
   };
 };
 
+const trustVariables = (file: string) => ({
+  CURL_CA_BUNDLE: file,
+  GIT_SSL_CAINFO: file,
+  NODE_EXTRA_CA_CERTS: file,
+  REQUESTS_CA_BUNDLE: file,
+  SSL_CERT_FILE: file,
+});
+
 export const commandEnvironment = ({
   denyEnv,
   given,
@@ -45,6 +55,7 @@ export const commandEnvironment = ({
   network,
   passEnv,
   tempDirectory,
+  trustFile,
 }: EnvironmentInput) => {
   const denied = new Set(denyEnv);
   const passed = new Set([...keptHostVariables, ...passEnv]);
@@ -63,6 +74,10 @@ export const commandEnvironment = ({
       )
     ),
     ...proxyVariables(network),
+    ...Option.match(trustFile, {
+      onNone: () => ({}),
+      onSome: trustVariables,
+    }),
     CLAUDE_CODE_TMPDIR: tempDirectory,
     HOME: homeDirectory,
     TEMP: tempDirectory,

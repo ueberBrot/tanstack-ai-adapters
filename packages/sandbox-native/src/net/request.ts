@@ -1,4 +1,3 @@
-import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
 import type { BodyFraming } from "./body.ts";
@@ -11,19 +10,26 @@ export interface Destination {
   readonly port: number;
 }
 
-type Headers = readonly (readonly [name: string, value: string])[];
+export interface NamedDestination extends Destination {
+  readonly host: Extract<RequestHost, { readonly _tag: "Name" }>;
+}
 
-export type ProxyRequest =
-  | { readonly _tag: "Connect"; readonly destination: Destination }
-  | {
-      readonly _tag: "Forward";
-      readonly body: BodyFraming;
-      readonly destination: Destination;
-      readonly headers: readonly (readonly [name: string, value: string])[];
-      readonly method: string;
-      readonly path: string;
-      readonly version: string;
-    };
+export interface ForwardRequest {
+  readonly _tag: "Forward";
+  readonly body: BodyFraming;
+  readonly destination: Destination;
+  readonly encrypted: boolean;
+  readonly headers: readonly (readonly [name: string, value: string])[];
+  readonly method: string;
+  readonly path: string;
+  readonly version: string;
+}
+
+type Headers = ForwardRequest["headers"];
+
+type ProxyRequest =
+  | ForwardRequest
+  | { readonly _tag: "Connect"; readonly destination: Destination };
 
 const requestLine =
   /^(?<method>[!#$%&'*+.^_`|~0-9A-Za-z-]+) (?<target>[^\s]+) (?<version>HTTP\/1\.[01])$/u;
@@ -31,19 +37,6 @@ const requestLine =
 const tokenPattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 
 const absoluteHttp = /^http:\/\//iu;
-
-const hopByHop = new Set([
-  "connection",
-  "host",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "proxy-connection",
-  "te",
-  "upgrade",
-]);
-
-const framing = new Set(["content-length", "transfer-encoding"]);
 
 const badRequest = (reason: string) =>
   Result.fail(new Refusal({ reason, status: 400 }));
@@ -181,12 +174,21 @@ const parseBody: (headers: Headers, version: string) => Parsed<BodyFraming> = (
     : badRequest(`Invalid Content-Length: ${lengths.join(", ")}`);
 };
 
-const parseForward: (
-  method: string,
-  target: string,
-  version: string,
-  headers: Headers
-) => Parsed<ProxyRequest> = (method, target, version, headers) => {
+interface Head {
+  readonly headers: Headers;
+  readonly method: string;
+  readonly target: string;
+  readonly version: string;
+}
+
+const noFragment = "A request URI cannot contain a fragment";
+
+const parseForward: (head: Head) => Parsed<ForwardRequest> = ({
+  headers,
+  method,
+  target,
+  version,
+}) => {
   if (!absoluteHttp.test(target)) {
     return badRequest(
       "Send an absolute http:// URI, or use CONNECT for a tunnel"
@@ -194,7 +196,7 @@ const parseForward: (
   }
 
   if (target.includes("#")) {
-    return badRequest("A request URI cannot contain a fragment");
+    return badRequest(noFragment);
   }
 
   const rest = target.replace(absoluteHttp, "");
@@ -206,24 +208,20 @@ const parseForward: (
     body: parseBody(headers, version),
     destination: parseAuthority(authority, 80),
   }).pipe(
-    Result.map(
-      ({ body, destination }) =>
-        ({
-          _tag: "Forward",
-          path: path.startsWith("/") ? path : `/${path}`,
-          body,
-          destination,
-          headers,
-          method,
-          version,
-        }) as const
-    )
+    Result.map(({ body, destination }) => ({
+      _tag: "Forward",
+      encrypted: false,
+      path: path.startsWith("/") ? path : `/${path}`,
+      body,
+      destination,
+      headers,
+      method,
+      version,
+    }))
   );
 };
 
-export const parseRequestHead: (
-  head: string
-) => Result.Result<ProxyRequest, Refusal> = (head) => {
+const parseHead: (head: string) => Parsed<Head> = (head) => {
   const [line = "", ...headerLines] = head.split("\r\n");
   const parsed = requestLine.exec(line)?.groups;
 
@@ -234,91 +232,52 @@ export const parseRequestHead: (
   const { method = "", target = "", version = "" } = parsed;
 
   return parseHeaders(headerLines).pipe(
-    Result.flatMap((headers) =>
-      method === "CONNECT"
-        ? parseAuthority(target).pipe(
-            Result.map(
-              (destination) => ({ _tag: "Connect", destination }) as const
-            )
-          )
-        : parseForward(method, target, version, headers)
+    Result.map((headers) => ({ headers, method, target, version }))
+  );
+};
+
+const parseConnect: (head: Head) => Parsed<ProxyRequest> = ({ target }) =>
+  parseAuthority(target).pipe(
+    Result.map((destination) => ({ _tag: "Connect", destination }))
+  );
+
+export const parseRequestHead = (head: string) =>
+  parseHead(head).pipe(
+    Result.flatMap((parsed) =>
+      parsed.method === "CONNECT" ? parseConnect(parsed) : parseForward(parsed)
     )
   );
-};
 
-export const formatAuthority = (
-  { host, port }: Destination,
-  defaultPort?: number
+const parseOriginForm: (
+  destination: Destination,
+  head: Head
+) => Parsed<ForwardRequest> = (
+  destination,
+  { headers, method, target, version }
 ) => {
-  const name =
-    host._tag === "Name" ? host.name : NetAddress.formatUrlHost(host.address);
-
-  return port === defaultPort ? name : `${name}:${port}`;
-};
-
-const connectionTokensOf = (headers: Headers) =>
-  new Set(
-    headers
-      .filter(([name]) => name.toLowerCase() === "connection")
-      .flatMap(([, value]) =>
-        value.split(",").map((token) => token.trim().toLowerCase())
-      )
-      .filter((token) => !framing.has(token))
-  );
-
-const isEndToEnd = (headers: Headers) => {
-  const connectionTokens = connectionTokensOf(headers);
-
-  return (name: string) => {
-    const lower = name.toLowerCase();
-
-    return !hopByHop.has(lower) && !connectionTokens.has(lower);
-  };
-};
-
-export const forwardHead = (
-  request: Extract<ProxyRequest, { readonly _tag: "Forward" }>
-) => {
-  const endToEnd = isEndToEnd(request.headers);
-
-  const headers = request.headers.filter(([name]) => endToEnd(name));
-
-  return [
-    `${request.method} ${request.path} ${request.version}`,
-    `Host: ${formatAuthority(request.destination, 80)}`,
-    ...headers.map(([name, value]) => `${name}: ${value}`),
-    "Connection: close",
-    "",
-    "",
-  ].join("\r\n");
-};
-
-const interimStatusLine = /^HTTP\/1\.[01] 1\d\d(?: |$)/u;
-
-const headerOf = (line: string) => {
-  const colon = line.indexOf(":");
-
-  return colon === -1
-    ? ([line, ""] as const)
-    : ([line.slice(0, colon).trim(), line.slice(colon + 1).trim()] as const);
-};
-
-export const clientResponseHead = (head: string) => {
-  if (interimStatusLine.test(head)) {
-    return { final: false, text: `${head}\r\n\r\n` };
+  if (!target.startsWith("/")) {
+    return badRequest("A request in a tunnel names a path, such as /v1");
   }
 
-  const [statusLine = "", ...lines] = head.split("\r\n");
-  const endToEnd = isEndToEnd(lines.map(headerOf));
+  if (target.includes("#")) {
+    return badRequest(noFragment);
+  }
 
-  return {
-    final: true,
-    text: [
-      statusLine,
-      ...lines.filter((line) => endToEnd(headerOf(line)[0])),
-      "Connection: close",
-      "",
-      "",
-    ].join("\r\n"),
-  };
+  return parseBody(headers, version).pipe(
+    Result.map((body) => ({
+      _tag: "Forward",
+      encrypted: true,
+      path: target,
+      body,
+      destination,
+      headers,
+      method,
+      version,
+    }))
+  );
 };
+
+export const parseTunneledHead = (destination: Destination) => (head: string) =>
+  parseHead(head).pipe(
+    Result.flatMap((parsed) => parseOriginForm(destination, parsed))
+  );

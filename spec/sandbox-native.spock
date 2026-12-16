@@ -70,7 +70,13 @@
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
 // in requests to the hosts that the sandbox lists for that secret. The spec assumes a
 // command can guess a placeholder, so the swap must not rely on the placeholder staying
-// secret.
+// secret. The proxy can read an HTTPS request only because it ends the TLS connection of the
+// command itself, with a certificate of its own, and opens another one to the host. A plain
+// HTTP request it could change without that, but anybody on the way reads such a request, so
+// a placeholder in it stays a placeholder. Hosts also send parts of a request back: GitHub
+// repeats the query of a search in a link, and a wrong Accept header in its error. So the swap
+// happens only in the headers that carry credentials, such as Authorization. The spec assumes
+// that a listed host does not send those back, and the README names that limit.
 
 type Box;
 
@@ -97,6 +103,11 @@ const SHARED_MASKS: Bool;
 // assumes the host process holds no denied secret in its own environment. The README names
 // that limit.
 const INHERIT_ENV: Bool;
+// The proxy swaps a placeholder in a plain HTTP request too. True only in a bug model.
+const SWAP_IN_PLAIN_HTTP: Bool;
+// The proxy swaps a placeholder anywhere in an HTTPS request, not only in the headers that carry
+// credentials. True only in a bug model.
+const SWAP_ANYWHERE: Bool;
 // The proxy trusts the sandbox that a request claims to come from. True only in a bug model.
 const TRUST_CLAIM: Bool;
 // The proxy follows a redirect itself, with the swapped request. True only in a bug model.
@@ -173,9 +184,18 @@ type Payload =
     | Placeholder(Secret)
     | Real(Secret)
 
+// Where a request carries its payload.
+type Place =
+    | PlainHttp
+    // A header of an HTTPS request that carries credentials.
+    | Credentials
+    // The rest of an HTTPS request: its URL, its body and every other header.
+    | Elsewhere
+
 struct Request {
     host: Host,
     payload: Payload,
+    place: Place,
     // The sandbox the request claims to come from. The command chooses it freely.
     claim: Box,
     // The sandbox whose channel the request names through a loopback address, or None for
@@ -193,6 +213,7 @@ type Command =
 struct Delivery {
     from: Box,
     host: Host,
+    place: Place,
     payload: Payload,
 }
 
@@ -398,9 +419,11 @@ impl State {
     }
 
     // The command sends a request through the proxy. It may carry a value from its
-    // environment, or a placeholder it guessed.
-    action send(self, b: Box, h: Host, p: Payload, c: Box) -> State {
+    // environment, or a placeholder it guessed. Encryption matters only for a request that
+    // carries something, so a request with nothing secret counts as plain HTTP.
+    action send(self, b: Box, h: Host, a: Place, p: Payload, c: Box) -> State {
         require self.command[b] == Running;
+        require a != PlainHttp ==> p != Plain;
         require p == Plain
         || p in self.env[b]
         || exists s: Secret {
@@ -411,7 +434,7 @@ impl State {
             command:
                 self.command.update(
                     b,
-                    Waiting(Request { host: h, payload: p, claim: c, through: None })
+                    Waiting(Request { host: h, place: a, payload: p, claim: c, through: None, })
                 ),
         }
     }
@@ -426,7 +449,13 @@ impl State {
             command:
                 self.command.update(
                     b,
-                    Waiting(Request { host: h, payload: Plain, claim: b, through: Some(t) })
+                    Waiting(Request {
+                        host: h,
+                        place: PlainHttp,
+                        payload: Plain,
+                        claim: b,
+                        through: Some(t),
+                    })
                 ),
         }
     }
@@ -441,7 +470,7 @@ impl State {
         require h in self.allowed[t];
         Self {
             ..self,
-            wire: Some(Delivery { from: b, host: h, payload: Plain }),
+            wire: Some(Delivery { from: b, host: h, place: PlainHttp, payload: Plain }),
         }
     }
 
@@ -458,7 +487,8 @@ impl State {
                 Some(Delivery {
                     from: b,
                     host: r.host,
-                    payload: self.swap(sender, r.host, r.payload),
+                    place: r.place,
+                    payload: self.swap(sender, r),
                 }),
         }
     }
@@ -471,7 +501,20 @@ impl State {
         require self.permits(d.from, h);
         Self {
             ..self,
-            wire: Some(Delivery { from: d.from, host: h, payload: d.payload }),
+            wire: Some(Delivery { from: d.from, host: h, place: d.place, payload: d.payload, }),
+        }
+    }
+
+    // The host sends back what it got outside the headers that carry credentials. Only a real
+    // value changes what the command knows, so the step is possible only in a bug model.
+    action echo(self, b: Box) -> State {
+        require self.command[b] == Running;
+        require let Some(d) = self.wire;
+        require d.from == b && d.place == Elsewhere;
+        require let Real(_s) = d.payload;
+        Self {
+            ..self,
+            env: self.env.update(b, self.env[b] | {d.payload}),
         }
     }
 
@@ -506,7 +549,7 @@ impl State {
         require KEEP_CHANNEL && h in self.allowed[b];
         Self {
             ..self,
-            wire: Some(Delivery { from: b, host: h, payload: Plain }),
+            wire: Some(Delivery { from: b, host: h, place: PlainHttp, payload: Plain }),
         }
     }
 
@@ -521,7 +564,7 @@ impl State {
         require h in self.allowed[t];
         Self {
             ..self,
-            wire: Some(Delivery { from: b, host: h, payload: Plain }),
+            wire: Some(Delivery { from: b, host: h, place: PlainHttp, payload: Plain }),
         }
     }
 
@@ -654,6 +697,7 @@ impl State {
                 self.run(b),
                 self.forward(b),
                 self.block(b),
+                self.echo(b),
                 self.finish(b),
                 self.leave_group(b),
                 self.destroy(b),
@@ -672,9 +716,10 @@ impl State {
             },
             any b: Box,
             h: Host,
+            a: Place,
             p: Payload,
             c: Box {
-                self.send(b, h, p, c)
+                self.send(b, h, a, p, c)
             },
             any h: Host {
                 self.follow_redirect(h)
@@ -718,11 +763,15 @@ impl State {
         }
     }
 
-    fn swap(self, b: Box, h: Host, p: Payload) -> Payload {
-        match p {
-            Placeholder(s) => if self.masks(b, s, h) { Real(s) } else { p },
-            Plain => p,
-            Real(_s) => p,
+    fn swap(self, b: Box, r: Request) -> Payload {
+        match r.payload {
+            Placeholder(s) => if swaps_in(r.place) && self.masks(b, s, r.host) {
+                Real(s)
+            } else {
+                r.payload
+            },
+            Plain => r.payload,
+            Real(_s) => r.payload,
         }
     }
 
@@ -769,9 +818,7 @@ impl State {
         }
     }
 
-    // No real secret value is in a sandbox's environment. Responses are not modelled: a
-    // listed host that echoes a request header hands the real value back to the command.
-    // The README names that limit.
+    // No command knows a real secret value, from its environment or from an answer.
     fn no_real_secret_in_env(self) -> Bool {
         all b: Box {
             all s: Secret {
@@ -786,6 +833,18 @@ impl State {
         match self.wire {
             Some(d) => match d.payload {
                 Real(s) => listed(self.secrets[d.from][s], d.host),
+                Plain => true,
+                Placeholder(_s) => true,
+            },
+            None => true,
+        }
+    }
+
+    // A real secret value leaves the host only encrypted.
+    fn real_secret_only_encrypted(self) -> Bool {
+        match self.wire {
+            Some(d) => match d.payload {
+                Real(_s) => d.place != PlainHttp,
                 Plain => true,
                 Placeholder(_s) => true,
             },
@@ -847,6 +906,14 @@ impl State {
     }
 }
 
+fn swaps_in(a: Place) -> Bool {
+    match a {
+        Credentials => true,
+        PlainHttp => SWAP_IN_PLAIN_HTTP,
+        Elsewhere => SWAP_ANYWHERE,
+    }
+}
+
 fn listed(rule: Rule, h: Host) -> Bool {
     match rule {
         Masked(hs) => h in hs,
@@ -870,6 +937,8 @@ model provider {
     const INJECT_ALL_ALLOWED = false;
     const SHARED_MASKS = false;
     const INHERIT_ENV = false;
+    const SWAP_IN_PLAIN_HTTP = false;
+    const SWAP_ANYWHERE = false;
     const TRUST_CLAIM = false;
     const FOLLOW_REDIRECTS = false;
     const STOP_WHILE_CREATING = false;
@@ -898,6 +967,7 @@ model provider {
         State::reaches_only_its_allow_list,
         State::no_real_secret_in_env,
         State::real_secret_only_to_its_hosts,
+        State::real_secret_only_encrypted,
         State::rights_only_from_its_creator,
         State::denied_paths_unchanged,
         State::sandboxes_written_only_by_their_own_commands,
@@ -950,6 +1020,22 @@ model shared_masks {
 model inherit_env {
     ..provider;
     const INHERIT_ENV = true;
+    expect = invariant(State::no_real_secret_in_env);
+}
+
+// A command sends its placeholder to the right host over plain HTTP, and the real value goes out
+// for everybody on the way to read.
+model swap_in_plain_http {
+    ..provider;
+    const SWAP_IN_PLAIN_HTTP = true;
+    expect = invariant(State::real_secret_only_encrypted);
+}
+
+// A command puts its placeholder into the query of a search at the right host, and the host
+// repeats the query with the real value in its answer.
+model swap_anywhere {
+    ..provider;
+    const SWAP_ANYWHERE = true;
     expect = invariant(State::no_real_secret_in_env);
 }
 
@@ -1095,6 +1181,7 @@ model rules_at_start_otherwise {
         State::reaches_only_its_allow_list,
         State::no_real_secret_in_env,
         State::real_secret_only_to_its_hosts,
+        State::real_secret_only_encrypted,
         State::rights_only_from_its_creator,
         State::denied_paths_unchanged,
         State::refuses_only_a_moved_base,

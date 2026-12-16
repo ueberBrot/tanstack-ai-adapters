@@ -28,6 +28,10 @@
   "scripts": {
     "build": "vp pack src/Seatbelt.ts src/Bubblewrap.ts --no-exports"
   },
+  "dependencies": {
+    "asn1js": "^4.1.0",
+    "pkijs": "^4.0.1"
+  },
   "devDependencies": {
     "@effect/platform-node-shared": "catalog:",
     "@effect/vitest": "catalog:",

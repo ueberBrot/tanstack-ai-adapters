@@ -14,8 +14,8 @@ import {
   clientResponseHead,
   formatAuthority,
   forwardHead,
-  parseRequestHead,
-} from "../../src/net/request.ts";
+} from "../../src/net/heads.ts";
+import { parseRequestHead } from "../../src/net/request.ts";
 import { encodeLatin1, readHead } from "../../src/net/stream.ts";
 
 const Octet = Schema.Int.check(Schema.isBetween({ maximum: 255, minimum: 0 }));

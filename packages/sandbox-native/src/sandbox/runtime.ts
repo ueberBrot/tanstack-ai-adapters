@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 
+import { Authority } from "../net/authority.ts";
 import { SharedProxy } from "../net/sharedProxy.ts";
 import type { Platform } from "../platform/platform.ts";
 import { Locks } from "./locks.ts";
@@ -22,7 +23,7 @@ export type Host = Layer.Success<typeof host>;
 
 export type PlatformLayer = Layer.Layer<Platform, never, Host>;
 
-export type Services = Host | Locks | Platform | SharedProxy;
+export type Services = Authority | Host | Locks | Platform | SharedProxy;
 
 export type Runtime = ManagedRuntime.ManagedRuntime<Services, never>;
 
@@ -43,9 +44,12 @@ export const runWith =
 
 export const startRuntime = (platform: PlatformLayer) => {
   const runtime: Runtime = ManagedRuntime.make(
-    Layer.mergeAll(SharedProxy.layer, Locks.layer, platform).pipe(
-      Layer.provideMerge(host)
-    )
+    Layer.mergeAll(
+      Authority.layer,
+      SharedProxy.layer,
+      Locks.layer,
+      platform
+    ).pipe(Layer.provideMerge(host))
   );
 
   return { run: runWith(runtime), runtime };

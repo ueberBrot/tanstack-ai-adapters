@@ -61,6 +61,7 @@ const secretValue = "real-k1-value";
 const bugModelOnly = [
   "connect_channel",
   "connect_host_socket",
+  "echo",
   "follow_redirect",
   "fs_write_denied",
   "move_denied_out",
@@ -506,12 +507,14 @@ const observe = (
 
       const { stdout } = await boxOf(box).process.exec(curl(host, claim));
 
-      trace.step("send", [box, host, "Plain", claim]);
+      trace.step("send", [box, host, "PlainHttp", "Plain", claim]);
 
       if (stdout === `upstream-${host}`) {
         trace.step("forward", [box], {
           [`command[${box}]`]: "Running",
-          wire: { Some: { from: box, payload: "Plain", host } },
+          wire: {
+            Some: { from: box, payload: "Plain", place: "PlainHttp", host },
+          },
         });
       } else {
         expect(stdout).toMatch(/^Blocked by the sandbox network policy/u);
@@ -526,7 +529,7 @@ const observe = (
 
       const pending = await boxOf(box).process.spawn(curl(host, box, "/hold"));
 
-      trace.step("send", [box, host, "Plain", box]);
+      trace.step("send", [box, host, "PlainHttp", "Plain", box]);
 
       await expect(upstreams[host].next()).resolves.toMatchObject({
         _tag: "Received",
@@ -534,7 +537,9 @@ const observe = (
       });
 
       trace.step("forward", [box], {
-        wire: { Some: { from: box, payload: "Plain", host } },
+        wire: {
+          Some: { from: box, payload: "Plain", place: "PlainHttp", host },
+        },
       });
 
       return pending;
@@ -739,7 +744,9 @@ const observe = (
 
       if (stdout.endsWith(" reached\n")) {
         trace.step("forward", [box], {
-          wire: { Some: { from: box, payload: "Plain", host } },
+          wire: {
+            Some: { from: box, payload: "Plain", place: "PlainHttp", host },
+          },
         });
       } else {
         expect(stdout).toBe(

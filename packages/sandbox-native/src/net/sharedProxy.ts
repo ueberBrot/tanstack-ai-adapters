@@ -15,9 +15,9 @@ import * as Socket from "effect/socket/Socket";
 import type * as SocketServer from "effect/socket/SocketServer";
 
 import { serveConnection } from "./connection.ts";
-import type { Limits } from "./connection.ts";
 import type { Policy } from "./policy.ts";
 import { reservedPorts } from "./reservedPorts.ts";
+import type { Limits } from "./upstream.ts";
 
 export type Listener =
   | { readonly _tag: "Tcp" }
@@ -39,6 +39,7 @@ export interface SharedProxyOptions {
   readonly limits?: Partial<Limits>;
   readonly listen?: Listen;
   readonly resolver?: Effect.Effect<Dns.Dns["Service"], never, Scope.Scope>;
+  readonly upstreamAuthority?: string;
 }
 
 const listenOnLoopback: Listen = (listener) =>
@@ -120,10 +121,18 @@ interface ProxyState {
   readonly listen: Listen;
   readonly proxyScope: Scope.Scope;
   readonly running: RcRef.RcRef<{ readonly dns: Dns.Dns["Service"] }>;
+  readonly upstreamAuthority: string | undefined;
 }
 
 const attachChannel = Effect.fnUntraced(function* attach(
-  { keptOpen, limits, listen, proxyScope, running }: ProxyState,
+  {
+    keptOpen,
+    limits,
+    listen,
+    proxyScope,
+    running,
+    upstreamAuthority,
+  }: ProxyState,
   policy: Policy,
   listener: Listener
 ) {
@@ -149,7 +158,7 @@ const attachChannel = Effect.fnUntraced(function* attach(
   }
 
   yield* Effect.forkScoped(
-    server.run(serveConnection({ dns, limits, policy }))
+    server.run(serveConnection({ dns, limits, policy, upstreamAuthority }))
   );
 
   return { address };
@@ -168,6 +177,7 @@ export const makeSharedProxy = Effect.fnUntraced(function* startProxy(
         Effect.map((dns) => ({ dns }))
       ),
     }),
+    upstreamAuthority: options.upstreamAuthority,
   };
 
   return {
