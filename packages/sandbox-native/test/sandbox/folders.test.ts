@@ -972,7 +972,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         await onBox(
           b,
-          'mkdir -p "$1/home" && ln "$2/linked" "$1/home/linked-$3"'
+          'mkdir -p "$1/home" && { [ -e "$1/home/linked-$3" ] || ln "$2/linked" "$1/home/linked-$3"; }'
         );
 
         trace.step("link_file", [b]);
