@@ -11,6 +11,7 @@ import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { z } from "zod";
 
 import { makeAgentOsIsolateContext } from "./isolate-context.ts";
@@ -56,15 +57,17 @@ class ToolError extends Data.TaggedError("ToolError")<{
   readonly cause: unknown;
 }> {}
 
+type ToolBindings = Record.ReadonlyRecord<string, ToolBinding>;
+
 const runTool = Effect.fnUntraced(function* runTool(
-  bindings: Map<string, ToolBinding>,
+  bindings: ToolBindings,
   { args, name }: z.infer<typeof toolCallSchema>
 ) {
-  const binding = bindings.get(name);
-
-  if (!binding) {
-    return yield* new ToolError({ cause: new Error(`Unknown tool: ${name}`) });
-  }
+  const binding = yield* Effect.fromOption(Record.get(bindings, name)).pipe(
+    Effect.mapError(
+      () => new ToolError({ cause: new Error(`Unknown tool: ${name}`) })
+    )
+  );
 
   const value = yield* Effect.tryPromise({
     catch: (cause) => new ToolError({ cause }),
@@ -86,12 +89,12 @@ const tooLargeResponse = JSON.stringify({
 });
 
 const callTool = (
-  bindings: Map<string, ToolBinding>,
+  bindings: ToolBindings,
   toolCall: z.infer<typeof toolCallSchema>
 ) =>
   runTool(bindings, toolCall).pipe(
     Effect.catchTag("ToolError", ({ cause }) => {
-      const reason = cause instanceof Error ? cause.message : cause;
+      const reason = Predicate.isError(cause) ? cause.message : cause;
 
       return Effect.succeed(
         JSON.stringify({
@@ -127,7 +130,7 @@ const createLimits = (
 
 const createHostFunctions = (
   runtime: ManagedRuntime.ManagedRuntime<never, never>,
-  tools: Map<string, ToolBinding>,
+  tools: ToolBindings,
   released: Effect.Effect<NormalizedError>
 ) => {
   const releasedResponse = released.pipe(
@@ -173,17 +176,15 @@ export const createAgentOsIsolateDriver: (
       process.env["AGENTOS_LOG_LEVEL"] =
         config.logLevel ?? process.env["AGENTOS_LOG_LEVEL"] ?? "error";
 
-      const tools = new Map(Object.entries(bindings));
-
       return await runtime.runPromise(
         makeAgentOsIsolateContext({
           createVm: async (released) =>
             await AgentOs.create({
               ...config.vm,
-              hostFunctions: createHostFunctions(runtime, tools, released),
+              hostFunctions: createHostFunctions(runtime, bindings, released),
               limits: createLimits(config.vm?.limits, { memoryLimit, timeout }),
             }),
-          names: [...tools.keys()],
+          names: Record.keys(bindings),
           runtime,
           timeout,
         })

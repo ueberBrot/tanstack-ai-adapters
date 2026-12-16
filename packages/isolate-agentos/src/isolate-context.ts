@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -64,8 +65,9 @@ const isTooDeep = (value: ExecutionResult["value"], depth = 0): boolean =>
 const failed = (error: NormalizedError) => ({ error, success: false as const });
 
 const normalize = (cause: unknown) => {
-  const { message, name } =
-    cause instanceof Error ? cause : new Error(String(cause));
+  const { message, name } = Predicate.isError(cause)
+    ? cause
+    : new Error(String(cause));
 
   return { message, name } satisfies NormalizedError;
 };
@@ -129,7 +131,7 @@ const readLogs = (stdout: string) =>
     .map((line) => Option.getOrElse(decodeLogLine(line), () => line));
 
 const abortError = ({ reason }: AbortSignal) => ({
-  message: reason instanceof Error ? reason.message : "Execution was aborted",
+  message: Predicate.isError(reason) ? reason.message : "Execution was aborted",
   name: "AbortError",
 });
 

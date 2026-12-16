@@ -3,6 +3,7 @@ import type { IsolateContext, ToolBinding } from "@tanstack/ai-code-mode";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
@@ -36,7 +37,7 @@ const run = async (
   } = {}
 ) => {
   const context = await createAgentOsIsolateDriver().createContext({
-    bindings: Object.fromEntries(bindings.map((tool) => [tool.name, tool])),
+    bindings: Record.fromIterableBy(bindings, (tool) => tool.name),
     timeout,
   });
 
