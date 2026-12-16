@@ -131,6 +131,30 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     });
   });
 
+  it("leaves the folders of dir as they were when processes of Node.js and Bun run commands in it at the same time", async () => {
+    const dir = await visibleFolder();
+
+    await sh('mkdir "$1/empty"', [dir]);
+
+    const ran = await Promise.all(
+      [...runtimes, ...runtimes].map(
+        async ({ runtime }) =>
+          await inHost({
+            command: "ls -d .vscode empty",
+            options: {
+              dir,
+              filesystem: { denyWrite: [".vscode/settings.json", "empty"] },
+            },
+            runtime,
+          })
+      )
+    );
+
+    expect(ran).toStrictEqual(ran.map(() => answer(".vscode\nempty\n")));
+
+    await expect(sh('cd "$1" && find .', [dir])).resolves.toBe(".\n./empty\n");
+  });
+
   it("hides a denied file from a command of root", async () => {
     const root = await visibleFolder();
 
