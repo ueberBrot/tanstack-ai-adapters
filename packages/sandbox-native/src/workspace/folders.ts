@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
-import { withCanonicalParent } from "./paths.ts";
+import { withCanonicalParent } from "./disk.ts";
 
 export const sandboxFolderName = {
   prefix: "tanstack-sandbox-",

@@ -3,6 +3,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
 import { shell } from "../platform/fileCommand.ts";
@@ -14,13 +15,13 @@ export type WorkspacePaths = Effect.Success<
   ReturnType<typeof makeWorkspacePaths>
 >;
 
-type FileServices =
+export type FileServices =
   | ChildProcessSpawner
   | FileSystem.FileSystem
   | Path.Path
   | Platform;
 
-type Runner = <A, E>(
+export type Runner = <A, E>(
   effect: Effect.Effect<A, E, FileServices>,
   signal?: AbortSignal
 ) => Promise<A>;
@@ -122,22 +123,21 @@ const toStat = (output: string) => {
   ) satisfies SandboxFsStat;
 };
 
-export const requireExisting =
-  (file: FileCommand, path: string) => (host: string) =>
-    Effect.gen(function* existing() {
-      const { exitCode } = yield* file(existsCommand([host]));
+export const requireExisting = (file: FileCommand, path: string) =>
+  Effect.fnUntraced(function* existing(host: string) {
+    const { exitCode } = yield* file(existsCommand([host]));
 
-      if (exitCode !== 0) {
-        return yield* new FileOperationFailed({
-          operation: "watch",
-          provider: (yield* Platform).name,
-          stderr: "No such file or directory",
-          path,
-        });
-      }
+    if (exitCode !== 0) {
+      return yield* new FileOperationFailed({
+        operation: "watch",
+        provider: (yield* Platform).name,
+        stderr: "No such file or directory",
+        path,
+      });
+    }
 
-      return host;
-    });
+    return host;
+  });
 
 const entriesOf = (base: string, host: string, output: Uint8Array) => {
   const names = decoder
@@ -194,20 +194,19 @@ export const makeSandboxFs = (
         ? Effect.succeed(result)
         : failed(operation, paths, result);
 
-  const operate = (
+  const operate = Effect.fnUntraced(function* operateOnHost(
     operation: Operation,
     paths: readonly string[],
     input?: Uint8Array
-  ) =>
-    Effect.gen(function* operateOnHost() {
-      const hosts = yield* Effect.all(paths.map(toHost));
-      const start = onlyRead.has(operation) ? file.read : file.write;
-      const result = yield* start(commands[operation](hosts), input);
+  ) {
+    const hosts = yield* Effect.all(paths.map(toHost));
+    const start = onlyRead.has(operation) ? file.read : file.write;
+    const result = yield* start(commands[operation](hosts), input);
 
-      const { stdout } = yield* succeeded(operation, paths)(result);
+    const { stdout } = yield* succeeded(operation, paths)(result);
 
-      return { hosts, stdout };
-    });
+    return { hosts, stdout };
+  });
 
   const bytes = async (path: string, signal?: AbortSignal) =>
     await run(
@@ -270,7 +269,7 @@ export const makeSandboxFs = (
         operate(
           "write",
           [path],
-          data instanceof Uint8Array ? data : encoder.encode(data)
+          Predicate.isUint8Array(data) ? data : encoder.encode(data)
         ),
         options?.signal
       );

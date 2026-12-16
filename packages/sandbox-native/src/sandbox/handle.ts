@@ -11,10 +11,12 @@ import type {
   SpawnHandle,
 } from "@tanstack/ai-sandbox";
 import type * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import {
@@ -55,6 +57,15 @@ export const capabilitiesOf = (config: SandboxConfig) =>
     writableStdin: true,
   }) satisfies SandboxCapabilities;
 
+class SandboxDestroyed extends Data.TaggedError("SandboxDestroyed")<{
+  readonly id: string;
+  readonly provider: string;
+}> {
+  override get message() {
+    return `${this.provider}: sandbox ${this.id} was destroyed`;
+  }
+}
+
 const resultOf = ({
   ended,
   handle,
@@ -93,65 +104,50 @@ export const makeHandle = ({
 }: HandleInput) => {
   const run = runWith(runtime);
   const id = sandbox.root;
-  let sandboxEnv = createEnv;
+  const sandboxEnv = Ref.makeUnsafe(createEnv);
 
-  const ensureLive = () => {
-    if (!isLive()) {
-      throw new Error(`${provider}: sandbox ${id} was destroyed`);
-    }
-  };
+  const ensureLive = Effect.suspend(() =>
+    isLive() ? Effect.void : Effect.fail(new SandboxDestroyed({ id, provider }))
+  );
 
-  const settingsOf = (options: ProcessOptions | undefined) => ({
-    cwd: options?.cwd,
-    env: options?.env,
-    given: sandboxEnv,
+  const start = Effect.fnUntraced(function* startWhileLive(
+    command: string,
+    options: ProcessOptions | undefined,
+    stdin: ChildProcess.CommandInput
+  ) {
+    yield* ensureLive;
+
+    return yield* sandbox.start(command, {
+      cwd: options?.cwd,
+      env: options?.env,
+      given: yield* Ref.get(sandboxEnv),
+      stdin,
+    });
   });
 
-  const exec: SandboxProcess["exec"] = async (command, options) => {
-    ensureLive();
-
-    return await run(
-      sandbox
-        .start(command, { ...settingsOf(options), stdin: "ignore" })
-        .pipe(Effect.flatMap(resultOf)),
+  const exec: SandboxProcess["exec"] = async (command, options) =>
+    await run(
+      start(command, options, "ignore").pipe(Effect.flatMap(resultOf)),
       options?.signal
     );
-  };
 
   const spawn: SandboxProcess["spawn"] = async (command, options) => {
-    ensureLive();
-
     const abort = options?.signal;
 
-    const input = await run(Queue.unbounded<Uint8Array, Cause.Done>(), abort);
+    const { ended, handle, input, kill, stop } = await run(
+      Effect.gen(function* spawnCommand() {
+        const queue = yield* Queue.unbounded<Uint8Array, Cause.Done>();
 
-    const { ended, handle, kill, stop } = await run(
-      sandbox.start(command, {
-        ...settingsOf(options),
-        stdin: Stream.fromQueue(input),
+        const started = yield* start(command, options, Stream.fromQueue(queue));
+
+        return { ...started, input: queue };
       }),
       abort
     );
 
-    const onAbort = () => {
-      runtime.runFork(stop);
-    };
-
-    abort?.addEventListener("abort", onAbort, { once: true });
-
-    runtime.runFork(
-      handle.exitStatus.pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            abort?.removeEventListener("abort", onAbort);
-          })
-        )
-      )
-    );
-
-    if (abort?.aborted === true) {
-      onAbort();
-    }
+    runtime.runFork(handle.exitStatus.pipe(Effect.onInterrupt(() => stop)), {
+      signal: abort,
+    });
 
     return {
       kill: async (signal) => {
@@ -183,16 +179,11 @@ export const makeHandle = ({
     sandbox.paths,
     sandbox.file,
     sandbox.fileTools,
-    async (effect, signal) => {
-      ensureLive();
-
-      return await run(effect, signal);
-    }
+    async (effect, signal) =>
+      await run(Effect.andThen(ensureLive, effect), signal)
   );
 
   const watch: NonNullable<SandboxFs["watch"]> = async (path, onEvent) => {
-    ensureLive();
-
     const base = path.replace(/\/$/u, "");
 
     const report: OnChange = (event) => {
@@ -203,7 +194,8 @@ export const makeHandle = ({
     };
 
     const { stop } = await run(
-      sandbox.paths.follow(path).pipe(
+      ensureLive.pipe(
+        Effect.andThen(sandbox.paths.follow(path)),
         Effect.flatMap(requireExisting(sandbox.file.read, path)),
         Effect.flatMap((folder) => sandbox.watch(folder, report))
       )
@@ -220,9 +212,7 @@ export const makeHandle = ({
     capabilities: capabilitiesOf(config),
     env: {
       set: async (vars) => {
-        sandboxEnv = { ...sandboxEnv, ...vars };
-
-        await Promise.resolve();
+        await run(Ref.update(sandboxEnv, (env) => ({ ...env, ...vars })));
       },
     },
     fs: { ...fs, watch },

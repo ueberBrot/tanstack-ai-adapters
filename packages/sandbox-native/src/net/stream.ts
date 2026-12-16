@@ -20,10 +20,10 @@ export const untilClosed = (
 ) =>
   pull.pipe(
     Effect.map(Option.some),
-    Effect.catchTag("SocketError", (socketError) =>
-      socketError.reason._tag === "SocketCloseError"
-        ? Effect.succeedNone
-        : Effect.fail(socketError)
+    Effect.catchReason(
+      "SocketError",
+      "SocketCloseError",
+      () => Effect.succeedNone
     )
   );
 

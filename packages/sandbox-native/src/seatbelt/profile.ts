@@ -1,3 +1,5 @@
+import * as Arr from "effect/Array";
+
 import { patternRegex, prefixesOf } from "../platform/rules.ts";
 import type {
   FileProfileInput,
@@ -78,12 +80,9 @@ const globalNames = (names: readonly string[]) =>
 const keepInPlace = (pinned: readonly string[], linkFree: readonly string[]) =>
   rule(
     "deny file-write-unlink file-write-create",
-    literals([
-      ...new Set([
-        ...pinned,
-        ...[...pinned, ...linkFree].flatMap(foldersAbove),
-      ]),
-    ])
+    literals(
+      Arr.dedupe([...pinned, ...[...pinned, ...linkFree].flatMap(foldersAbove)])
+    )
   );
 
 const requireAll = "  (require-all";
@@ -100,7 +99,7 @@ const noLinksAt = (paths: readonly string[]) =>
         requireAll,
         "    (vnode-type SYMLINK)",
         "    (require-any",
-        ...literals([...new Set(paths)]).map((filter) => `      ${filter}`),
+        ...literals(Arr.dedupe(paths)).map((filter) => `      ${filter}`),
         "    )))",
       ];
 
@@ -178,7 +177,7 @@ const writeDeniedRules = ({
     ),
     ...rule(denyUnlink, literals(patterns.length === 0 ? [] : roots)),
     ...rule(denyWrites, subpaths(paths)),
-    ...rule(denyUnlink, literals([...new Set(paths.flatMap(foldersAbove))])),
+    ...rule(denyUnlink, literals(Arr.dedupe(paths.flatMap(foldersAbove)))),
   ];
 };
 
@@ -256,10 +255,7 @@ export const seatbeltProfile = ({
     ...noLinksAt(linkFree),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
-    ...rule(
-      denyUnlink,
-      literals([...new Set(unreadable.flatMap(foldersAbove))])
-    ),
+    ...rule(denyUnlink, literals(Arr.dedupe(unreadable.flatMap(foldersAbove)))),
     ...unixSockets(sockets),
     ...networkRules(network),
     "",
@@ -294,9 +290,6 @@ export const fileProfile = ({
     ...keepInPlace(pinned, linkFree),
     ...noLinksAt(linkFree),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
-    ...rule(
-      denyUnlink,
-      literals([...new Set(unreadable.flatMap(foldersAbove))])
-    ),
+    ...rule(denyUnlink, literals(Arr.dedupe(unreadable.flatMap(foldersAbove)))),
     "",
   ].join("\n");

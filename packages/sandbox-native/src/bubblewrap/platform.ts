@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -100,13 +101,11 @@ const launchFileCommand = Effect.fnUntraced(function* launchArgv(
 ) {
   const path = yield* Path.Path;
 
-  const folders = [
-    ...new Set(
-      rules.folders.map((folder) =>
-        rules.pinned.includes(folder) ? folder : path.dirname(folder)
-      )
-    ),
-  ];
+  const folders = Arr.dedupe(
+    rules.folders.map((folder) =>
+      rules.pinned.includes(folder) ? folder : path.dirname(folder)
+    )
+  );
 
   return yield* launch({
     plan: {

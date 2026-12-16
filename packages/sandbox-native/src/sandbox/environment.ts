@@ -1,3 +1,6 @@
+import { pipe } from "effect/Function";
+import * as Record from "effect/Record";
+
 import type { Network } from "../platform/rules.ts";
 
 export interface EnvironmentInput {
@@ -47,11 +50,17 @@ export const commandEnvironment = ({
   const passed = new Set([...keptHostVariables, ...passEnv]);
 
   return {
-    ...Object.fromEntries(
-      [
-        ...Object.entries(host).filter(([name]) => passed.has(name)),
-        ...Object.entries(given),
-      ].filter(([name]) => !denied.has(name) && !isProxyVariable(name))
+    ...pipe(
+      {
+        ...pipe(
+          host,
+          Record.filter((_value, name) => passed.has(name))
+        ),
+        ...given,
+      },
+      Record.filter(
+        (_value, name) => !denied.has(name) && !isProxyVariable(name)
+      )
     ),
     ...proxyVariables(network),
     CLAUDE_CODE_TMPDIR: tempDirectory,

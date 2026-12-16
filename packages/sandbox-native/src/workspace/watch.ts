@@ -13,25 +13,26 @@ import * as Stream from "effect/Stream";
 import { Platform } from "../platform/platform.ts";
 import type { WorkspacePaths } from "./files.ts";
 
-const watchRecursively = (root: string) =>
-  Effect.gen(function* startWatching() {
-    const platform = yield* Platform;
-    const events = yield* PubSub.unbounded<FileSystem.WatchEvent>();
-    const ready = yield* Deferred.make<boolean>();
+const watchRecursively = Effect.fnUntraced(function* startWatching(
+  root: string
+) {
+  const platform = yield* Platform;
+  const events = yield* PubSub.unbounded<FileSystem.WatchEvent>();
+  const ready = yield* Deferred.make<boolean>();
 
-    const watching = yield* platform
-      .watch(root, () => {
-        Deferred.doneUnsafe(ready, Effect.succeed(true));
-      })
-      .pipe(
-        Stream.runForEach((event) => PubSub.publish(events, event)),
-        Effect.forkScoped
-      );
+  const watching = yield* platform
+    .watch(root, () => {
+      Deferred.doneUnsafe(ready, Effect.succeed(true));
+    })
+    .pipe(
+      Stream.runForEach((event) => PubSub.publish(events, event)),
+      Effect.forkScoped
+    );
 
-    yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watching)));
+  yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watching)));
 
-    return events;
-  });
+  return events;
+});
 
 export type OnChange = (event: FileSystem.WatchEvent) => void;
 
@@ -52,48 +53,48 @@ type Roots = RcMap.RcMap<
   Effect.Error<ReturnType<typeof watchRecursively>>
 >;
 
-const listen = (
+const listen = Effect.fnUntraced(function* listenToRoot(
   roots: Roots,
   watchRoot: string,
   report: (event: FileSystem.WatchEvent) => Effect.Effect<void>
-) =>
-  Effect.gen(function* listenToRoot() {
-    const events = yield* RcMap.get(roots, watchRoot);
-    const subscription = yield* PubSub.subscribe(events);
+) {
+  const events = yield* RcMap.get(roots, watchRoot);
+  const subscription = yield* PubSub.subscribe(events);
 
-    yield* Stream.fromSubscription(subscription).pipe(
-      Stream.runForEach(report),
-      Effect.forkScoped
-    );
-  });
+  yield* Stream.fromSubscription(subscription).pipe(
+    Stream.runForEach(report),
+    Effect.forkScoped
+  );
+});
 
-const watchFolder = (
+const watchFolder = Effect.fnUntraced(function* watch(
   commands: Scope.Scope,
   roots: Roots,
   paths: WorkspacePaths,
   folder: string,
   onChange: OnChange
-) =>
-  Effect.gen(function* watch() {
-    const watchRoot = paths.watchRootOf(folder);
-    const watchScope = yield* Scope.fork(commands, "sequential");
+) {
+  const watchRoot = paths.watchRootOf(folder);
+  const watchScope = yield* Scope.fork(commands, "sequential");
 
-    const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
-      Scope.close(watchScope, Exit.failCause(cause))
-    );
+  const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
+    Scope.close(watchScope, Exit.failCause(cause))
+  );
 
-    yield* listen(roots, watchRoot, reportIn(paths, folder, onChange)).pipe(
-      Scope.provide(watchScope),
-      closeOnFailure
-    );
+  yield* listen(roots, watchRoot, reportIn(paths, folder, onChange)).pipe(
+    Scope.provide(watchScope),
+    closeOnFailure
+  );
 
-    return { stop: Scope.close(watchScope, Exit.void) };
-  });
+  return { stop: Scope.close(watchScope, Exit.void) };
+});
 
-export const makeFolderWatch = (commands: Scope.Scope, paths: WorkspacePaths) =>
-  Effect.gen(function* folderWatch() {
-    const roots = yield* RcMap.make({ lookup: watchRecursively });
+export const makeFolderWatch = Effect.fnUntraced(function* folderWatch(
+  commands: Scope.Scope,
+  paths: WorkspacePaths
+) {
+  const roots = yield* RcMap.make({ lookup: watchRecursively });
 
-    return (folder: string, onChange: OnChange) =>
-      watchFolder(commands, roots, paths, folder, onChange);
-  });
+  return (folder: string, onChange: OnChange) =>
+    watchFolder(commands, roots, paths, folder, onChange);
+});

@@ -7,6 +7,7 @@ import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
 import type { SandboxRecord } from "../platform/record.ts";
 import type { BaseFolder } from "./baseFolder.ts";
+import { typeIfThere } from "./disk.ts";
 import {
   folderIdentity,
   foldersOf,
@@ -85,18 +86,6 @@ const assess = Effect.fnUntraced(function* matchRecord(
     own: isSameFolder(root, record.rootFolder),
     whole,
   };
-});
-
-const typeIfThere = Effect.fnUntraced(function* typeOf(folder: string) {
-  const fs = yield* FileSystem.FileSystem;
-
-  return yield* fs.lstat(folder).pipe(
-    Effect.map((info) => Option.some(info.type)),
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed(Option.none<FileSystem.File.Type>())
-    )
-  );
 });
 
 const isGone = (folder: string) =>

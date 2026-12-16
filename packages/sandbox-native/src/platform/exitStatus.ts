@@ -1,5 +1,7 @@
+import * as Option from "effect/Option";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
 const signalNumbersSharedByMacosAndLinux = {
@@ -17,15 +19,17 @@ const signalNumbersSharedByMacosAndLinux = {
   SIGTRAP: 5,
 } as const satisfies Partial<Record<ChildProcess.Signal, number>>;
 
-type NumberedSignal = keyof typeof signalNumbersSharedByMacosAndLinux;
-
-const isNumberedSignal = (signal: string): signal is NumberedSignal =>
-  Object.hasOwn(signalNumbersSharedByMacosAndLinux, signal);
+const numberOfSignal: Record.ReadonlyRecord<string, number> =
+  signalNumbersSharedByMacosAndLinux;
 
 export const signalWithNumber = (number: number) =>
-  Object.keys(signalNumbersSharedByMacosAndLinux)
-    .filter(isNumberedSignal)
-    .find((signal) => signalNumbersSharedByMacosAndLinux[signal] === number);
+  Record.findFirst(
+    signalNumbersSharedByMacosAndLinux,
+    (known) => known === number
+  ).pipe(
+    Option.map(([signal]) => signal),
+    Option.getOrUndefined
+  );
 
 export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
   if (status._tag === "Exited") {
@@ -33,10 +37,7 @@ export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
   }
 
   return (
-    128 +
-    (isNumberedSignal(status.signal)
-      ? signalNumbersSharedByMacosAndLinux[status.signal]
-      : 0)
+    128 + Option.getOrElse(Record.get(numberOfSignal, status.signal), () => 0)
   );
 };
 

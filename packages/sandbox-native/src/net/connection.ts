@@ -50,18 +50,19 @@ const connectionEstablished = new TextEncoder().encode(
   "HTTP/1.1 200 Connection Established\r\n\r\n"
 );
 
-const relay = (pull: Pull, to: Socket.Socket, first: Uint8Array) =>
-  Effect.scoped(
-    Effect.gen(function* relayOneWay() {
-      const writer = yield* to.writer;
+const relay = Effect.fnUntraced(function* relayOneWay(
+  pull: Pull,
+  to: Socket.Socket,
+  first: Uint8Array
+) {
+  const writer = yield* to.writer;
 
-      if (first.length > 0) {
-        yield* writer.write(first);
-      }
+  if (first.length > 0) {
+    yield* writer.write(first);
+  }
 
-      yield* copyAll(pull, writer);
-    })
-  );
+  yield* copyAll(pull, writer);
+}, Effect.scoped);
 
 const relayResponse: (
   upstream: Pull,
@@ -191,32 +192,31 @@ const writerClosedOnInterrupt = (socket: Socket.Socket) =>
     )
   );
 
-const connectTo = (
+const connectTo = Effect.fnUntraced(function* connectToAddress(
   address: NetAddress.IpAddress,
   port: number,
   timeout: Duration.Input
-) =>
-  Effect.gen(function* connectToAddress() {
-    const attempt = yield* Scope.fork(yield* Effect.scope);
+) {
+  const attempt = yield* Scope.fork(yield* Effect.scope);
 
-    return yield* Effect.gen(function* openSocket() {
-      const socket = yield* NodeSocket.makeNet({
-        allowHalfOpen: true,
-        host: NetAddress.formatIp(address),
-        openTimeout: timeout,
-        port,
-      });
+  return yield* Effect.gen(function* openSocket() {
+    const socket = yield* NodeSocket.makeNet({
+      allowHalfOpen: true,
+      host: NetAddress.formatIp(address),
+      openTimeout: timeout,
+      port,
+    });
 
-      const pull = yield* Socket.readerBytes(socket);
+    const pull = yield* Socket.readerBytes(socket);
 
-      yield* writerClosedOnInterrupt(socket);
+    yield* writerClosedOnInterrupt(socket);
 
-      return { pull: untilClosed(pull), socket };
-    }).pipe(
-      Scope.provide(attempt),
-      Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause)))
-    );
-  });
+    return { pull: untilClosed(pull), socket };
+  }).pipe(
+    Scope.provide(attempt),
+    Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause)))
+  );
+});
 
 const connect = Effect.fnUntraced(function* connect(
   context: ConnectionContext,
@@ -391,16 +391,17 @@ const answer = Effect.fnUntraced(function* answer(
   );
 });
 
-export const serveConnection =
-  (context: ConnectionContext) => (client: Socket.Socket) =>
-    Effect.scoped(
-      Effect.gen(function* serve() {
-        const pull = untilClosed(yield* Socket.readerBytes(client));
+export const serveConnection = (context: ConnectionContext) =>
+  Effect.fnUntraced(
+    function* serve(client: Socket.Socket) {
+      const pull = untilClosed(yield* Socket.readerBytes(client));
 
-        yield* Effect.scoped(answer(context, client, pull));
+      yield* Effect.scoped(answer(context, client, pull));
 
-        yield* discardAll(pull).pipe(
-          Effect.timeoutOption(unreadBytesDiscardedFor)
-        );
-      })
-    ).pipe(Effect.catchTag("SocketError", () => Effect.void));
+      yield* discardAll(pull).pipe(
+        Effect.timeoutOption(unreadBytesDiscardedFor)
+      );
+    },
+    Effect.scoped,
+    Effect.catchTag("SocketError", () => Effect.void)
+  );

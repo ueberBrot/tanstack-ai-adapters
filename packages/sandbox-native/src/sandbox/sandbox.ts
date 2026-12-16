@@ -8,6 +8,7 @@ import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
+import * as Record from "effect/Record";
 import * as Scope from "effect/Scope";
 
 import { relayPort } from "../net/reservedPorts.ts";
@@ -22,6 +23,7 @@ import type { Network, ProfileInput } from "../platform/rules.ts";
 import { BaseFolderMoved } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../workspace/baseInDir.ts";
+import { canonicalPath } from "../workspace/disk.ts";
 import type { FileCommands } from "../workspace/files.ts";
 import {
   folderIdentity,
@@ -32,7 +34,6 @@ import {
 import type { SandboxAccess } from "../workspace/folders.ts";
 import {
   addedWriteFolders,
-  canonicalPath,
   isWithin,
   isWithinOnDisk,
   makeWorkspacePaths,
@@ -138,12 +139,11 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
 
 const hostVariables = (names: readonly string[]) =>
   Effect.all(
-    names.map((name) =>
-      Config.option(Config.String(name)).pipe(
-        Effect.map(Option.map((value) => [name, value] as const))
-      )
-    )
-  ).pipe(Effect.map((entries) => Object.fromEntries(Arr.getSomes(entries))));
+    Record.fromIterableWith(names, (name) => [
+      name,
+      Config.option(Config.String(name)),
+    ])
+  ).pipe(Effect.map(Record.getSomes));
 
 const preparedConfig = Effect.fnUntraced(function* prepareConfig(
   config: SandboxConfig
@@ -300,12 +300,10 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       ...config.passEnv,
     ]);
 
-    const unreadable = [
-      ...new Set([
-        ...config.denyFiles,
-        ...(yield* Effect.all(config.denyFiles.map(canonicalPath))),
-      ]),
-    ];
+    const unreadable = Arr.dedupe([
+      ...config.denyFiles,
+      ...(yield* Effect.all(config.denyFiles.map(canonicalPath))),
+    ]);
 
     const own = [workspace, home, temp];
 
@@ -321,13 +319,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       temp,
     ];
 
-    const linkFree = [
-      ...new Set([
-        ...listed,
-        ...added.map(({ written }) => written),
-        ...Option.toArray(config.dir),
-      ]),
-    ];
+    const linkFree = Arr.dedupe([
+      ...listed,
+      ...added.map(({ written }) => written),
+      ...Option.toArray(config.dir),
+    ]);
 
     const hostRoots = [
       ...(Option.isSome(config.dir) ? [workspace] : []),
@@ -340,12 +336,10 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const writeDenied = {
       except: [home, temp],
-      paths: [
-        ...new Set([
-          ...deniedPaths,
-          ...(yield* Effect.all(deniedPaths.map(canonicalPath))),
-        ]),
-      ],
+      paths: Arr.dedupe([
+        ...deniedPaths,
+        ...(yield* Effect.all(deniedPaths.map(canonicalPath))),
+      ]),
       patterns: config.denyWrite.filter(isRelativePattern),
       roots: hostRoots,
     };

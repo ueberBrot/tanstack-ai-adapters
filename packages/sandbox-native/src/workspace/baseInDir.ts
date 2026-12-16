@@ -5,7 +5,8 @@ import * as Path from "effect/Path";
 
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
-import { canonicalPath, isWithinOnDisk } from "./paths.ts";
+import { canonicalPath } from "./disk.ts";
+import { isWithinOnDisk } from "./paths.ts";
 
 class BaseFolderInDir extends Data.TaggedError("BaseFolderInDir")<{
   readonly base: string;

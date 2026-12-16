@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
 import type { Launch, Surroundings } from "../platform/platform.ts";
@@ -14,8 +15,6 @@ import { started } from "./start.ts";
 export const bwrap = "/usr/bin/bwrap";
 
 const systemFolders = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64"];
-
-const encoder = new TextEncoder();
 
 const escapedQuote = String.raw`'\''`;
 
@@ -124,7 +123,7 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
 }: LaunchInput) {
   const places = yield* placesOf(plan);
 
-  yield* Effect.all(placeholdersOf(places).map(hold));
+  yield* Effect.all(placeholdersOf(places).map(hold), { discard: true });
 
   const guard = yield* guardOf(places);
   const mounts = yield* Effect.all(places.map(mountOf));
@@ -150,7 +149,7 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
     "ALL",
     "--die-with-parent",
     "--new-session",
-    ...Object.entries(env).flatMap(([name, value]) => [
+    ...Record.toEntries(env).flatMap(([name, value]) => [
       "--setenv",
       name,
       value,
@@ -181,7 +180,7 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
       additionalFds: {
         fd3: { type: "output" },
         fd4: {
-          stream: Stream.make(encoder.encode(`${args.join("\0")}\0`)),
+          stream: Stream.make(`${args.join("\0")}\0`).pipe(Stream.encodeText),
           type: "input",
         },
         fd5: { type: "output" },

@@ -8,6 +8,7 @@ import type {
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 
 import { SharedProxy } from "../net/sharedProxy.ts";
 import type { SandboxConfig } from "../platform/options.ts";
@@ -117,15 +118,9 @@ const destroyRoot = (shared: Shared, id: string) =>
   oneAtATime(id, closeThenRemove(shared, id));
 
 const destroyOwn = (shared: Shared, sandbox: Sandbox) => {
-  let earlier: Exit.Exit<
-    void,
-    Effect.Error<ReturnType<typeof closeThenRemove>>
-  > = Exit.void;
-
-  const remember = (exit: typeof earlier) =>
-    Effect.sync(() => {
-      earlier = exit;
-    });
+  const earlier = Ref.makeUnsafe<
+    Exit.Exit<void, Effect.Error<ReturnType<typeof closeThenRemove>>>
+  >(Exit.void);
 
   return oneAtATime(
     sandbox.root,
@@ -133,10 +128,14 @@ const destroyOwn = (shared: Shared, sandbox: Sandbox) => {
       const held = shared.live.get(sandbox.root)?.sandbox;
 
       if (held === sandbox) {
-        return Effect.onExit(closeThenRemove(shared, sandbox.root), remember);
+        return Effect.onExit(closeThenRemove(shared, sandbox.root), (exit) =>
+          Ref.set(earlier, exit)
+        );
       }
 
-      return held === undefined ? Effect.void : earlier;
+      return held === undefined
+        ? Effect.void
+        : Effect.flatten(Ref.get(earlier));
     })
   );
 };

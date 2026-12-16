@@ -1,7 +1,9 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 
@@ -42,7 +44,7 @@ const depth = (path: string) => path.length;
 const nearest = (places: Places, at: string) =>
   [...places.keys()]
     .filter((above) => isIn(above, at))
-    .toSorted((left, right) => depth(right) - depth(left))
+    .toSorted(Order.flip(Order.mapInput(Order.Number, depth)))
     .map((above) => places.get(above))
     .at(0);
 
@@ -126,13 +128,10 @@ const existing = Effect.fnUntraced(function* existingOf(
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  const found = yield* Effect.all(
-    paths.map((at) =>
-      fs.exists(at).pipe(Effect.map((exists) => (exists ? [at] : [])))
-    )
+  return yield* pipe(
+    paths,
+    Effect.filter((at) => fs.exists(at))
   );
-
-  return found.flat();
 });
 
 const addOwnFolders = Effect.fnUntraced(function* addOwn(
@@ -365,7 +364,7 @@ const visible = (places: Places) =>
           ([above, place]) => isBelow(above, at) && isOpaque(place)
         )
     )
-    .toSorted(([left], [right]) => (left < right ? -1 : 1));
+    .toSorted(Order.mapInput(Order.String, ([at]) => at));
 
 export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
   const places: Places = new Map();

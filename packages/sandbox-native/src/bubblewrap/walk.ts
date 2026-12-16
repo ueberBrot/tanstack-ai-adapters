@@ -1,9 +1,11 @@
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { RulesRefused } from "../platform/rules.ts";
+import { typeIfThere } from "../workspace/disk.ts";
 import { placeholderAt } from "./placeholders.ts";
 
 type Found =
@@ -25,28 +27,12 @@ export const isIn = (folder: string, path: string) =>
   path === folder || isBelow(folder, path);
 
 export const typeLookup = Effect.gen(function* makeTypeLookup() {
-  const fs = yield* FileSystem.FileSystem;
-  const known = new Map<string, Option.Option<FileSystem.File.Type>>();
-
-  return Effect.fnUntraced(function* typeOf(at: string) {
-    const seen = known.get(at);
-
-    if (seen !== undefined) {
-      return seen;
-    }
-
-    const type = yield* fs.lstat(at).pipe(
-      Effect.map((info) => Option.some(info.type)),
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.succeed(Option.none<FileSystem.File.Type>())
-      )
-    );
-
-    known.set(at, type);
-
-    return type;
+  const known = yield* Cache.make({
+    capacity: Number.POSITIVE_INFINITY,
+    lookup: typeIfThere,
   });
+
+  return (at: string) => Cache.get(known, at);
 });
 
 export type TypeOf = Effect.Success<typeof typeLookup>;
