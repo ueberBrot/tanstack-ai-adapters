@@ -35,6 +35,7 @@ import {
 import type { BytePull } from "./stream.ts";
 
 export interface Limits {
+  readonly idleTimeout: Duration.Input;
   readonly connectTimeout: Duration.Input;
   readonly headTimeout: Duration.Input;
   readonly maxHeadBytes: number;
@@ -295,11 +296,14 @@ const sendBody = Effect.fnUntraced(function* sendBody(
 
 const unreadBytesDiscardedFor = "1 second";
 
+const refusalWrittenWithin = "1 second";
+
 const sendRequest = Effect.fnUntraced(function* sendRequest(
   pull: BytePull,
   upstream: Socket.Socket,
   request: ForwardRequest,
-  rest: Uint8Array
+  rest: Uint8Array,
+  untilIdle: Effect.Effect<void, Refusal>
 ) {
   const writer = yield* upstream.writer;
 
@@ -309,7 +313,7 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
 
   yield* discardAll(pull);
 
-  return yield* Effect.never;
+  yield* untilIdle;
 });
 
 const handle = Effect.fnUntraced(function* handle(
@@ -341,22 +345,46 @@ const handle = Effect.fnUntraced(function* handle(
     return;
   }
 
+  const { idleTimeout, maxHeadBytes } = context.limits;
   const answered = yield* Ref.make(false);
+  const arrived = yield* Ref.make(0);
 
-  yield* sendRequest(pull, upstream.socket, request, rest).pipe(
+  const untilIdle = Ref.get(arrived).pipe(
+    Effect.flatMap((before) =>
+      Ref.get(arrived).pipe(
+        Effect.delay(idleTimeout),
+        Effect.map((now) => now === before)
+      )
+    ),
+    Effect.repeat({ until: (idle) => idle }),
+    Effect.andThen(Ref.get(answered)),
+    Effect.filterOrFail(
+      (final) => final,
+      () =>
+        new Refusal({
+          reason: `${formatAuthority(request.destination)} did not answer within ${Duration.format(Duration.fromInputUnsafe(idleTimeout))} after the client closed its side`,
+          status: 504,
+        })
+    ),
+    Effect.asVoid
+  );
+
+  yield* sendRequest(pull, upstream.socket, request, rest, untilIdle).pipe(
     Effect.scoped,
     Effect.catchTag("Refusal", (refusal) =>
       Effect.flatMap(Ref.get(answered), (final) =>
-        final ? Effect.never : Effect.fail(refusal)
+        final ? untilIdle : Effect.fail(refusal)
       )
     ),
     Effect.raceFirst(
       client.writer.pipe(
         Effect.flatMap((writer) =>
           relayResponse(
-            upstream.pull,
+            Effect.tap(upstream.pull, () =>
+              Ref.update(arrived, (pulls) => pulls + 1)
+            ),
             writer,
-            context.limits.maxHeadBytes,
+            maxHeadBytes,
             answered
           )
         )
@@ -374,7 +402,10 @@ const answer = Effect.fnUntraced(function* answer(
 
   yield* handle(context, client, pull).pipe(
     Effect.catchTag("Refusal", (refusal) =>
-      writer.write(refusalResponse(refusal))
+      Effect.timeoutOption(
+        writer.write(refusalResponse(refusal)),
+        refusalWrittenWithin
+      )
     )
   );
 });

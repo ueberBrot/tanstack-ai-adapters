@@ -272,11 +272,26 @@ export const processId = (text: string) => {
   return pid;
 };
 
+const foldersWithIdInNamespace = `awk 'BEGIN {
+  for (i = 2; i < ARGC; i++) {
+    file = ARGV[i] "/status"
+    while ((getline line < file) > 0) {
+      count = split(line, ids)
+      if (ids[1] == "NSpid:" && count > 2 && ids[count] == ARGV[1]) print ARGV[i]
+    }
+    close(file)
+  }
+}' "$2" /proc/[0-9]*`;
+
 const processesWithIdInNamespace = [
-  'for environ in $(grep -lsF -- "$1" /proc/[0-9]*/environ); do',
-  '  process="$(basename "$(dirname "$environ")")"',
-  `  [ "$(awk '/^NSpid/ { print $NF }' "/proc/$process/status" 2>/dev/null)" = "$2" ] && echo "$process"`,
-  "done; :",
+  `for folder in $(${foldersWithIdInNamespace}); do`,
+  "  for attempt in 1 2 3 4 5 6 7 8 9 10; do",
+  '    environ="$(tr "\\0" "\\n" < "$folder/environ")" || break',
+  '    [ -n "$environ" ] && break',
+  "    sleep 0.05",
+  "  done",
+  '  case "$environ" in *"$1"*) basename "$folder" ;; esac',
+  "done 2>/dev/null; :",
 ].join("\n");
 
 export const hostPidsOf = async (box: SandboxHandle, text: string) => {

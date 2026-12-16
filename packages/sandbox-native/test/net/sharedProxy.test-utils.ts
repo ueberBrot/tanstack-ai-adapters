@@ -2,6 +2,7 @@ import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import * as Bytes from "effect/Bytes";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Pull from "effect/Pull";
@@ -154,6 +155,25 @@ export const recordingServer = (response: string) =>
       received: Deferred.await(received),
       port,
     };
+  });
+
+export const slowServer = (pieces: readonly string[], pause: Duration.Input) =>
+  Effect.gen(function* startSlowServer() {
+    const ended = yield* Deferred.make<boolean>();
+
+    const port = yield* listen((pull, writer) =>
+      Effect.forEach(
+        pieces,
+        (piece) => writer.write(piece).pipe(Effect.delay(pause)),
+        { discard: true }
+      ).pipe(
+        Effect.andThen(Effect.never),
+        Effect.raceFirst(readText(pull)),
+        Effect.andThen(Deferred.succeed(ended, true))
+      )
+    );
+
+    return { ended: Deferred.await(ended), port };
   });
 
 export const closedPort = Effect.scoped(

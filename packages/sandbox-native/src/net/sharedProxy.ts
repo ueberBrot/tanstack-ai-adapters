@@ -51,6 +51,7 @@ const listenOnLoopback: Listen = (listener) =>
 const defaultLimits: Limits = {
   connectTimeout: "10 seconds",
   headTimeout: "10 seconds",
+  idleTimeout: "5 minutes",
   maxHeadBytes: 16_384,
 };
 
