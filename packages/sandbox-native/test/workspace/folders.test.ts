@@ -445,13 +445,15 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     ]);
 
     await Promise.all(
-      [...creators.keys()].map(async (b) => {
-        seen.set(`folder[${b}]`, await folderOf(b));
+      boxes.map(async (b) => {
+        const used = creators.has(b);
 
-        seen.set(`workspace[${b}]`, await workspaceOf(b));
+        seen.set(`folder[${b}]`, used ? await folderOf(b) : "Unused");
+
+        seen.set(`workspace[${b}]`, used ? await workspaceOf(b) : "NoFiles");
 
         if (isLinux) {
-          seen.set(`record_file[${b}]`, await hasRecordFile(b));
+          seen.set(`record_file[${b}]`, used && (await hasRecordFile(b)));
         }
       })
     );
