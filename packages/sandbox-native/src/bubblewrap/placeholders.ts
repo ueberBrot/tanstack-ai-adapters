@@ -48,21 +48,25 @@ export const hold = ({ at, keep }: Placeholder) =>
 
       yield* fs.makeDirectory(held, { mode: standInMode, recursive: true });
 
-      const { mode } = yield* fs.lstat(held);
-
-      return { hasModes: isMarked(mode), held };
+      return held;
     }),
-    Effect.fnUntraced(function* release({ hasModes, held }) {
+    Effect.fnUntraced(function* release(held: string) {
       const fs = yield* FileSystem.FileSystem;
+
+      const isStandIn = (folder: string) =>
+        fs.lstat(folder).pipe(Effect.map(({ mode }) => isMarked(mode)));
+
+      const hasModes = yield* isStandIn(held).pipe(
+        Effect.orElseSucceed(() => true)
+      );
 
       yield* Effect.ignore(fs.remove(`${held}/`));
 
-      const isStandIn = fs.lstat(at).pipe(
-        Effect.map(({ mode }) => isMarked(mode) || !hasModes),
+      const isOurs = yield* isStandIn(at).pipe(
         Effect.orElseSucceed(() => false)
       );
 
-      if (!keep && (yield* isStandIn)) {
+      if (isOurs || !(hasModes || keep)) {
         yield* Effect.ignore(fs.remove(`${at}/`));
       }
     })

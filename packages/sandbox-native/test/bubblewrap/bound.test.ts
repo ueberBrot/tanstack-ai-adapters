@@ -20,16 +20,16 @@ const repository = new URL("../../../..", import.meta.url).pathname;
 
 const coverage = createCoverageTracker();
 
-const slowInit = [
+const slowInit = (patience: number) => [
   "--as-pid-1",
   "/bin/sh",
   "-c",
   [
     'echo begun; "$@" &',
     'n=0; while [ "$n" -lt 200000 ]; do n=$((n + 1)); done; echo bound; wait',
-    'n=0; while sleep 0.05; set -- /proc/[0-9]*; [ "$#" -gt 1 ]; do n=$((n + 1)); [ "$n" -lt 20 ] || { echo left; exit; }; done',
+    'n=0; while sleep 0.05; set -- /proc/[0-9]*; [ "$#" -gt 1 ]; do n=$((n + 1)); [ "$n" -lt "$0" ] || { echo left; exit; }; done',
   ].join("\n"),
-  "sh",
+  String(patience),
 ];
 
 const hostThatHears = (then: string) =>
@@ -51,12 +51,14 @@ type Host = keyof typeof hosts;
 interface Place {
   readonly command?: string;
   readonly extra?: readonly string[];
+  readonly patience?: number;
   readonly shell?: readonly string[];
 }
 
 const slowLaunch = ({
   command = "echo ran",
   extra = [],
+  patience = 20,
   shell = ["/bin/sh"],
 }: Place = {}) =>
   Effect.gen(function* launchWithSlowInit() {
@@ -88,7 +90,7 @@ const slowLaunch = ({
       args: args.replace("--die-with-parent\0", ""),
       argv: [
         ...argv.slice(0, script),
-        ...slowInit,
+        ...slowInit(patience),
         ...shell,
         ...argv.slice(script + 1),
       ],
@@ -195,7 +197,7 @@ const stopAfter = (line: string, command: string) =>
       args,
       argv: [program = "", ...rest],
       options,
-    } = yield* slowLaunch({ command });
+    } = yield* slowLaunch({ command, patience: 200 });
 
     const scope = yield* Scope.make();
 

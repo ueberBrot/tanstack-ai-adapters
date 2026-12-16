@@ -19,8 +19,8 @@ type Cmd;
 const MARKED: Bool;
 // A command that ends removes the folder with all that is in it. True only in a bug model.
 const REMOVE_ALL: Bool;
-// A command looks at the mark again before it removes the folder. False in a bug model, and on a file system
-// without modes.
+// A command looks at the mark again before it removes or leaves the folder. False in a bug model, and on a
+// file system without modes.
 const LOOKS_AGAIN: Bool;
 
 type Folder =
@@ -39,14 +39,14 @@ type Phase =
     // The command has its hold. It starts after that and ends before it lets go.
     | Running(Bool)
     // The command has ended and removed its hold, and not yet the folder.
-    | LetGo
+    | LetGo(Bool)
     // The process that ran the command got SIGKILL.
     | Crashed
 
 struct Project {
     folder: Folder,
     phase: Map<Cmd, Phase>,
-    // Whether the user had an empty folder at the path before any command.
+    // Whether the user has an empty folder at the path.
     owned: Bool,
 }
 
@@ -105,6 +105,17 @@ impl Project {
         }
     }
 
+    // The user removes the empty folder, after a command looked and found it.
+    action user_removes(self) -> Project {
+        require self.owned;
+        require self.folder == users_folder();
+        Self {
+            ..self,
+            folder: Missing,
+            owned: false,
+        }
+    }
+
     // The command makes its hold in the folder, and then starts.
     action hold(self, c: Cmd) -> Project {
         require let Looked(keep) = self.phase[c];
@@ -116,25 +127,27 @@ impl Project {
         }
     }
 
-    // The command has ended, and its hold goes. The user's folder stays.
+    // The command has ended, and its hold goes.
     action let_go(self, c: Cmd) -> Project {
         require let Running(keep) = self.phase[c];
         require let Stands { marked, holds } = self.folder;
         Self {
             ..self,
             folder: Stands { marked, holds: holds - {(c, keep)} },
-            phase: self.phase.update(c, if keep { Idle } else { LetGo }),
+            phase: self.phase.update(c, LetGo(keep)),
         }
     }
 
-    // The folder goes, unless a hold of another command is in it. The command looks at the mark right
-    // before, because the user can have made the folder since the command looked the first time. The
-    // system does the two in two steps, and a folder that the user makes between them is lost.
+    // The folder goes when it is a stand-in, unless a hold of another command is in it. The command
+    // looks at the mark right before, because the user can have made or removed the folder since the
+    // command looked the first time. The system does the two in two steps, and a folder that the user
+    // makes between them is lost.
     action release(self, c: Cmd) -> Project {
-        require self.phase[c] == LetGo;
+        require let LetGo(keep) = self.phase[c];
         let goes = match self.folder {
             Missing => true,
-            Stands { marked, holds } => (REMOVE_ALL || holds == {}) && (marked || !LOOKS_AGAIN),
+            Stands { marked, holds } => (REMOVE_ALL || holds == {})
+            && (if LOOKS_AGAIN { marked } else { !keep }),
         };
         Self {
             ..self,
@@ -155,7 +168,7 @@ impl Project {
     }
 
     action next(self) -> Project {
-        any { self.user_makes(), self.step_of_a_command(), }
+        any { self.user_makes(), self.user_removes(), self.step_of_a_command(), }
     }
 
     action step_of_a_command(self) -> Project {

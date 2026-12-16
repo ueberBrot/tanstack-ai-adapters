@@ -31,12 +31,14 @@ import type { SandboxConfig } from "./options.ts";
 import { Platform } from "./platform.ts";
 import { removeRecorded, resumableRecord } from "./record.ts";
 import type { SandboxRecord } from "./record.ts";
+import { RulesRefused } from "./rules.ts";
 import type { Network, ProfileInput } from "./rules.ts";
 import { makeFolderWatch } from "./watch.ts";
 import {
   addedWriteFolders,
   canonicalPath,
   isWithin,
+  isWithinOnDisk,
   makeWorkspacePaths,
 } from "./workspace.ts";
 
@@ -49,6 +51,24 @@ class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
     return `${this.provider}: cannot set up the folders of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
   }
 }
+
+const refuseDenied = Effect.fnUntraced(function* checkDenied(
+  unreadable: readonly string[],
+  own: readonly string[]
+) {
+  const path = yield* Path.Path;
+  const platform = yield* Platform;
+
+  for (const denied of unreadable) {
+    const folder = own.find((at) => isWithinOnDisk(platform, path, denied, at));
+
+    if (folder !== undefined) {
+      yield* new RulesRefused({
+        message: `${platform.name}: ${JSON.stringify(denied)} in secrets.deny.files holds ${JSON.stringify(folder)}, a folder of the sandbox, so no command could use it: deny a folder further below, or choose another baseDir or dir`,
+      });
+    }
+  }
+});
 
 const prepareScript = [
   'target="$1"; link="$2"; shift 2',
@@ -287,6 +307,8 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     ];
 
     const own = [workspace, home, temp];
+
+    yield* refuseDenied(unreadable, own);
 
     const added = yield* addedWriteFolders(config.allowWrite, own);
 

@@ -136,6 +136,25 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
     );
   });
 
+  const userStep = Effect.gen(function* makeOrRemove() {
+    const isThere = yield* fs.exists(at);
+
+    if (!isThere) {
+      yield* fs.makeDirectory(at);
+    } else if (isOwned && (yield* fs.readDirectory(at)).length === 0) {
+      yield* fs.remove(`${at}/`);
+    } else {
+      return;
+    }
+
+    isOwned = !isThere;
+
+    trace.step(isThere ? "user_removes" : "user_makes", [], {
+      folder: yield* folder,
+      owned: isOwned,
+    });
+  });
+
   const deniedOf = (command: Command) =>
     command === "c2" && !isOwned ? `${denied}/below` : denied;
 
@@ -173,20 +192,18 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
           Effect.forkDetach
         );
 
-        yield* Deferred.await(isKept ? ending : letting);
+        yield* Deferred.await(letting);
 
-        yield* log("let_go", command, isKept ? "Idle" : "LetGo");
+        yield* log("let_go", command, "LetGo", { LetGo: isKept });
       });
 
-      if (!isKept) {
-        yield Effect.gen(function* removeFolder() {
-          yield* Deferred.succeed(goOn, true);
+      yield Effect.gen(function* removeFolder() {
+        yield* Deferred.succeed(goOn, true);
 
-          yield* Deferred.await(ending);
+        yield* Deferred.await(ending);
 
-          yield* log("release", command, "Idle");
-        });
-      }
+        yield* log("release", command, "Idle");
+      });
     }
   };
 
@@ -201,13 +218,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
 
   for (const [command, how] of steps) {
     if (how === "user") {
-      if (!(yield* fs.exists(at))) {
-        yield* fs.makeDirectory(at);
-
-        isOwned = true;
-
-        trace.step("user_makes", [], { folder: yield* folder, owned: true });
-      }
+      yield* userStep;
     } else if (how === "crash" && isBusy(command)) {
       yield* log("crash", command, "Crashed");
     } else if (phases.get(command) !== "Crashed") {
@@ -250,7 +261,7 @@ const take = (...taken: readonly Command[]) =>
 
 const crash = (command: Command) => [command, "crash"] as const;
 
-const userMakes = ["c1", "user"] as const;
+const user = ["c1", "user"] as const;
 
 describe.skipIf(!isLinux)(
   "the stand-in folders of commands against spec/sandbox-native-stand-ins.spock",
@@ -296,9 +307,17 @@ describe.skipIf(!isLinux)(
         name: "keeps the folder that the user makes after a command looked and before it has its hold",
         run: {
           owned: false,
-          steps: [...take("c1"), userMakes, ...take("c1", "c1", "c1")],
+          steps: [...take("c1"), user, ...take("c1", "c1", "c1")],
         },
         stands: true,
+      },
+      {
+        name: "leaves no folder when the user removes the empty folder after a command looked and before it has its hold",
+        run: {
+          owned: true,
+          steps: [...take("c1"), user, ...take("c1", "c1", "c1")],
+        },
+        stands: false,
       },
       {
         name: "keeps the folder that the user makes when another command removed the stand-in, and before this one does",
@@ -306,7 +325,7 @@ describe.skipIf(!isLinux)(
           owned: false,
           steps: [
             ...take("c1", "c1", "c1", "c3", "c3", "c3", "c1"),
-            userMakes,
+            user,
             ...take("c3"),
           ],
         },
@@ -350,6 +369,38 @@ describe.skipIf(!isLinux)(
         ),
       { arbitrary: { runs: 25 } }
     );
+
+    it("leaves nothing when the folder cannot be looked at after the hold was made", async () => {
+      const left = await Effect.runPromise(
+        Effect.gen(function* holdWithoutLook() {
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* makeProject(false);
+          const scope = yield* Scope.make();
+
+          let isLocked = true;
+
+          yield* Effect.ignore(
+            hold({ at: `${root}/${denied}`, keep: false }).pipe(
+              Scope.provide(scope),
+              Effect.provideService(FileSystem.FileSystem, {
+                ...fs,
+                lstat: (path) => fs.lstat(isLocked ? `${root}/missing` : path),
+              })
+            )
+          );
+
+          isLocked = false;
+
+          const held = yield* fs.readDirectory(root);
+
+          yield* Scope.close(scope, Exit.void);
+
+          return { held, left: yield* fs.readDirectory(root) };
+        }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
+      );
+
+      expect(left).toStrictEqual({ held: [denied], left: [] });
+    });
 
     it("leaves no folder of commands that run freely at the same time, and the user's empty folder", async () => {
       const left = await Effect.runPromise(

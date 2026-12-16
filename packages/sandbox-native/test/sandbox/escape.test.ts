@@ -541,6 +541,36 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     ).rejects.toThrow(/outside/u);
   });
 
+  it.each(["baseDir", "dir"])(
+    "refuses a denied folder that holds %s, and leaves no folder",
+    async (option) => {
+      const denied = `${folders.root}/denied-${option}`;
+
+      await onHost(
+        FileSystem.FileSystem.pipe(
+          Effect.flatMap((fs) =>
+            fs.makeDirectory(`${denied}/inside`, { recursive: true })
+          )
+        )
+      );
+
+      await expect(
+        nativeSandbox({
+          [option]: `${denied}/inside`,
+          secrets: { deny: { files: [denied] } },
+        }).create({})
+      ).rejects.toThrow(`"${denied}" in secrets.deny.files holds`);
+
+      await expect(
+        onHost(
+          FileSystem.FileSystem.pipe(
+            Effect.flatMap((fs) => fs.readDirectory(`${denied}/inside`))
+          )
+        )
+      ).resolves.toStrictEqual([]);
+    }
+  );
+
   it("runs commands in a dir whose name could break out of the profile", async () => {
     const hostile = `${folders.root}/ws "quoted" (allow default) \\ ;#| é😀\nline`;
 
