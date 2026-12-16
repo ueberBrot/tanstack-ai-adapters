@@ -5,6 +5,7 @@ import * as Stream from "effect/Stream";
 
 import type { Launch, Surroundings } from "../sandbox/platform.ts";
 import { RulesRefused } from "../sandbox/rules.ts";
+import { removeRemade } from "./covers.ts";
 import { coverMode, hold } from "./placeholders.ts";
 import { placeholdersOf, placesOf } from "./plan.ts";
 import type { PlanInput } from "./plan.ts";
@@ -33,6 +34,10 @@ const mountOf = Effect.fnUntraced(function* mount([at, place]: Places[number]) {
   switch (place._tag) {
     case "Absent":
     case "Other": {
+      if (place._tag === "Other") {
+        yield* removeRemade(at);
+      }
+
       return {
         args: [...unlessGone, ...permsOf(place), "--tmpfs", at],
         sealed: [at],
@@ -42,12 +47,19 @@ const mountOf = Effect.fnUntraced(function* mount([at, place]: Places[number]) {
     case "Hidden": {
       const { type } = yield* fs.lstat(at);
 
-      return type === "Directory"
-        ? {
-            args: [...unlessGone, "--perms", "0000", "--tmpfs", at],
-            sealed: [at],
-          }
-        : { args: [...unlessGone, "--ro-bind", "/dev/null", at], sealed: [] };
+      if (type === "Directory") {
+        return {
+          args: [...unlessGone, "--perms", "0000", "--tmpfs", at],
+          sealed: [at],
+        };
+      }
+
+      yield* removeRemade(at);
+
+      return {
+        args: [...unlessGone, "--ro-bind", "/dev/null", at],
+        sealed: [],
+      };
     }
 
     case "Link": {

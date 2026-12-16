@@ -1,0 +1,164 @@
+// The cover over one file that commands must not see, on Linux (packages/sandbox-native): a denied
+// file, a unix socket of a host program, or the folder of another sandbox in a folder that the
+// command may write.
+//
+// bubblewrap mounts over the path in two steps. The first one fails when nothing is there. The second
+// one makes what is missing. The owner can remove the file at any time, so also between the two, and
+// then bubblewrap makes an empty one on the host in its place: a left-over that stops a host program
+// from opening its socket there again. The command removes it when it ends.
+//
+// bubblewrap gives what it makes a mode that other programs do not give to an empty file of this
+// kind. The file can have looked like that before the command, and then it is the owner's.
+
+// The command that ends removes what bubblewrap made. False in a bug model.
+const CLEANS: Bool;
+// The command looks at the file before bubblewrap starts. False in a bug model.
+const LOOKS_BEFORE: Bool;
+
+type File =
+    | Missing
+    // The owner's file, and whether it looks like one that bubblewrap makes.
+    | Owned(Bool)
+    | Remade
+
+type Phase =
+    | Idle
+    // Whether the file looked like one that bubblewrap makes, before bubblewrap started.
+    | Looked(Bool)
+    // bubblewrap did the first step.
+    | Bound(Bool)
+    // bubblewrap did the second step, and the command runs.
+    | Covered(Bool)
+    | Ended(Bool)
+
+struct Cover {
+    file: File,
+    phase: Phase,
+    // Whether the owner has a file at the path.
+    owned: Bool,
+}
+
+impl Cover {
+    action init() -> Cover {
+        let alike = one_of({true, false});
+        Cover { file: Owned(alike), phase: Idle, owned: true }
+    }
+
+    fn looks_remade(self) -> Bool {
+        self.file == Remade || self.file == Owned(true)
+    }
+
+    action look(self) -> Cover {
+        require self.phase == Idle;
+        require self.file != Missing;
+        Self {
+            ..self,
+            phase: Looked(self.looks_remade()),
+        }
+    }
+
+    action owner_removes(self) -> Cover {
+        require self.owned;
+        Self {
+            ..self,
+            file: Missing,
+            owned: false,
+        }
+    }
+
+    // The owner's new file does not look like one of bubblewrap.
+    action owner_makes(self) -> Cover {
+        require self.file == Missing;
+        Self {
+            ..self,
+            file: Owned(false),
+            owned: true,
+        }
+    }
+
+    action bind(self) -> Cover {
+        require let Looked(alike) = self.phase;
+        require self.file != Missing;
+        Self {
+            ..self,
+            phase: Bound(alike),
+        }
+    }
+
+    // bubblewrap finds nothing in the first step, and the command does not start.
+    action fail(self) -> Cover {
+        require let Looked(alike) = self.phase;
+        require self.file == Missing;
+        Self {
+            ..self,
+            phase: Ended(alike),
+        }
+    }
+
+    action cover(self) -> Cover {
+        require let Bound(alike) = self.phase;
+        Self {
+            ..self,
+            file: if self.file == Missing { Remade } else { self.file },
+            phase: Covered(alike),
+        }
+    }
+
+    action end(self) -> Cover {
+        require let Covered(alike) = self.phase;
+        let goes = CLEANS && self.looks_remade() && !(LOOKS_BEFORE && alike);
+        Self {
+            ..self,
+            file: if goes { Missing } else { self.file },
+            phase: Ended(alike),
+        }
+    }
+
+    action next(self) -> Cover {
+        any {
+            self.look(),
+            self.owner_removes(),
+            self.owner_makes(),
+            self.bind(),
+            self.fail(),
+            self.cover(),
+            self.end(),
+        }
+    }
+
+    // Nothing that bubblewrap made stays. One case is left: the owner's file looked the same.
+    fn leaves_nothing(self) -> Bool {
+        self.phase == Ended(false) ==> self.file != Remade
+    }
+
+    fn keeps_the_owners_file(self) -> Bool {
+        self.owned ==> self.file == Owned(true) || self.file == Owned(false)
+    }
+}
+
+model covers {
+    const CLEANS = true;
+    const LOOKS_BEFORE = true;
+    init = Cover::init;
+    next = Cover::next;
+    invariants = [
+        Cover::leaves_nothing,
+        Cover::keeps_the_owners_file,
+    ];
+    // The command has ended and the owner keeps the file.
+    deadlock = false;
+}
+
+// The empty file stays on the host.
+model never_cleans {
+    ..covers;
+    const CLEANS = false;
+    expect = invariant(Cover::leaves_nothing);
+}
+
+// A command removes the owner's file that looks like one of bubblewrap.
+model cleans_blindly {
+    ..covers;
+    const LOOKS_BEFORE = false;
+    expect = invariant(Cover::keeps_the_owners_file);
+}
