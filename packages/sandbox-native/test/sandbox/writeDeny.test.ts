@@ -366,6 +366,40 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
     }
   });
 
+  it.each([
+    { name: "a relative entry", rule: ".sandboxes" },
+    { name: "a relative * entry", rule: ".sandboxes/*" },
+  ])(
+    "keeps the home and temp folder writable when $name of filesystem.denyWrite covers the folder of the sandboxes",
+    async ({ rule }) => {
+      const dir = `${root}/covered-${crypto.randomUUID()}`;
+
+      await writeHost({ [`${dir}/.sandboxes/other/file`]: "keep" });
+
+      const box = await nativeSandbox({
+        baseDir: `${dir}/.sandboxes`,
+        filesystem: { denyWrite: [rule] },
+        dir,
+      }).create({});
+
+      try {
+        const { stdout } = await box.process.exec(
+          'for at in "$HOME" "$TMPDIR" .sandboxes/other; do echo x > "$at/file" && echo written; done 2>/dev/null; cat .sandboxes/other/file'
+        );
+
+        expect(stdout).toBe("written\nwritten\nkeep");
+
+        await box.fs.write(`${box.id}/home/note`, "from fs");
+
+        await expect(box.fs.read(`${box.id}/home/note`)).resolves.toBe(
+          "from fs"
+        );
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
   it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link, where Linux tells case apart and changes a copy in the temp folder", async () => {
     const dir = `${root}/deny/dir`;
     const entry = `${root}/deny/entry`;

@@ -51,9 +51,13 @@ const opaque = new Set<string | undefined>(["Absent", "Hidden", "Other"]);
 
 const isOpaque = (place: Place | undefined) => opaque.has(place?._tag);
 
-const seal = (places: Places, at: string) => {
+const seal = (places: Places, at: string, except: readonly string[]) => {
   for (const [below, place] of places) {
-    if (isBelow(at, below) && place._tag === "Write") {
+    if (
+      isBelow(at, below) &&
+      place._tag === "Write" &&
+      !except.includes(below)
+    ) {
       places.set(below, { _tag: "Read" });
     }
   }
@@ -162,7 +166,7 @@ const deny = Effect.fnUntraced(function* denyPath(
   target: string,
   as: "Hidden" | "Read"
 ) {
-  const { places, roots, typeOf } = planner;
+  const { input, places, roots, typeOf } = planner;
   const found = yield* walkTo(typeOf, roots, target);
 
   if (found._tag === "Missing") {
@@ -174,7 +178,7 @@ const deny = Effect.fnUntraced(function* denyPath(
   }
 
   if (found._tag === "There") {
-    seal(places, found.at);
+    seal(places, found.at, input.writeDenied.except);
   }
 
   if (found._tag === "There" && as === "Hidden") {
