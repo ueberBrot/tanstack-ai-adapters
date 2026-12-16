@@ -59,7 +59,7 @@ describe("the list of blocked hosts", () => {
     [
       Schema.Array(
         Schema.Struct({ port: Port, reason: Schema.Literals(["a", "b"]) })
-      ).check(Schema.isMaxLength(80)),
+      ).check(Schema.isMinLength(40), Schema.isMaxLength(80)),
     ],
     ([requests]) => {
       let list: readonly Blocked[] = [];
