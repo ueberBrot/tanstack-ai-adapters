@@ -128,6 +128,30 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
     }
   });
 
+  it("keeps the folders above the socket of a host program in place, so that no later command reaches it by another path", async () => {
+    const dir = await visibleFolder();
+
+    await sh('mkdir -p "$1/run/deep"', [dir]);
+
+    const upstream = await startUpstream(`${dir}/run/deep/app.sock`, "host");
+
+    const box = await sandboxOf({ dir });
+
+    try {
+      await box.process.exec("mv run run2; mv run/deep run/deep2");
+
+      const { stdout } = await box.process.exec(
+        ["run/deep", "run2/deep", "run/deep2"]
+          .map((folder) => connectTo(`"${folder}/app.sock"`))
+          .join("; ")
+      );
+
+      expect(names(stdout)).toStrictEqual(["ECONNREFUSED", "ENOENT", "ENOENT"]);
+    } finally {
+      await upstream.close();
+    }
+  });
+
   it("shows a command only its own processes, and not the environment of the host", async () => {
     const box = await sandboxOf();
 

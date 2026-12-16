@@ -382,11 +382,11 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
     yield* deny(planner, target, "Hidden");
   }
 
-  yield* pinFoldersAbove(planner);
-
   if (input.everything) {
     yield* hideSockets(planner);
   }
+
+  yield* pinFoldersAbove(planner);
 
   return visible(places);
 });
