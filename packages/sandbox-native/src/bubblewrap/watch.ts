@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
-import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -9,7 +8,7 @@ import * as Stream from "effect/Stream";
 import { collectText } from "../sandbox/exitStatus.ts";
 import { startRetries } from "../sandbox/platform.ts";
 import { RulesRefused } from "../sandbox/rules.ts";
-import { awaitStart, launch } from "./launch.ts";
+import { awaitStart, canStartAgain, launch } from "./launch.ts";
 
 const watcher = `
 const fs = require("node:fs");
@@ -80,7 +79,7 @@ export const watchFolder = Effect.fnUntraced(function* watchInBubblewrap(
 ) {
   const handle = yield* Effect.retry(startWatcher(root, hostPath, hidden), {
     times: startRetries,
-    while: Predicate.isTagged("PlatformError"),
+    while: canStartAgain,
   });
 
   const ended = collectText(handle.stderr).pipe(

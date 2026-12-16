@@ -45,9 +45,12 @@ export const writeRecord = Effect.fnUntraced(function* write(
   const file = yield* fileOf(record.root);
   const encoded = yield* Schema.encodeEffect(RecordJson)(record);
 
-  yield* fs.writeFileString(`${file}.new`, encoded, { mode: 0o600 });
+  const written = `${file}.new`;
 
-  yield* fs.rename(`${file}.new`, file);
+  yield* fs.writeFileString(written, encoded, { mode: 0o600 }).pipe(
+    Effect.andThen(fs.rename(written, file)),
+    Effect.onError(() => Effect.ignore(fs.remove(written, { force: true })))
+  );
 });
 
 export const readRecord = Effect.fnUntraced(function* read(root: string) {

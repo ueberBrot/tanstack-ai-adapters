@@ -157,9 +157,9 @@ export const makeSandboxFs = (
     paths: readonly string[],
     { stderr }: FileResult
   ) {
-    if (fileTools.refused.test(stderr)) {
-      yield* Effect.all(paths.map(follow));
-    }
+    yield* Effect.all(paths.map(follow)).pipe(
+      Effect.catchTag("PlatformError", () => Effect.void)
+    );
 
     return yield* new FileOperationFailed({
       path: paths.join(" -> "),

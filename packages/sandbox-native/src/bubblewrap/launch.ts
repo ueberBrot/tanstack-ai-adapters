@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import { systemError } from "effect/PlatformError";
+import { isPlatformError, systemError } from "effect/PlatformError";
+import type { PlatformError } from "effect/PlatformError";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
@@ -109,6 +110,11 @@ export const awaitStart = Effect.fnUntraced(function* untilStarted(
     });
   }
 });
+
+export const canStartAgain = (error: PlatformError | RulesRefused) =>
+  isPlatformError(error) &&
+  error.reason.method !== "spawn" &&
+  error.reason.description?.startsWith("bwrap: execvp ") !== true;
 
 export interface LaunchInput {
   readonly extra?: readonly string[];

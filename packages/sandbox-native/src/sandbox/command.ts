@@ -1,9 +1,8 @@
-import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
@@ -78,6 +77,7 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
   settings: CommandSettings
 ) {
   const { commands, config } = runner;
+  const { canStartAgain } = yield* Platform;
 
   const cwd =
     settings.cwd === undefined
@@ -96,6 +96,9 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
 
   const launch = Effect.gen(function* launchOnce() {
     const commandScope = yield* Scope.fork(commands, "sequential");
+    const cleaned = yield* Deferred.make<boolean>();
+
+    yield* Scope.addFinalizer(commandScope, Deferred.succeed(cleaned, true));
 
     const launched = Effect.gen(function* launchInScope() {
       const {
@@ -117,22 +120,24 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
     return {
       ...(yield* launched.pipe(
         Scope.provide(commandScope),
-        Effect.onError((cause: Cause.Cause<unknown>) =>
-          Scope.close(commandScope, Exit.failCause(cause))
+        Effect.onExit((exit) =>
+          Exit.isFailure(exit) ? Scope.close(commandScope, exit) : Effect.void
         )
       )),
-      stop: Scope.close(commandScope, Exit.void),
+      stop: Scope.close(commandScope, Exit.void).pipe(
+        Effect.andThen(Deferred.await(cleaned))
+      ),
     };
   });
 
   const { handle, kill, stop } = yield* Effect.retry(launch, {
     times: startRetries,
-    while: Predicate.isTagged("PlatformError"),
+    while: canStartAgain,
   });
 
   const ending = yield* handle.exitStatus.pipe(
     Effect.exit,
-    Effect.andThen(stop),
+    Effect.ensuring(stop),
     Effect.forkIn(commands)
   );
 

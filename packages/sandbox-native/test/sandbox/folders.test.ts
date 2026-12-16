@@ -895,14 +895,18 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           Effect.gen(function* restoreWhileDirGoes() {
             const fs = yield* FileSystem.FileSystem;
 
-            const listDir = fs.readDirectory(`${root}/d1`);
+            const changedAt = fs
+              .stat(`${root}/d1`)
+              .pipe(
+                Effect.map(({ mtime }) => Option.getOrThrow(mtime).getTime())
+              );
 
-            const full = (yield* listDir).length;
+            const full = yield* changedAt;
 
-            yield* listDir.pipe(
+            yield* changedAt.pipe(
               Effect.repeat({
                 schedule: Schedule.spaced("1 millis"),
-                until: (names) => names.length < full,
+                until: (now) => now !== full,
               })
             );
 

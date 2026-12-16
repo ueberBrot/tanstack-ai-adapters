@@ -13,6 +13,7 @@ interface HostCase {
   readonly command: string;
   readonly options?: object;
   readonly runtime?: string;
+  readonly stateIn?: (folder: string) => string;
 }
 
 const inHost = async ({
@@ -20,6 +21,7 @@ const inHost = async ({
   command,
   options = {},
   runtime = process.execPath,
+  stateIn = (folder) => folder,
 }: HostCase) => {
   const state = await visibleFolder();
 
@@ -27,7 +29,7 @@ const inHost = async ({
 
   const output = await sh(
     `${as} env XDG_STATE_HOME="$1" HOST_OPTIONS="$2" HOST_COMMAND="$3" "$4" "$5"`,
-    [state, JSON.stringify(options), command, runtime, fixture]
+    [stateIn(state), JSON.stringify(options), command, runtime, fixture]
   );
 
   return {
@@ -46,6 +48,13 @@ const answer = (stdout: string) => ({
 
 const exists = async (path: string) =>
   (await sh('[ -e "$1" ] && echo yes', [path])) === "yes\n";
+
+const withSocketPathOf = (length: number) => (folder: string) => {
+  const rest = "/é/tanstack-ai-sandbox-native/proxy-XXXXXX/socket";
+  const missing = length - new TextEncoder().encode(folder + rest).length;
+
+  return `${folder}/é${"x".repeat(missing)}`;
+};
 
 const withoutNamespaces =
   "sudo -n unshare --user --map-root-user sh -c 'echo 0 > /proc/sys/user/max_user_namespaces && exec \"$@\"' sh";
@@ -74,6 +83,28 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
       } finally {
         await upstream.close();
       }
+    });
+
+    it("starts with a proxy socket as long as Linux allows, and refuses create() when the path is one byte longer", async () => {
+      const longest = await inHost({
+        command: "echo ran",
+        stateIn: withSocketPathOf(107),
+        runtime,
+      });
+
+      const tooLong = await inHost({
+        command: "echo ran",
+        stateIn: withSocketPathOf(108),
+        runtime,
+      });
+
+      expect(longest).toStrictEqual(answer("ran\n"));
+
+      expect(tooLong.stateLeft).toBe("");
+
+      expect(tooLong.output).toMatch(
+        /cannot listen on "\/var\/tmp\/[^"]+\/socket": the path has 108 bytes, and Linux allows 107 for a unix socket\. Set XDG_STATE_HOME to a shorter path/u
+      );
     });
 
     it("keeps the file that the user puts in place of a placeholder while a command runs", async () => {

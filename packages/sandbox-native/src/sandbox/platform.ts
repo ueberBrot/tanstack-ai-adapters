@@ -34,6 +34,7 @@ export const startRetries = 10;
 export class Platform extends Context.Service<
   Platform,
   {
+    readonly canStartAgain: (error: PlatformError | RulesRefused) => boolean;
     readonly check: Effect.Effect<
       void,
       NativeSandboxUnavailableError | PlatformError | RulesRefused
@@ -43,7 +44,6 @@ export class Platform extends Context.Service<
       rules: FileProfileInput
     ) => LaunchOf<readonly string[]>;
     readonly fileTools: {
-      readonly refused: RegExp;
       readonly rename: (from: string, to: string) => readonly string[];
       readonly stat: readonly string[];
     };
@@ -52,7 +52,11 @@ export class Platform extends Context.Service<
     ) => Effect.Effect<Option.Option<number>, PlatformError>;
     readonly identityOf: (info: FileSystem.File.Info) => Option.Option<string>;
     readonly ignoresCase: boolean;
-    readonly listener: Effect.Effect<Listener, PlatformError, Scope.Scope>;
+    readonly listener: Effect.Effect<
+      Listener,
+      PlatformError | RulesRefused,
+      Scope.Scope
+    >;
     readonly name: string;
     readonly prepare: (
       rules: ProfileInput

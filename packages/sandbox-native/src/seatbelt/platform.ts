@@ -31,6 +31,7 @@ export const layer = Layer.effect(
     );
 
     return Platform.of({
+      canStartAgain: () => false,
       check: fs
         .access(sandboxExec, { ok: true })
         .pipe(Effect.mapError(missingSandboxExec)),
@@ -50,7 +51,6 @@ export const layer = Layer.effect(
           from,
           to,
         ],
-        refused: /Operation not permitted/u,
         stat: ["stat", "-f", "0o%p %z", "--"],
       },
       groupOf: () => Effect.succeedNone,

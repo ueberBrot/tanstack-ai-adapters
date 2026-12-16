@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { readAll } from "../sandbox.test-utils.ts";
+import { onHost, readAll } from "../sandbox.test-utils.ts";
 import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
 
 const untilGo = (file: string, then: string) =>
@@ -70,6 +73,83 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
       during: true,
     });
   });
+
+  it.each<{
+    readonly end: (
+      box: SandboxHandle,
+      spawned: SpawnHandle,
+      controller: AbortController
+    ) => Promise<void>;
+    readonly ending: string;
+    readonly script: string;
+  }>([
+    {
+      end: async (box) => {
+        await box.fs.write("go", "");
+      },
+      ending: "an exit",
+      script: ":",
+    },
+    {
+      end: async (_box, { kill }) => {
+        await kill();
+      },
+      ending: "kill()",
+      script: "sleep 60",
+    },
+    {
+      end: async (_box, _spawned, controller) => {
+        controller.abort();
+
+        await Promise.resolve();
+      },
+      ending: "an abort",
+      script: "sleep 60",
+    },
+    {
+      end: async (box) => {
+        void box.destroy();
+
+        await Promise.resolve();
+      },
+      ending: "destroy()",
+      script: "sleep 60",
+    },
+  ])(
+    "is that the empty folder for a denied path is gone once wait() returns after $ending",
+    async ({ end, script }) => {
+      const dir = await visibleFolder();
+
+      const box = await sandboxOf({
+        filesystem: { denyWrite: [".vscode/settings.json"] },
+        dir,
+      });
+
+      const controller = new AbortController();
+
+      const spawned = await box.process.spawn(untilGo("go", script), {
+        signal: controller.signal,
+      });
+
+      await expect
+        .poll(async () => await exists(`${dir}/go.started`))
+        .toBe(true);
+
+      const ended = spawned.wait();
+
+      await end(box, spawned, controller);
+
+      await ended;
+
+      const left = await onHost(
+        FileSystem.FileSystem.pipe(
+          Effect.flatMap((fs) => fs.exists(`${dir}/.vscode`))
+        )
+      );
+
+      expect(left).toBeFalsy();
+    }
+  );
 
   it("is that every command has its own /tmp and loopback, while $TMPDIR stays", async () => {
     const box = await sandboxOf();

@@ -126,6 +126,12 @@ const typeIfThere = Effect.fnUntraced(function* typeOf(folder: string) {
   );
 });
 
+const isGone = (folder: string) =>
+  typeIfThere(folder).pipe(
+    Effect.map(Option.isNone),
+    Effect.orElseSucceed(() => false)
+  );
+
 const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
   const path = yield* Path.Path;
   const { home, root, temp } = yield* foldersOf(record.root, Option.none());
@@ -189,6 +195,10 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   const { disposable, own } = yield* assess(config, record);
 
   if (!own) {
+    if (yield* isGone(record.root)) {
+      yield* (yield* Platform).record.remove(record.root);
+    }
+
     return;
   }
 

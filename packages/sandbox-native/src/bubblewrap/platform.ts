@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import { collectText, exitCodeOf } from "../sandbox/exitStatus.ts";
 import { Platform, startRetries } from "../sandbox/platform.ts";
 import type { Launch, LaunchOf } from "../sandbox/platform.ts";
+import { RulesRefused } from "../sandbox/rules.ts";
 import type { FileProfileInput, ProfileInput } from "../sandbox/rules.ts";
 import type { Host } from "../sandbox/runtime.ts";
 import {
@@ -22,7 +23,13 @@ import {
   missingBubblewrap,
   singleExecutable,
 } from "./availability.ts";
-import { awaitStart, bwrap, launch, statusFds } from "./launch.ts";
+import {
+  awaitStart,
+  bwrap,
+  canStartAgain,
+  launch,
+  statusFds,
+} from "./launch.ts";
 import {
   readRecord,
   recordedRoots,
@@ -34,6 +41,10 @@ import { socketInside, throughRelay } from "./relay.ts";
 import { watchFolder } from "./watch.ts";
 
 export const name = "bubblewrap";
+
+const encoder = new TextEncoder();
+
+const socketPathLimit = 107;
 
 const hostPath = Config.String("PATH").pipe(
   Config.withDefault(""),
@@ -213,8 +224,6 @@ export const layer = Layer.effect(
       fileCommand: (rules) => (command, surroundings) =>
         onHost(launchFileCommand(rules, command, surroundings)),
       fileTools: {
-        refused:
-          /: (?:File exists|No such file or directory|Operation not permitted|Permission denied|Read-only file system)\n$/u,
         rename: (from, to) => [
           "/bin/sh",
           "-c",
@@ -248,7 +257,16 @@ export const layer = Layer.effect(
             prefix: "proxy-",
           });
 
-          return { _tag: "Unix", path: path.join(folder, "socket") } as const;
+          const socket = path.join(folder, "socket");
+          const { length } = encoder.encode(socket);
+
+          if (length > socketPathLimit) {
+            return yield* new RulesRefused({
+              message: `bubblewrap: the proxy cannot listen on ${JSON.stringify(socket)}: the path has ${length} bytes, and Linux allows ${socketPathLimit} for a unix socket. Set XDG_STATE_HOME to a shorter path`,
+            });
+          }
+
+          return { _tag: "Unix", path: socket } as const;
         })
       ),
       prepare: (rules) =>
@@ -277,6 +295,7 @@ export const layer = Layer.effect(
             })
           )
         ),
+      canStartAgain,
       groupOf,
       name,
     });
