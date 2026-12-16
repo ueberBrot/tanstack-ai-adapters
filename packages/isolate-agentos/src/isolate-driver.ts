@@ -63,10 +63,9 @@ const runTool = Effect.fnUntraced(function* runTool(
   bindings: ToolBindings,
   { args, name }: z.infer<typeof toolCallSchema>
 ) {
-  const binding = yield* Effect.fromOption(Record.get(bindings, name)).pipe(
-    Effect.mapError(
-      () => new ToolError({ cause: new Error(`Unknown tool: ${name}`) })
-    )
+  const binding = yield* Effect.fromOption(
+    Record.get(bindings, name),
+    () => new ToolError({ cause: new Error(`Unknown tool: ${name}`) })
   );
 
   const value = yield* Effect.tryPromise({

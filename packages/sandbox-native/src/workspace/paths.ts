@@ -165,13 +165,14 @@ export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
       return Effect.succeed(path.resolve(input));
     }
 
-    const relative =
+    const below =
       input === virtualRoot || input.startsWith(`${virtualRoot}/`)
-        ? input.slice(virtualRoot.length + 1)
-        : input.replace(/^\/+/u, "");
+        ? input.slice(virtualRoot.length)
+        : input;
 
-    return Effect.fromOption(path.resolveWithin(root, relative)).pipe(
-      Effect.mapError(() => new OutsideWorkspace({ path: input, provider }))
+    return Effect.fromOption(
+      path.resolveWithin(root, below.replace(/^\/+/u, "")),
+      () => new OutsideWorkspace({ path: input, provider })
     );
   };
 

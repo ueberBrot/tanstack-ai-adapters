@@ -54,10 +54,9 @@ export const readRecord = Effect.fnUntraced(function* read(root: string) {
 
   const record =
     exitCode === 0
-      ? yield* Schema.decodeUnknownEffect(RecordJson)(
-          stdout.replace(/\n$/u, ""),
-          { onExcessProperty: "error" }
-        ).pipe(Effect.option)
+      ? Schema.decodeUnknownOption(RecordJson)(stdout.replace(/\n$/u, ""), {
+          onExcessProperty: "error",
+        })
       : Option.none();
 
   return record.pipe(Option.filter(({ root: recorded }) => recorded === root));
