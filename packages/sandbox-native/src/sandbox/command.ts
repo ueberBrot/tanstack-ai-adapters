@@ -1,7 +1,6 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
@@ -124,24 +123,25 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
           Exit.isFailure(exit) ? Scope.close(commandScope, exit) : Effect.void
         )
       )),
+      ended: Deferred.await(cleaned),
       stop: Scope.close(commandScope, Exit.void).pipe(
         Effect.andThen(Deferred.await(cleaned))
       ),
     };
   });
 
-  const { handle, kill, stop } = yield* Effect.retry(launch, {
+  const { ended, handle, kill, stop } = yield* Effect.retry(launch, {
     times: startRetries,
     while: canStartAgain,
   });
 
-  const ending = yield* handle.exitStatus.pipe(
+  yield* handle.exitStatus.pipe(
     Effect.exit,
     Effect.ensuring(stop),
     Effect.forkIn(commands)
   );
 
-  return { ended: Fiber.await(ending), handle, kill, stop };
+  return { ended, handle, kill, stop };
 });
 
 export const shell = (script: string, args: readonly string[]) => [
