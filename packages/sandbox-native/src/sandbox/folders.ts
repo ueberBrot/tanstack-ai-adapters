@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { fileCommandRunner, shell } from "./fileCommand.ts";
+import { fileCommandRunner, shell } from "./command.ts";
 import { Platform } from "./platform.ts";
 import { withCanonicalParent } from "./workspace.ts";
 
@@ -47,14 +47,13 @@ export const folderIdentity = Effect.fnUntraced(function* identity(
   folder: string
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const { identityOf } = yield* Platform;
 
   const info = yield* Effect.option(fs.lstat(folder));
 
   return info.pipe(
     Option.filter(({ type }) => type === "Directory"),
-    Option.flatMap(({ dev, ino }) =>
-      ino.pipe(Option.map((inode) => `${dev}:${inode}`))
-    )
+    Option.flatMap(identityOf)
   );
 });
 

@@ -37,9 +37,13 @@
 // The provider keeps the ports of its last 64 closed channels bound; the models here never
 // close more channels than that.
 //
+// Under Bubblewrap a process that leaves its group ends with its command, because the command
+// has its own process namespace. So leave_group and the orphan actions happen only on macOS.
+//
 // A sandbox can be resumed after destroy(), also from a new process. The provider reads the
-// rights its creator gave it from a record in the sandbox's folder. No command may write
-// that record, or the resumed sandbox would get more rights than its creator gave it.
+// rights its creator gave it from a record, on macOS in the sandbox's folder, on Linux in a
+// folder of the user that no command sees. No command may write that record, or the resumed
+// sandbox would get more rights than its creator gave it.
 //
 // With dir or filesystem.allowWrite, commands write folders of the host. They may change any
 // file there except the paths that filesystem.denyWrite names, also through a rename of a
@@ -54,6 +58,13 @@
 // other provider resumes later. The provider denies writes to every folder named like a
 // sandbox folder below an entry, except the sandbox's own folders. The spec lets every entry
 // hold every other provider's baseDir.
+//
+// Seatbelt checks a path when a command uses it. Bubblewrap mounts the rules when a command
+// starts, so they cover what exists at that moment. While a command runs, another provider may
+// make a sandbox in a folder that the command writes, and that command can write it. Its record
+// stays out of reach. A model below shows that cost. The same holds for a file or a unix socket
+// that the host adds during a command; the spec assumes that the host adds none, and the README
+// names that limit.
 //
 // Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
 // enters it as a placeholder, and the proxy swaps the placeholder for the real value only
@@ -136,6 +147,9 @@ const PIN_REFUSED_BASE: Bool;
 // A command may replace another provider's baseDir with a link. No proxy or secret action reads
 // baseDir, so only the model base_folders turns this on, with one host, to keep both models small.
 const BASE_MOVES: Bool;
+// The rules of a command cover only what exists when it starts, as Bubblewrap's mounts do. Not a
+// bug, but how Linux works; its model shows what that costs.
+const RULES_AT_START: Bool;
 
 type Phase =
     | Absent
@@ -208,6 +222,8 @@ struct State {
     provider: Map<Box, Option<Prov>>,
     // A command of another sandbox wrote the sandbox's folder.
     #written_by_other: Map<Box, Bool>,
+    // The sandboxes that create() made while the sandbox's command ran, so its rules miss them.
+    made_since_start: Map<Box, Set<Box>>,
     // A command replaced the provider's baseDir with a link into a folder it writes.
     base_moved: Map<Prov, Bool>,
     // Which baseDirs were moved when create() of the sandbox began.
@@ -247,6 +263,7 @@ impl State {
             #denied_written: {b -> false for b: Box},
             provider: {b -> None for b: Box},
             #written_by_other: {b -> false for b: Box},
+            made_since_start: {b -> {} for b: Box},
             base_moved: {p -> false for p: Prov},
             moved_at_begin: {b -> {p -> false for p: Prov} for b: Box},
             pinned_moved: {p -> false for p: Prov},
@@ -316,6 +333,14 @@ impl State {
             secrets: self.secrets.update(b, secrets),
             env: self.env.update(b, environment(secrets)),
             provider: self.provider.update(b, Some(provider)),
+            made_since_start:
+                {
+                    c -> if RULES_AT_START && self.command[c] != Idle {
+                        self.made_since_start[c] | {b}
+                    } else {
+                        self.made_since_start[c]
+                    } for c: Box
+                },
         }
     }
 
@@ -558,9 +583,9 @@ impl State {
 
     // A command, or a process that left its group, writes the folder of sandbox `t` of another
     // provider through a filesystem.allowWrite entry that holds that provider's baseDir.
-    // Possible only in a bug model.
+    // Possible only in a bug model, or where the command's rules are older than `t`.
     action write_other_sandbox(self, b: Box, t: Box) -> State {
-        require OWN_BASE_ONLY;
+        require OWN_BASE_ONLY || t in self.made_since_start[b];
         require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
         require let Some(p) = self.provider[t];
         require self.provider[b] != Some(p);
@@ -589,6 +614,7 @@ impl State {
         Self {
             ..self,
             command: self.command.update(b, Idle),
+            made_since_start: self.made_since_start.update(b, {}),
         }
     }
 
@@ -606,6 +632,7 @@ impl State {
                 proxy: if STOP_ON_DESTROY { Stopped } else { self.proxy },
                 phase: self.phase.update(b, Destroyed),
                 command: self.command.update(b, Idle),
+                made_since_start: self.made_since_start.update(b, {}),
                 destroys,
             }
         } else {
@@ -860,6 +887,7 @@ model provider {
     const CHECK_BEFORE_MAKE = false;
     const PIN_REFUSED_BASE = false;
     const BASE_MOVES = false;
+    const RULES_AT_START = false;
     type Prov = {p1, p2};
     init = State::init;
     next = State::next;
@@ -1042,6 +1070,40 @@ model own_base_only {
     invariants = [State::sandboxes_written_only_by_their_own_commands];
     step_properties = [];
     expect = invariant(State::sandboxes_written_only_by_their_own_commands);
+}
+
+// Under Bubblewrap, a command that still runs writes the sandbox that another provider made after
+// the command started, in a folder that the command writes. A later command cannot.
+model rules_at_start {
+    ..provider;
+    const RULES_AT_START = true;
+    invariants = [State::sandboxes_written_only_by_their_own_commands];
+    step_properties = [];
+    expect = invariant(State::sandboxes_written_only_by_their_own_commands);
+}
+
+// What still holds under Bubblewrap: everything but the one invariant that rules_at_start breaks.
+// One host keeps the model small.
+model rules_at_start_otherwise {
+    ..provider;
+    type Host = {h1};
+    const RULES_AT_START = true;
+    invariants = [
+        State::proxy_up_while_commands_run,
+        State::proxy_up_while_live,
+        State::destroyed_runs_nothing,
+        State::reaches_only_its_allow_list,
+        State::no_real_secret_in_env,
+        State::real_secret_only_to_its_hosts,
+        State::rights_only_from_its_creator,
+        State::denied_paths_unchanged,
+        State::refuses_only_a_moved_base,
+        State::no_host_program_reached,
+    ];
+    symmetry = [
+        Box,
+        Prov,
+    ];
 }
 
 // Commands replace the baseDir of other providers with links, and the user puts them back.

@@ -5,16 +5,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
+import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import {
   inSequence,
   leaveTheGroup,
   onHost,
   stopProcess,
   untilTestEnds,
-} from "../seatbelt.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
+} from "../sandbox.test-utils.ts";
 
 const parts = 4;
 
@@ -95,7 +93,7 @@ const swapperBox = async (folders: RaceFolders) =>
     Effect.acquireRelease(
       Effect.promise(
         async () =>
-          await seatbeltSandbox({
+          await nativeSandbox({
             secrets: { deny: { files: [folders.secrets] } },
           }).create({})
       ),
@@ -132,7 +130,7 @@ const raceOnce = async (box: SandboxHandle, index: number) => {
   };
 };
 
-describe.skipIf(!onMacos)(
+describe.skipIf(!isSupported)(
   "host file access while a command swaps symbolic links",
   () => {
     it.for(partNumbers(parts))(
@@ -243,7 +241,7 @@ describe.skipIf(!onMacos)(
       const folders = await untilTestEnds(raceFolders);
 
       const victim = `${folders.root}/victim`;
-      const provider = seatbeltSandbox({ baseDir: `${folders.root}/boxes` });
+      const provider = nativeSandbox({ baseDir: `${folders.root}/boxes` });
 
       const trials = await Promise.all(
         Array.from({ length: swapTrials }, async (_trialSlot, trial) => {
@@ -268,7 +266,7 @@ describe.skipIf(!onMacos)(
 
           const box = await provider.create({});
 
-          const pid = await leaveTheGroup(
+          const pids = await leaveTheGroup(
             box,
             swapWithLinksAfterDestroy(`${victim}/${trial}`)
           );
@@ -279,7 +277,9 @@ describe.skipIf(!onMacos)(
 
           await pause(50);
 
-          stopProcess(pid);
+          for (const pid of pids) {
+            stopProcess(pid);
+          }
 
           const left = await onHost(
             Effect.gen(function* countVictim() {

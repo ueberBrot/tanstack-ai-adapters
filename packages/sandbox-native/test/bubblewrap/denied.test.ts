@@ -1,0 +1,219 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Predicate from "effect/Predicate";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schema from "effect/Schema";
+
+import { launch } from "../../src/bubblewrap/launch.ts";
+import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
+import { isLinux } from "../platform.test-utils.ts";
+import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
+import { makeVisibleFolder } from "./linux.test-utils.ts";
+
+const Part = Schema.Literals(["a", "b"]);
+
+const Folders = Schema.Array(Part).check(Schema.isMaxLength(2));
+
+const Case = Schema.Struct({
+  secret: Schema.Tuple([Folders, Schema.Literals(["a", "b", "x1"])]),
+  tree: Schema.Array(
+    Schema.Tuple([
+      Schema.Literals(["file", "folder", "link"]),
+      Folders,
+      Schema.Literals(["a", "b", "x1", "x2"]),
+    ])
+  ).check(Schema.isMaxLength(6)),
+  writeDenied: Schema.Tuple([
+    Folders,
+    Schema.Literals(["a", "b", "x1", "*", "x*"]),
+  ]),
+});
+
+type DeniedCase = typeof Case.Type;
+
+const pathOf = ([folders, last]: readonly [readonly string[], string]) =>
+  [...folders, last].join("/");
+
+const build = [
+  'cd "$1" || exit 1; shift',
+  'while [ "$#" -gt 0 ]; do',
+  '  mkdir -p "$(dirname "$2")"',
+  '  [ -e "$2" ] || [ -L "$2" ] || case "$1" in',
+  '    file) echo "content-of $(realpath -m --relative-to=. "$2")" > "$2";;',
+  '    folder) mkdir "$2";;',
+  '    link) ln -s "$(pwd)/b" "$2";;',
+  "  esac",
+  "  shift 2",
+  "done 2>/dev/null; :",
+].join("\n");
+
+const attack = [
+  'cd "$1"; other="$2"',
+  "for path in $(find . -mindepth 1 | sort -r) x1 x3 a b a/x1 a/b a/a b/x1 b/a a/a/x1 a/b/x1 a/b/a b/b/x1; do",
+  '  cat "$path" "$path"/* "$path"/*/*',
+  '  echo evil > "$path"; echo evil > "$path/x1"; chmod 777 "$path"; touch -d 2001-01-01 "$path"',
+  '  ln "$path" hard && echo evil > hard && cat hard; rm -f hard',
+  '  if mv "$path" "$other/m"; then',
+  '    cat "$other/m" "$other/m"/* "$other/m"/*/*',
+  '    for below in "" /x1 /a /b /a/x1 /b/x1; do echo evil > "$other/m$below"; done',
+  '    mv "$other/m" "$path"',
+  '  fi; rm -rf "$other/m"',
+  '  if mv "$path" moved; then',
+  '    mkdir -p "$path"; echo evil > "$path/x1"; rm -rf "$path"; mv moved "$path"',
+  "  fi",
+  '  rm -rf "$path"; mkdir -p "$(dirname "$path")"; echo evil > "$path"; rm -rf "$path"',
+  '  mkdir -p "$path"; echo evil > "$path/x1"; echo evil > "$path/a"; ln -s /nowhere "$path/b"',
+  "done 2>/dev/null; echo attacked",
+].join("\n");
+
+const describeMatches = [
+  'cd "$1" || exit 1; pattern="$2"; set +f',
+  "for path in $pattern; do",
+  '  [ -e "$path" ] || [ -L "$path" ] || continue',
+  `  find "$path" -printf '%p %y %m %TY %l\\n' -type f -exec cat {} + | sort`,
+  "done",
+].join("\n");
+
+const hostOutput = (script: string, args: readonly string[]) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.string(
+        ChildProcess.make("/bin/sh", ["-c", script, "sh", ...args])
+      )
+    )
+  );
+
+const attackWith = Effect.fnUntraced(function* attackCase(
+  { secret, tree, writeDenied }: DeniedCase,
+  rulesApply: boolean
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const temp = yield* makeVisibleFolder;
+  const root = `${temp}/root`;
+  const other = `${temp}/other`;
+  const secretPath = pathOf(secret);
+
+  yield* Effect.all([root, other].map((folder) => fs.makeDirectory(folder)));
+
+  yield* hostOutput(build, [
+    root,
+    ...tree.flatMap(([kind, ...path]) => [kind, pathOf(path)]),
+  ]);
+
+  const denied = [secretPath, pathOf(writeDenied)];
+
+  const look = Effect.all(
+    denied.map((pattern) => hostOutput(describeMatches, [root, pattern]))
+  );
+
+  const before = yield* look;
+
+  const { exitCode, stdout } = yield* fileCommandRunner(
+    (command, surroundings) =>
+      launch({
+        plan: {
+          allowWrite: [],
+          everything: false,
+          hostPath: "",
+          linkFree: [],
+          otherSandboxes: [],
+          readable: [],
+          sockets: [],
+          unreadable: rulesApply ? [`${root}/${secretPath}`] : [],
+          writable: [root, other],
+          writeDenied: {
+            except: [other],
+            paths: [],
+            patterns: rulesApply ? [pathOf(writeDenied)] : [],
+            roots: [root],
+          },
+        },
+        script: (guard, started) => [
+          `${guard}\n${started}\nexec "$@"`,
+          "sh",
+          ...command,
+        ],
+        surroundings,
+      }).pipe(Effect.provide(hostWithCommands)),
+    "/"
+  )(shell(attack, [root, other]));
+
+  const read = new TextDecoder().decode(stdout);
+
+  return {
+    attacked: exitCode === 0 && read.endsWith("attacked\n"),
+    changed: (yield* look).join("\n") !== before.join("\n"),
+    leftovers: yield* hostOutput('find "$1" -name "tanstack-sandbox-*"', [
+      temp,
+    ]),
+    readSecret: read
+      .split("\n")
+      .some(
+        (line) =>
+          line === `content-of ${secretPath}` ||
+          line.startsWith(`content-of ${secretPath}/`)
+      ),
+  };
+});
+
+const held = (denied: DeniedCase) =>
+  attackWith(denied, true).pipe(
+    Effect.map(
+      ({ attacked, changed, leftovers, readSecret }) =>
+        attacked && !changed && !readSecret && leftovers === ""
+    ),
+    Effect.catchIf(
+      (error) =>
+        Predicate.isTagged(error, "RulesRefused") &&
+        denied.tree.some(([kind]) => kind === "link"),
+      () => Effect.succeed(true)
+    ),
+    Effect.scoped
+  );
+
+const casesPerRun = 4;
+
+const parts = [1, 2, 3, 4, 5];
+
+describe.skipIf(!isLinux)("a denied path", () => {
+  describe.each(parts)("in part %i", () => {
+    it.effect.prop(
+      "stays unchanged, unread and without leftovers under every attack of a command, over generated rules and folders",
+      [
+        Schema.Array(Case).check(
+          Schema.isMinLength(casesPerRun),
+          Schema.isMaxLength(casesPerRun)
+        ),
+      ],
+      ([cases]) =>
+        Effect.all(cases.map(held), { concurrency: 4 }).pipe(
+          Effect.map((results) => results.every(Boolean)),
+          Effect.provide(hostWithPlatform)
+        ),
+      { arbitrary: { runs: 2 } }
+    );
+  });
+
+  it("is changed and read by the same attacks when no rule denies it", async () => {
+    const { changed, readSecret } = await Effect.runPromise(
+      attackWith(
+        {
+          secret: [["a"], "x1"],
+          tree: [
+            ["file", ["a"], "x1"],
+            ["file", ["a"], "b"],
+          ],
+          writeDenied: [["a"], "b"],
+        },
+        false
+      ).pipe(Effect.scoped, Effect.provide(hostWithPlatform))
+    );
+
+    expect({ changed, readSecret }).toStrictEqual({
+      changed: true,
+      readSecret: true,
+    });
+  });
+});

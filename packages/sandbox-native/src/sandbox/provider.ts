@@ -15,7 +15,7 @@ import type { BaseFolder } from "./baseFolder.ts";
 import { acceptBridges } from "./bridges.ts";
 import { capabilitiesOf, makeHandle } from "./handle.ts";
 import { oneAtATime } from "./locks.ts";
-import type { SeatbeltConfig } from "./options.ts";
+import type { SandboxConfig } from "./options.ts";
 import { startRuntime } from "./runtime.ts";
 import type { PlatformLayer } from "./runtime.ts";
 import {
@@ -43,7 +43,7 @@ const isDenied = (
 
 const createSandbox = Effect.fnUntraced(function* createWithSharedProxy(
   provider: string,
-  config: SeatbeltConfig,
+  config: SandboxConfig,
   base: BaseFolder,
   input: SandboxCreateInput
 ) {
@@ -61,7 +61,7 @@ const createSandbox = Effect.fnUntraced(function* createWithSharedProxy(
 });
 
 const reopenSandbox = Effect.fnUntraced(function* reopenWithSharedProxy(
-  config: SeatbeltConfig,
+  config: SandboxConfig,
   base: BaseFolder,
   id: string
 ) {
@@ -80,7 +80,7 @@ interface Live {
 export const makeProvider = (
   provider: string,
   platform: PlatformLayer,
-  config: SeatbeltConfig
+  config: SandboxConfig
 ) => {
   const base = pinnedBaseFolder(config);
 

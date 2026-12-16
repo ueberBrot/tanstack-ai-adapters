@@ -3,7 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
+import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
@@ -11,19 +11,17 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import type { WorkspacePaths } from "./files.ts";
+import { Platform } from "./platform.ts";
 
 const watchRecursively = (root: string) =>
   Effect.gen(function* startWatching() {
-    const fs = yield* FileSystem.FileSystem;
+    const platform = yield* Platform;
     const events = yield* PubSub.unbounded<FileSystem.WatchEvent>();
     const ready = yield* Deferred.make<boolean>();
 
-    const watching = yield* fs
-      .watch(root, {
-        onReady: () => {
-          Deferred.doneUnsafe(ready, Effect.succeed(true));
-        },
-        recursive: true,
+    const watching = yield* platform
+      .watch(root, () => {
+        Deferred.doneUnsafe(ready, Effect.succeed(true));
       })
       .pipe(
         Stream.runForEach((event) => PubSub.publish(events, event)),

@@ -39,13 +39,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
       - *checkout
       - *setup
       - run: pnpm runtime set bun 1.4.5 --global
+      # The tests also start Node.js as other users, and it lies in the home folder of this one.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap
+          chmod o+x "$HOME"
+      # The errors of hosts that cannot run the sandbox: a default Docker container, and Ubuntu
+      # 24.04, whose AppArmor needs the fix that the error names. Ubuntu 26.04 needs no fix.
+      - if: matrix.os == 'ubuntu-24.04'
+        env:
+          HOST: packages/sandbox-native/test/fixtures/bubblewrapHost.ts
+        run: |
+          docker run --rm -v "$PWD:/work:ro" -w /work node:24-trixie-slim sh -c \
+            "(apt-get update && apt-get install -y bubblewrap) >&2 && node $HOST" > "$RUNNER_TEMP/docker.json"
+          jq -e '.reason == "blocked-user-namespaces" and (.message | contains("--security-opt"))' "$RUNNER_TEMP/docker.json"
+          node "$HOST" | tee "$RUNNER_TEMP/apparmor.json"
+          jq -e '.reason == "blocked-user-namespaces"' "$RUNNER_TEMP/apparmor.json"
+          jq -er .fixCommand "$RUNNER_TEMP/apparmor.json" | sh -ex
+          node "$HOST" | jq -e '.exitCode == 0'
       - run: pnpm exec vp test
         env:
           SLOW: 1

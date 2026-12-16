@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 
 import { collectText, exitCodeOf, signalWithNumber } from "./exitStatus.ts";
 import { makeSandboxFs, requireExisting } from "./files.ts";
-import type { SeatbeltConfig } from "./options.ts";
+import type { SandboxConfig } from "./options.ts";
 import { runWith } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
@@ -35,7 +35,7 @@ const toSignal = (signal: NodeJS.Signals | number | undefined) => {
 
 const encoder = new TextEncoder();
 
-export const capabilitiesOf = (config: SeatbeltConfig) =>
+export const capabilitiesOf = (config: SandboxConfig) =>
   ({
     backgroundProcesses: true,
     durableFilesystem: !config.removeOnDestroy,
@@ -51,7 +51,7 @@ export const capabilitiesOf = (config: SeatbeltConfig) =>
   }) satisfies SandboxCapabilities;
 
 export interface HandleInput {
-  readonly config: SeatbeltConfig;
+  readonly config: SandboxConfig;
   readonly createEnv: Readonly<Record<string, string>>;
   readonly destroy: () => Promise<void>;
   readonly isLive: () => boolean;
@@ -90,7 +90,7 @@ export const makeHandle = ({
 
     return await run(
       Effect.gen(function* execCommand() {
-        const { handle, stop } = yield* sandbox.start(command, {
+        const { ended, handle, stop } = yield* sandbox.start(command, {
           ...settingsOf(options),
           stdin: "ignore",
         });
@@ -102,7 +102,10 @@ export const makeHandle = ({
             stdout: collectText(handle.stdout),
           },
           { concurrency: "unbounded" }
-        ).pipe(Effect.onInterrupt(() => stop));
+        ).pipe(
+          Effect.tap(ended),
+          Effect.onInterrupt(() => stop)
+        );
       }),
       options?.signal
     );
@@ -115,7 +118,7 @@ export const makeHandle = ({
 
     const input = await run(Queue.unbounded<Uint8Array, Cause.Done>(), abort);
 
-    const { handle, stop } = await run(
+    const { ended, handle, kill, stop } = await run(
       sandbox.start(command, {
         ...settingsOf(options),
         stdin: Stream.fromQueue(input),
@@ -145,7 +148,7 @@ export const makeHandle = ({
 
     return {
       kill: async (signal) => {
-        runtime.runFork(handle.kill({ killSignal: toSignal(signal) }));
+        runtime.runFork(kill(toSignal(signal)));
 
         await Promise.resolve();
       },
@@ -161,7 +164,9 @@ export const makeHandle = ({
       },
       stdout: Stream.toAsyncIterable(Stream.decodeText(handle.stdout)),
       wait: async () =>
-        await run(handle.exitStatus.pipe(Effect.map(exitCodeOf))),
+        await run(
+          handle.exitStatus.pipe(Effect.map(exitCodeOf), Effect.tap(ended))
+        ),
     } satisfies SpawnHandle;
   };
 
@@ -170,6 +175,7 @@ export const makeHandle = ({
   const fs = makeSandboxFs(
     sandbox.paths,
     sandbox.file,
+    sandbox.fileTools,
     async (effect, signal) => {
       ensureLive();
 
@@ -184,7 +190,7 @@ export const makeHandle = ({
 
     const { stop } = await run(
       sandbox.paths.follow(path).pipe(
-        Effect.flatMap(requireExisting(sandbox.file, path)),
+        Effect.flatMap(requireExisting(sandbox.file.read, path)),
         Effect.flatMap((folder) =>
           sandbox.watch(folder, (event) => {
             onEvent({

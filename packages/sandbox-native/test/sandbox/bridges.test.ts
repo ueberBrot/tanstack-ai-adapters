@@ -7,9 +7,7 @@ import {
   acceptBridges,
   runBridgeProvisioner,
 } from "../../src/sandbox/bridges.ts";
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-
-const onMacos = process.platform === "darwin";
+import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
 
 const options = { provider: "seatbelt", threadId: "bridges" };
 
@@ -19,10 +17,10 @@ const listeners = () =>
     .filter((resource) => resource === "TCPServerWrap").length;
 
 describe("the tool bridge of a run", () => {
-  it.skipIf(!onMacos)(
+  it.skipIf(!isSupported)(
     "keeps the port of a later bridge open when an earlier bridge on it closes a second time",
     async () => {
-      const sandbox = await seatbeltSandbox().create({});
+      const sandbox = await nativeSandbox().create({});
 
       try {
         const run = { capabilities: new CapabilityRegistry() };

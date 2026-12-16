@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import type { SeatbeltConfig } from "./options.ts";
+import type { SandboxConfig } from "./options.ts";
 import { Platform } from "./platform.ts";
 import { canonicalPath, isWithinOnDisk } from "./workspace.ts";
 
@@ -18,7 +18,7 @@ class BaseFolderInDir extends Data.TaggedError("BaseFolderInDir")<{
 }
 
 export const outsideRemovedDir = Effect.fnUntraced(function* checkBase(
-  config: SeatbeltConfig,
+  config: SandboxConfig,
   base: string
 ) {
   const path = yield* Path.Path;
@@ -29,10 +29,11 @@ export const outsideRemovedDir = Effect.fnUntraced(function* checkBase(
   }
 
   const dir = removed.value;
+  const platform = yield* Platform;
 
-  if (isWithinOnDisk(path, yield* canonicalPath(dir), base)) {
+  if (isWithinOnDisk(platform, path, yield* canonicalPath(dir), base)) {
     return yield* new BaseFolderInDir({
-      provider: (yield* Platform).name,
+      provider: platform.name,
       base,
       dir,
     });

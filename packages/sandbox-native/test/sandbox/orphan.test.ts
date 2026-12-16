@@ -5,17 +5,16 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
+import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import {
   hostWithCommands,
   isRunning,
   leaveTheGroup,
   onHost,
+  processId,
   startUpstream,
   stopWhenTestEnds,
-} from "../seatbelt.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
+} from "../sandbox.test-utils.ts";
 
 const throughProxy = (host: string, port: string) =>
   `curl -s -o /dev/null -w '%{http_code}' --max-time 3 -x http://${host}:${port} http://example.invalid/`;
@@ -59,7 +58,7 @@ const runTimedOutFixture = async (pidFile: string) =>
     }).pipe(Effect.provide(hostWithCommands))
   );
 
-describe.skipIf(!onMacos)("a process that leaves its group", () => {
+describe.skipIf(!isSupported)("a process that leaves its group", () => {
   let kept = "";
 
   beforeAll(async () => {
@@ -84,8 +83,8 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
     );
   });
 
-  it("leaves the port of its closed channel to no other listener, over IPv4 or IPv6", async () => {
-    const box = await seatbeltSandbox({
+  it("leaves the port of its closed channel to no other listener, over IPv4 or IPv6, and on Linux ended with its command", async () => {
+    const box = await nativeSandbox({
       network: { allow: ["127.0.0.1"] },
       dir: kept,
     }).create({});
@@ -122,9 +121,13 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
     );
 
     try {
+      if (isLinux) {
+        await Effect.runPromise(Effect.sleep("500 millis"));
+      }
+
       await expect
         .poll(async () => await readHostFile(`${kept}/steal-finished.txt`))
-        .toBe("done\n");
+        .toBe(isLinux ? "" : "done\n");
 
       expect({
         reached: v6.seen() + (v4?.seen() ?? 0),
@@ -133,9 +136,9 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
         viaV6: await readHostFile(`${kept}/steal-v6.txt`),
       }).toStrictEqual({
         reached: 0,
-        v4Taken: false,
-        viaV4: "000",
-        viaV6: "000",
+        v4Taken: isLinux,
+        viaV4: isLinux ? "" : "000",
+        viaV6: isLinux ? "" : "000",
       });
     } finally {
       await v4?.close();
@@ -155,11 +158,17 @@ describe.skipIf(!onMacos)("a process that leaves its group", () => {
     }, 60_000);
 
     it("stops when the test that started it runs past its time limit", async () => {
-      const pid = await stopWhenTestEnds(readHostFile(pidFile));
+      const pids = await stopWhenTestEnds(
+        readHostFile(pidFile).then((text) =>
+          text.split(" ").filter(Boolean).map(processId)
+        )
+      );
+
+      expect(pids).toHaveLength(isLinux ? 0 : 1);
 
       expect(output).toContain("Test timed out in 100ms");
 
-      await expect.poll(() => isRunning(pid)).toBeFalsy();
+      await expect.poll(() => pids.filter(isRunning)).toStrictEqual([]);
     });
   });
 });

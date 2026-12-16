@@ -1,0 +1,349 @@
+// The start of one command under bubblewrap, and what is left of it when the host process gets
+// SIGKILL in the middle, or stops the start itself (packages/sandbox-native).
+//
+// The host starts the outer bwrap process. That one starts the init process of the sandbox, and
+// init starts the script that runs the command, through a relay when the command has network.
+// `--die-with-parent` makes the system end a process with its parent, but only from the moment in
+// which the process asks for it. The end of a parent is one signal, and a process that asks later
+// never gets it. The outer process asks before it lets init go on. Init asks after it started the
+// script. So a host that dies in between takes the outer process with it and leaves init and the
+// command.
+//
+// The script closes the gap. It waits until init has asked, tells the host that it started, and
+// runs the command only when the host answers. Without an answer it ends all processes of the
+// sandbox. That the host can still be written to is not enough: the system signals the children of
+// a host when its main thread ends, and its other threads can keep its files open a little longer.
+//
+// A host that lives can stop the start too, for an abort or for destroy(). It ends the outer
+// process, so it opens the same gap. It kills the outer process and init together while they share
+// a process group, and closes the way of the answer, so that a script outside of that group ends.
+
+// The script waits for init. False only in a bug model.
+const WAITS: Bool;
+// The script waits for the answer of the host. False only in a bug model.
+const ASKS: Bool;
+// The script that gets no answer ends the relay too. False only in a bug model.
+const ENDS_ALL: Bool;
+// The host that stops a start gives no answer any more. False only in a bug model.
+const STAYS_SILENT: Bool;
+// The host that stops a start closes the way of the answer. False only in a bug model.
+const HANGS_UP: Bool;
+
+type Process =
+    | Starting
+    // The process gets the signal when its parent ends.
+    | Bound
+    | Gone
+
+type Script =
+    | NotYet
+    | Checking
+    // The script told the host that it started, and waits for the answer.
+    | Asking
+    // The command runs.
+    | Running
+    | Ended
+
+struct Start {
+    // Whether the host lives. A host that got SIGKILL does nothing more.
+    host: Bool,
+    // Whether the files of the host are still open.
+    open: Bool,
+    // Whether the system signalled the children of the host.
+    signalled: Bool,
+    // Whether the host stopped the start.
+    stopped: Bool,
+    outer: Process,
+    // Whether the outer process told init to go on.
+    let_go: Bool,
+    init: Process,
+    script: Script,
+    relay: Bool,
+}
+
+impl Start {
+    action init() -> Start {
+        Start {
+            host: true,
+            open: true,
+            signalled: false,
+            stopped: false,
+            outer: Starting,
+            let_go: false,
+            init: Starting,
+            script: NotYet,
+            relay: false,
+        }
+    }
+
+    action kill_host(self) -> Start {
+        require self.host;
+        Self {
+            ..self,
+            host: false,
+        }
+    }
+
+    action close_files(self) -> Start {
+        require !self.host;
+        require self.open;
+        Self {
+            ..self,
+            open: false,
+        }
+    }
+
+    // The outer process ends. Init gets the signal when it is bound, and every process of the
+    // sandbox ends with init.
+    fn without_outer(self) -> Start {
+        if self.init == Bound {
+            Self {
+                ..self,
+                outer: Gone,
+                init: Gone,
+                script: Ended,
+                relay: false,
+            }
+        } else {
+            Self {
+                ..self,
+                outer: Gone,
+            }
+        }
+    }
+
+    // The main thread of the host is gone, and the outer process gets the signal when it is bound.
+    action signal(self) -> Start {
+        require !self.host;
+        require !self.signalled;
+        let signalled = Self {
+            ..self,
+            signalled: true,
+        };
+        if self.outer == Bound { signalled.without_outer() } else { signalled }
+    }
+
+    // The host ends the outer process. Init ends with it as long as it is in the same process group,
+    // which it leaves at some time after `let_init_go` and before `start_script`.
+    action stop(self) -> Start {
+        require self.host;
+        require !self.stopped;
+        let stopped = Self {
+            ..self,
+            stopped: true,
+        };
+        let is_alone = one_of({self.script != NotYet, self.let_go});
+        if is_alone {
+            stopped.without_outer()
+        } else {
+            Self {
+                ..stopped,
+                outer: Gone,
+                init: Gone,
+                script: Ended,
+                relay: false,
+            }
+        }
+    }
+
+    action bind_outer(self) -> Start {
+        require self.outer == Starting;
+        Self {
+            ..self,
+            outer: Bound,
+        }
+    }
+
+    // The outer process writes the id of init to the host, and lets init go on.
+    action let_init_go(self) -> Start {
+        require self.outer == Bound;
+        require self.open;
+        require !self.let_go;
+        Self {
+            ..self,
+            let_go: true,
+        }
+    }
+
+    // The outer process cannot write to the host, and ends.
+    action fail_outer(self) -> Start {
+        require self.outer == Bound;
+        require !self.open;
+        require !self.let_go;
+        self.without_outer()
+    }
+
+    // Init starts the script, and the script its relay.
+    action start_script(self) -> Start {
+        require self.let_go;
+        require self.script == NotYet;
+        Self {
+            ..self,
+            script: Checking,
+            relay: true,
+        }
+    }
+
+    action bind_init(self) -> Start {
+        require self.script != NotYet;
+        require self.init == Starting;
+        Self {
+            ..self,
+            init: Bound,
+        }
+    }
+
+    // The script tells the host that it started.
+    action say(self) -> Start {
+        require self.script == Checking;
+        require WAITS ==> self.init == Bound;
+        Self {
+            ..self,
+            script: if ASKS || !self.open { Asking } else { Running },
+        }
+    }
+
+    action answer(self) -> Start {
+        require self.script == Asking;
+        require self.host;
+        require STAYS_SILENT ==> !self.stopped;
+        Self {
+            ..self,
+            script: Running,
+        }
+    }
+
+    // The way of the answer is closed, so no answer comes.
+    action give_up(self) -> Start {
+        require self.script == Asking;
+        require !self.open || (HANGS_UP && self.stopped);
+        Self {
+            ..self,
+            script: Ended,
+            relay: self.relay && !ENDS_ALL,
+        }
+    }
+
+    // Init ends when no other process is left in the sandbox.
+    action end_init(self) -> Start {
+        require self.init == Bound;
+        require self.script == Ended;
+        require !self.relay;
+        Self {
+            ..self,
+            init: Gone,
+        }
+    }
+
+    action next(self) -> Start {
+        any {
+            self.kill_host(),
+            self.close_files(),
+            self.signal(),
+            self.stop(),
+            self.bind_outer(),
+            self.let_init_go(),
+            self.fail_outer(),
+            self.start_script(),
+            self.bind_init(),
+            self.say(),
+            self.answer(),
+            self.give_up(),
+            self.end_init(),
+        }
+    }
+
+    // Once the host is gone, neither the command nor the relay stays. Init can stay: when the outer
+    // process ends before `let_init_go`, init waits for it forever and runs nothing. That is a bug
+    // of bubblewrap, https://github.com/containers/bubblewrap/issues/845.
+    fn nothing_outlives_the_host() -> Temporal {
+        leads_to(fn(s: Start) { !s.host }, fn(s: Start) { s.script in {NotYet, Ended} && !s.relay })
+    }
+
+    // Once the host stopped the start, nothing of it stays.
+    fn nothing_outlives_a_stop() -> Temporal {
+        leads_to(fn(s: Start) { s.stopped }, fn(s: Start) { s.init == Gone && s.script == Ended })
+    }
+
+    // The command runs only while init is bound, so that it ends with the host.
+    fn runs_only_bound(self) -> Bool {
+        self.script == Running ==> self.init == Bound
+    }
+}
+
+model start {
+    const WAITS = true;
+    const ASKS = true;
+    const ENDS_ALL = true;
+    const STAYS_SILENT = true;
+    const HANGS_UP = true;
+    init = Start::init;
+    next = Start::next;
+    invariants = [Start::runs_only_bound];
+    properties = [
+        Start::nothing_outlives_the_host,
+        Start::nothing_outlives_a_stop,
+    ];
+    fairness = [
+        weakly_fair(fn(s: Start) { s.close_files() }),
+        weakly_fair(fn(s: Start) { s.signal() }),
+        weakly_fair(fn(s: Start) { s.bind_outer() }),
+        weakly_fair(fn(s: Start) { s.fail_outer() }),
+        weakly_fair(fn(s: Start) { s.start_script() }),
+        weakly_fair(fn(s: Start) { s.bind_init() }),
+        weakly_fair(fn(s: Start) { s.say() }),
+        weakly_fair(fn(s: Start) { s.give_up() }),
+        weakly_fair(fn(s: Start) { s.end_init() }),
+    ];
+    deadlock = false;
+}
+
+// The same start for a trace of a run that the host stops. Nobody sees the steps of the script and of
+// init after that.
+model stopped_start {
+    ..start;
+    hidden = [
+        Start::bind_init,
+        Start::say,
+        Start::give_up,
+        Start::end_init,
+    ];
+}
+
+// The script speaks while init is not bound yet. The host answers and dies, the outer process goes
+// with it, and the command runs on alone.
+model says_too_early {
+    ..start;
+    const WAITS = false;
+    invariants = [];
+    expect = property(Start::nothing_outlives_the_host);
+}
+
+// The script takes the open files of a dying host for a host that lives.
+model trusts_open_files {
+    ..start;
+    const ASKS = false;
+    expect = property(Start::nothing_outlives_the_host);
+}
+
+// The script that gets no answer ends alone, and the relay runs on.
+model leaves_the_relay {
+    ..start;
+    const ENDS_ALL = false;
+    expect = property(Start::nothing_outlives_the_host);
+}
+
+// The host stops the start, and answers a script that asks after that.
+model answers_after_a_stop {
+    ..start;
+    const STAYS_SILENT = false;
+    properties = [Start::nothing_outlives_a_stop];
+    expect = property(Start::nothing_outlives_a_stop);
+}
+
+// The host stops the start and leaves the script without an answer, and the script waits.
+model leaves_the_script_waiting {
+    ..start;
+    const HANGS_UP = false;
+    expect = property(Start::nothing_outlives_a_stop);
+}

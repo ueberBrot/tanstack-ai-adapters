@@ -9,19 +9,25 @@ import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
+import { state, quote } from "../native.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
   isRunning,
   leaveTheGroup,
+  looseRecord,
   onHost,
   plainHttpUrl,
-  quote,
   recordOf,
   rewriteRecord,
   startUpstream,
   tunnelThrough,
-} from "../seatbelt.test-utils.ts";
+} from "../sandbox.test-utils.ts";
 
 type Box = "b1" | "b2";
 
@@ -62,14 +68,21 @@ const bugModelOnly = [
   "orphan_through",
   "tamper_record",
   "write_denied",
-  "write_other_sandbox",
+  ...(isLinux ? ["leave_group"] : ["write_other_sandbox"]),
 ];
+
+const models = [
+  "base_folders",
+  "provider",
+  "rules_at_start",
+  "rules_at_start_otherwise",
+] as const;
 
 const coverage = createCoverageTracker();
 
 const traceOutcome = async (
   trace: Trace,
-  model: "base_folders" | "provider" = "provider"
+  model: (typeof models)[number] = "provider"
 ) => {
   const report = await runSpockTrace(
     {
@@ -120,6 +133,32 @@ const refusesConnections = async (proxyUrl: string) => {
       Effect.orElseSucceed(() => false)
     )
   );
+};
+
+const connectTo = async (channel: string, url: string, live: number) => {
+  if (!isLinux) {
+    return `curl -s --max-time 3 -x ${quote(["http:/", channel].join("/"))} ${url}`;
+  }
+
+  const sockets = await onHost(
+    Effect.gen(function* socketsOfAllChannels() {
+      const fs = yield* FileSystem.FileSystem;
+      const names = yield* fs.readDirectory(state);
+
+      return names
+        .filter((name) => name.startsWith("proxy-"))
+        .map((name) => `${state}/${name}/socket`);
+    })
+  );
+
+  expect(sockets.length).toBeGreaterThanOrEqual(live);
+
+  return sockets
+    .map(
+      (socket) =>
+        `curl -s --max-time 3 --unix-socket ${quote(socket)} --request-target ${url} ${url}`
+    )
+    .join("; ");
 };
 
 const makeKept = async () =>
@@ -199,7 +238,7 @@ const observe = (
       secrets: { deny: { env: [secretName] } },
     };
 
-    return seatbeltSandbox(dir === undefined ? options : { ...options, dir });
+    return nativeSandbox(dir === undefined ? options : { ...options, dir });
   };
 
   const bases: Readonly<Record<Prov, string>> = {
@@ -394,7 +433,7 @@ const observe = (
       const goFile = fileIn(`${name}.go`);
       const doneFile = fileIn(`${name}.done`);
 
-      const pid = await leaveTheGroup(
+      const pids = await leaveTheGroup(
         boxOf(box),
         [
           `while [ ! -e ${quote(goFile)} ]; do sleep 0.05; done`,
@@ -403,7 +442,9 @@ const observe = (
         ].join("; ")
       );
 
-      trace.step("leave_group", [box], { [`escaped[${box}]`]: true });
+      if (!isLinux) {
+        trace.step("leave_group", [box], { [`escaped[${box}]`]: true });
+      }
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
 
@@ -411,11 +452,19 @@ const observe = (
         go: async () => {
           await writeHostFile(goFile, "");
 
+          if (isLinux) {
+            await Effect.runPromise(Effect.sleep("500 millis"));
+
+            await expect(readHostFile(doneFile)).resolves.toBe("");
+
+            return;
+          }
+
           await expect
             .poll(async () => await readHostFile(doneFile))
             .toBe("done\n");
         },
-        pid,
+        pids,
       };
     },
     orphanTampered: async (box: Box, target: Box, before: string) => {
@@ -437,10 +486,12 @@ const observe = (
         trace.step("orphan_through", [box, through, host]);
       }
 
+      const nothing = isLinux ? "" : "000";
+
       expect(results).toStrictEqual({
-        direct: "000",
-        own: "000",
-        through: "000",
+        direct: nothing,
+        own: nothing,
+        through: nothing,
       });
     },
     proxyOf: (box: Box) => proxies.get(box) ?? "",
@@ -604,6 +655,47 @@ const observe = (
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
+    writeOlder: async (box: Box, target: Box, make: () => Promise<void>) => {
+      const targetFile = fileIn("target");
+
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      const older = await boxOf(box).process.spawn(
+        `until [ -s ${quote(targetFile)} ]; do sleep 0.05; done; root="$(cat ${quote(targetFile)})"; ${native.writeRecord('"$root"', looseRecord)}; echo x > "$root/workspace/planted.txt"`
+      );
+
+      await make();
+
+      const root = boxOf(target).id;
+
+      const before = await recordOf(root);
+
+      await writeHostFile(targetFile, root);
+
+      await older.wait();
+
+      const written = await readHostFile(`${root}/workspace/planted.txt`);
+
+      const at = trace.length;
+
+      if (written !== "") {
+        trace.step("write_other_sandbox", [box, target]);
+      }
+
+      await expect(recordOf(root)).resolves.toBe(before);
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+
+      await onHost(
+        Effect.gen(function* removePlanted() {
+          const fs = yield* FileSystem.FileSystem;
+
+          yield* fs.remove(`${root}/workspace/planted.txt`, { force: true });
+        })
+      );
+
+      return { at, written };
+    },
     tamper: async (box: Box, target: Box) => {
       const before = await recordOf(boxOf(target).id);
 
@@ -619,10 +711,13 @@ const observe = (
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
       if (through !== box) {
-        const channel = quote(["http:/", channelOf(through)].join("/"));
-
         const { stdout } = await boxOf(box).process.exec(
-          `curl -s --max-time 3 -x ${channel} ${quote([urls[host], "direct"].join(""))}`
+          await connectTo(
+            channelOf(through),
+            quote([urls[host], "direct"].join("")),
+            [...boxes.keys()].filter((name) => (destroys.get(name) ?? 0) === 0)
+              .length
+          )
         );
 
         if (stdout === `upstream-${host}`) {
@@ -647,7 +742,11 @@ const observe = (
           wire: { Some: { from: box, payload: "Plain", host } },
         });
       } else {
-        expect(stdout).toBe("HTTP/1.1 403 Forbidden blocked\n");
+        expect(stdout).toBe(
+          isLinux
+            ? "HTTP/1.1 502 Bad Gateway blocked\n"
+            : "HTTP/1.1 403 Forbidden blocked\n"
+        );
 
         trace.step("block", [box], { [`command[${box}]`]: "Running" });
       }
@@ -670,7 +769,7 @@ const closeUpstreams = async (upstreams: Readonly<Record<Host, Upstream>>) => {
 
 const matches = { kind: "matches" };
 
-describe.skipIf(process.platform !== "darwin")(
+describe.skipIf(!isSupported)(
   "sandbox lifecycle against spec/sandbox-native.spock",
   () => {
     afterAll(() => {
@@ -738,7 +837,7 @@ describe.skipIf(process.platform !== "darwin")(
       }
     });
 
-    it("refuses a tunnel into another sandbox's channel or its own, and keeps a process that left its group off every channel after destroy()", async () => {
+    it("refuses a tunnel into another sandbox's channel or its own, and keeps a process that left its group off every channel after destroy(), which on Linux ended with its command", async () => {
       const upstreams = await bothUpstreams();
 
       const kept = await makeKept();
@@ -769,9 +868,9 @@ describe.skipIf(process.platform !== "darwin")(
 
         await run.destroy("b1");
 
-        expect(isRunning(orphan.pid)).toBeTruthy();
+        expect(orphan.pids.filter(isRunning)).toHaveLength(isLinux ? 0 : 1);
 
-        expect(run.proxyOf("b2")).not.toBe(oldProxy);
+        expect(run.proxyOf("b2") === oldProxy).toBe(isLinux);
 
         await writeHostFile(otherProxyFile, run.proxyOf("b2"));
 
@@ -801,7 +900,7 @@ describe.skipIf(process.platform !== "darwin")(
       }
     });
 
-    it("keeps the record of a sandbox without network and a filesystem.denyWrite file from a command and from a process that left its group, so resume() gives no network", async () => {
+    it("keeps the record of a sandbox without network and a filesystem.denyWrite file from a command and from a process that left its group, which on Linux ended with its command, so resume() gives no network", async () => {
       const upstreams = await bothUpstreams();
 
       const kept = await makeKept();
@@ -915,6 +1014,58 @@ describe.skipIf(process.platform !== "darwin")(
         await run.destroy("b1");
 
         await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+      } finally {
+        await closeUpstreams(upstreams);
+
+        await removeKept(kept);
+      }
+    });
+
+    it("keeps a command out of a sandbox that another provider makes in its filesystem.allowWrite while the command runs, where on Linux only a later command is kept out, because a command's rules cover what exists when it starts", async () => {
+      const upstreams = await bothUpstreams();
+
+      const kept = await makeKept();
+
+      const run = observe(upstreams, kept);
+
+      try {
+        await run.create("b1");
+
+        const { at, written } = await run.writeOlder("b1", "b2", async () => {
+          await run.create("b2", true, "p2");
+        });
+
+        expect(written).toBe(isLinux ? "x\n" : "");
+
+        await run.writeOther("b1", "b2");
+
+        await run.destroy("b2");
+
+        await run.resume("b2");
+
+        await run.destroy("b2");
+
+        await run.destroy("b1");
+
+        await expect(traceOutcome(run.trace)).resolves.toMatchObject(
+          isLinux ? { kind: "diverges", line: at + 1 } : matches
+        );
+
+        await expect(
+          traceOutcome(run.trace, "rules_at_start")
+        ).resolves.toStrictEqual(
+          isLinux
+            ? {
+                kind: "invariant",
+                line: at + 1,
+                name: "State::sandboxes_written_only_by_their_own_commands",
+              }
+            : matches
+        );
+
+        await expect(
+          traceOutcome(run.trace, "rules_at_start_otherwise")
+        ).resolves.toStrictEqual(matches);
       } finally {
         await closeUpstreams(upstreams);
 

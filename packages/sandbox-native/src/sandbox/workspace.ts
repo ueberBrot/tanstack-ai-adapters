@@ -27,13 +27,15 @@ export const isWithin = (path: Path.Path, parent: string, child: string) => {
   );
 };
 
-const caseFolded = (path: string) => path.normalize("NFD").toLowerCase();
+const nameOnDisk = ({ ignoresCase }: Platform["Service"], path: string) =>
+  ignoresCase ? path.normalize("NFD").toLowerCase() : path;
 
 export const isWithinOnDisk = (
+  platform: Platform["Service"],
   path: Path.Path,
   parent: string,
   child: string
-) => isWithin(path, caseFolded(parent), caseFolded(child));
+) => isWithin(path, nameOnDisk(platform, parent), nameOnDisk(platform, child));
 
 const isNotFound = (error: { readonly reason: { readonly _tag: string } }) =>
   error.reason._tag === "NotFound";
@@ -135,9 +137,14 @@ const lookupFrom = (
 
 const lookupOf = (path: string) => lookupFrom("/", path.split("/"), 0, []);
 
-const reaches = (path: Path.Path, areas: readonly string[], lookup: Lookup) =>
+const reaches = (
+  platform: Platform["Service"],
+  path: Path.Path,
+  areas: readonly string[],
+  lookup: Lookup
+) =>
   [...lookup.folders, lookup.end].some((folder) =>
-    areas.some((area) => isWithinOnDisk(path, area, folder))
+    areas.some((area) => isWithinOnDisk(platform, path, area, folder))
   );
 
 export const addedWriteFolders = (
@@ -146,6 +153,7 @@ export const addedWriteFolders = (
 ) =>
   Effect.gen(function* added() {
     const path = yield* Path.Path;
+    const platform = yield* Platform;
 
     const found = Arr.getSomes(
       yield* Effect.all(
@@ -160,7 +168,8 @@ export const addedWriteFolders = (
     const unique = found.filter(
       (lookup, at) =>
         found.findIndex(
-          (other) => caseFolded(other.end) === caseFolded(lookup.end)
+          (other) =>
+            nameOnDisk(platform, other.end) === nameOnDisk(platform, lookup.end)
         ) === at
     );
 
@@ -169,6 +178,7 @@ export const addedWriteFolders = (
         const others = unique.filter((other) => other !== lookup);
 
         return !reaches(
+          platform,
           path,
           [...own, ...others.map(({ end }) => end)],
           lookup
@@ -195,7 +205,8 @@ export const makeWorkspacePaths = (
 ) =>
   Effect.gen(function* workspacePaths() {
     const path = yield* Path.Path;
-    const { name: provider } = yield* Platform;
+    const platform = yield* Platform;
+    const { name: provider } = platform;
 
     const inSandbox = (host: string) =>
       isWithin(path, root, host) || isWithin(path, home, host);
@@ -221,7 +232,7 @@ export const makeWorkspacePaths = (
     };
 
     const isDenied = (host: string) =>
-      denied.some((secret) => isWithinOnDisk(path, secret, host));
+      denied.some((secret) => isWithinOnDisk(platform, path, secret, host));
 
     const check = (input: string, resolved: string) =>
       inSandbox(resolved) && !isDenied(resolved)
@@ -240,7 +251,7 @@ export const makeWorkspacePaths = (
             .slice(folder.split(path.sep).length);
 
           return below.length > 0 &&
-            isWithinOnDisk(path, folder, host) &&
+            isWithinOnDisk(platform, path, folder, host) &&
             !isDenied(host)
             ? Option.some(below.join(path.sep))
             : Option.none<string>();
@@ -249,14 +260,19 @@ export const makeWorkspacePaths = (
       };
     };
 
-    const follow = (input: string) =>
+    const followWith = (resolve: typeof canonicalPath, input: string) =>
       Effect.gen(function* followPath() {
-        const resolved = yield* canonicalPath(yield* toHost(input));
+        const resolved = yield* resolve(yield* toHost(input));
 
         yield* check(input, resolved);
 
         return resolved;
       });
 
-    return { follow, toHost, watchedFrom };
+    return {
+      follow: (input: string) => followWith(canonicalPath, input),
+      followToEntry: (input: string) => followWith(withCanonicalParent, input),
+      toHost,
+      watchedFrom,
+    };
   });

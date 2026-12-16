@@ -3,9 +3,9 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { decodeOptions, expandHome } from "../../src/sandbox/options.ts";
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import type { SeatbeltSandboxOptions } from "../../src/Seatbelt.ts";
+import { expandHome } from "../../src/sandbox/options.ts";
+import { isLinux, native, nativeSandbox } from "../platform.test-utils.ts";
+import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 
 const EnvName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,12}$/u)
@@ -32,10 +32,10 @@ const documentedDenyFiles = [
   "~/.netrc",
 ];
 
-const decoded = (options: SeatbeltSandboxOptions) =>
-  Result.getOrThrow(decodeOptions(options));
+const decoded = (options: NativeSandboxOptions) =>
+  Result.getOrThrow(native.decodeOptions(options));
 
-describe("seatbeltSandbox() options", () => {
+describe("nativeSandbox() options", () => {
   it.prop(
     "keeps the environment names as given",
     [Schema.Array(EnvName), Schema.Array(EnvName)],
@@ -71,19 +71,22 @@ describe("seatbeltSandbox() options", () => {
   });
 
   it.prop(
-    "always denies the default secret files and, without keychain, the Keychains folder, and adds the caller's",
+    "always denies the default secret files and, without keychain on macOS, the Keychains folder, and adds the caller's",
     [Schema.Array(Segments), Schema.Boolean],
     ([files, keychain]) => {
       const paths = files.map((segments) => `~/${segments.join("/")}`);
 
       const secrets = { deny: { files: paths } };
-      const config = decoded(keychain ? { keychain, secrets } : { secrets });
+
+      const config = decoded(
+        keychain && !isLinux ? { keychain, secrets } : { secrets }
+      );
 
       return (
         config.denyFiles.join("\n") ===
         [
           ...documentedDenyFiles,
-          ...(keychain ? [] : ["~/Library/Keychains"]),
+          ...(keychain || isLinux ? [] : ["~/Library/Keychains"]),
           ...paths,
         ].join("\n")
       );
@@ -144,7 +147,7 @@ describe("seatbeltSandbox() options", () => {
     "refuses ** in the filesystem.denyWrite entry %j and says why",
     (entry) => {
       expect(() =>
-        seatbeltSandbox({ filesystem: { denyWrite: [entry] } })
+        nativeSandbox({ filesystem: { denyWrite: [entry] } })
       ).toThrow(/\*\* is not supported/u);
     }
   );
@@ -153,7 +156,7 @@ describe("seatbeltSandbox() options", () => {
     "refuses * in a folder of the filesystem.denyWrite entry %j and says why",
     (entry) => {
       expect(() =>
-        seatbeltSandbox({ filesystem: { denyWrite: [entry] } })
+        nativeSandbox({ filesystem: { denyWrite: [entry] } })
       ).toThrow(/\* works only in the last name/u);
     }
   );
@@ -162,7 +165,7 @@ describe("seatbeltSandbox() options", () => {
     "refuses ? in the filesystem.denyWrite entry %j and says why",
     (entry) => {
       expect(() =>
-        seatbeltSandbox({ filesystem: { denyWrite: [entry] } })
+        nativeSandbox({ filesystem: { denyWrite: [entry] } })
       ).toThrow(/\? is not supported/u);
     }
   );
@@ -183,14 +186,16 @@ describe("seatbeltSandbox() options", () => {
     "/a\uD800",
   ])("refuses the filesystem.denyWrite entry %j", (entry) => {
     expect(
-      Result.isFailure(decodeOptions({ filesystem: { denyWrite: [entry] } }))
+      Result.isFailure(
+        native.decodeOptions({ filesystem: { denyWrite: [entry] } })
+      )
     ).toBeTruthy();
   });
 
   it.prop(
     "refuses an environment name a shell cannot set",
     [BadEnvName],
-    ([name]) => Result.isFailure(decodeOptions({ passEnv: [name] }))
+    ([name]) => Result.isFailure(native.decodeOptions({ passEnv: [name] }))
   );
 
   it("parses the allow-list into the sandbox's policy", () => {
@@ -203,7 +208,7 @@ describe("seatbeltSandbox() options", () => {
 
   it("names every invalid option in one error", () => {
     expect(() =>
-      seatbeltSandbox({
+      nativeSandbox({
         network: { allow: ["*.*.example.com"] },
         passEnv: ["1BAD"],
       })
@@ -213,12 +218,12 @@ describe("seatbeltSandbox() options", () => {
   });
 
   it.each(["project", "/a\0b", "/a\uD800"])("refuses the dir %j", (dir) => {
-    expect(() => seatbeltSandbox({ dir })).toThrow(TypeError);
+    expect(() => nativeSandbox({ dir })).toThrow(TypeError);
   });
 
   it("refuses an option it does not know", () => {
     const misspelled = { passEnv: [], secret: { deny: {} } };
 
-    expect(() => seatbeltSandbox(misspelled)).toThrow(/secret/u);
+    expect(() => nativeSandbox(misspelled)).toThrow(/secret/u);
   });
 });

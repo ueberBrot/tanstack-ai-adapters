@@ -5,11 +5,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
-import { hostWithCommands, onHost } from "../seatbelt.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
+import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import type { NativeSandboxOptions } from "../platform.test-utils.ts";
+import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 
 const sh = async (script: string, args: readonly string[]) =>
   await Effect.runPromise(
@@ -64,21 +62,18 @@ const existing = async (paths: readonly string[]) => {
 
 interface Restart {
   readonly change?: string;
-  readonly creator: (world: World) => SeatbeltSandboxOptions;
+  readonly creator: (world: World) => NativeSandboxOptions;
   readonly destroyFirst?: boolean;
   readonly id?: (world: World) => string;
   readonly gone: (world: World, box: SandboxHandle) => readonly string[];
   readonly kept: (world: World, box: SandboxHandle) => readonly string[];
-  readonly restart: (
-    world: World,
-    box: SandboxHandle
-  ) => SeatbeltSandboxOptions;
+  readonly restart: (world: World, box: SandboxHandle) => NativeSandboxOptions;
 }
 
 const afterRestart = async (scenario: Restart) => {
   const world = await makeWorld();
 
-  const box = await seatbeltSandbox({
+  const box = await nativeSandbox({
     baseDir: world.base,
     ...scenario.creator(world),
   }).create({});
@@ -94,7 +89,7 @@ const afterRestart = async (scenario: Restart) => {
       await sh(scenario.change, [box.id, world.d1]);
     }
 
-    const restarted = seatbeltSandbox({
+    const restarted = nativeSandbox({
       baseDir: world.base,
       ...scenario.restart(world, box),
     });
@@ -130,7 +125,7 @@ const copyName = "tanstack-sandbox-Copy01";
 
 const keepFile = (world: World) => [`${world.d1}/keep`];
 
-describe.skipIf(!onMacos)(
+describe.skipIf(!isSupported)(
   "resume() and destroy() by id after a restart decide from the sandbox's record",
   () => {
     it("refuses a clone that keeps its workspace when dir is that workspace, and keeps the workspace", async () => {

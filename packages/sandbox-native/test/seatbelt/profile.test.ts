@@ -3,11 +3,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { fileCommandRunner, shell } from "../../src/sandbox/fileCommand.ts";
+import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
 import type { ProfileInput } from "../../src/sandbox/rules.ts";
 import { underProfile } from "../../src/seatbelt/platform.ts";
 import { seatbeltProfile } from "../../src/seatbelt/profile.ts";
-import { hostWithCommands } from "../seatbelt.test-utils.ts";
+import { hostWithPlatform } from "../sandbox.test-utils.ts";
 
 const emptyProfile = {
   allowWrite: [],
@@ -170,7 +170,7 @@ describe.skipIf(process.platform !== "darwin")(
           concurrency: casesPerRun,
         }).pipe(
           Effect.map((held) => held.every(Boolean)),
-          Effect.provide(hostWithCommands)
+          Effect.provide(hostWithPlatform)
         ),
       { arbitrary: { runs: 5 } }
     );
@@ -188,7 +188,7 @@ describe.skipIf(process.platform !== "darwin")(
           concurrency: casesPerRun,
         }).pipe(
           Effect.map((held) => held.every(Boolean)),
-          Effect.provide(hostWithCommands)
+          Effect.provide(hostWithPlatform)
         ),
       { arbitrary: { runs: 5 } }
     );

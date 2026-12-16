@@ -18,6 +18,7 @@
   ],
   "type": "module",
   "exports": {
+    "./bubblewrap": "./dist/Bubblewrap.mjs",
     "./seatbelt": "./dist/Seatbelt.mjs",
     "./package.json": "./package.json"
   },
@@ -25,7 +26,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "vp pack src/Seatbelt.ts --no-exports"
+    "build": "vp pack src/Seatbelt.ts src/Bubblewrap.ts --no-exports"
   },
   "devDependencies": {
     "@effect/platform-node-shared": "catalog:",

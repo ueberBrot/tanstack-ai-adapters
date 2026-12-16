@@ -11,155 +11,163 @@ import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import { hostWithCommands } from "../seatbelt.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
+import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
+import { hostWithCommands } from "../sandbox.test-utils.ts";
 
 const rootOf = (handle: SandboxHandle) => handle.workspaceRoot ?? "/workspace";
 
-describe.skipIf(!onMacos)("TanStack's workspace backend over a sandbox", () => {
-  let box: SandboxHandle;
+describe.skipIf(!isSupported)(
+  "TanStack's workspace backend over a sandbox",
+  () => {
+    let box: SandboxHandle;
 
-  beforeAll(async () => {
-    box = await seatbeltSandbox().create({});
+    beforeAll(async () => {
+      box = await nativeSandbox().create({});
 
-    await box.process.exec(
-      "umask 022; mkdir -p sub; printf 12345 > sub/a.txt; chmod 640 sub/a.txt; chmod 750 sub; ln -s sub/a.txt link; ln -s missing dangling"
-    );
-  });
-
-  afterAll(async () => {
-    await box.destroy();
-  });
-
-  it("reports files, folders, links and missing paths through fs.lstat", async () => {
-    const lstat = box.fs.lstat?.bind(box.fs);
-
-    expect(lstat).toBeDefined();
-
-    const results = await Promise.all(
-      ["sub/a.txt", "sub", "link", "missing"].map(
-        async (path) => await lstat?.(path)
-      )
-    );
-
-    expect(results).toStrictEqual([
-      { mode: 0o10_0640, size: 5, type: "file" },
-      { mode: 0o4_0750, type: "dir" },
-      { mode: 0o12_0755, type: "symlink" },
-      undefined,
-    ]);
-  });
-
-  it("gives undefined from fs.lstat only for a missing path, also when the name reads like an error, and fails below a file", async () => {
-    const message = "No such file or directory";
-
-    await box.fs.write("data", "x");
-
-    await expect(box.fs.lstat?.(message)).resolves.toBeUndefined();
-
-    await expect(box.fs.lstat?.(`data/${message}`)).rejects.toThrow(
-      /Not a directory/u
-    );
-  });
-
-  it("reports a refused write inside the workspace as a failed write, not as a path outside it", async () => {
-    await box.process.exec("echo kept > locked && chflags uchg locked");
-
-    try {
-      await expect(box.fs.write("locked", "x")).rejects.toThrow(
-        /^seatbelt: write "locked" failed: .*Operation not permitted$/u
+      await box.process.exec(
+        "umask 022; mkdir -p sub; printf 12345 > sub/a.txt; chmod 640 sub/a.txt; chmod 750 sub; ln -s sub/a.txt link; ln -s missing dangling"
       );
-    } finally {
-      await box.process.exec("chflags nouchg locked");
-    }
-  });
+    });
 
-  it("reads and writes a file whose name starts with two dots, and refuses a path above the workspace", async () => {
-    await box.fs.write("..env", "KEY=value");
+    afterAll(async () => {
+      await box.destroy();
+    });
 
-    await expect(box.fs.read("..env")).resolves.toBe("KEY=value");
+    it("reports files, folders, links and missing paths through fs.lstat", async () => {
+      const lstat = box.fs.lstat?.bind(box.fs);
 
-    await expect(box.fs.read("sub/..hidden/../a.txt")).resolves.toBe("12345");
+      expect(lstat).toBeDefined();
 
-    await expect(box.fs.read("../x")).rejects.toThrow(/outside/u);
-
-    await expect(box.fs.exists("..")).resolves.toBeFalsy();
-
-    await expect(box.fs.write("sub/../../x", "x")).rejects.toThrow(/outside/u);
-  });
-
-  it("gives stat and realpath of files and links", async () => {
-    const backend = sandboxWorkspaceBackend(box);
-
-    await expect(
-      Promise.all([
-        backend.stat("/workspace/sub/a.txt"),
-        backend.stat("/workspace/sub"),
-        backend.stat("/workspace/link"),
-        backend.stat("/workspace/dangling"),
-        backend.realpath("/workspace/link"),
-      ])
-    ).resolves.toStrictEqual([
-      { mtimeMs: 0, size: 5, type: "file" },
-      { mtimeMs: 0, size: 0, type: "dir" },
-      { mtimeMs: 0, size: 5, type: "file" },
-      undefined,
-      "/workspace/sub/a.txt",
-    ]);
-  });
-
-  it("maps a path in the real workspace onto itself, as handle.workspaceRoot gives it", async () => {
-    await box.fs.write(`${box.workspaceRoot}/c.txt`, "at the root");
-
-    const [read, cwd, subCwd] = await Promise.all([
-      box.process.exec("cat c.txt"),
-      box.process.exec("pwd -P", { cwd: resolveHarnessCwd(box) }),
-      box.process.exec("pwd -P", {
-        cwd: resolveHarnessCwd(box, "/workspace/sub"),
-      }),
-    ]);
-
-    expect([read.stdout, cwd.stdout, subCwd.stdout]).toStrictEqual([
-      "at the root",
-      `${box.workspaceRoot}\n`,
-      `${box.workspaceRoot}/sub\n`,
-    ]);
-  });
-
-  it("captures a checkpoint at handle.workspaceRoot with TanStack's checkpoint helper", async () => {
-    const blobs = {
-      get: async () => await Promise.resolve(null),
-      head: async () => await Promise.resolve(null),
-      put: async () => {
-        await Promise.resolve();
-      },
-    };
-
-    const source = await seatbeltSandbox().create({});
-
-    try {
-      await source.process.exec(
-        "mkdir sub; echo a > sub/a.txt; ln -s sub/a.txt link"
+      const results = await Promise.all(
+        ["sub/a.txt", "sub", "link", "missing"].map(
+          async (path) => await lstat?.(path)
+        )
       );
 
-      const checkpoint = await captureSandboxCheckpoint({
-        blobs,
-        checkpoints: new InMemorySandboxCheckpointStore(),
-        handle: source,
-        threadId: "thread",
-        workspaceRoot: rootOf(source),
-      });
+      expect(results).toStrictEqual([
+        { mode: 0o10_0640, size: 5, type: "file" },
+        { mode: 0o4_0750, type: "dir" },
+        { mode: native.linkMode, type: "symlink" },
+        undefined,
+      ]);
+    });
 
-      expect(
-        checkpoint.files.map(({ kind, path }) => `${kind} ${path}`).toSorted()
-      ).toStrictEqual(["file sub/a.txt", "symlink link"]);
-    } finally {
-      await source.destroy();
-    }
-  });
-});
+    it("gives undefined from fs.lstat only for a missing path, also when the name reads like an error, and fails below a file", async () => {
+      const message = "No such file or directory";
+
+      await box.fs.write("data", "x");
+
+      await expect(box.fs.lstat?.(message)).resolves.toBeUndefined();
+
+      await expect(box.fs.lstat?.(`data/${message}`)).rejects.toThrow(
+        /Not a directory/u
+      );
+    });
+
+    it("reports a refused write inside the workspace as a failed write, not as a path outside it", async () => {
+      await box.process.exec(
+        `echo kept > locked && ${native.protect("locked")}`
+      );
+
+      try {
+        await expect(box.fs.write("locked", "x")).rejects.toThrow(
+          new RegExp(
+            `^${native.name}: write "locked" failed: .*(?:${native.refused.write.source})$`,
+            "u"
+          )
+        );
+      } finally {
+        await box.process.exec(native.unprotect("locked"));
+      }
+    });
+
+    it("reads and writes a file whose name starts with two dots, and refuses a path above the workspace", async () => {
+      await box.fs.write("..env", "KEY=value");
+
+      await expect(box.fs.read("..env")).resolves.toBe("KEY=value");
+
+      await expect(box.fs.read("sub/..hidden/../a.txt")).resolves.toBe("12345");
+
+      await expect(box.fs.read("../x")).rejects.toThrow(/outside/u);
+
+      await expect(box.fs.exists("..")).resolves.toBeFalsy();
+
+      await expect(box.fs.write("sub/../../x", "x")).rejects.toThrow(
+        /outside/u
+      );
+    });
+
+    it("gives stat and realpath of files and links", async () => {
+      const backend = sandboxWorkspaceBackend(box);
+
+      await expect(
+        Promise.all([
+          backend.stat("/workspace/sub/a.txt"),
+          backend.stat("/workspace/sub"),
+          backend.stat("/workspace/link"),
+          backend.stat("/workspace/dangling"),
+          backend.realpath("/workspace/link"),
+        ])
+      ).resolves.toStrictEqual([
+        { mtimeMs: 0, size: 5, type: "file" },
+        { mtimeMs: 0, size: 0, type: "dir" },
+        { mtimeMs: 0, size: 5, type: "file" },
+        undefined,
+        "/workspace/sub/a.txt",
+      ]);
+    });
+
+    it("maps a path in the real workspace onto itself, as handle.workspaceRoot gives it", async () => {
+      await box.fs.write(`${box.workspaceRoot}/c.txt`, "at the root");
+
+      const [read, cwd, subCwd] = await Promise.all([
+        box.process.exec("cat c.txt"),
+        box.process.exec("pwd -P", { cwd: resolveHarnessCwd(box) }),
+        box.process.exec("pwd -P", {
+          cwd: resolveHarnessCwd(box, "/workspace/sub"),
+        }),
+      ]);
+
+      expect([read.stdout, cwd.stdout, subCwd.stdout]).toStrictEqual([
+        "at the root",
+        `${box.workspaceRoot}\n`,
+        `${box.workspaceRoot}/sub\n`,
+      ]);
+    });
+
+    it("captures a checkpoint at handle.workspaceRoot with TanStack's checkpoint helper", async () => {
+      const blobs = {
+        get: async () => await Promise.resolve(null),
+        head: async () => await Promise.resolve(null),
+        put: async () => {
+          await Promise.resolve();
+        },
+      };
+
+      const source = await nativeSandbox().create({});
+
+      try {
+        await source.process.exec(
+          "mkdir sub; echo a > sub/a.txt; ln -s sub/a.txt link"
+        );
+
+        const checkpoint = await captureSandboxCheckpoint({
+          blobs,
+          checkpoints: new InMemorySandboxCheckpointStore(),
+          handle: source,
+          threadId: "thread",
+          workspaceRoot: rootOf(source),
+        });
+
+        expect(
+          checkpoint.files.map(({ kind, path }) => `${kind} ${path}`).toSorted()
+        ).toStrictEqual(["file sub/a.txt", "symlink link"]);
+      } finally {
+        await source.destroy();
+      }
+    });
+  }
+);
 
 const EntryName = Schema.Literals(["a", "b c", "line\nbreak", "ü", "-x", "*"]);
 
@@ -234,7 +242,7 @@ const treeOf = Effect.fnUntraced(function* readTree(folder: string) {
 
 const casesPerRun = 8;
 
-describe.skipIf(!onMacos)("fs.list and fs.write of a sandbox", () => {
+describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
   let box: SandboxHandle;
   let dir = "";
   let cases = 0;
@@ -250,7 +258,7 @@ describe.skipIf(!onMacos)("fs.list and fs.write of a sandbox", () => {
       }).pipe(Effect.provide(hostWithCommands))
     );
 
-    box = await seatbeltSandbox({ dir }).create({});
+    box = await nativeSandbox({ dir }).create({});
   });
 
   afterAll(async () => {

@@ -1,9 +1,19 @@
+import * as Data from "effect/Data";
+
+export class RulesRefused extends Data.TaggedError("RulesRefused")<{
+  readonly message: string;
+}> {}
+
 export type Network =
   | { readonly _tag: "Offline" }
   | {
       readonly _tag: "Proxy";
       readonly localBinding: boolean;
       readonly port: number;
+      readonly relay?: {
+        readonly bridgePorts: () => readonly number[];
+        readonly socket: string;
+      };
     };
 
 export interface ProfileInput {
@@ -28,11 +38,9 @@ export interface FileProfileInput {
   readonly writeDenied?: ProfileInput["writeDenied"] | undefined;
   readonly linkFree: readonly string[];
   readonly pinned: readonly string[];
+  readonly readOnly?: boolean;
   readonly unreadable: readonly string[];
 }
-
-export const isRelativePattern = (entry: string) =>
-  !entry.startsWith("/") && !entry.startsWith("~/");
 
 const literal = (text: string) =>
   text.replaceAll(/[$()+.^{|}]/gu, (character) => `\\${character}`);

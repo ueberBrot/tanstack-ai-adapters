@@ -10,8 +10,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { seatbeltSandbox, withSeatbeltBridge } from "../../src/Seatbelt.ts";
-import { onHost } from "../seatbelt.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
+import { onHost } from "../sandbox.test-utils.ts";
 
 const claudeToken = Effect.runSync(
   Config.option(Config.String("CLAUDE_CODE_OAUTH_TOKEN"))
@@ -43,7 +48,7 @@ const harnesses = [
 
 const live = Effect.runSync(Config.String("LIVE").pipe(Config.withDefault("")));
 
-describe.skipIf(live !== "1" || process.platform !== "darwin").each(harnesses)(
+describe.skipIf(live !== "1" || !isSupported).each(harnesses)(
   "$cli in a Seatbelt sandbox",
   ({ adapter, allow, keychain }) => {
     const marker = uuidV4Unsafe();
@@ -72,23 +77,24 @@ Then reply with the output of: cat marker.txt`;
         })
       );
 
+      const options = {
+        network: { allow },
+        passEnv: ["USER"],
+        dir: workspace,
+      };
+
       const sandbox = defineSandbox({
         fileEvents: false,
         id: "seatbelt-live",
         lifecycle: { destroyOnComplete: true, reuse: "none", snapshot: "none" },
-        provider: seatbeltSandbox({
-          network: { allow },
-          passEnv: ["USER"],
-          dir: workspace,
-          keychain,
-        }),
+        provider: nativeSandbox(isLinux ? options : { ...options, keychain }),
         workspace: { source: { type: "none" } },
       });
 
       const result = await chat({
         adapter,
         messages: [{ content: task, role: "user" }],
-        middleware: [withSandbox(sandbox), withSeatbeltBridge],
+        middleware: [withSandbox(sandbox), native.bridge],
         stream: false,
         threadId: uuidV4Unsafe(),
         tools: [markerTool],

@@ -3,18 +3,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { fileCommandRunner, shell } from "../../src/sandbox/fileCommand.ts";
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import { underProfile } from "../../src/seatbelt/platform.ts";
-import { seatbeltProfile } from "../../src/seatbelt/profile.ts";
-import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
+import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
 import {
-  hostWithCommands,
-  inSequence,
-  onHost,
-} from "../seatbelt.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
+import type { NativeSandboxOptions } from "../platform.test-utils.ts";
+import { hostWithPlatform, inSequence, onHost } from "../sandbox.test-utils.ts";
 
 const writeHost = async (files: Readonly<Record<string, string>>) => {
   await onHost(
@@ -57,11 +54,11 @@ const snapshot = async (paths: readonly string[]) =>
   );
 
 const runAll = async (
-  options: SeatbeltSandboxOptions,
+  options: NativeSandboxOptions,
   commands: readonly string[],
   env: Readonly<Record<string, string>> = {}
 ) => {
-  const box = await seatbeltSandbox(options).create({});
+  const box = await nativeSandbox(options).create({});
 
   try {
     const results = await inSequence(
@@ -111,6 +108,8 @@ const nameMatches = (pattern: string, name: string): boolean => {
   );
 };
 
+const onDisk = (name: string) => (isLinux ? name : name.toLowerCase());
+
 const pathMatches = (
   pattern: readonly string[],
   names: readonly string[]
@@ -125,12 +124,21 @@ const pathMatches = (
 
   return (
     name !== undefined &&
-    nameMatches(head.toLowerCase(), name.toLowerCase()) &&
+    nameMatches(onDisk(head), onDisk(name)) &&
     pathMatches(rest, below)
   );
 };
 
+const standsWhereLinuxNeedsFolder = (
+  pattern: readonly string[],
+  names: readonly string[]
+) =>
+  isLinux &&
+  names.length < pattern.length &&
+  pathMatches(pattern.slice(0, names.length), names);
+
 const isDenied = (pattern: readonly string[], names: readonly string[]) =>
+  standsWhereLinuxNeedsFolder(pattern, names) ||
   names.some((_name, index) => pathMatches(pattern, names.slice(0, index + 1)));
 
 const detourScript = [
@@ -173,25 +181,13 @@ const writesUnderPattern = ([folders, last, names]: typeof WriteCase.Type) =>
 
       yield* fs.writeFileString(path, "keep");
 
-      const profile = seatbeltProfile({
-        allowWrite: [],
-        keychain: false,
-        linkFree: [],
-        network: { _tag: "Offline" },
-        pinned: [],
-        sockets: [],
-        unreadable: [],
-        writable: [root, other],
-        writeDenied: {
+      yield* fileCommandRunner(
+        native.underRules([root, other], {
           except: [other],
           paths: [],
           patterns: [pattern.join("/")],
           roots: [root],
-        },
-      });
-
-      yield* fileCommandRunner(
-        underProfile(profile),
+        }),
         "/"
       )(shell(detourScript, [root, other, names.join("/"), ...detours(names)]));
 
@@ -202,7 +198,7 @@ const writesUnderPattern = ([folders, last, names]: typeof WriteCase.Type) =>
     })
   );
 
-describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
+describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
   let root = "";
 
   beforeAll(async () => {
@@ -228,7 +224,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
   });
 
   it.effect.prop(
-    "denies a write exactly where a filesystem.denyWrite pattern matches the path or a folder above it, in any case, also through a move of a folder above it to another writable folder",
+    "denies a write exactly where a filesystem.denyWrite pattern matches the path or a folder above it, in any case on macOS, also through a move of a folder above it to another writable folder",
     [
       Schema.Array(WriteCase).check(
         Schema.isMinLength(casesPerRun),
@@ -240,7 +236,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
         concurrency: casesPerRun,
       }).pipe(
         Effect.map((held) => held.every(Boolean)),
-        Effect.provide(hostWithCommands)
+        Effect.provide(hostWithPlatform)
       ),
     { arbitrary: { runs: 5 } }
   );
@@ -263,7 +259,7 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
 
       const before = await snapshot(watched);
 
-      const box = await seatbeltSandbox({
+      const box = await nativeSandbox({
         dir,
         baseDir: `${root}/fs-${name}/boxes`,
         filesystem: { denyWrite: [".envrc", ".husky", ".github/workflows"] },
@@ -306,7 +302,105 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
     }
   );
 
-  it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link", async () => {
+  it("shows sandbox.fs a filesystem.denyWrite path only when it exists, refuses to make a missing one, and takes an existing one as made", async () => {
+    const dir = `${root}/missing/dir`;
+
+    await writeHost({
+      [`${dir}/.husky/pre-commit`]: "keep",
+      [`${dir}/file`]: "text",
+    });
+
+    await onHost(
+      FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeDirectory(`${dir}/.vscode`))
+      )
+    );
+
+    const box = await nativeSandbox({
+      dir,
+      filesystem: { denyWrite: [".envrc", ".github", ".husky", ".vscode"] },
+    }).create({});
+
+    const settle = async (paths: readonly string[]) =>
+      await inSequence(paths.length, async (index) => {
+        const [made] = await Promise.allSettled([
+          box.fs.mkdir(paths[index] ?? ""),
+        ]);
+
+        return made.status;
+      });
+
+    try {
+      const listed = await box.fs.list(".");
+
+      await expect(box.fs.lstat?.(".envrc")).resolves.toBeUndefined();
+
+      expect({
+        exists: [
+          await box.fs.exists(".envrc"),
+          await box.fs.exists(".github"),
+          await box.fs.exists(".vscode"),
+        ],
+        listed: listed.map(({ name }) => name).toSorted(),
+        made: await settle([".github", ".github/workflows", ".husky/_"]),
+        read: await box.fs.read("file"),
+        there: await settle([".husky", ".vscode", "new/deep", "new"]),
+      }).toStrictEqual({
+        exists: [false, false, true],
+        listed: [".husky", ".vscode", "file"],
+        made: ["rejected", "rejected", "rejected"],
+        read: "text",
+        there: ["fulfilled", "fulfilled", "fulfilled", "fulfilled"],
+      });
+
+      await expect(snapshot([dir])).resolves.toStrictEqual([
+        `${dir}/.husky`,
+        `${dir}/.husky/pre-commit=keep`,
+        `${dir}/.vscode`,
+        `${dir}/file=text`,
+        `${dir}/new`,
+        `${dir}/new/deep`,
+      ]);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it.each([
+    { name: "a relative entry", rule: ".sandboxes" },
+    { name: "a relative * entry", rule: ".sandboxes/*" },
+  ])(
+    "keeps the home and temp folder writable when $name of filesystem.denyWrite covers the folder of the sandboxes",
+    async ({ rule }) => {
+      const dir = `${root}/covered-${crypto.randomUUID()}`;
+
+      await writeHost({ [`${dir}/.sandboxes/other/file`]: "keep" });
+
+      const box = await nativeSandbox({
+        baseDir: `${dir}/.sandboxes`,
+        filesystem: { denyWrite: [rule] },
+        dir,
+      }).create({});
+
+      try {
+        const { stdout } = await box.process.exec(
+          'for at in "$HOME" "$TMPDIR" .sandboxes/other; do echo x > "$at/file" && echo written; done 2>/dev/null; cat .sandboxes/other/file'
+        );
+
+        expect(stdout).toBe("written\nwritten\nkeep");
+
+        await box.fs.write(`${box.id}/home/note`, "from fs");
+
+        await expect(box.fs.read(`${box.id}/home/note`)).resolves.toBe(
+          "from fs"
+        );
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
+  it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link, where Linux tells case apart and changes a copy in the temp folder", async () => {
     const dir = `${root}/deny/dir`;
     const entry = `${root}/deny/entry`;
     const free = `${root}/deny/free`;
@@ -395,10 +489,23 @@ describe.skipIf(!onMacos)("filesystem.denyWrite", () => {
       [others]
     );
 
-    expect({ after, allowed, written }).toStrictEqual({
-      after: before,
+    const copies = [
+      "echo x > .ENVRC",
+      throughTemp("a", "b/.vscode/settings.json"),
+      throughTemp("x/q/b/y", "c"),
+      throughTemp("$FREE", ".envrc"),
+    ];
+
+    const denied = before.filter((line) => !line.includes("/a/c"));
+
+    expect({
+      after: isLinux ? after.filter((line) => denied.includes(line)) : after,
+      allowed,
+      written,
+    }).toStrictEqual({
+      after: isLinux ? denied : before,
       allowed: [others],
-      written: [],
+      written: isLinux ? copies : [],
     });
   });
 });

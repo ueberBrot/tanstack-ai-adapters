@@ -1,0 +1,326 @@
+import { afterAll, describe, expect, it } from "@effect/vitest";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { createCoverageTracker, createTrace } from "vitest-spock";
+import { runSpockTrace } from "vitest-spock/node";
+
+import { launch } from "../../src/bubblewrap/launch.ts";
+import { throughRelay } from "../../src/bubblewrap/relay.ts";
+import { answerStart } from "../../src/bubblewrap/start.ts";
+import { isLinux } from "../platform.test-utils.ts";
+import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
+import { sh, visibleFolder } from "./linux.test-utils.ts";
+
+const repository = new URL("../../../..", import.meta.url).pathname;
+
+const coverage = createCoverageTracker();
+
+const slowInit = (patience: number) => [
+  "--as-pid-1",
+  "/bin/sh",
+  "-c",
+  [
+    'echo begun; "$@" &',
+    'n=0; while [ "$n" -lt 200000 ]; do n=$((n + 1)); done; echo bound; wait',
+    'n=0; while sleep 0.05; set -- /proc/[0-9]*; [ "$#" -gt 1 ]; do n=$((n + 1)); [ "$n" -lt "$0" ] || { echo left; exit; }; done',
+  ].join("\n"),
+  String(patience),
+];
+
+const hostThatHears = (then: string) =>
+  [
+    'mkfifo "$folder/go"',
+    `{ until grep -q ok "$out"; do sleep 0.02; done; sleep 0.1; ${then}; } >"$folder/go" 2>/dev/null &`,
+    '"$@" 3>/dev/null 4<"$folder/args" 5>>"$out" 6<"$folder/go" >>"$out" 2>&1',
+  ].join("\n");
+
+const hosts = {
+  closed:
+    '{ sleep 0.1; "$@" 3>/dev/null 4<"$folder/args" 5>&1 6</dev/null >>"$out" 2>&5; } | true',
+  dying: hostThatHears('echo closed >>"$out"'),
+  living: hostThatHears('echo answer >>"$out"; echo go'),
+};
+
+type Host = keyof typeof hosts;
+
+interface Place {
+  readonly command?: string;
+  readonly extra?: readonly string[];
+  readonly patience?: number;
+  readonly shell?: readonly string[];
+}
+
+const slowLaunch = ({
+  command = "echo ran",
+  extra = [],
+  patience = 20,
+  shell = ["/bin/sh"],
+}: Place = {}) =>
+  Effect.gen(function* launchWithSlowInit() {
+    const { argv, options } = yield* launch({
+      extra,
+      plan: {
+        allowWrite: [],
+        everything: true,
+        hostPath: "/usr/bin",
+        linkFree: [],
+        otherSandboxes: [],
+        readable: [],
+        sockets: ["/"],
+        unreadable: [],
+        writable: [],
+        writeDenied: { except: [], paths: [], patterns: [], roots: [] },
+      },
+      script: (guard, started) => throughRelay(guard, started, command, []),
+      surroundings: { cwd: "/", env: {} },
+    });
+
+    const args = yield* Stream.mkString(
+      Stream.decodeText(options.additionalFds.fd4.stream)
+    );
+
+    const script = argv.indexOf("/bin/sh");
+
+    return {
+      args: args.replace("--die-with-parent\0", ""),
+      argv: [
+        ...argv.slice(0, script),
+        ...slowInit(patience),
+        ...shell,
+        ...argv.slice(script + 1),
+      ],
+      options,
+    };
+  }).pipe(Effect.scoped);
+
+const startUnder = async (host: string, place?: Place) => {
+  const { args, argv } = await onHost(slowLaunch(place));
+
+  const folder = await visibleFolder();
+
+  await onHost(
+    FileSystem.FileSystem.pipe(
+      Effect.flatMap((fs) => fs.writeFileString(`${folder}/args`, args))
+    )
+  );
+
+  const output = await sh(
+    `folder="$1"; out="$1/out"; shift\n${host}\ncat "$out"`,
+    [folder, ...argv]
+  );
+
+  return output
+    .split("\n")
+    .filter((line) => /^(?:answer|bound|closed|left|ok|ran)$/u.test(line));
+};
+
+const startOfTrace = () =>
+  createTrace({
+    host: true,
+    init: "Starting",
+    let_go: false,
+    open: true,
+    outer: "Starting",
+    relay: false,
+    script: "NotYet",
+    signalled: false,
+    stopped: false,
+  });
+
+const outcomeOf = async (
+  model: string,
+  trace: ReturnType<typeof startOfTrace>
+) => {
+  const report = await runSpockTrace(
+    {
+      model,
+      ndjson: trace.toNdjson(),
+      spec: "spec/sandbox-native-start.spock",
+    },
+    { rootDir: repository }
+  );
+
+  coverage.record(report, trace.lines());
+
+  return report.outcome;
+};
+
+const againstSpec = async (host: Host, seen: readonly string[]) => {
+  const trace = startOfTrace();
+
+  trace.step("bind_outer").step("let_init_go").step("start_script");
+
+  if (host !== "living") {
+    trace.step("kill_host", [], { host: false });
+  }
+
+  if (host === "closed") {
+    trace.step("close_files", [], { open: false });
+  }
+
+  for (const line of seen) {
+    if (line === "bound") {
+      trace.step("bind_init", [], { init: "Bound" });
+    } else if (line === "ok") {
+      trace.step("say", [], { script: "Asking" });
+    } else if (line === "answer") {
+      trace.step("answer", [], { script: "Running" });
+    } else if (line === "closed") {
+      trace.step("close_files", [], { open: false });
+    }
+  }
+
+  if (host === "closed") {
+    trace.step("say", [], { script: "Asking" });
+  }
+
+  if (!seen.includes("ran")) {
+    trace.step("give_up", [], {
+      relay: seen.includes("left"),
+      script: "Ended",
+    });
+
+    trace.step("end_init", [], { init: "Gone" });
+  }
+
+  return await outcomeOf("start", trace);
+};
+
+const stopAfter = (line: string, command: string) =>
+  Effect.gen(function* stopWhenSeen() {
+    const {
+      args,
+      argv: [program = "", ...rest],
+      options,
+    } = yield* slowLaunch({ command, patience: 200 });
+
+    const scope = yield* Scope.make();
+
+    yield* Effect.gen(function* startThenStop() {
+      const handle = yield* ChildProcess.make(program, rest, {
+        ...options,
+        additionalFds: {
+          ...options.additionalFds,
+          fd4: { stream: Stream.encodeText(Stream.make(args)), type: "input" },
+        },
+      });
+
+      yield* Effect.forkScoped(answerStart(handle));
+
+      yield* handle.stdout.pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.takeUntil((seen) => seen === line),
+        Stream.runDrain
+      );
+    }).pipe(Scope.provide(scope));
+
+    yield* Scope.close(scope, Exit.void);
+  }).pipe(Effect.provide(hostWithCommands));
+
+describe.skipIf(!isLinux)(
+  "the start of a command against spec/sandbox-native-start.spock",
+  () => {
+    afterAll(() => {
+      const { leafActions } = coverage.snapshot();
+
+      coverage.assertCoverage({
+        requireActions: leafActions.filter(
+          (name) => !["Start::fail_outer", "Start::signal"].includes(name)
+        ),
+      });
+    });
+
+    it.each<{
+      readonly host: Host;
+      readonly name: string;
+      readonly seen: readonly string[];
+    }>([
+      {
+        host: "living",
+        name: "asks the host only when the init process ends with bwrap, and runs the command after the answer",
+        seen: ["bound", "ok", "answer", "ran", "left"],
+      },
+      {
+        host: "dying",
+        name: "runs no command and leaves no relay when the files of the host are open a little longer than it lives",
+        seen: ["bound", "ok", "closed"],
+      },
+      {
+        host: "closed",
+        name: "runs no command and leaves no relay when the host is gone",
+        seen: ["bound"],
+      },
+    ])("$name", async ({ host, seen }) => {
+      const lines = await startUnder(hosts[host]);
+
+      expect(lines).toStrictEqual(seen);
+
+      await expect(againstSpec(host, lines)).resolves.toStrictEqual({
+        kind: "matches",
+      });
+    });
+
+    it.each(["begun", "bound"])(
+      "leaves nothing when the host stops the start after init said %s",
+      async (line) => {
+        const marker = `stopped-${uuidV4Unsafe()}`;
+
+        await Effect.runPromise(stopAfter(line, `echo ${marker}`));
+
+        await expect
+          .poll(async () => await sh(`pgrep -fc "[s]${marker.slice(1)}"`), {
+            timeout: 4000,
+          })
+          .toBe("0\n");
+
+        const trace = startOfTrace()
+          .step("bind_outer")
+          .step("let_init_go")
+          .step("start_script");
+
+        if (line === "bound") {
+          trace.step("bind_init", [], { init: "Bound" });
+        }
+
+        trace.step("stop", [], { outer: "Gone" });
+
+        trace.saw({ init: "Gone", relay: false, script: "Ended" });
+
+        await expect(outcomeOf("stopped_start", trace)).resolves.toStrictEqual({
+          kind: "matches",
+        });
+      }
+    );
+
+    it.for([
+      { program: "/bin/bash", shell: ["/bin/bash"] },
+      { program: "/bin/busybox", shell: ["/bin/busybox", "sh"] },
+    ])(
+      "runs no command and leaves no relay when the host is gone and $program is the shell",
+      async ({ program, shell }, context) => {
+        const found = await sh('command -v "$1"', [program]);
+
+        context.skip(found === "", `${program} is not on this machine`);
+
+        await expect(
+          startUnder(hosts.closed, { shell })
+        ).resolves.toStrictEqual(["bound"]);
+      }
+    );
+
+    it("runs no command when the script cannot see whether init ends with bwrap", async () => {
+      await expect(
+        startUnder(
+          '"$@" 3>/dev/null 4<"$folder/args" 5>>"$out" 6<"$folder/args" >>"$out" 2>&1',
+          { extra: ["--tmpfs", "/proc/1"] }
+        )
+      ).resolves.toStrictEqual(["bound"]);
+    });
+  }
+);
