@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -154,7 +155,7 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
   );
 
   it("leaves no unfinished file when it cannot be put in place", async () => {
-    const name = `tanstack-sandbox-${crypto.randomUUID()}`;
+    const name = `tanstack-sandbox-${uuidV4Unsafe()}`;
     const root = `/boxes/${name}`;
     const record = `${state}/${name}.json`;
 

@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
@@ -687,7 +688,7 @@ describe.skipIf(!isSupported)(
 
       const grantedTo = async (box: SandboxHandle) => {
         const { stdout } = await box.process.exec(
-          Object.entries(folders)
+          Record.toEntries(folders)
             .map(([name, folder]) => writeThenSay(`${folder}/probe.txt`, name))
             .join("; ")
         );

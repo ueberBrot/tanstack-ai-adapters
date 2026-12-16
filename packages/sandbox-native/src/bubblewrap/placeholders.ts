@@ -1,4 +1,4 @@
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -44,7 +44,7 @@ export const hold = ({ at, keep }: Placeholder) =>
 
       const held = path.join(
         at,
-        `${keep ? holdOf.keep : holdOf.remove}${SecureRandom.uuidV4Unsafe()}`
+        `${keep ? holdOf.keep : holdOf.remove}${uuidV4Unsafe()}`
       );
 
       yield* fs.makeDirectory(held, { mode: standInMode, recursive: true });

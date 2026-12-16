@@ -2,6 +2,7 @@ import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
 import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
@@ -254,7 +255,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
           texts.map(async (text) => await hostPidsOf(box, text))
         );
 
-        return [...new Set(found.flat())];
+        return Arr.dedupe(found.flat());
       };
 
       const pids = await pidsOf(printed);
