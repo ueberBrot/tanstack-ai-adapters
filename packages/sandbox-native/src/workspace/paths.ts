@@ -19,15 +19,8 @@ class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   }
 }
 
-export const isWithin = (path: Path.Path, parent: string, child: string) => {
-  const relative = path.relative(parent, child);
-
-  return (
-    relative !== ".." &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
-};
+export const isWithin = (path: Path.Path, parent: string, child: string) =>
+  Option.isSome(path.resolveWithin(parent, path.relative(parent, child)));
 
 const nameOnDisk = ({ ignoresCase }: Platform["Service"], path: string) =>
   ignoresCase ? path.normalize("NFD").toLowerCase() : path;
@@ -177,11 +170,9 @@ export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
         ? input.slice(virtualRoot.length + 1)
         : input.replace(/^\/+/u, "");
 
-    const host = path.resolve(root, relative);
-
-    return isWithin(path, root, host)
-      ? Effect.succeed(host)
-      : Effect.fail(new OutsideWorkspace({ path: input, provider }));
+    return Effect.fromOption(path.resolveWithin(root, relative)).pipe(
+      Effect.mapError(() => new OutsideWorkspace({ path: input, provider }))
+    );
   };
 
   const isDenied = (host: string) =>

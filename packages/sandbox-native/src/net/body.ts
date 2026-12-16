@@ -171,7 +171,7 @@ const takeData = (chunked: boolean, remaining: number, available: number) => {
 
 const malformed = new Refusal({
   reason: "The chunked request body is malformed",
-  status: 400,
+  status: "BadRequest",
 });
 
 export const startBody: (framing: BodyFraming) => BodyState = (framing) => {

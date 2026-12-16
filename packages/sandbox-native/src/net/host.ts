@@ -5,10 +5,6 @@ import * as Result from "effect/Result";
 
 import { canonicalAddress } from "./address.ts";
 
-export type RequestHost =
-  | { readonly _tag: "Address"; readonly address: NetAddress.IpAddress }
-  | { readonly _tag: "Name"; readonly name: Host.DomainName };
-
 export class InvalidHost extends Data.TaggedError("InvalidHost")<{
   readonly input: string;
   readonly reason: string;
@@ -17,43 +13,49 @@ export class InvalidHost extends Data.TaggedError("InvalidHost")<{
 const invalid = (input: string, reason: string) =>
   Result.fail(new InvalidHost({ input, reason }));
 
-const fromAddress = (
+const canonicalHost: (
   input: string,
-  parsed: Result.Result<NetAddress.IpAddress, NetAddress.NetAddressError>
-) =>
-  Result.match(parsed, {
-    onFailure: ({ message }) => invalid(input, message),
-    onSuccess: (address) =>
-      Result.succeed<RequestHost>({
-        _tag: "Address",
-        address: canonicalAddress(address),
-      }),
-  });
-
-const fromName = (input: string) =>
-  Result.match(Host.domainNameFromString(input), {
-    onFailure: ({ message }) => invalid(input, message),
-    onSuccess: (name) => {
-      const relative = Host.toRelative(name);
-
-      return relative.length === 0
-        ? invalid(input, "the root domain is not a host")
-        : Result.succeed<RequestHost>({ _tag: "Name", name: relative });
-    },
-  });
-
-export const parseHost = (input: string) => {
-  if (input.startsWith("[") && input.endsWith("]")) {
-    return fromAddress(input, NetAddress.ipv6FromString(input.slice(1, -1)));
+  host: Host.Host
+) => Result.Result<Host.Host, InvalidHost> = (input, host) => {
+  if (NetAddress.isIpAddress(host)) {
+    return Result.succeed(canonicalAddress(host));
   }
 
-  if (input.includes(":")) {
-    return fromAddress(input, NetAddress.ipv6FromString(input));
+  if (NetAddress.isScopedIpv6Literal(host)) {
+    return invalid(input, "an address with a zone is not supported");
   }
 
-  if (/^[\d.]+$/u.test(input)) {
-    return fromAddress(input, NetAddress.ipv4FromString(input));
-  }
-
-  return fromName(input);
+  return host === "."
+    ? invalid(input, "the root domain is not a host")
+    : Result.succeed(Host.toRelative(host));
 };
+
+const orInvalid = <A>(
+  input: string,
+  parsed: Result.Result<A, NetAddress.NetAddressError>
+) =>
+  Result.mapError(
+    parsed,
+    ({ message }) => new InvalidHost({ input, reason: message })
+  );
+
+export const parseHost = (input: string) =>
+  orInvalid<Host.Host>(
+    input,
+    input.startsWith("[") && input.endsWith("]")
+      ? NetAddress.ipv6FromString(input.slice(1, -1))
+      : Host.hostFromString(input)
+  ).pipe(Result.flatMap((host) => canonicalHost(input, host)));
+
+export const parseHostPort = (input: string) =>
+  orInvalid(input, Host.hostPortFromString(input)).pipe(
+    Result.filterOrFail(
+      ({ port }) => port > 0,
+      () => new InvalidHost({ input, reason: "port 0 is not supported" })
+    ),
+    Result.flatMap(({ host, port }) =>
+      canonicalHost(input, host).pipe(
+        Result.map((canonical) => Host.hostPortUnsafe(canonical, port))
+      )
+    )
+  );

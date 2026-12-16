@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -202,8 +203,12 @@ describe("nativeSandbox() options", () => {
     expect(
       decoded({
         network: { allow: ["api.github.com", "*.npmjs.org", "::1"] },
-      }).policy.allow.map(({ _tag }) => _tag)
-    ).toStrictEqual(["Exact", "Subdomains", "Address"]);
+      }).policy.allow
+    ).toStrictEqual([
+      { _tag: "Exact", host: "api.github.com" },
+      { _tag: "Subdomains", parent: "npmjs.org" },
+      { _tag: "Exact", host: NetAddress.ipv6Loopback },
+    ]);
   });
 
   it("names every invalid option in one error", () => {

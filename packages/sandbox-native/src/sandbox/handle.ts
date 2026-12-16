@@ -40,8 +40,6 @@ const toSignal = (signal: NodeJS.Signals | number | undefined) => {
   return isSignal(name) ? name : undefined;
 };
 
-const encoder = new TextEncoder();
-
 export const capabilitiesOf = (config: SandboxConfig) =>
   ({
     backgroundProcesses: true,
@@ -136,9 +134,13 @@ export const makeHandle = ({
 
     const { ended, handle, input, kill, stop } = await run(
       Effect.gen(function* spawnCommand() {
-        const queue = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const queue = yield* Queue.unbounded<string, Cause.Done>();
 
-        const started = yield* start(command, options, Stream.fromQueue(queue));
+        const started = yield* start(
+          command,
+          options,
+          Stream.encodeText(Stream.fromQueue(queue))
+        );
 
         return { ...started, input: queue };
       }),
@@ -162,7 +164,7 @@ export const makeHandle = ({
           await run(Queue.end(input));
         },
         write: async (data) => {
-          await run(Queue.offer(input, encoder.encode(data)));
+          await run(Queue.offer(input, data));
         },
       },
       stdout: Stream.toAsyncIterable(Stream.decodeText(handle.stdout)),

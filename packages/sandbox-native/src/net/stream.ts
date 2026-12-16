@@ -81,7 +81,7 @@ const readMore: (
         return Effect.fail(
           new Refusal({
             reason: `The request head is larger than ${maxHeadBytes} bytes`,
-            status: 431,
+            status: "RequestHeaderFieldsTooLarge",
           })
         );
       }

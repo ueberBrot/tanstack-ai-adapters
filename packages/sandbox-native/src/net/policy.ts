@@ -1,18 +1,15 @@
 import { hostForSandbox } from "@tanstack/ai-sandbox";
 import * as Equal from "effect/Equal";
 import * as Match from "effect/Match";
-import type * as Host from "effect/net/Host";
+import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
 import { canonicalAddress, isPublicAddress } from "./address.ts";
 import { InvalidHost, parseHost } from "./host.ts";
-import type { RequestHost } from "./host.ts";
-import type { Destination } from "./request.ts";
 
 export type HostPattern =
-  | { readonly _tag: "Address"; readonly address: NetAddress.IpAddress }
-  | { readonly _tag: "Exact"; readonly name: Host.DomainName }
+  | { readonly _tag: "Exact"; readonly host: Host.Host }
   | { readonly _tag: "Subdomains"; readonly parent: Host.DomainName };
 
 export interface Policy {
@@ -20,23 +17,16 @@ export interface Policy {
   readonly bridgePorts?: () => readonly number[];
 }
 
-const toPattern = (input: string, wildcard: boolean) => (host: RequestHost) => {
-  if (host._tag === "Address") {
-    return wildcard
-      ? Result.fail(
-          new InvalidHost({
-            input,
-            reason: "a wildcard cannot match addresses",
-          })
-        )
-      : Result.succeed<HostPattern>(host);
+const toPattern = (input: string, wildcard: boolean) => (host: Host.Host) => {
+  if (!wildcard) {
+    return Result.succeed<HostPattern>({ _tag: "Exact", host });
   }
 
-  return Result.succeed<HostPattern>(
-    wildcard
-      ? { _tag: "Subdomains", parent: host.name }
-      : { _tag: "Exact", name: host.name }
-  );
+  return Host.isDomainName(host)
+    ? Result.succeed<HostPattern>({ _tag: "Subdomains", parent: host })
+    : Result.fail(
+        new InvalidHost({ input, reason: "a wildcard cannot match addresses" })
+      );
 };
 
 export const parseHostPattern = (input: string) => {
@@ -53,25 +43,17 @@ export const parseHostPattern = (input: string) => {
     : parseHost(host).pipe(Result.flatMap(toPattern(input, wildcard)));
 };
 
-const matches = (host: RequestHost) =>
+const matches = (host: Host.Host) =>
   Match.type<HostPattern>().pipe(
-    Match.tag(
-      "Address",
-      ({ address }) =>
-        host._tag === "Address" && Equal.equals(address, host.address)
-    ),
-    Match.tag(
-      "Exact",
-      ({ name }) => host._tag === "Name" && host.name === name
-    ),
+    Match.tag("Exact", (pattern) => Equal.equals(pattern.host, host)),
     Match.tag(
       "Subdomains",
-      ({ parent }) => host._tag === "Name" && host.name.endsWith(`.${parent}`)
+      ({ parent }) => Host.isDomainName(host) && host.endsWith(`.${parent}`)
     ),
     Match.exhaustive
   );
 
-export const allowsHost = (policy: Policy, host: RequestHost) =>
+export const allowsHost = (policy: Policy, host: Host.Host) =>
   policy.allow.some(matches(host));
 
 export const allowsAddress = (
@@ -80,14 +62,10 @@ export const allowsAddress = (
 ) => {
   const canonical = canonicalAddress(address);
 
-  return (
-    isPublicAddress(canonical) ||
-    allowsHost(policy, { _tag: "Address", address: canonical })
-  );
+  return isPublicAddress(canonical) || allowsHost(policy, canonical);
 };
 
-export const allowsBridge = (policy: Policy, { host, port }: Destination) =>
-  host._tag === "Address" &&
-  NetAddress.formatIp(canonicalAddress(host.address)) ===
-    hostForSandbox("seatbelt") &&
+export const allowsBridge = (policy: Policy, { host, port }: Host.HostPort) =>
+  NetAddress.isIpAddress(host) &&
+  NetAddress.formatIp(canonicalAddress(host)) === hostForSandbox("seatbelt") &&
   (policy.bridgePorts?.() ?? []).includes(port);

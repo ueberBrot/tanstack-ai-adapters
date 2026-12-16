@@ -8,6 +8,7 @@ import type {
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Formatter from "effect/Formatter";
+import * as HttpBody from "effect/http/HttpBody";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Predicate from "effect/Predicate";
@@ -15,7 +16,6 @@ import * as Record from "effect/Record";
 import { z } from "zod";
 
 import { makeAgentOsIsolateContext } from "./isolate-context.ts";
-import { utf8ByteLength } from "./utf8.ts";
 
 /** A log level of agentOS. */
 export type AgentOsLogLevel =
@@ -82,7 +82,7 @@ const runTool = Effect.fnUntraced(function* runTool(
 
 const breaksEveryRunningVm = (response: string) =>
   response.length > agentOsMessageLimitBytes ||
-  utf8ByteLength(JSON.stringify(response)) > agentOsMessageLimitBytes;
+  HttpBody.jsonUnsafe(response).contentLength > agentOsMessageLimitBytes;
 
 const tooLargeResponse = JSON.stringify({
   error: "Tool result is too large (limit: 16 MB)",

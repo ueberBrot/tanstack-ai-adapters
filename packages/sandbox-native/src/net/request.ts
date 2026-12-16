@@ -1,24 +1,19 @@
+import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
 import type { BodyFraming } from "./body.ts";
-import { parseHost } from "./host.ts";
-import type { RequestHost } from "./host.ts";
+import { parseHostPort } from "./host.ts";
 import { Refusal } from "./refusal.ts";
-
-export interface Destination {
-  readonly host: RequestHost;
-  readonly port: number;
-}
 
 type Headers = readonly (readonly [name: string, value: string])[];
 
 export type ProxyRequest =
-  | { readonly _tag: "Connect"; readonly destination: Destination }
+  | { readonly _tag: "Connect"; readonly destination: Host.HostPort }
   | {
       readonly _tag: "Forward";
       readonly body: BodyFraming;
-      readonly destination: Destination;
+      readonly destination: Host.HostPort;
       readonly headers: readonly (readonly [name: string, value: string])[];
       readonly method: string;
       readonly path: string;
@@ -46,66 +41,23 @@ const hopByHop = new Set([
 const framing = new Set(["content-length", "transfer-encoding"]);
 
 const badRequest = (reason: string) =>
-  Result.fail(new Refusal({ reason, status: 400 }));
+  Result.fail(new Refusal({ reason, status: "BadRequest" }));
 
 type Parsed<A> = Result.Result<A, Refusal>;
 
-const parsePort: (text: string) => Parsed<number> = (text) => {
-  const port = Number(text);
-
-  return /^\d{1,5}$/u.test(text) && port >= 1 && port <= 65_535
-    ? Result.succeed(port)
-    : badRequest(`Invalid port: ${text}`);
-};
-
-const splitAuthority = (authority: string) => {
-  if (authority.startsWith("[")) {
-    const end = authority.indexOf("]") + 1;
-
-    return { host: authority.slice(0, end), port: authority.slice(end + 1) };
-  }
-
-  const colon = authority.lastIndexOf(":");
-
-  return colon === -1
-    ? { host: authority, port: "" }
-    : { host: authority.slice(0, colon), port: authority.slice(colon + 1) };
-};
-
-const parseAuthority: (
-  authority: string,
-  defaultPort?: number
-) => Parsed<Destination> = (authority, defaultPort) => {
-  const { host, port } = splitAuthority(authority);
-
-  if (authority.includes("@")) {
-    return badRequest("User information in the URI is not supported");
-  }
-
-  if (/^\[[^\]]*\][^:]/u.test(authority)) {
-    return badRequest(`Only a port can follow an IPv6 address: ${authority}`);
-  }
-
-  if (!host.startsWith("[") && host.includes(":")) {
-    return badRequest(`IPv6 addresses need brackets: ${authority}`);
-  }
-
-  const parsedPort: Parsed<number> =
-    port === "" && defaultPort !== undefined
-      ? Result.succeed(defaultPort)
-      : parsePort(port);
-
-  return parsedPort.pipe(
-    Result.flatMap((portNumber) =>
-      Result.match(parseHost(host), {
-        onFailure: ({ reason }) =>
-          badRequest(`Invalid host ${host}: ${reason}`),
-        onSuccess: (parsedHost) =>
-          Result.succeed<Destination>({ host: parsedHost, port: portNumber }),
-      })
+const parseDestination = (authority: string) =>
+  parseHostPort(authority).pipe(
+    Result.mapError(
+      ({ reason }) =>
+        new Refusal({
+          reason: `Invalid destination ${authority}: ${reason}`,
+          status: "BadRequest",
+        })
     )
   );
-};
+
+const withHttpPort = (authority: string) =>
+  /:\d+$/u.test(authority) ? authority : `${authority.replace(/:$/u, "")}:80`;
 
 const isFieldValue = (value: string) => {
   for (let index = 0; index < value.length; index += 1) {
@@ -204,7 +156,7 @@ const parseForward: (
 
   return Result.all({
     body: parseBody(headers, version),
-    destination: parseAuthority(authority, 80),
+    destination: parseDestination(withHttpPort(authority)),
   }).pipe(
     Result.map(
       ({ body, destination }) =>
@@ -236,7 +188,7 @@ export const parseRequestHead: (
   return parseHeaders(headerLines).pipe(
     Result.flatMap((headers) =>
       method === "CONNECT"
-        ? parseAuthority(target).pipe(
+        ? parseDestination(target).pipe(
             Result.map(
               (destination) => ({ _tag: "Connect", destination }) as const
             )
@@ -246,15 +198,10 @@ export const parseRequestHead: (
   );
 };
 
-export const formatAuthority = (
-  { host, port }: Destination,
-  defaultPort?: number
-) => {
-  const name =
-    host._tag === "Name" ? host.name : NetAddress.formatUrlHost(host.address);
-
-  return port === defaultPort ? name : `${name}:${port}`;
-};
+const hostHeader = (destination: Host.HostPort) =>
+  destination.port === 80
+    ? NetAddress.formatUrlHostString(Host.formatHost(destination.host))
+    : Host.formatHostPort(destination);
 
 const connectionTokensOf = (headers: Headers) =>
   new Set(
@@ -285,7 +232,7 @@ export const forwardHead = (
 
   return [
     `${request.method} ${request.path} ${request.version}`,
-    `Host: ${formatAuthority(request.destination, 80)}`,
+    `Host: ${hostHeader(request.destination)}`,
     ...headers.map(([name, value]) => `${name}: ${value}`),
     "Connection: close",
     "",
