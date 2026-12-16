@@ -121,6 +121,7 @@ export default defineConfig({
       },
     ],
     rules: {
+      "app/no-array-for-each": "error",
       "app/safety-comments": "error",
       "landmines/no-comments": [
         "error",
@@ -139,6 +140,7 @@ export default defineConfig({
         "error",
         { checkLiteralConstAssertions: true },
       ],
+      "unicorn/no-array-for-each": "off",
     },
     options: {
       denyWarnings: true,
