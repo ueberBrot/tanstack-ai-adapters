@@ -15,7 +15,9 @@ import * as Random from "effect/Random";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Socket from "effect/socket/Socket";
 
+import { serveConnection } from "../../src/net/connection.ts";
 import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
 import type { Listener } from "../../src/net/sharedProxy.ts";
 import {
@@ -28,6 +30,7 @@ import {
   policyOf,
   recordingServer,
   requestStatus,
+  slowServer,
   stalledServer,
   twoPieceServer,
 } from "./sharedProxy.test-utils.ts";
@@ -382,7 +385,7 @@ describe("shared proxy", () => {
         const upstream = yield* recordingServer("");
 
         const proxy = yield* makeSharedProxy({
-          limits: { answerTimeout: "100 millis" },
+          limits: { idleTimeout: "100 millis" },
         });
 
         const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
@@ -403,13 +406,49 @@ describe("shared proxy", () => {
     expect(received).toMatch(/^HTTP\/1\.1 504 Gateway Timeout\r\n/u);
   });
 
+  it("keeps an answer whose client closed its side for as long as pieces arrive, and ends it once they stop", async () => {
+    const { ended, received } = await run(
+      Effect.gen(function* stopMidway() {
+        const upstream = yield* slowServer(
+          ["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n", "a", "b", "c", "d"],
+          "150 millis"
+        );
+
+        const proxy = yield* makeSharedProxy({
+          limits: { idleTimeout: "400 millis" },
+        });
+
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const client = yield* openClient(channel.address);
+
+        yield* client.sendAndEnd(
+          `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
+        );
+
+        return {
+          received: yield* client.readAll,
+          ended: yield* Effect.timeoutOption(upstream.ended, "2 seconds"),
+        };
+      })
+    );
+
+    expect(ended).toStrictEqual(Option.some(true));
+
+    expect(received).toBe(
+      "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nabcd"
+    );
+  });
+
   it("waits longer than that for an answer while the client stays", async () => {
     const received = await run(
       Effect.gen(function* answerLate() {
-        const upstream = yield* recordingServer("HTTP/1.1 200 OK\r\n\r\nlate");
+        const upstream = yield* slowServer(
+          ["HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate"],
+          "300 millis"
+        );
 
         const proxy = yield* makeSharedProxy({
-          limits: { answerTimeout: "50 millis" },
+          limits: { idleTimeout: "50 millis" },
         });
 
         const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
@@ -419,15 +458,45 @@ describe("shared proxy", () => {
           `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
         );
 
-        yield* Effect.sleep("300 millis");
-
-        yield* upstream.answer;
-
-        return yield* client.readAll;
+        return yield* client.readUntil((text) => text.endsWith("late"));
       })
     );
 
-    expect(received).toMatch(/^HTTP\/1\.1 200 OK\r\n[\s\S]*late$/u);
+    expect(received).toMatch(/^HTTP\/1\.1 200 OK\r\n/u);
+  });
+
+  it("ends a connection whose refusal cannot be written, as Bun never finishes a write to a client that is gone", async () => {
+    const served = await run(
+      Effect.gen(function* refuseGoneClient() {
+        const dns = yield* resolverOf({});
+
+        const limits = {
+          connectTimeout: "1 second",
+          headTimeout: "1 second",
+          idleTimeout: "1 second",
+          maxHeadBytes: 1000,
+        } as const;
+
+        const gone = Socket.make({
+          reader: Effect.succeed({
+            pull: Effect.succeed([
+              new TextEncoder().encode("bad\r\n\r\n"),
+            ] as const).pipe(Effect.delay("10 millis")),
+            upgrade: () => Effect.never,
+          }),
+          writer: Effect.succeed({
+            write: () => Effect.never,
+            writeAll: () => Effect.never,
+          }),
+        });
+
+        return yield* serveConnection({ dns, limits, policy: policyOf() })(
+          gone
+        ).pipe(Effect.timeoutOption("4 seconds"));
+      })
+    );
+
+    expect(Option.isSome(served)).toBeTruthy();
   });
 
   it("answers 408 to a client that never finishes its request head", async () => {

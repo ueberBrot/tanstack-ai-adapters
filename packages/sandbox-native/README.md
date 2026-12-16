@@ -191,7 +191,7 @@ On an Apple Silicon Mac, a command takes about 15 ms (median of 25 runs of `true
 - **launchd's list of services (macOS).** Commands can read the services that launchd runs, for example with `launchctl print system`. A Seatbelt profile cannot deny this: `launchctl` talks to launchd over the bootstrap port, not over a Mach lookup that a profile controls.
 - **Other tools than HTTP.** There is no SOCKS proxy, so `git` over SSH does not work. Use HTTPS.
 - **The temp folder (macOS).** Programs that ignore `TMPDIR` and write to the per-user temp folder, such as `mktemp` without a template, fail.
-- **Secrets that you pass.** A command can read every variable that you pass in `passEnv` or `env`, such as the login of the agent, and send it to an allowed host. Pass only what the agent needs, and give a token only the rights it needs.
+- **Secrets that you pass.** A command can read a secret that it gets through `passEnv` or `env`, such as the login of the agent, and send it to an allowed host. Pass only what the agent needs, and give a token only the rights it needs.
 
 ## Limits on Linux
 
