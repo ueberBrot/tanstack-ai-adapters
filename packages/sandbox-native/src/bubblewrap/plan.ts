@@ -73,7 +73,10 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
   const isPrivate = (at: string) => nearest(places, at)?._tag === "Private";
 
   const folders = [
-    ...hostPath.split(":"),
+    ...hostPath
+      .split(":")
+      .filter((folder) => path.isAbsolute(folder))
+      .map((folder) => path.resolve(folder)),
     path.dirname(process.execPath),
   ].filter(isPrivate);
 

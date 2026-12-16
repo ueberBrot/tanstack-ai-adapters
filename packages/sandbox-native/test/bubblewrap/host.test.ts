@@ -1,8 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 import { quote } from "../native.test-utils.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { plainHttpUrl, startUpstream } from "../sandbox.test-utils.ts";
+import {
+  plainHttpUrl,
+  startUpstream,
+  untilTestEnds,
+} from "../sandbox.test-utils.ts";
 import { sh, visibleFolder } from "./linux.test-utils.ts";
 
 const fixture = new URL("../fixtures/bubblewrapHost.ts", import.meta.url)
@@ -154,6 +160,38 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
 
     await expect(sh('cd "$1" && find .', [dir])).resolves.toBe(".\n./empty\n");
   });
+
+  it.each([
+    { name: "a slash at its end", spell: (folder: string) => `${folder}/` },
+    {
+      name: "two slashes inside",
+      spell: (folder: string) => `/tmp/${folder.slice("/tmp".length)}`,
+    },
+    { name: "two slashes in front", spell: (folder: string) => `/${folder}` },
+  ])(
+    "runs the programs of a folder below /tmp that PATH spells with $name",
+    async ({ spell }) => {
+      const folder = await untilTestEnds(
+        FileSystem.FileSystem.pipe(
+          Effect.flatMap((fs) =>
+            fs.makeTempDirectoryScoped({ directory: "/tmp" })
+          )
+        )
+      );
+
+      await sh(
+        `cd "$1" && printf '#!/bin/sh\necho found\n' > tool && chmod +x tool`,
+        [folder]
+      );
+
+      await expect(
+        inHost({
+          as: `env PATH=${spell(folder)}:"$PATH"`,
+          command: "tool",
+        })
+      ).resolves.toStrictEqual(answer("found\n"));
+    }
+  );
 
   it("hides a denied file from a command of root", async () => {
     const root = await visibleFolder();
