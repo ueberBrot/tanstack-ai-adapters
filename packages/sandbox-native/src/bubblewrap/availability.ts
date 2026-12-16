@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { NativeSandboxUnavailableError } from "../sandbox/UnavailableError.ts";
+import { NativeSandboxUnavailableError } from "../platform/UnavailableError.ts";
 import { bwrap } from "./launch.ts";
 
 export const unsupportedPlatform = (platform: string) =>

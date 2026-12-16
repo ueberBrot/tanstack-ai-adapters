@@ -1,16 +1,19 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
+import * as Bytes from "effect/Bytes";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as NetAddress from "effect/net/NetAddress";
-import * as Option from "effect/Option";
+import * as Pull from "effect/Pull";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
 
 import { parseHostPattern } from "../../src/net/policy.ts";
-import { concatBytes, copyAll, untilClosed } from "../../src/net/stream.ts";
-import type { Pull } from "../../src/net/stream.ts";
+import { copyAll, untilClosed } from "../../src/net/stream.ts";
+import type { BytePull } from "../../src/net/stream.ts";
 
 export const policyOf = (...entries: string[]) => ({
   allow: entries.map((entry) => Result.getOrThrow(parseHostPattern(entry))),
@@ -28,23 +31,10 @@ const connectOptions = (address: NetAddress.SocketAddress) =>
         port: address.port,
       };
 
-const readText = (pull: Pull) =>
-  Effect.gen(function* readUntilClosed() {
-    const decoder = new TextDecoder();
-    let text = "";
+const textOf = (pull: BytePull) =>
+  Stream.decodeText(Stream.fromPull(Effect.succeed(pull)));
 
-    for (;;) {
-      const chunks = yield* pull;
-
-      if (Option.isNone(chunks)) {
-        return text;
-      }
-
-      for (const chunk of chunks.value) {
-        text += decoder.decode(chunk, { stream: true });
-      }
-    }
-  });
+const readText = (pull: BytePull) => Stream.mkString(textOf(pull));
 
 const sendAndEnd = (socket: Socket.Socket, text: string) =>
   socket.writer.pipe(
@@ -54,7 +44,7 @@ const sendAndEnd = (socket: Socket.Socket, text: string) =>
 
 const listen = <E>(
   handle: (
-    pull: Pull,
+    pull: BytePull,
     writer: Socket.Writer,
     socket: Socket.Socket
   ) => Effect.Effect<void, E | Socket.SocketError>
@@ -133,7 +123,10 @@ export const recordingServer = (response: string) =>
   Effect.gen(function* startRecordingServer() {
     const received = yield* Deferred.make<string>();
     const answer = yield* Deferred.make<boolean>();
-    let text = "";
+    const text = yield* Ref.make("");
+
+    const append = (more: string) =>
+      Ref.update(text, (before) => before + more);
 
     const port = yield* listen((pull, _writer, socket) =>
       Effect.gen(function* record() {
@@ -143,27 +136,19 @@ export const recordingServer = (response: string) =>
           )
         );
 
-        for (;;) {
-          const chunks = yield* pull;
+        yield* Stream.runForEach(textOf(pull), append);
 
-          if (Option.isNone(chunks)) {
-            break;
-          }
-
-          text += new TextDecoder().decode(concatBytes(chunks.value));
-        }
-
-        yield* Deferred.succeed(received, text);
+        yield* Deferred.succeed(received, yield* Ref.get(text));
       }).pipe(Effect.scoped)
     );
 
     return {
       answer: Deferred.succeed(answer, true),
       arrived: (length: number) =>
-        Effect.sync(() => text.length).pipe(
+        Ref.get(text).pipe(
           Effect.repeat({
             schedule: Schedule.spaced("1 millis"),
-            until: (arrived) => arrived >= length,
+            until: (arrived) => arrived.length >= length,
           })
         ),
       received: Deferred.await(received),
@@ -183,24 +168,26 @@ export const openClient = (address: NetAddress.SocketAddress) =>
     const pull = untilClosed(yield* Socket.readerBytes(socket));
     const writer = yield* socket.writer;
     const decoder = new TextDecoder();
-    let received = "";
+    const received = yield* Ref.make("");
+
+    const readMore = pull.pipe(
+      Effect.map((chunks) =>
+        decoder.decode(Bytes.concat(chunks), { stream: true })
+      ),
+      Effect.flatMap((more) =>
+        Ref.updateAndGet(received, (before) => before + more)
+      )
+    );
 
     const readUntil = (done: (text: string) => boolean) =>
-      Effect.gen(function* readMore() {
-        while (!done(received)) {
-          const chunks = yield* pull;
-
-          if (Option.isNone(chunks)) {
-            break;
-          }
-
-          for (const chunk of chunks.value) {
-            received += decoder.decode(chunk, { stream: true });
-          }
-        }
-
-        return received;
-      });
+      Ref.get(received).pipe(
+        Effect.flatMap((text) =>
+          done(text)
+            ? Effect.succeed(text)
+            : Effect.repeat(readMore, { until: done })
+        ),
+        Pull.catchDone(() => Ref.get(received))
+      );
 
     return {
       readAll: readUntil(() => false),

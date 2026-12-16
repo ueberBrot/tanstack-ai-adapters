@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
-import { Platform } from "../../src/sandbox/platform.ts";
+import { Platform } from "../../src/platform/platform.ts";
 import { makeProvider } from "../../src/sandbox/provider.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
 

@@ -1,23 +1,27 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 
-import { patternRegex, RulesRefused } from "../sandbox/rules.ts";
-import type { FileProfileInput } from "../sandbox/rules.ts";
+import { patternRegex, RulesRefused } from "../platform/rules.ts";
+import type { FileProfileInput } from "../platform/rules.ts";
 import type { Placeholder } from "./placeholders.ts";
 import { canReach, hostSockets } from "./sockets.ts";
 import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
 import type { TypeOf } from "./walk.ts";
 
-type Mounted = "Hidden" | "Read" | "Write";
-
 type Place =
   | { readonly _tag: "Absent"; readonly keep: boolean }
-  | { readonly _tag: Mounted | "Other" | "Private" }
-  | { readonly _tag: "Link"; readonly to: string };
+  | { readonly _tag: "Hidden" }
+  | { readonly _tag: "Link"; readonly to: string }
+  | { readonly _tag: "Other" }
+  | { readonly _tag: "Private" }
+  | { readonly _tag: "Read" }
+  | { readonly _tag: "Write" };
 
 type Places = Map<string, Place>;
 
@@ -37,12 +41,12 @@ export interface PlanInput {
 
 const privateFolders = ["/run", "/tmp"];
 
-const depth = (path: string) => path.length;
+const byDepth = Order.mapInput(Order.Number, (path: string) => path.length);
 
 const nearest = (places: Places, at: string) =>
   [...places.keys()]
     .filter((above) => isIn(above, at))
-    .toSorted((left, right) => depth(right) - depth(left))
+    .toSorted(Order.flip(byDepth))
     .map((above) => places.get(above))
     .at(0);
 
@@ -84,7 +88,7 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
     privateFolders.includes(programFolder) ? program : programFolder,
   ]
     .filter(isPrivate)
-    .toSorted((left, right) => depth(left) - depth(right));
+    .toSorted(byDepth);
 
   const links = new Map<string, string>();
 
@@ -112,13 +116,20 @@ const refuseMoved = Effect.fnUntraced(function* realRoots(
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  for (const root of roots) {
-    if ((yield* fs.realPath(root)) !== root) {
-      yield* new RulesRefused({
-        message: `bubblewrap: ${JSON.stringify(root)} no longer leads to the folder it led to when the sandbox was made`,
-      });
-    }
-  }
+  yield* Effect.forEach(
+    roots,
+    (root) =>
+      fs.realPath(root).pipe(
+        Effect.filterOrFail(
+          (real) => real === root,
+          () =>
+            new RulesRefused({
+              message: `bubblewrap: ${JSON.stringify(root)} no longer leads to the folder it led to when the sandbox was made`,
+            })
+        )
+      ),
+    { discard: true }
+  );
 });
 
 const existing = Effect.fnUntraced(function* existingOf(
@@ -126,13 +137,10 @@ const existing = Effect.fnUntraced(function* existingOf(
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  const found = yield* Effect.all(
-    paths.map((at) =>
-      fs.exists(at).pipe(Effect.map((exists) => (exists ? [at] : [])))
-    )
+  return yield* pipe(
+    paths,
+    Effect.filter((at) => fs.exists(at))
   );
-
-  return found.flat();
 });
 
 const addOwnFolders = Effect.fnUntraced(function* addOwn(
@@ -288,9 +296,9 @@ const denyWrites = Effect.fnUntraced(function* denyWritesOf(planner: Planner) {
     }
   }
 
-  for (const target of paths) {
-    yield* deny(planner, target, "Read");
-  }
+  yield* Effect.forEach(paths, (target) => deny(planner, target, "Read"), {
+    discard: true,
+  });
 });
 
 const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
@@ -305,8 +313,9 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
     return Option.contains(yield* typeOf(at), "Directory");
   });
 
-  const free = yield* Effect.all(
-    linkFree.map((at) => walkTo(typeOf, roots, at))
+  const free = yield* pipe(
+    linkFree,
+    Effect.forEach((at) => walkTo(typeOf, roots, at))
   );
 
   for (const at of [...places.keys(), ...free.map((found) => found.at)]) {
@@ -365,7 +374,7 @@ const visible = (places: Places) =>
           ([above, place]) => isBelow(above, at) && isOpaque(place)
         )
     )
-    .toSorted(([left], [right]) => (left < right ? -1 : 1));
+    .toSorted(Order.mapInput(Order.String, ([at]) => at));
 
 export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
   const places: Places = new Map();
@@ -400,9 +409,11 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   yield* denyWrites(planner);
 
-  for (const target of input.unreadable) {
-    yield* deny(planner, target, "Hidden");
-  }
+  yield* Effect.forEach(
+    input.unreadable,
+    (target) => deny(planner, target, "Hidden"),
+    { discard: true }
+  );
 
   if (input.everything) {
     yield* hideSockets(planner);

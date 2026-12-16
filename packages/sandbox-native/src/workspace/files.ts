@@ -1,19 +1,30 @@
 import type { SandboxFs, SandboxFsStat } from "@tanstack/ai-sandbox";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
+import * as Match from "effect/Match";
+import type * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
+import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-import { shell } from "./command.ts";
-import type { FileCommand } from "./command.ts";
-import { Platform } from "./platform.ts";
-import type { Services } from "./runtime.ts";
-import type { makeWorkspacePaths } from "./workspace.ts";
+import { shell } from "../platform/fileCommand.ts";
+import type { FileCommand } from "../platform/fileCommand.ts";
+import { Platform } from "../platform/platform.ts";
+import type { makeWorkspacePaths } from "./paths.ts";
 
 export type WorkspacePaths = Effect.Success<
   ReturnType<typeof makeWorkspacePaths>
 >;
 
+export type FileServices =
+  | ChildProcessSpawner
+  | FileSystem.FileSystem
+  | Path.Path
+  | Platform;
+
 export type Runner = <A, E>(
-  effect: Effect.Effect<A, E, Services>,
+  effect: Effect.Effect<A, E, FileServices>,
   signal?: AbortSignal
 ) => Promise<A>;
 
@@ -79,25 +90,13 @@ const onlyRead = new Set<Operation>(["exists", "list", "lstat", "read"]);
 
 const actOnLinks = new Set<Operation>(["lstat", "remove", "rename"]);
 
-const statType = (mode: number) => {
-  switch (mode - (mode % 0o1_0000)) {
-    case 0o4_0000: {
-      return "dir";
-    }
-
-    case 0o10_0000: {
-      return "file";
-    }
-
-    case 0o12_0000: {
-      return "symlink";
-    }
-
-    default: {
-      return "other";
-    }
-  }
-};
+const statType = (mode: number) =>
+  Match.value(mode - (mode % 0o1_0000)).pipe(
+    Match.when(0o4_0000, () => "dir" as const),
+    Match.when(0o10_0000, () => "file" as const),
+    Match.when(0o12_0000, () => "symlink" as const),
+    Match.orElse(() => "other" as const)
+  );
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -114,22 +113,21 @@ const toStat = (output: string) => {
   ) satisfies SandboxFsStat;
 };
 
-export const requireExisting =
-  (file: FileCommand, path: string) => (host: string) =>
-    Effect.gen(function* existing() {
-      const { exitCode } = yield* file(existsCommand([host]));
+export const requireExisting = (file: FileCommand, path: string) =>
+  Effect.fnUntraced(function* existing(host: string) {
+    const { exitCode } = yield* file(existsCommand([host]));
 
-      if (exitCode !== 0) {
-        return yield* new FileOperationFailed({
-          operation: "watch",
-          provider: (yield* Platform).name,
-          stderr: "No such file or directory",
-          path,
-        });
-      }
+    if (exitCode !== 0) {
+      return yield* new FileOperationFailed({
+        operation: "watch",
+        provider: (yield* Platform).name,
+        stderr: "No such file or directory",
+        path,
+      });
+    }
 
-      return host;
-    });
+    return host;
+  });
 
 const entriesOf = (base: string, host: string, output: Uint8Array) => {
   const names = decoder
@@ -168,7 +166,7 @@ export const makeSandboxFs = (
   ) {
     const followed = actOnLinks.has(operation) ? followToEntry : follow;
 
-    yield* Effect.all(paths.map(followed)).pipe(
+    yield* Effect.forEach(paths, followed, { discard: true }).pipe(
       Effect.catchTag("PlatformError", () => Effect.void)
     );
 
@@ -186,20 +184,19 @@ export const makeSandboxFs = (
         ? Effect.succeed(result)
         : failed(operation, paths, result);
 
-  const operate = (
+  const operate = Effect.fnUntraced(function* operateOnHost(
     operation: Operation,
     paths: readonly string[],
     input?: Uint8Array
-  ) =>
-    Effect.gen(function* operateOnHost() {
-      const hosts = yield* Effect.all(paths.map(toHost));
-      const start = onlyRead.has(operation) ? file.read : file.write;
-      const result = yield* start(commands[operation](hosts), input);
+  ) {
+    const hosts = yield* pipe(paths, Effect.forEach(toHost));
+    const start = onlyRead.has(operation) ? file.read : file.write;
+    const result = yield* start(commands[operation](hosts), input);
 
-      const { stdout } = yield* succeeded(operation, paths)(result);
+    const { stdout } = yield* succeeded(operation, paths)(result);
 
-      return { hosts, stdout };
-    });
+    return { hosts, stdout };
+  });
 
   const bytes = async (path: string, signal?: AbortSignal) =>
     await run(
@@ -262,7 +259,7 @@ export const makeSandboxFs = (
         operate(
           "write",
           [path],
-          data instanceof Uint8Array ? data : encoder.encode(data)
+          Predicate.isUint8Array(data) ? data : encoder.encode(data)
         ),
         options?.signal
       );

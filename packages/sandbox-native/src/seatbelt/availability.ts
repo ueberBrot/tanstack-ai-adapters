@@ -1,4 +1,4 @@
-import { NativeSandboxUnavailableError } from "../sandbox/UnavailableError.ts";
+import { NativeSandboxUnavailableError } from "../platform/UnavailableError.ts";
 
 export const sandboxExec = "/usr/bin/sandbox-exec";
 

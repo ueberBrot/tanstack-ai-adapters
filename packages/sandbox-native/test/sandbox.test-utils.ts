@@ -4,13 +4,16 @@ import * as NodePath from "@effect/platform-node-shared/NodePath";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import { onTestFinished } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
+import * as Order from "effect/Order";
+import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -18,23 +21,16 @@ import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
 
-import { readHead, untilClosed } from "../src/net/stream.ts";
-import type { Pull } from "../src/net/stream.ts";
-import type { Platform } from "../src/sandbox/platform.ts";
+import { discardAll, readHead, untilClosed } from "../src/net/stream.ts";
+import type { Platform } from "../src/platform/platform.ts";
 import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
 
 type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }
   | { readonly _tag: "Received"; readonly head: string; readonly path: string };
-
-const drain = (pull: Pull): Effect.Effect<void, Socket.SocketError> =>
-  pull.pipe(
-    Effect.flatMap(
-      Option.match({ onNone: () => Effect.void, onSome: () => drain(pull) })
-    )
-  );
 
 const response = (body: string) =>
   [
@@ -64,7 +60,7 @@ const serve =
         yield* Queue.offer(events, { _tag: "Received", head, path });
 
         if (path.endsWith("/hold")) {
-          yield* drain(pull);
+          yield* discardAll(pull);
 
           yield* Queue.offer(events, { _tag: "Closed", path });
 
@@ -228,6 +224,14 @@ export const caseSensitiveVolume = Effect.gen(function* attachVolume() {
   return mount;
 }).pipe(Effect.provide(hostWithCommands));
 
+export const fileOf = (url: URL) =>
+  Effect.runSync(
+    Path.Path.pipe(
+      Effect.flatMap((path) => path.fromFileUrl(url)),
+      Effect.provide(NodePath.layer)
+    )
+  );
+
 export const isRunning = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -307,11 +311,14 @@ export const stopWhenTestEnds = async (started: Promise<readonly number[]>) =>
     Effect.acquireRelease(
       Effect.promise(async () => await started),
       (pids) =>
-        Effect.sync(() => {
-          for (const pid of pids) {
-            stopProcess(pid);
-          }
-        })
+        Effect.forEach(
+          pids,
+          (pid) =>
+            Effect.sync(() => {
+              stopProcess(pid);
+            }),
+          { discard: true }
+        )
     )
   );
 
@@ -326,7 +333,7 @@ export const leaveTheGroup = async (box: SandboxHandle, script: string) =>
   );
 
 export const median = (values: readonly number[]) => {
-  const sorted = values.toSorted((left, right) => left - right);
+  const sorted = Arr.sort(values, Order.Number);
   const lower = sorted[Math.floor((sorted.length - 1) / 2)] ?? 0;
   const upper = sorted[Math.ceil((sorted.length - 1) / 2)] ?? 0;
 
@@ -336,15 +343,10 @@ export const median = (values: readonly number[]) => {
 export const plainHttpUrl = (authority: string, path = "/") =>
   `${plainHttp}://${authority}${path}`;
 
-export const readAll = async (chunks: AsyncIterable<string>) => {
-  let text = "";
-
-  for await (const chunk of chunks) {
-    text += chunk;
-  }
-
-  return text;
-};
+export const readAll = async (chunks: AsyncIterable<string>) =>
+  await Effect.runPromise(
+    Stream.mkString(Stream.fromAsyncIterable(chunks, identity))
+  );
 
 export const abortOnceFolderAppears = async (
   base: string,

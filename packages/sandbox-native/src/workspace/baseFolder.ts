@@ -7,9 +7,9 @@ import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Ref from "effect/Ref";
 
-import { expandHome } from "./options.ts";
-import type { SandboxConfig } from "./options.ts";
-import { Platform } from "./platform.ts";
+import { expandHome } from "../platform/options.ts";
+import type { SandboxConfig } from "../platform/options.ts";
+import { Platform } from "../platform/platform.ts";
 
 export class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
   readonly base: string;
@@ -60,13 +60,11 @@ export const pinnedBaseFolder = (config: SandboxConfig) => {
       return yield* new BaseFolderMoved({ provider: platform.name, base });
     }
 
-    const pinned = yield* Ref.modify(first, (seen) => {
-      const kept = Option.getOrElse(seen, () => real);
+    const pinned = yield* Ref.updateAndGet(first, (seen) =>
+      Option.firstSomeOf([seen, Option.some(real)])
+    );
 
-      return [kept, Option.some(kept)];
-    });
-
-    if (pinned !== real) {
+    if (!Option.contains(pinned, real)) {
       return yield* new BaseFolderMoved({ provider: platform.name, base });
     }
 

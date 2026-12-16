@@ -12,9 +12,9 @@ import { hold } from "../../src/bubblewrap/placeholders.ts";
 import type { Placeholder } from "../../src/bubblewrap/placeholders.ts";
 import { placeholdersOf, placesOf } from "../../src/bubblewrap/plan.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { fileOf, hostWithCommands } from "../sandbox.test-utils.ts";
 
-const repository = new URL("../../../..", import.meta.url).pathname;
+const repository = fileOf(new URL("../../../..", import.meta.url));
 
 const coverage = createCoverageTracker();
 
@@ -131,7 +131,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
         ),
     } satisfies FileSystem.FileSystem;
 
-    yield* Effect.all(held.map(hold)).pipe(
+    yield* Effect.forEach(held, hold, { discard: true }).pipe(
       Effect.provideService(FileSystem.FileSystem, pausing)
     );
   });
@@ -413,7 +413,7 @@ describe.skipIf(!isLinux)(
           const once = (pattern: string) =>
             planOf(root, pattern).pipe(
               Effect.flatMap((places) =>
-                Effect.all(placeholdersOf(places).map(hold))
+                Effect.forEach(placeholdersOf(places), hold, { discard: true })
               ),
               Effect.andThen(Effect.yieldNow),
               Effect.scoped,

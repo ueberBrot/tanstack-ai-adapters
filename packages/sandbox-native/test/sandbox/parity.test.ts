@@ -2,10 +2,14 @@ import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
 import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
-import { exitCodeOf, signalWithNumber } from "../../src/sandbox/exitStatus.ts";
+import { exitCodeOf, signalWithNumber } from "../../src/platform/exitStatus.ts";
 import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import { hostPidsOf, isRunning, onHost } from "../sandbox.test-utils.ts";
 
@@ -24,19 +28,18 @@ const output = async (sandbox: SandboxHandle, command: string) => {
   return stdout;
 };
 
-const textUntil = async ({ stdout }: SpawnHandle, end: string) => {
-  let text = "";
-
-  for await (const part of stdout) {
-    text += part;
-
-    if (text.endsWith(end)) {
-      break;
-    }
-  }
-
-  return text;
-};
+const textUntil = async ({ stdout }: SpawnHandle, end: string) =>
+  await Effect.runPromise(
+    Stream.fromAsyncIterable(stdout, identity).pipe(
+      Stream.scan(
+        () => "",
+        (text, part) => text + part
+      ),
+      Stream.takeUntil((text) => text.endsWith(end)),
+      Stream.runLast,
+      Effect.map(Option.getOrElse(() => ""))
+    )
+  );
 
 const unset = (name: string) => ["${", name, "-none}"].join("");
 
@@ -254,7 +257,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
           texts.map(async (text) => await hostPidsOf(box, text))
         );
 
-        return [...new Set(found.flat())];
+        return Arr.dedupe(found.flat());
       };
 
       const pids = await pidsOf(printed);

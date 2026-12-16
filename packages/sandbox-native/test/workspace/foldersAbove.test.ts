@@ -6,12 +6,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { isWithin } from "../../src/sandbox/workspace.ts";
+import { isWithin } from "../../src/workspace/paths.ts";
 import { quote } from "../native.test-utils.ts";
 import {
   isLinux,
@@ -45,9 +46,11 @@ const makeFolders = async (...folders: readonly string[]) => {
     Effect.gen(function* makeAll() {
       const fs = yield* FileSystem.FileSystem;
 
-      for (const folder of folders) {
-        yield* fs.makeDirectory(folder, { recursive: true });
-      }
+      yield* Effect.forEach(
+        folders,
+        (folder) => fs.makeDirectory(folder, { recursive: true }),
+        { discard: true }
+      );
     })
   );
 };
@@ -687,7 +690,7 @@ describe.skipIf(!isSupported)(
 
       const grantedTo = async (box: SandboxHandle) => {
         const { stdout } = await box.process.exec(
-          Object.entries(folders)
+          Record.toEntries(folders)
             .map(([name, folder]) => writeThenSay(`${folder}/probe.txt`, name))
             .join("; ")
         );
@@ -767,7 +770,7 @@ describe.skipIf(!isSupported)(
         ),
       ],
       ([entries]) =>
-        Effect.all(entries.map(grantsWhereItLeads), {
+        Effect.forEach(entries, grantsWhereItLeads, {
           concurrency: entriesPerRun,
         }).pipe(
           Effect.map((held) => held.every(Boolean)),

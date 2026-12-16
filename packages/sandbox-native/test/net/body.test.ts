@@ -1,4 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -38,7 +40,10 @@ const encoder = new TextEncoder();
 const split = (bytes: Uint8Array, cuts: readonly number[]) => {
   const points = [
     0,
-    ...cuts.map((cut) => cut % (bytes.length + 1)).toSorted((a, b) => a - b),
+    ...Arr.sort(
+      cuts.map((cut) => cut % (bytes.length + 1)),
+      Order.Number
+    ),
     bytes.length,
   ];
 

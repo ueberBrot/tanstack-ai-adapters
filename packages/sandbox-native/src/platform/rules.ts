@@ -1,4 +1,5 @@
 import * as Data from "effect/Data";
+import { escape as escapeRegExp } from "effect/RegExp";
 
 export class RulesRefused extends Data.TaggedError("RulesRefused")<{
   readonly message: string;
@@ -42,11 +43,8 @@ export interface FileProfileInput {
   readonly unreadable: readonly string[];
 }
 
-const literal = (text: string) =>
-  text.replaceAll(/[$()+.^{|}]/gu, (character) => `\\${character}`);
-
 export const patternRegex = (pattern: string) =>
-  pattern.split("*").map(literal).join("[^/]*");
+  pattern.split("*").map(escapeRegExp).join("[^/]*");
 
 export const prefixesOf = (pattern: string) => {
   const parts = pattern.split("/");

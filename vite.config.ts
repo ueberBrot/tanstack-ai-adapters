@@ -52,7 +52,7 @@ const publicApiFiles = [
   "packages/sandbox-native/src/Bubblewrap.ts",
   "packages/sandbox-native/src/Seatbelt.ts",
   "packages/sandbox-native/src/bubblewrap/BubblewrapOptions.ts",
-  "packages/sandbox-native/src/sandbox/UnavailableError.ts",
+  "packages/sandbox-native/src/platform/UnavailableError.ts",
   "packages/sandbox-native/src/seatbelt/SeatbeltOptions.ts",
 ];
 
@@ -121,6 +121,7 @@ export default defineConfig({
       },
     ],
     rules: {
+      "app/no-array-for-each": "error",
       "app/safety-comments": "error",
       "landmines/no-comments": [
         "error",
@@ -139,6 +140,7 @@ export default defineConfig({
         "error",
         { checkLiteralConstAssertions: true },
       ],
+      "unicorn/no-array-for-each": "off",
     },
     options: {
       denyWarnings: true,

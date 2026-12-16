@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
-import type { ProfileInput } from "../../src/sandbox/rules.ts";
+import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
+import type { ProfileInput } from "../../src/platform/rules.ts";
 import { underProfile } from "../../src/seatbelt/platform.ts";
 import { seatbeltProfile } from "../../src/seatbelt/profile.ts";
 import { hostWithPlatform } from "../sandbox.test-utils.ts";
@@ -58,10 +58,10 @@ const usesOfFolders = ([
       const unreadable = `${folder}/up/s${secret?.join("")}`;
       const kept = `${folder}/held/d${denied?.join("")}`;
 
-      yield* Effect.all(
-        [unreadable, kept].map((path) =>
-          fs.makeDirectory(path, { recursive: true })
-        )
+      yield* Effect.forEach(
+        [unreadable, kept],
+        (path) => fs.makeDirectory(path, { recursive: true }),
+        { discard: true }
       );
 
       yield* fs.writeFileString(`${unreadable}/file`, "secret");
@@ -166,7 +166,7 @@ describe.skipIf(process.platform !== "darwin")(
         ),
       ],
       ([cases]) =>
-        Effect.all(cases.map(usesOfFolders), {
+        Effect.forEach(cases, usesOfFolders, {
           concurrency: casesPerRun,
         }).pipe(
           Effect.map((held) => held.every(Boolean)),
@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== "darwin")(
         ),
       ],
       ([cases]) =>
-        Effect.all(cases.map(writesBelowEntry), {
+        Effect.forEach(cases, writesBelowEntry, {
           concurrency: casesPerRun,
         }).pipe(
           Effect.map((held) => held.every(Boolean)),

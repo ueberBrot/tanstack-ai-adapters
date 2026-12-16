@@ -5,16 +5,13 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
-import { concatBytes } from "../net/stream.ts";
+import type { SandboxConfig } from "../platform/options.ts";
+import { Platform, startRetries } from "../platform/platform.ts";
+import type { LaunchOf } from "../platform/platform.ts";
+import type { Network } from "../platform/rules.ts";
+import type { makeWorkspacePaths } from "../workspace/paths.ts";
 import { commandEnvironment } from "./environment.ts";
-import { collectText, exitCodeOf } from "./exitStatus.ts";
-import type { SandboxConfig } from "./options.ts";
-import { Platform, startRetries } from "./platform.ts";
-import type { LaunchOf } from "./platform.ts";
-import type { Network } from "./rules.ts";
-import type { makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
 
@@ -57,13 +54,14 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
     );
 
   yield* Effect.addFinalizer(() =>
-    Effect.all(
-      (["SIGTERM", "SIGKILL"] as const).map((signal) =>
+    Effect.forEach(
+      ["SIGTERM", "SIGKILL"] as const,
+      (signal) =>
         kill(signal).pipe(
           Effect.andThen(Effect.exit(handle.exitStatus)),
           Effect.timeoutOption(sigtermToSigkillGrace)
-        )
-      )
+        ),
+      { discard: true }
     )
   );
 
@@ -143,58 +141,3 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
 
   return { ended, handle, kill, stop };
 });
-
-export const shell = (script: string, args: readonly string[]) => [
-  "/bin/sh",
-  "-c",
-  script,
-  "sh",
-  ...args,
-];
-
-export const fileCommandRunner =
-  (launchOf: LaunchOf<readonly string[]>, cwd: string) =>
-  (command: readonly string[], input?: Uint8Array) =>
-    Effect.scoped(
-      Effect.gen(function* runFileCommand() {
-        const { canStartAgain, groupOf } = yield* Platform;
-
-        const start = Effect.gen(function* startFileCommand() {
-          const {
-            argv: [program, ...args],
-            options,
-          } = yield* launchOf(command, {
-            env: { PATH: "/usr/bin:/bin" },
-            cwd,
-          });
-
-          const child = yield* ChildProcess.make(program, args, {
-            ...options,
-            extendEnv: false,
-            stdin: input === undefined ? "ignore" : Stream.make(input),
-          });
-
-          yield* groupOf(child);
-
-          return child;
-        });
-
-        const handle = yield* Effect.retry(start, {
-          times: startRetries,
-          while: canStartAgain,
-        });
-
-        return yield* Effect.all(
-          {
-            exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
-            stderr: collectText(handle.stderr),
-            stdout: Stream.runCollect(handle.stdout).pipe(
-              Effect.map(concatBytes)
-            ),
-          },
-          { concurrency: "unbounded" }
-        );
-      })
-    );
-
-export type FileCommand = ReturnType<typeof fileCommandRunner>;

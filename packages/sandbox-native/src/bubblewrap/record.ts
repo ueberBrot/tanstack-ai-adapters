@@ -6,8 +6,8 @@ import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Schema from "effect/Schema";
 
-import { RecordJson } from "../sandbox/record.ts";
-import type { SandboxRecord } from "../sandbox/record.ts";
+import { RecordJson } from "../platform/record.ts";
+import type { SandboxRecord } from "../platform/record.ts";
 
 const extension = ".json";
 
@@ -71,10 +71,9 @@ export const recordedRoots = Effect.gen(function* everyRoot() {
   const state = yield* stateFolder;
   const names = yield* fs.readDirectory(state);
 
-  const records = yield* Effect.all(
-    names
-      .filter((name) => name.endsWith(extension))
-      .map((name) => recordIn(path.join(state, name))),
+  const records = yield* Effect.forEach(
+    names.filter((name) => name.endsWith(extension)),
+    (name) => recordIn(path.join(state, name)),
     { concurrency: "unbounded" }
   );
 

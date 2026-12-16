@@ -5,7 +5,7 @@ import {
   DenyWriteEntry,
   isRelativePattern,
   optionFields,
-} from "../sandbox/options.ts";
+} from "../platform/options.ts";
 import type { BubblewrapSandboxOptions } from "./BubblewrapOptions.ts";
 
 const Options = Schema.Struct(

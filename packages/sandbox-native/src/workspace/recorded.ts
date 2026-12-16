@@ -1,45 +1,19 @@
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 
+import type { SandboxConfig } from "../platform/options.ts";
+import { Platform } from "../platform/platform.ts";
+import type { SandboxRecord } from "../platform/record.ts";
 import type { BaseFolder } from "./baseFolder.ts";
+import { typeIfThere } from "./disk.ts";
 import {
   folderIdentity,
   foldersOf,
   removeFolders,
   sandboxFolderName,
 } from "./folders.ts";
-import type { SandboxConfig } from "./options.ts";
-import { Platform } from "./platform.ts";
-
-export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
-  readonly provider: string;
-  readonly root: string;
-  readonly stderr: string;
-}> {
-  override get message() {
-    return `${this.provider}: cannot write the record of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
-  }
-}
-
-const RecordFields = Schema.Struct({
-  mount: Schema.Literals(["Clone", "Direct"]),
-  network: Schema.Boolean,
-  removeOnDestroy: Schema.Boolean,
-  root: Schema.String,
-  rootFolder: Schema.String,
-  workspace: Schema.String,
-  workspaceFolder: Schema.String,
-  workspaceRoot: Schema.String,
-  writeWorkspace: Schema.Boolean,
-});
-
-export type SandboxRecord = typeof RecordFields.Type;
-
-export const RecordJson = Schema.fromJsonString(RecordFields);
 
 const ownName = new RegExp(
   `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
@@ -112,18 +86,6 @@ const assess = Effect.fnUntraced(function* matchRecord(
     own: isSameFolder(root, record.rootFolder),
     whole,
   };
-});
-
-const typeIfThere = Effect.fnUntraced(function* typeOf(folder: string) {
-  const fs = yield* FileSystem.FileSystem;
-
-  return yield* fs.lstat(folder).pipe(
-    Effect.map((info) => Option.some(info.type)),
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed(Option.none<FileSystem.File.Type>())
-    )
-  );
 });
 
 const isGone = (folder: string) =>

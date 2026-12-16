@@ -1,10 +1,12 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
+import * as Bytes from "effect/Bytes";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as Dns from "effect/net/Dns";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Pull from "effect/Pull";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
@@ -24,13 +26,13 @@ import {
 import type { Destination, ProxyRequest } from "./request.ts";
 import { reservedPorts } from "./reservedPorts.ts";
 import {
-  concatBytes,
   copyAll,
+  discardAll,
   encodeLatin1,
   readHead,
   untilClosed,
 } from "./stream.ts";
-import type { Pull } from "./stream.ts";
+import type { BytePull } from "./stream.ts";
 
 export interface Limits {
   readonly connectTimeout: Duration.Input;
@@ -50,21 +52,22 @@ const connectionEstablished = new TextEncoder().encode(
   "HTTP/1.1 200 Connection Established\r\n\r\n"
 );
 
-const relay = (pull: Pull, to: Socket.Socket, first: Uint8Array) =>
-  Effect.scoped(
-    Effect.gen(function* relayOneWay() {
-      const writer = yield* to.writer;
+const relay = Effect.fnUntraced(function* relayOneWay(
+  pull: BytePull,
+  to: Socket.Socket,
+  first: Uint8Array
+) {
+  const writer = yield* to.writer;
 
-      if (first.length > 0) {
-        yield* writer.write(first);
-      }
+  if (first.length > 0) {
+    yield* writer.write(first);
+  }
 
-      yield* copyAll(pull, writer);
-    })
-  );
+  yield* copyAll(pull, writer);
+}, Effect.scoped);
 
 const relayResponse: (
-  upstream: Pull,
+  upstream: BytePull,
   writer: Socket.Writer,
   maxHeadBytes: number,
   answered: Ref.Ref<boolean>,
@@ -94,7 +97,7 @@ const relayResponse: (
           return final
             ? Ref.set(answered, true).pipe(
                 Effect.andThen(
-                  writer.write(concatBytes([encodeLatin1(text), rest]))
+                  writer.write(Bytes.concat([encodeLatin1(text), rest]))
                 ),
                 Effect.andThen(copyAll(upstream, writer))
               )
@@ -191,32 +194,31 @@ const writerClosedOnInterrupt = (socket: Socket.Socket) =>
     )
   );
 
-const connectTo = (
+const connectTo = Effect.fnUntraced(function* connectToAddress(
   address: NetAddress.IpAddress,
   port: number,
   timeout: Duration.Input
-) =>
-  Effect.gen(function* connectToAddress() {
-    const attempt = yield* Scope.fork(yield* Effect.scope);
+) {
+  const attempt = yield* Scope.fork(yield* Effect.scope);
 
-    return yield* Effect.gen(function* openSocket() {
-      const socket = yield* NodeSocket.makeNet({
-        allowHalfOpen: true,
-        host: NetAddress.formatIp(address),
-        openTimeout: timeout,
-        port,
-      });
+  return yield* Effect.gen(function* openSocket() {
+    const socket = yield* NodeSocket.makeNet({
+      allowHalfOpen: true,
+      host: NetAddress.formatIp(address),
+      openTimeout: timeout,
+      port,
+    });
 
-      const pull = yield* Socket.readerBytes(socket);
+    const pull = yield* Socket.readerBytes(socket);
 
-      yield* writerClosedOnInterrupt(socket);
+    yield* writerClosedOnInterrupt(socket);
 
-      return { pull: untilClosed(pull), socket };
-    }).pipe(
-      Scope.provide(attempt),
-      Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause)))
-    );
-  });
+    return { pull: untilClosed(pull), socket };
+  }).pipe(
+    Scope.provide(attempt),
+    Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause)))
+  );
+});
 
 const connect = Effect.fnUntraced(function* connect(
   context: ConnectionContext,
@@ -252,7 +254,7 @@ const headTimeout = (limits: Limits) =>
   });
 
 const sendBody = Effect.fnUntraced(function* sendBody(
-  pull: Pull,
+  pull: BytePull,
   writer: Socket.Writer,
   framing: BodyFraming,
   first: Uint8Array
@@ -275,20 +277,16 @@ const sendBody = Effect.fnUntraced(function* sendBody(
       return;
     }
 
-    bytes = concatBytes(
+    bytes = Bytes.concat(
       yield* pull.pipe(
-        Effect.flatMap(
-          Option.match({
-            onNone: () =>
-              Effect.fail(
-                new Refusal({
-                  reason:
-                    "The client stopped sending before the request body ended",
-                  status: 400,
-                })
-              ),
-            onSome: Effect.succeed,
-          })
+        Pull.catchDone(() =>
+          Effect.fail(
+            new Refusal({
+              reason:
+                "The client stopped sending before the request body ended",
+              status: 400,
+            })
+          )
         )
       )
     );
@@ -297,18 +295,8 @@ const sendBody = Effect.fnUntraced(function* sendBody(
 
 const unreadBytesDiscardedFor = "1 second";
 
-const discardAll = (pull: Pull): Effect.Effect<void, Socket.SocketError> =>
-  pull.pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.void,
-        onSome: () => discardAll(pull),
-      })
-    )
-  );
-
 const sendRequest = Effect.fnUntraced(function* sendRequest(
-  pull: Pull,
+  pull: BytePull,
   upstream: Socket.Socket,
   request: ForwardRequest,
   rest: Uint8Array
@@ -327,7 +315,7 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
 const handle = Effect.fnUntraced(function* handle(
   context: ConnectionContext,
   client: Socket.Socket,
-  pull: Pull
+  pull: BytePull
 ) {
   const received = yield* readHead(pull, context.limits.maxHeadBytes).pipe(
     headTimeout(context.limits)
@@ -380,7 +368,7 @@ const handle = Effect.fnUntraced(function* handle(
 const answer = Effect.fnUntraced(function* answer(
   context: ConnectionContext,
   client: Socket.Socket,
-  pull: Pull
+  pull: BytePull
 ) {
   const writer = yield* writerClosedOnInterrupt(client);
 
@@ -391,16 +379,17 @@ const answer = Effect.fnUntraced(function* answer(
   );
 });
 
-export const serveConnection =
-  (context: ConnectionContext) => (client: Socket.Socket) =>
-    Effect.scoped(
-      Effect.gen(function* serve() {
-        const pull = untilClosed(yield* Socket.readerBytes(client));
+export const serveConnection = (context: ConnectionContext) =>
+  Effect.fnUntraced(
+    function* serve(client: Socket.Socket) {
+      const pull = untilClosed(yield* Socket.readerBytes(client));
 
-        yield* Effect.scoped(answer(context, client, pull));
+      yield* Effect.scoped(answer(context, client, pull));
 
-        yield* discardAll(pull).pipe(
-          Effect.timeoutOption(unreadBytesDiscardedFor)
-        );
-      })
-    ).pipe(Effect.catchTag("SocketError", () => Effect.void));
+      yield* discardAll(pull).pipe(
+        Effect.timeoutOption(unreadBytesDiscardedFor)
+      );
+    },
+    Effect.scoped,
+    Effect.catchTag("SocketError", () => Effect.void)
+  );

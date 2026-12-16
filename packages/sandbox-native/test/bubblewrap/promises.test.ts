@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 
 import { isLinux } from "../platform.test-utils.ts";
 import { startUpstream } from "../sandbox.test-utils.ts";
@@ -95,7 +96,7 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
 
     await sh('mkdir "$1/dir"', [root]);
 
-    const abstract = String.raw`\0bubblewrap-${crypto.randomUUID()}`;
+    const abstract = String.raw`\0bubblewrap-${uuidV4Unsafe()}`;
 
     const upstreams = await Promise.all(
       [`${root}/host.sock`, `${root}/dir/host.sock`].map(

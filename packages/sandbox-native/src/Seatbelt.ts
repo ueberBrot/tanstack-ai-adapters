@@ -14,7 +14,7 @@ import { decodeOptions } from "./seatbelt/options.ts";
 import * as SeatbeltPlatform from "./seatbelt/platform.ts";
 import type { SeatbeltSandboxOptions } from "./seatbelt/SeatbeltOptions.ts";
 
-export { NativeSandboxUnavailableError } from "./sandbox/UnavailableError.ts";
+export { NativeSandboxUnavailableError } from "./platform/UnavailableError.ts";
 
 export type { SeatbeltSandboxOptions } from "./seatbelt/SeatbeltOptions.ts";
 

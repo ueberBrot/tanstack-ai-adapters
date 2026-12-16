@@ -4,6 +4,8 @@ import type {
   SandboxHandle,
   ToolBridgeProvisioner,
 } from "@tanstack/ai-sandbox";
+import * as Url from "effect/http/Url";
+import * as Result from "effect/Result";
 
 import { reservedPorts } from "../net/reservedPorts.ts";
 
@@ -24,7 +26,7 @@ export const runBridgeProvisioner = (run: CapabilityContext) =>
         return bridge;
       }
 
-      const port = Number(new URL(bridge.url).port);
+      const port = Number(Result.getOrThrow(Url.fromString(bridge.url)).port);
 
       ports.add(port);
 

@@ -14,7 +14,7 @@ import * as BubblewrapPlatform from "./bubblewrap/platform.ts";
 import { runBridgeProvisioner } from "./sandbox/bridges.ts";
 import { makeProvider } from "./sandbox/provider.ts";
 
-export { NativeSandboxUnavailableError } from "./sandbox/UnavailableError.ts";
+export { NativeSandboxUnavailableError } from "./platform/UnavailableError.ts";
 
 export type { BubblewrapSandboxOptions } from "./bubblewrap/BubblewrapOptions.ts";
 

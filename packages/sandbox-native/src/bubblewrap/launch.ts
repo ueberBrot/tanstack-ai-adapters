@@ -1,10 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as CommandLine from "effect/process/CommandLine";
+import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
-import type { Launch, Surroundings } from "../sandbox/platform.ts";
-import { RulesRefused } from "../sandbox/rules.ts";
+import type { Launch, Surroundings } from "../platform/platform.ts";
+import { RulesRefused } from "../platform/rules.ts";
 import { removeRemade } from "./covers.ts";
 import { coverMode, hold } from "./placeholders.ts";
 import { placeholdersOf, placesOf } from "./plan.ts";
@@ -15,74 +19,61 @@ export const bwrap = "/usr/bin/bwrap";
 
 const systemFolders = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64"];
 
-const encoder = new TextEncoder();
-
-const escapedQuote = String.raw`'\''`;
-
-const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
-
 type Places = Effect.Success<ReturnType<typeof placesOf>>;
 
 const permsOf = ({ keep }: { readonly keep: boolean }) =>
   keep ? [] : ["--perms", coverMode];
 
-const hiding = Effect.fnUntraced(function* hide(at: string) {
+const hidden = Effect.fnUntraced(function* hide(at: string) {
   const fs = yield* FileSystem.FileSystem;
   const { type } = yield* fs.lstat(at);
 
   if (type === "Directory") {
-    return { args: ["--perms", "0000", "--tmpfs", at], sealed: [at] };
+    return {
+      args: ["--ro-bind", at, at, "--perms", "0000", "--tmpfs", at],
+      sealed: [at],
+    };
   }
 
   yield* removeRemade(at);
 
-  return { args: ["--ro-bind", "/dev/null", at], sealed: [] };
+  return {
+    args: ["--ro-bind", at, at, "--ro-bind", "/dev/null", at],
+    sealed: [],
+  };
 });
 
-const mountOf = Effect.fnUntraced(function* mount([at, place]: Places[number]) {
-  const unlessGone = ["--ro-bind", at, at];
-
-  switch (place._tag) {
-    case "Absent": {
-      return {
-        args: [...unlessGone, ...permsOf(place), "--tmpfs", at],
+const mountOf = ([at, place]: Places[number]) =>
+  Match.value(place).pipe(
+    Match.tag("Absent", (stoodIn) =>
+      Effect.succeed({
+        args: ["--ro-bind", at, at, ...permsOf(stoodIn), "--tmpfs", at],
         sealed: [at],
-      };
-    }
-
-    case "Other": {
-      yield* removeRemade(at);
-
-      return { args: [...unlessGone, "--tmpfs", at], sealed: [at] };
-    }
-
-    case "Hidden": {
-      const { args, sealed } = yield* hiding(at);
-
-      return { args: [...unlessGone, ...args], sealed };
-    }
-
-    case "Link": {
-      return { args: ["--symlink", place.to, at], sealed: [] };
-    }
-
-    case "Private": {
-      return { args: ["--tmpfs", at], sealed: [] };
-    }
-
-    case "Read": {
-      return { args: unlessGone, sealed: [] };
-    }
-
-    case "Write": {
-      return { args: ["--bind", at, at], sealed: [] };
-    }
-
-    default: {
-      return place satisfies never;
-    }
-  }
-});
+      })
+    ),
+    Match.tag("Other", () =>
+      removeRemade(at).pipe(
+        Effect.as({
+          args: ["--ro-bind", at, at, "--tmpfs", at],
+          sealed: [at],
+        })
+      )
+    ),
+    Match.tag("Hidden", () => hidden(at)),
+    Match.tag("Link", ({ to }) =>
+      Effect.succeed({ args: ["--symlink", to, at], sealed: [] })
+    ),
+    Match.tag("Private", () =>
+      Effect.succeed({ args: ["--tmpfs", at], sealed: [] })
+    ),
+    Match.tag("Read", () =>
+      Effect.succeed({ args: ["--ro-bind", at, at], sealed: [] })
+    ),
+    Match.tag("Write", () =>
+      Effect.succeed({ args: ["--bind", at, at], sealed: [] })
+    ),
+    Match.exhaustive
+  );
 
 const identityOnDisk = Effect.fnUntraced(function* identity(at: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -95,6 +86,13 @@ const identityOnDisk = Effect.fnUntraced(function* identity(at: string) {
     : `${dev}:${ino.value}`;
 });
 
+const wordsOf = (words: readonly string[]) =>
+  Effect.fromResult(CommandLine.join(words)).pipe(
+    Effect.mapError(
+      ({ message }) => new RulesRefused({ message: `bubblewrap: ${message}` })
+    )
+  );
+
 const guardOf = Effect.fnUntraced(function* guardMounts(places: Places) {
   const bound = places
     .filter(([, { _tag }]) => _tag === "Read" || _tag === "Write")
@@ -104,9 +102,12 @@ const guardOf = Effect.fnUntraced(function* guardMounts(places: Places) {
     return "";
   }
 
-  const identities = yield* Effect.all(bound.map(identityOnDisk));
+  const identities = yield* pipe(bound, Effect.forEach(identityOnDisk));
 
-  return `[ "$(PATH=/usr/bin:/bin stat -c %d:%i -- ${bound.map(quote).join(" ")})" = ${quote(identities.join("\n"))} ] || { echo "bubblewrap: a folder of the sandbox was replaced while the command started" >&2; exit 125; }`;
+  const stat = yield* wordsOf(["stat", "-c", "%d:%i", "--", ...bound]);
+  const expected = yield* wordsOf([identities.join("\n")]);
+
+  return `[ "$(PATH=/usr/bin:/bin ${stat})" = ${expected} ] || { echo "bubblewrap: a folder of the sandbox was replaced while the command started" >&2; exit 125; }`;
 });
 
 export interface LaunchInput {
@@ -124,10 +125,10 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
 }: LaunchInput) {
   const places = yield* placesOf(plan);
 
-  yield* Effect.all(placeholdersOf(places).map(hold));
+  yield* Effect.forEach(placeholdersOf(places), hold, { discard: true });
 
   const guard = yield* guardOf(places);
-  const mounts = yield* Effect.all(places.map(mountOf));
+  const mounts = yield* pipe(places, Effect.forEach(mountOf));
 
   const args = [
     ...(plan.everything
@@ -150,7 +151,7 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
     "ALL",
     "--die-with-parent",
     "--new-session",
-    ...Object.entries(env).flatMap(([name, value]) => [
+    ...Record.toEntries(env).flatMap(([name, value]) => [
       "--setenv",
       name,
       value,
@@ -181,7 +182,7 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
       additionalFds: {
         fd3: { type: "output" },
         fd4: {
-          stream: Stream.make(encoder.encode(`${args.join("\0")}\0`)),
+          stream: Stream.make(`${args.join("\0")}\0`).pipe(Stream.encodeText),
           type: "input",
         },
         fd5: { type: "output" },

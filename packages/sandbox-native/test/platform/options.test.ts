@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { expandHome } from "../../src/sandbox/options.ts";
+import { expandHome } from "../../src/platform/options.ts";
 import { isLinux, native, nativeSandbox } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 

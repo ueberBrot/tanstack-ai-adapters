@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
+import * as Bytes from "effect/Bytes";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -13,7 +16,7 @@ import {
   forwardHead,
   parseRequestHead,
 } from "../../src/net/request.ts";
-import { concatBytes, encodeLatin1, readHead } from "../../src/net/stream.ts";
+import { encodeLatin1, readHead } from "../../src/net/stream.ts";
 
 const Octet = Schema.Int.check(Schema.isBetween({ maximum: 255, minimum: 0 }));
 
@@ -144,9 +147,7 @@ describe("request and response heads", () => {
         const endless = size === "too long and endless";
         const bytes = encodeLatin1(endless ? text.slice(0, length) : text);
 
-        const ends = [...cuts, bytes.length].toSorted(
-          (left, right) => left - right
-        );
+        const ends = Arr.sort([...cuts, bytes.length], Order.Number);
 
         const [received = bytes, ...pieces] = ends.map((to, index) =>
           bytes.slice(ends[index - 1] ?? 0, to)
@@ -157,8 +158,11 @@ describe("request and response heads", () => {
           (endless ? pieces.length > 0 : received.length < length + 4);
 
         const read = yield* readHead(
-          Effect.sync(() =>
-            Option.map(Option.fromUndefinedOr(pieces.shift()), Arr.of)
+          Effect.suspend(() =>
+            Option.match(Option.fromUndefinedOr(pieces.shift()), {
+              onNone: () => Cause.done(),
+              onSome: (piece) => Effect.succeed(Arr.of(piece)),
+            })
           ),
           size === "fits" ? length + 3 : length - 1,
           received
@@ -166,7 +170,7 @@ describe("request and response heads", () => {
           Effect.map(
             Option.map(({ head, rest }) => [
               encodeLatin1(head),
-              concatBytes([rest, ...pieces]),
+              Bytes.concat([rest, ...pieces]),
             ])
           ),
           Effect.catchTag("Refusal", () => Effect.succeed("refused"))

@@ -3,9 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import type { SandboxConfig } from "./options.ts";
-import { Platform } from "./platform.ts";
-import { canonicalPath, isWithinOnDisk } from "./workspace.ts";
+import type { SandboxConfig } from "../platform/options.ts";
+import { Platform } from "../platform/platform.ts";
+import { canonicalPath } from "./disk.ts";
+import { isWithinOnDisk } from "./paths.ts";
 
 class BaseFolderInDir extends Data.TaggedError("BaseFolderInDir")<{
   readonly base: string;

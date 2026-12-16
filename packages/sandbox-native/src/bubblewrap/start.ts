@@ -6,8 +6,8 @@ import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import { collectText } from "../sandbox/exitStatus.ts";
-import type { RulesRefused } from "../sandbox/rules.ts";
+import { collectText } from "../platform/exitStatus.ts";
+import type { RulesRefused } from "../platform/rules.ts";
 
 const endAll = "{ kill -9 -1; exit 125; } 2>/dev/null";
 

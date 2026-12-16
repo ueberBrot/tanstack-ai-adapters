@@ -8,13 +8,14 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Record from "effect/Record";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { folderIdentity } from "../../src/sandbox/folders.ts";
+import { folderIdentity } from "../../src/workspace/folders.ts";
 import { state } from "../native.test-utils.ts";
 import {
   isLinux,
@@ -421,7 +422,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
     const recordedRoots = isLinux ? await rootsRecordedIn(base) : [];
 
-    return [...new Set([...folders, ...recordedRoots])].filter(
+    return Arr.dedupe([...folders, ...recordedRoots]).filter(
       (path) => !known.has(path)
     );
   };
@@ -444,18 +445,20 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     ]);
 
     await Promise.all(
-      [...creators.keys()].map(async (b) => {
-        seen.set(`folder[${b}]`, await folderOf(b));
+      boxes.map(async (b) => {
+        const used = creators.has(b);
 
-        seen.set(`workspace[${b}]`, await workspaceOf(b));
+        seen.set(`folder[${b}]`, used ? await folderOf(b) : "Unused");
+
+        seen.set(`workspace[${b}]`, used ? await workspaceOf(b) : "NoFiles");
 
         if (isLinux) {
-          seen.set(`record_file[${b}]`, await hasRecordFile(b));
+          seen.set(`record_file[${b}]`, used && (await hasRecordFile(b)));
         }
       })
     );
 
-    trace.saw(Object.fromEntries(seen));
+    trace.saw(Record.fromEntries(seen));
   };
 
   const intact = async (b: Box, record: Recorded) =>

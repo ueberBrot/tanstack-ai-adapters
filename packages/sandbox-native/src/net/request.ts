@@ -137,23 +137,18 @@ const trimWhitespace = (value: string) => {
   return value.slice(start, end);
 };
 
-const parseHeaders: (lines: readonly string[]) => Parsed<Headers> = (lines) => {
-  const headers: (readonly [name: string, value: string])[] = [];
+const parseHeader = (line: string) => {
+  const colon = line.indexOf(":");
+  const name = line.slice(0, colon);
+  const value = line.slice(colon + 1);
 
-  for (const line of lines) {
-    const colon = line.indexOf(":");
-    const name = line.slice(0, colon);
-    const value = line.slice(colon + 1);
-
-    if (colon === -1 || !tokenPattern.test(name) || !isFieldValue(value)) {
-      return badRequest(`Invalid header line: ${JSON.stringify(line)}`);
-    }
-
-    headers.push([name, trimWhitespace(value)]);
-  }
-
-  return Result.succeed(headers);
+  return colon === -1 || !tokenPattern.test(name) || !isFieldValue(value)
+    ? badRequest(`Invalid header line: ${JSON.stringify(line)}`)
+    : Result.succeed([name, trimWhitespace(value)] as const);
 };
+
+const parseHeaders = (lines: readonly string[]) =>
+  Result.all(lines.map(parseHeader));
 
 const listValues = (headers: Headers, name: string) =>
   headers
@@ -202,7 +197,7 @@ const parseForward: (
     return badRequest("A request URI cannot contain a fragment");
   }
 
-  const rest = target.slice("http://".length);
+  const rest = target.replace(absoluteHttp, "");
   const pathStart = rest.search(/[/?]/u);
   const authority = pathStart === -1 ? rest : rest.slice(0, pathStart);
   const path = pathStart === -1 ? "" : rest.slice(pathStart);

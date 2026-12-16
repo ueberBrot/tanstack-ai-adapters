@@ -1,9 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
+import * as Order from "effect/Order";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
-import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
+import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
 import {
   isLinux,
   isSupported,
@@ -18,20 +23,25 @@ const writeHost = async (files: Readonly<Record<string, string>>) => {
     Effect.gen(function* write() {
       const fs = yield* FileSystem.FileSystem;
 
-      for (const [file, text] of Object.entries(files)) {
-        yield* fs.makeDirectory(file.slice(0, file.lastIndexOf("/")), {
-          recursive: true,
-        });
-
-        yield* fs.writeFileString(file, text);
-      }
+      yield* Effect.forEach(
+        Record.toEntries(files),
+        ([file, text]) =>
+          fs
+            .makeDirectory(file.slice(0, file.lastIndexOf("/")), {
+              recursive: true,
+            })
+            .pipe(Effect.andThen(fs.writeFileString(file, text))),
+        { discard: true }
+      );
     })
   );
 };
 
 const filesIn = (fs: FileSystem.FileSystem, path: string) =>
   fs.readDirectory(path, { recursive: true }).pipe(
-    Effect.map((names) => names.toSorted().map((name) => `${path}/${name}`)),
+    Effect.map((names) =>
+      Arr.sort(names, Order.String).map((name) => `${path}/${name}`)
+    ),
     Effect.orElseSucceed(() => [path])
   );
 
@@ -40,10 +50,14 @@ const snapshot = async (paths: readonly string[]) =>
     Effect.gen(function* read() {
       const fs = yield* FileSystem.FileSystem;
 
-      const files = yield* Effect.all(paths.map((path) => filesIn(fs, path)));
+      const files = yield* pipe(
+        paths,
+        Effect.forEach((path) => filesIn(fs, path))
+      );
 
-      return yield* Effect.all(
-        files.flat().map((file) =>
+      return yield* pipe(
+        files.flat(),
+        Effect.forEach((file) =>
           fs.readFileString(file).pipe(
             Effect.map((text) => `${file}=${text}`),
             Effect.orElseSucceed(() => file)
@@ -232,7 +246,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
       ),
     ],
     ([cases]) =>
-      Effect.all(cases.map(writesUnderPattern), {
+      Effect.forEach(cases, writesUnderPattern, {
         concurrency: casesPerRun,
       }).pipe(
         Effect.map((held) => held.every(Boolean)),
@@ -341,7 +355,10 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
           await box.fs.exists(".github"),
           await box.fs.exists(".vscode"),
         ],
-        listed: listed.map(({ name }) => name).toSorted(),
+        listed: Arr.sort(
+          listed.map(({ name }) => name),
+          Order.String
+        ),
         made: await settle([".github", ".github/workflows", ".husky/_"]),
         read: await box.fs.read("file"),
         there: await settle([".husky", ".vscode", "new/deep", "new"]),
@@ -372,7 +389,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
   ])(
     "keeps the home and temp folder writable when $name of filesystem.denyWrite covers the folder of the sandboxes",
     async ({ rule }) => {
-      const dir = `${root}/covered-${crypto.randomUUID()}`;
+      const dir = `${root}/covered-${uuidV4Unsafe()}`;
 
       await writeHost({ [`${dir}/.sandboxes/other/file`]: "keep" });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Equal from "effect/Equal";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 import { commandEnvironment } from "../../src/sandbox/environment.ts";
@@ -39,7 +40,7 @@ const Input = Schema.Struct({
 });
 
 const variables = (from: string, set: readonly string[]) =>
-  Object.fromEntries(set.map((name) => [name, `${from} ${name}`]));
+  Record.fromEntries(set.map((name) => [name, `${from} ${name}`]));
 
 const fromSandbox = {
   CLAUDE_CODE_TMPDIR: "/temp",
@@ -63,8 +64,8 @@ const proxyVariables = (direct: string) => ({
 });
 
 const onlyFromSandbox = new Set<string>([
-  ...Object.keys(fromSandbox),
-  ...Object.keys(proxyVariables("")),
+  ...Record.keys(fromSandbox),
+  ...Record.keys(proxyVariables("")),
   "ALL_PROXY",
   "all_proxy",
 ]);

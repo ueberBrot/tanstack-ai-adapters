@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Record from "effect/Record";
 import * as Scope from "effect/Scope";
 
 import { hold } from "../../src/bubblewrap/placeholders.ts";
@@ -82,7 +83,7 @@ const tagsIn = (
   root: string,
   places: Effect.Success<ReturnType<typeof planIn>>
 ) =>
-  Object.fromEntries(
+  Record.fromEntries(
     places
       .filter(([at]) => at.startsWith(root))
       .map(([at, { _tag }]) => [at.slice(root.length + 1), _tag])
@@ -299,7 +300,9 @@ describe("the places of a command", () => {
         const holdAll = planIn(root, {
           patterns: ["deploy/prod", "empty"],
         }).pipe(
-          Effect.tap((places) => Effect.all(placeholdersOf(places).map(hold)))
+          Effect.tap((places) =>
+            Effect.forEach(placeholdersOf(places), hold, { discard: true })
+          )
         );
 
         const afterSecond = yield* Effect.scoped(

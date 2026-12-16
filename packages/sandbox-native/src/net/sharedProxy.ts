@@ -92,28 +92,27 @@ const closeScope = (scope: Scope.Closeable) => Scope.close(scope, Exit.void);
 
 type KeptOpen = Ref.Ref<readonly Scope.Closeable[]>;
 
-const keepPortAfterClose = (
+const keepPortAfterClose = Effect.fnUntraced(function* keepPort(
   keptOpen: KeptOpen,
   server: SocketServer.SocketServer["Service"],
   socket: Scope.Closeable,
   port: number
-) =>
-  Effect.gen(function* keepPort() {
-    yield* Effect.forkIn(server.run(endEveryConnection), socket);
+) {
+  yield* Effect.forkIn(server.run(endEveryConnection), socket);
 
-    yield* connectOnce(port);
+  yield* connectOnce(port);
 
-    const released = yield* Ref.modify(keptOpen, (kept) => {
-      const next = [...kept, socket];
+  const released = yield* Ref.modify(keptOpen, (kept) => {
+    const next = [...kept, socket];
 
-      return [
-        next.slice(0, -closedPortsKept),
-        next.slice(-closedPortsKept),
-      ] as const;
-    });
-
-    yield* Effect.all(released.map(closeScope));
+    return [
+      next.slice(0, -closedPortsKept),
+      next.slice(-closedPortsKept),
+    ] as const;
   });
+
+  yield* Effect.forEach(released, closeScope, { discard: true });
+});
 
 interface ProxyState {
   readonly keptOpen: KeptOpen;
@@ -123,58 +122,58 @@ interface ProxyState {
   readonly running: RcRef.RcRef<{ readonly dns: Dns.Dns["Service"] }>;
 }
 
-const attachChannel = (
+const attachChannel = Effect.fnUntraced(function* attach(
   { keptOpen, limits, listen, proxyScope, running }: ProxyState,
   policy: Policy,
   listener: Listener
-) =>
-  Effect.gen(function* attach() {
-    const { dns } = yield* RcRef.get(running);
+) {
+  const { dns } = yield* RcRef.get(running);
 
-    const socket = yield* Scope.fork(proxyScope, "sequential");
+  const socket = yield* Scope.fork(proxyScope, "sequential");
 
-    const server = yield* listen(listener).pipe(
-      Scope.provide(socket),
-      Effect.onError(() => closeScope(socket))
+  const server = yield* listen(listener).pipe(
+    Scope.provide(socket),
+    Effect.onError(() => closeScope(socket))
+  );
+
+  const { address } = server;
+
+  if (address._tag === "UnixPathAddress") {
+    yield* Effect.addFinalizer(() => closeScope(socket));
+  } else {
+    yield* holdPort(address.port, socket);
+
+    yield* Effect.addFinalizer(() =>
+      keepPortAfterClose(keptOpen, server, socket, address.port)
     );
+  }
 
-    const { address } = server;
+  yield* Effect.forkScoped(
+    server.run(serveConnection({ dns, limits, policy }))
+  );
 
-    if (address._tag === "UnixPathAddress") {
-      yield* Effect.addFinalizer(() => closeScope(socket));
-    } else {
-      yield* holdPort(address.port, socket);
+  return { address };
+});
 
-      yield* Effect.addFinalizer(() =>
-        keepPortAfterClose(keptOpen, server, socket, address.port)
-      );
-    }
+export const makeSharedProxy = Effect.fnUntraced(function* startProxy(
+  options: SharedProxyOptions = {}
+) {
+  const state: ProxyState = {
+    keptOpen: yield* Ref.make<readonly Scope.Closeable[]>([]),
+    limits: { ...defaultLimits, ...options.limits },
+    listen: options.listen ?? listenOnLoopback,
+    proxyScope: yield* Effect.scope,
+    running: yield* RcRef.make({
+      acquire: (options.resolver ?? Effect.orDie(NodeDns.make())).pipe(
+        Effect.map((dns) => ({ dns }))
+      ),
+    }),
+  };
 
-    yield* Effect.forkScoped(
-      server.run(serveConnection({ dns, limits, policy }))
-    );
-
-    return { address };
-  });
-
-export const makeSharedProxy = (options: SharedProxyOptions = {}) =>
-  Effect.gen(function* startProxy() {
-    const state: ProxyState = {
-      keptOpen: yield* Ref.make<readonly Scope.Closeable[]>([]),
-      limits: { ...defaultLimits, ...options.limits },
-      listen: options.listen ?? listenOnLoopback,
-      proxyScope: yield* Effect.scope,
-      running: yield* RcRef.make({
-        acquire: (options.resolver ?? Effect.orDie(NodeDns.make())).pipe(
-          Effect.map((dns) => ({ dns }))
-        ),
-      }),
-    };
-
-    return {
-      attach: (policy, listener) => attachChannel(state, policy, listener),
-    } satisfies SharedProxy["Service"];
-  });
+  return {
+    attach: (policy, listener) => attachChannel(state, policy, listener),
+  } satisfies SharedProxy["Service"];
+});
 
 export class SharedProxy extends Context.Service<
   SharedProxy,

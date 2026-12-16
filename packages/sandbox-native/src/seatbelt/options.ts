@@ -5,7 +5,7 @@ import {
   decodeWith,
   DenyWriteEntry,
   optionFields,
-} from "../sandbox/options.ts";
+} from "../platform/options.ts";
 import type { SeatbeltSandboxOptions } from "./SeatbeltOptions.ts";
 
 const Options = Schema.Struct({

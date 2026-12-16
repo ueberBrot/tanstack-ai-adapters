@@ -3,6 +3,7 @@ import type { IsolateContext, ToolBinding } from "@tanstack/ai-code-mode";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
@@ -36,7 +37,7 @@ const run = async (
   } = {}
 ) => {
   const context = await createAgentOsIsolateDriver().createContext({
-    bindings: Object.fromEntries(bindings.map((tool) => [tool.name, tool])),
+    bindings: Record.fromIterableBy(bindings, (tool) => tool.name),
     timeout,
   });
 
@@ -251,6 +252,24 @@ describe.concurrent("driver contract", () => {
         bindings: [binding("crypto", () => 1)],
       })
     ).resolves.toMatchObject({ success: true, value: 1 });
+  });
+
+  it("keeps the tools a context was created with", async () => {
+    const bindings = { load: binding("load", () => "first") };
+
+    const context = await createAgentOsIsolateDriver().createContext({
+      bindings,
+    });
+
+    bindings.load = binding("load", () => "second");
+
+    try {
+      await expect(
+        context.execute("return await load({})")
+      ).resolves.toMatchObject({ success: true, value: "first" });
+    } finally {
+      await context.dispose();
+    }
   });
 
   it("survives a tool error that is not valid Unicode", async () => {

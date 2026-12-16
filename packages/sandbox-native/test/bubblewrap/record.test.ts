@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -7,9 +8,9 @@ import * as Result from "effect/Result";
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { decodeOptions } from "../../src/bubblewrap/options.ts";
 import * as BubblewrapPlatform from "../../src/bubblewrap/platform.ts";
-import { Platform } from "../../src/sandbox/platform.ts";
-import { removeRecorded } from "../../src/sandbox/record.ts";
+import { Platform } from "../../src/platform/platform.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
+import { removeRecorded } from "../../src/workspace/recorded.ts";
 import { state } from "../native.test-utils.ts";
 import { isLinux, native } from "../platform.test-utils.ts";
 import { onHost } from "../sandbox.test-utils.ts";
@@ -154,7 +155,7 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
   );
 
   it("leaves no unfinished file when it cannot be put in place", async () => {
-    const name = `tanstack-sandbox-${crypto.randomUUID()}`;
+    const name = `tanstack-sandbox-${uuidV4Unsafe()}`;
     const root = `/boxes/${name}`;
     const record = `${state}/${name}.json`;
 

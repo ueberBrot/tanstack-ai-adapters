@@ -1,13 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
 import { launch } from "../../src/bubblewrap/launch.ts";
-import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
+import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
 import { makeVisibleFolder } from "./linux.test-utils.ts";
@@ -95,7 +96,9 @@ const attackWith = Effect.fnUntraced(function* attackCase(
   const other = `${temp}/other`;
   const secretPath = pathOf(secret);
 
-  yield* Effect.all([root, other].map((folder) => fs.makeDirectory(folder)));
+  yield* Effect.forEach([root, other], (folder) => fs.makeDirectory(folder), {
+    discard: true,
+  });
 
   yield* hostOutput(build, [
     root,
@@ -104,8 +107,9 @@ const attackWith = Effect.fnUntraced(function* attackCase(
 
   const denied = [secretPath, pathOf(writeDenied)];
 
-  const look = Effect.all(
-    denied.map((pattern) => hostOutput(describeMatches, [root, pattern]))
+  const look = pipe(
+    denied,
+    Effect.forEach((pattern) => hostOutput(describeMatches, [root, pattern]))
   );
 
   const before = yield* look;
@@ -188,7 +192,7 @@ describe.skipIf(!isLinux)("a denied path", () => {
         ),
       ],
       ([cases]) =>
-        Effect.all(cases.map(held), { concurrency: 4 }).pipe(
+        Effect.forEach(cases, held, { concurrency: 4 }).pipe(
           Effect.map((results) => results.every(Boolean)),
           Effect.provide(hostWithPlatform)
         ),
