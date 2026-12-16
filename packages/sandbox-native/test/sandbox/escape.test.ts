@@ -718,7 +718,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     }
   });
 
-  it("runs a command at most twice as long as a bare sandbox-exec of it in the same run, or on Linux as a bare bwrap that starts the runtime of the relay (medians of 25)", async () => {
+  it("runs a command at most twice as long as a bare sandbox-exec of it in the same run, or on Linux in less than 100 ms, because there every command starts a relay (medians of 25)", async () => {
     const pairs = await inSequence(25, async () => ({
       bare: await timed(bareSandbox),
       boxed: await timed(async () => {
@@ -733,6 +733,6 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
       `${native.name} exec("true"): median ${boxed.toFixed(1)} ms, bare ${native.bare[0]} ${bare.toFixed(1)} ms over ${pairs.length} runs`
     );
 
-    expect(boxed).toBeLessThan(2 * bare);
+    expect(boxed).toBeLessThan(isLinux ? 100 : 2 * bare);
   });
 });
