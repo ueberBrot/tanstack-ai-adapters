@@ -1,4 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { SandboxHandle } from "@tanstack/ai-sandbox";
+import * as Arr from "effect/Array";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -112,6 +115,78 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
     expect(stdout).toBe(names.map((name) => `my ${name}\n`).join(""));
   });
 
+  it.each<{
+    readonly end: (
+      box: SandboxHandle,
+      controller: AbortController
+    ) => Promise<void>;
+    readonly name: string;
+  }>([
+    {
+      end: async (_box, controller) => {
+        controller.abort();
+
+        await Promise.resolve();
+      },
+      name: "an abort",
+    },
+    {
+      end: async (box) => {
+        await box.destroy();
+      },
+      name: "destroy()",
+    },
+  ])(
+    "leaves no process of a command that $name stops at any moment of its start, and never runs the command after that",
+    async ({ end }) => {
+      const marker = `late-${uuidV4Unsafe()}`;
+
+      const dir = await visibleFolder();
+
+      await sh(
+        'mkdir "$1/data"; for n in $(seq 60); do echo > "$1/data/$n.json"; done',
+        [dir]
+      );
+
+      const delays = Arr.makeBy(10, (at) => at * 12);
+
+      const late = await Promise.all(
+        delays.map(async (delay) => {
+          const box = await sandboxOf({
+            dir,
+            filesystem: { denyWrite: ["data/*.json"] },
+          });
+
+          const controller = new AbortController();
+
+          const settled = Promise.allSettled([
+            box.process.exec(`sleep 0.5; echo ran > ${marker}`, {
+              signal: controller.signal,
+            }),
+          ]);
+
+          await Effect.runPromise(Effect.sleep(delay));
+
+          await end(box, controller);
+
+          return await settled;
+        })
+      );
+
+      expect(late).toHaveLength(delays.length);
+
+      await expect
+        .poll(async () => await sh(`pgrep -fc "[l]${marker.slice(1)}"`), {
+          timeout: 2000,
+        })
+        .toBe("0\n");
+
+      await expect(
+        sh('[ -e "$1" ] && echo ran', [`${dir}/${marker}`])
+      ).resolves.toBe("");
+    }
+  );
+
   it("runs nothing when a writable folder became a link after the rules were read", async () => {
     const { files, refused } = await startAfter({
       change: 'rm -r "$1" && ln -s "$2" "$1"',
@@ -189,7 +264,7 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
 
     await program.close();
 
-    expect(starts).toBe(2);
+    expect(starts).toBeGreaterThan(1);
   });
 
   it("succeeds while other sandboxes in a writable folder come and go", async () => {

@@ -1,5 +1,5 @@
 // The start of one command under bubblewrap, and what is left of it when the host process gets
-// SIGKILL in the middle (packages/sandbox-native).
+// SIGKILL in the middle, or stops the start itself (packages/sandbox-native).
 //
 // The host starts the outer bwrap process. That one starts the init process of the sandbox, and
 // init starts the script that runs the command, through a relay when the command has network.
@@ -13,6 +13,10 @@
 // runs the command only when the host answers. Without an answer it ends all processes of the
 // sandbox. That the host can still be written to is not enough: the system signals the children of
 // a host when its main thread ends, and its other threads can keep its files open a little longer.
+//
+// A host that lives can stop the start too, for an abort or for destroy(). It ends the outer
+// process, so it opens the same gap. It kills the outer process and init together while they share
+// a process group, and closes the way of the answer, so that a script outside of that group ends.
 
 // The script waits for init. False only in a bug model.
 const WAITS: Bool;
@@ -20,6 +24,10 @@ const WAITS: Bool;
 const ASKS: Bool;
 // The script that gets no answer ends the relay too. False only in a bug model.
 const ENDS_ALL: Bool;
+// The host that stops a start gives no answer any more. False only in a bug model.
+const STAYS_SILENT: Bool;
+// The host that stops a start closes the way of the answer. False only in a bug model.
+const HANGS_UP: Bool;
 
 type Process =
     | Starting
@@ -43,6 +51,8 @@ struct Start {
     open: Bool,
     // Whether the system signalled the children of the host.
     signalled: Bool,
+    // Whether the host stopped the start.
+    stopped: Bool,
     outer: Process,
     // Whether the outer process told init to go on.
     let_go: Bool,
@@ -57,6 +67,7 @@ impl Start {
             host: true,
             open: true,
             signalled: false,
+            stopped: false,
             outer: Starting,
             let_go: false,
             init: Starting,
@@ -110,6 +121,29 @@ impl Start {
             signalled: true,
         };
         if self.outer == Bound { signalled.without_outer() } else { signalled }
+    }
+
+    // The host ends the outer process. Init ends with it as long as it is in the same process group,
+    // which it leaves at some time after `let_init_go` and before `start_script`.
+    action stop(self) -> Start {
+        require self.host;
+        require !self.stopped;
+        let stopped = Self {
+            ..self,
+            stopped: true,
+        };
+        let is_alone = one_of({self.script != NotYet, self.let_go});
+        if is_alone {
+            stopped.without_outer()
+        } else {
+            Self {
+                ..stopped,
+                outer: Gone,
+                init: Gone,
+                script: Ended,
+                relay: false,
+            }
+        }
     }
 
     action bind_outer(self) -> Start {
@@ -172,16 +206,17 @@ impl Start {
     action answer(self) -> Start {
         require self.script == Asking;
         require self.host;
+        require STAYS_SILENT ==> !self.stopped;
         Self {
             ..self,
             script: Running,
         }
     }
 
-    // The files of the host are closed, so no answer comes.
+    // The way of the answer is closed, so no answer comes.
     action give_up(self) -> Start {
         require self.script == Asking;
-        require !self.open;
+        require !self.open || (HANGS_UP && self.stopped);
         Self {
             ..self,
             script: Ended,
@@ -205,6 +240,7 @@ impl Start {
             self.kill_host(),
             self.close_files(),
             self.signal(),
+            self.stop(),
             self.bind_outer(),
             self.let_init_go(),
             self.fail_outer(),
@@ -224,6 +260,11 @@ impl Start {
         leads_to(fn(s: Start) { !s.host }, fn(s: Start) { s.script in {NotYet, Ended} && !s.relay })
     }
 
+    // Once the host stopped the start, nothing of it stays.
+    fn nothing_outlives_a_stop() -> Temporal {
+        leads_to(fn(s: Start) { s.stopped }, fn(s: Start) { s.init == Gone && s.script == Ended })
+    }
+
     // The command runs only while init is bound, so that it ends with the host.
     fn runs_only_bound(self) -> Bool {
         self.script == Running ==> self.init == Bound
@@ -234,10 +275,15 @@ model start {
     const WAITS = true;
     const ASKS = true;
     const ENDS_ALL = true;
+    const STAYS_SILENT = true;
+    const HANGS_UP = true;
     init = Start::init;
     next = Start::next;
     invariants = [Start::runs_only_bound];
-    properties = [Start::nothing_outlives_the_host];
+    properties = [
+        Start::nothing_outlives_the_host,
+        Start::nothing_outlives_a_stop,
+    ];
     fairness = [
         weakly_fair(fn(s: Start) { s.close_files() }),
         weakly_fair(fn(s: Start) { s.signal() }),
@@ -250,6 +296,18 @@ model start {
         weakly_fair(fn(s: Start) { s.end_init() }),
     ];
     deadlock = false;
+}
+
+// The same start for a trace of a run that the host stops. Nobody sees the steps of the script and of
+// init after that.
+model stopped_start {
+    ..start;
+    hidden = [
+        Start::bind_init,
+        Start::say,
+        Start::give_up,
+        Start::end_init,
+    ];
 }
 
 // The script speaks while init is not bound yet. The host answers and dies, the outer process goes
@@ -273,4 +331,19 @@ model leaves_the_relay {
     ..start;
     const ENDS_ALL = false;
     expect = property(Start::nothing_outlives_the_host);
+}
+
+// The host stops the start, and answers a script that asks after that.
+model answers_after_a_stop {
+    ..start;
+    const STAYS_SILENT = false;
+    properties = [Start::nothing_outlives_a_stop];
+    expect = property(Start::nothing_outlives_a_stop);
+}
+
+// The host stops the start and leaves the script without an answer, and the script waits.
+model leaves_the_script_waiting {
+    ..start;
+    const HANGS_UP = false;
+    expect = property(Start::nothing_outlives_a_stop);
 }
