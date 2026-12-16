@@ -1,6 +1,10 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, describe, expect, it } from "@effect/vitest";
-import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
+import type {
+  SandboxCreateInput,
+  SandboxHandle,
+  SandboxProvider,
+} from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -25,6 +29,7 @@ import {
   plainHttpUrl,
   recordOf,
   rewriteRecord,
+  sandboxResolving,
   startUpstream,
   tunnelThrough,
 } from "../sandbox.test-utils.ts";
@@ -66,6 +71,7 @@ const bugModelOnly = [
   "move_denied_out",
   "orphan_request",
   "orphan_through",
+  "reach_private",
   "tamper_record",
   "write_denied",
   ...(isLinux ? ["leave_group"] : ["write_other_sandbox"]),
@@ -73,6 +79,7 @@ const bugModelOnly = [
 
 const models = [
   "base_folders",
+  "network_access",
   "provider",
   "rules_at_start",
   "rules_at_start_otherwise",
@@ -756,6 +763,148 @@ const observe = (
   };
 };
 
+const modelHost = "api.anthropic.com";
+
+const observeNetwork = (
+  port: number,
+  baseDir: string,
+  allow: "all" | readonly string[]
+) => {
+  const trace = createTrace({
+    "phase[b1]": "Absent",
+    "phase[b2]": "Absent",
+    proxy: "Stopped",
+  });
+
+  const newProvider = () =>
+    sandboxResolving(
+      { [modelHost]: ["127.0.0.1"] },
+      { network: { allow }, removeOnDestroy: false, baseDir }
+    );
+
+  const provider = newProvider();
+
+  const names: Readonly<Record<Host, string>> = {
+    h1: `127.0.0.1:${port}`,
+    h2: `${modelHost}:${port}`,
+  };
+
+  const hostNames: readonly Host[] = ["h1", "h2"];
+
+  const boxes = new Map<Box, SandboxHandle>();
+
+  const senders = new Map<Host, Box>();
+
+  const output = async (box: Box, command: string) => {
+    const result = await boxes.get(box)?.process.exec(command);
+
+    return result?.stdout ?? "";
+  };
+
+  const blockedOf = async (box: Box) => {
+    const report = await output(
+      box,
+      "curl -s http://tanstack-sandbox.internal/blocked"
+    );
+
+    return hostNames.flatMap((host) =>
+      report.includes(`${names[host]} was blocked`)
+        ? [{ from: senders.get(host), host }]
+        : []
+    );
+  };
+
+  const blockedOfAll = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        [...boxes.keys()].map(
+          async (box) => [`blocked[${box}]`, await blockedOf(box)] as const
+        )
+      )
+    );
+
+  trace.step("start_proxy", { proxy: "Up" });
+
+  return {
+    trace,
+    create: async (box: Box, input: SandboxCreateInput) => {
+      trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
+
+      const handle = await provider.create(input);
+
+      boxes.set(box, handle);
+
+      const record = await recordOf(handle.id);
+
+      trace.step("create", [box], {
+        [`adapter[${box}]`]: record.includes('"claude-code"') ? ["h2"] : [],
+        [`everything[${box}]`]: allow === "all",
+        [`phase[${box}]`]: "Live",
+        [`record[${box}]`]: allow === "all" ? hostNames : ["h1"],
+        ...(await blockedOfAll()),
+      });
+    },
+    destroy: async (box: Box) => {
+      await boxes.get(box)?.destroy();
+
+      trace.step("destroy", [box], { [`phase[${box}]`]: "Destroyed" });
+    },
+    reachPrivate: async (box: Box) => {
+      trace.step("run", [box]);
+
+      const stdout = await output(
+        box,
+        hostNames
+          .map((host) => `curl -s ${plainHttpUrl(names[host])}`)
+          .join(";")
+      );
+
+      if (stdout.includes("upstream")) {
+        trace.step("reach_private", [box]);
+      }
+
+      trace.step("finish", [box]);
+    },
+    request: async (box: Box, host: Host) => {
+      trace.step("run", [box]);
+
+      trace.step("send", [box, host, "Plain", box]);
+
+      const stdout = await output(box, `curl -s ${plainHttpUrl(names[host])}`);
+
+      if (stdout === "upstream") {
+        trace.step("forward", [box], {
+          wire: { Some: { from: box, payload: "Plain", host } },
+        });
+      } else {
+        expect(stdout).toMatch(/^Blocked by the sandbox network policy/u);
+
+        senders.set(host, box);
+
+        trace.step("block", [box], await blockedOfAll());
+      }
+
+      trace.step("finish", [box]);
+    },
+    resumeInNewProvider: async (box: Box) => {
+      const handle = await newProvider().resume({
+        id: boxes.get(box)?.id ?? "",
+      });
+
+      if (handle === null) {
+        throw new Error(`${box} was not resumed`);
+      }
+
+      boxes.set(box, handle);
+
+      trace.step("resume", [box], {
+        [`phase[${box}]`]: "Live",
+        ...(await blockedOfAll()),
+      });
+    },
+  };
+};
+
 const bothUpstreams = async () => ({
   h1: await startUpstream("127.0.0.1", "upstream-h1"),
   h2: await startUpstream("::1", "upstream-h2"),
@@ -1104,6 +1253,82 @@ describe.skipIf(!isSupported)(
         await closeUpstreams(upstreams);
 
         await removeKept(kept);
+      }
+    });
+
+    it("opens the model host of its adapter to one sandbox, also after resume() in a new provider, and names the blocked host only to the other sandbox that asked for it", async () => {
+      const upstream = await startUpstream("127.0.0.1", "upstream");
+
+      const baseDir = await makeKept();
+
+      try {
+        const run = observeNetwork(upstream.port, baseDir, ["127.0.0.1"]);
+
+        await run.create("b1", { adapterName: "claude-code" });
+
+        await run.create("b2", {});
+
+        await run.request("b1", "h2");
+
+        await run.request("b2", "h1");
+
+        await run.request("b2", "h2");
+
+        await run.destroy("b1");
+
+        await run.resumeInNewProvider("b1");
+
+        await run.request("b1", "h1");
+
+        await run.request("b1", "h2");
+
+        await run.destroy("b2");
+
+        await run.resumeInNewProvider("b2");
+
+        await run.request("b2", "h2");
+
+        await run.destroy("b2");
+
+        await run.destroy("b1");
+
+        await expect(
+          traceOutcome(run.trace, "network_access")
+        ).resolves.toStrictEqual(matches);
+      } finally {
+        await upstream.close();
+
+        await removeKept(baseDir);
+      }
+    });
+
+    it("keeps a sandbox that allows every public host off a service of the host", async () => {
+      const upstream = await startUpstream("127.0.0.1", "upstream");
+
+      const baseDir = await makeKept();
+
+      try {
+        const run = observeNetwork(upstream.port, baseDir, "all");
+
+        await run.create("b1", { adapterName: "claude-code" });
+
+        await run.reachPrivate("b1");
+
+        await run.destroy("b1");
+
+        await run.resumeInNewProvider("b1");
+
+        await run.reachPrivate("b1");
+
+        await run.destroy("b1");
+
+        await expect(
+          traceOutcome(run.trace, "network_access")
+        ).resolves.toStrictEqual(matches);
+      } finally {
+        await upstream.close();
+
+        await removeKept(baseDir);
       }
     });
   }
