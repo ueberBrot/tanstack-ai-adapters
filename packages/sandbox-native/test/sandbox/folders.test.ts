@@ -426,8 +426,16 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     );
   };
 
-  const hasRecordFile = async (b: Box) =>
-    isLinux && (await exists(recordFileOf(ids.get(b) ?? "")));
+  const hasRecordFile = async (b: Box) => {
+    const id = ids.get(b) ?? "";
+
+    return (
+      isLinux &&
+      ((await recorded(b))
+        ? Option.isSome(await recordedAt(id))
+        : await exists(recordFileOf(id)))
+    );
+  };
 
   const saw = async () => {
     const seen = new Map<string, unknown>([
@@ -1300,13 +1308,6 @@ const runAgainstSpec = async ({ ops, options }: typeof Run.Type) => {
 
 const matches = { kind: "matches" };
 
-const laterRemovals: readonly (typeof Op.Type)[] = [
-  { _tag: "destroyGone", b: "b1", p: "p1" },
-  { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
-  { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
-  { _tag: "createNamed", abort: "none", p: "p1" },
-];
-
 const parts = 8;
 
 const runsPerPart = 1;
@@ -1521,29 +1522,41 @@ describe.skipIf(!isSupported)(
       ).resolves.toStrictEqual(matches);
     });
 
-    it.skipIf(!isLinux)(
-      "rejects every destroy() and create() of the id while the record outside the folder cannot be removed, and removes it later through the handle, the id, another provider and a new create()",
-      async () => {
-        const stuckThenFree = [
-          { _tag: "createNamed", abort: "none", p: "p1" },
-          { _tag: "stickRecord", b: "b1" },
-          { _tag: "destroyWaiters", b: "b1", p: "p1" },
-          { _tag: "createNamed", abort: "none", p: "p1" },
-          { _tag: "resume", abort: "none", b: "b1", p: "p2" },
-          { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
-          { _tag: "unstickRecord", b: "b1" },
-        ] as const;
-
-        const outcomes = await inSequence(
-          laterRemovals.length,
-          async (at) =>
-            await runAgainstSpec({
-              ops: [...stuckThenFree, ...laterRemovals.slice(at, at + 1)],
-              options: { p1: "dir-keep", p2: "clone-remove" },
-            })
-        );
-
-        expect(outcomes).toStrictEqual(laterRemovals.map(() => matches));
+    it.skipIf(!isLinux).each([
+      { later: "the handle", op: { _tag: "destroyGone", b: "b1", p: "p1" } },
+      {
+        later: "the id",
+        op: { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+      },
+      {
+        later: "another provider",
+        op: { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
+      },
+      {
+        later: "a new create()",
+        op: { _tag: "createNamed", abort: "none", p: "p1" },
+      },
+    ] satisfies readonly {
+      readonly later: string;
+      readonly op: typeof Op.Type;
+    }[])(
+      "rejects every destroy() and create() of the id while the record outside the folder cannot be removed, and removes it later through $later",
+      async ({ op }) => {
+        await expect(
+          runAgainstSpec({
+            ops: [
+              { _tag: "createNamed", abort: "none", p: "p1" },
+              { _tag: "stickRecord", b: "b1" },
+              { _tag: "destroyWaiters", b: "b1", p: "p1" },
+              { _tag: "createNamed", abort: "none", p: "p1" },
+              { _tag: "resume", abort: "none", b: "b1", p: "p2" },
+              { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
+              { _tag: "unstickRecord", b: "b1" },
+              op,
+            ],
+            options: { p1: "dir-keep", p2: "clone-remove" },
+          })
+        ).resolves.toStrictEqual(matches);
       }
     );
 
