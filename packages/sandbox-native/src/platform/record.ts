@@ -1,6 +1,8 @@
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
 
+import { Adapter } from "../net/modelHosts.ts";
+
 export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
   readonly provider: string;
   readonly root: string;
@@ -12,6 +14,7 @@ export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
 }
 
 const RecordFields = Schema.Struct({
+  adapter: Schema.OptionFromOptionalKey(Adapter),
   mount: Schema.Literals(["Clone", "Direct"]),
   network: Schema.Boolean,
   removeOnDestroy: Schema.Boolean,

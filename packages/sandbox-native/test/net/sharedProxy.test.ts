@@ -490,9 +490,13 @@ describe("shared proxy", () => {
           }),
         });
 
-        return yield* serveConnection({ dns, limits, policy: policyOf() })(
-          gone
-        ).pipe(Effect.timeoutOption("4 seconds"));
+        return yield* serveConnection({
+          blocked: Effect.succeed([]),
+          policy: policyOf(),
+          report: () => Effect.void,
+          dns,
+          limits,
+        })(gone).pipe(Effect.timeoutOption("4 seconds"));
       })
     );
 

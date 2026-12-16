@@ -1,5 +1,12 @@
+import { defineChatMiddleware } from "@tanstack/ai";
 import type { CapabilityContext } from "@tanstack/ai";
-import { getSandbox, nodeHttpBridgeProvisioner } from "@tanstack/ai-sandbox";
+import {
+  getSandbox,
+  nodeHttpBridgeProvisioner,
+  provideToolBridgeProvisioner,
+  SandboxCapability,
+  ToolBridgeProvisionerCapability,
+} from "@tanstack/ai-sandbox";
 import type {
   SandboxHandle,
   ToolBridgeProvisioner,
@@ -7,18 +14,22 @@ import type {
 import * as Url from "effect/http/Url";
 import * as Result from "effect/Result";
 
+import { reportHost, reportPath } from "../net/blocked.ts";
 import { reservedPorts } from "../net/reservedPorts.ts";
+import type { Sandbox } from "./sandbox.ts";
 
-const bridgePortsOf = new WeakMap<SandboxHandle, Set<number>>();
+type Channel = Pick<Sandbox, "bridgePorts" | "network">;
 
-export const acceptBridges = (handle: SandboxHandle, ports: Set<number>) => {
-  bridgePortsOf.set(handle, ports);
+const channelOf = new WeakMap<SandboxHandle, Channel>();
+
+export const acceptBridges = (handle: SandboxHandle, channel: Channel) => {
+  channelOf.set(handle, channel);
 };
 
 export const runBridgeProvisioner = (run: CapabilityContext) =>
   ({
     provision: async (tools, options) => {
-      const ports = bridgePortsOf.get(getSandbox(run));
+      const ports = channelOf.get(getSandbox(run))?.bridgePorts;
 
       const bridge = await nodeHttpBridgeProvisioner.provision(tools, options);
 
@@ -50,3 +61,24 @@ export const runBridgeProvisioner = (run: CapabilityContext) =>
       };
     },
   }) satisfies ToolBridgeProvisioner;
+
+const networkPrompt = [
+  "Your commands reach the network only through a proxy that allows certain hosts.",
+  `When a request fails with status 403, run \`curl -s http://${reportHost}${reportPath}\`: it names the hosts that were blocked and says why.`,
+  "Do not work around a blocked host. Tell the user which host is missing from `network.allow`.",
+].join(" ");
+
+export const bridgeMiddleware = (name: string) =>
+  defineChatMiddleware({
+    onConfig: (run, { systemPrompts }) =>
+      run.phase === "init" &&
+      channelOf.get(getSandbox(run))?.network._tag === "Proxy"
+        ? { systemPrompts: [...systemPrompts, networkPrompt] }
+        : undefined,
+    provides: [ToolBridgeProvisionerCapability],
+    requires: [SandboxCapability],
+    setup: (run) => {
+      provideToolBridgeProvisioner(run, runBridgeProvisioner(run));
+    },
+    name,
+  });

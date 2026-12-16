@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -12,6 +13,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Record from "effect/Record";
 import * as Scope from "effect/Scope";
 
+import { withModelHosts } from "../net/modelHosts.ts";
 import { relayPort } from "../net/reservedPorts.ts";
 import type { SharedProxy } from "../net/sharedProxy.ts";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
@@ -44,6 +46,7 @@ import { makeFolderWatch } from "../workspace/watch.ts";
 import { startCommand } from "./command.ts";
 import type { CommandRunner, CommandSettings } from "./command.ts";
 import { keptHostVariables } from "./environment.ts";
+import { callOnBlocked } from "./onBlocked.ts";
 
 class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
   readonly provider: string;
@@ -264,6 +267,8 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   const bridgePorts = new Set<number>();
   const openBridgePorts = () => [...bridgePorts];
 
+  const placed = yield* Deferred.make<string>();
+
   return yield* Effect.gen(function* attachThenBuild() {
     const platform = yield* Platform;
 
@@ -274,7 +279,16 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const network = access.network
       ? yield* proxy
           .attach(
-            { ...options.policy, bridgePorts: openBridgePorts },
+            {
+              allow: withModelHosts(options.policy.allow, access.adapter),
+              bridgePorts: openBridgePorts,
+              onBlocked: (blocked) =>
+                Deferred.await(placed).pipe(
+                  Effect.flatMap((id) =>
+                    callOnBlocked(options.onBlocked, id, blocked)
+                  )
+                ),
+            },
             yield* platform.listener
           )
           .pipe(
@@ -293,6 +307,8 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       access,
       place
     );
+
+    yield* Deferred.succeed(placed, root);
 
     const host = yield* hostVariables([
       ...keptHostVariables,

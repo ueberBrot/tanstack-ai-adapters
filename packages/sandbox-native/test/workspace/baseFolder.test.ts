@@ -3,6 +3,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Result from "effect/Result";
 
@@ -115,6 +116,7 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
         return yield* makeSandbox(config, proxy, {
           _tag: "New",
           access: {
+            adapter: Option.none(),
             network: false,
             workspaceRoot: "/workspace",
             writeWorkspace: true,

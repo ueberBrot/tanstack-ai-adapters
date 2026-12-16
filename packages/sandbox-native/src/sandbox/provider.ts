@@ -10,7 +10,9 @@ import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
+import { Adapter } from "../net/modelHosts.ts";
 import { SharedProxy } from "../net/sharedProxy.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { pinnedBaseFolder } from "../workspace/baseFolder.ts";
@@ -54,6 +56,7 @@ const createSandbox = Effect.fnUntraced(function* createWithSharedProxy(
   return yield* makeSandbox(config, proxy, {
     _tag: "New",
     access: {
+      adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
       network: !isDenied(provider, input.policy, "network"),
       workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
       writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
@@ -173,7 +176,7 @@ const adopt = (
     sandbox,
   });
 
-  acceptBridges(handle, sandbox.bridgePorts);
+  acceptBridges(handle, sandbox);
 
   MutableHashMap.set(live, sandbox.root, {
     closed: false,

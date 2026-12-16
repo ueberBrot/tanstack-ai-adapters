@@ -1,4 +1,5 @@
 import { hostForSandbox } from "@tanstack/ai-sandbox";
+import type * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Match from "effect/Match";
 import * as Host from "effect/net/Host";
@@ -6,6 +7,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
 import { canonicalAddress, isPublicAddress } from "./address.ts";
+import type { Blocked } from "./blocked.ts";
 import { InvalidHost, parseHost } from "./host.ts";
 
 export type HostPattern =
@@ -13,8 +15,9 @@ export type HostPattern =
   | { readonly _tag: "Subdomains"; readonly parent: Host.DomainName };
 
 export interface Policy {
-  readonly allow: readonly HostPattern[];
+  readonly allow: "all" | readonly HostPattern[];
   readonly bridgePorts?: () => readonly number[];
+  readonly onBlocked?: (blocked: Blocked) => Effect.Effect<void>;
 }
 
 const toPattern = (input: string, wildcard: boolean) => (host: Host.Host) => {
@@ -53,8 +56,11 @@ const matches = (host: Host.Host) =>
     Match.exhaustive
   );
 
-export const allowsHost = (policy: Policy, host: Host.Host) =>
-  policy.allow.some(matches(host));
+export const allowsHost = ({ allow }: Policy, host: Host.Host) =>
+  allow === "all"
+    ? Host.isDomainName(host) ||
+      (NetAddress.isIpAddress(host) && isPublicAddress(host))
+    : allow.some(matches(host));
 
 export const allowsAddress = (
   policy: Policy,

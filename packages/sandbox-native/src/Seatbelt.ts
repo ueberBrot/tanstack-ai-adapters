@@ -1,18 +1,16 @@
-import { defineChatMiddleware } from "@tanstack/ai";
-import {
-  provideToolBridgeProvisioner,
-  SandboxCapability,
-  ToolBridgeProvisionerCapability,
-} from "@tanstack/ai-sandbox";
 import type { SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Result from "effect/Result";
 
-import { runBridgeProvisioner } from "./sandbox/bridges.ts";
+import { bridgeMiddleware } from "./sandbox/bridges.ts";
 import { makeProvider } from "./sandbox/provider.ts";
 import { unsupportedPlatform } from "./seatbelt/availability.ts";
 import { decodeOptions } from "./seatbelt/options.ts";
 import * as SeatbeltPlatform from "./seatbelt/platform.ts";
 import type { SeatbeltSandboxOptions } from "./seatbelt/SeatbeltOptions.ts";
+
+export type { BlockedRequest } from "./net/BlockedRequest.ts";
+
+export { hosts } from "./net/Hosts.ts";
 
 export { NativeSandboxUnavailableError } from "./platform/UnavailableError.ts";
 
@@ -23,7 +21,8 @@ export type { SeatbeltSandboxOptions } from "./seatbelt/SeatbeltOptions.ts";
  * macOS Seatbelt profile. Commands can write only to the workspace and their
  * own temp folder, cannot read the denied secret files, and reach the network
  * only through a proxy in this process that forwards requests to the allowed
- * hosts. All sandboxes of one provider share that proxy, and each sandbox has
+ * hosts: those of `network.allow`, and the model hosts of the harness adapter
+ * that creates the sandbox. All sandboxes of one provider share that proxy, and each sandbox has
  * its own channel into it, so each keeps its own allow-list. With
  * `network.allowLocalBinding`, commands also connect straight to every port
  * of the Mac, the other channels included, and may listen on every interface.
@@ -58,13 +57,8 @@ export const seatbeltSandbox: (
  * `withSandbox()` gives that run, on the bridge's port alone and until the
  * bridge closes. Other sandboxes and other loopback ports stay closed, unless
  * `network.allowLocalBinding` lets commands connect to every port directly.
- * Add it after `withSandbox()`.
+ * In a sandbox with network, it also adds a short system prompt that tells the
+ * agent how to find out which host was blocked and why. Add it after
+ * `withSandbox()`.
  */
-export const withSeatbeltBridge = defineChatMiddleware({
-  name: "seatbelt-bridge",
-  provides: [ToolBridgeProvisionerCapability],
-  requires: [SandboxCapability],
-  setup: (run) => {
-    provideToolBridgeProvisioner(run, runBridgeProvisioner(run));
-  },
-});
+export const withSeatbeltBridge = bridgeMiddleware("seatbelt-bridge");
