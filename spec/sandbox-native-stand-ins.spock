@@ -1,0 +1,214 @@
+// The stand-in folder for one denied path that does not exist, on Linux (packages/sandbox-native).
+//
+// bubblewrap can deny a path only when something is there to mount over. So a command whose rules
+// deny a missing path makes a folder there before it starts, mounts an empty read-only folder over
+// it, and removes it when it ends. Several commands can need the same path at the same time, also
+// commands of different processes that know nothing of each other. They share one folder, and each
+// keeps a folder of its own in it, its hold. The system removes no folder that has something in it,
+// so the folder stays until the last hold is gone.
+//
+// The user can have an empty folder at the path. It gets holds like any other, so that no command
+// of another sandbox takes it for a left-over, and it must stay when the commands end. A command
+// therefore has to tell the user's folder from a stand-in, also in the moment in which a stand-in
+// has no hold yet or no longer. It does so by the mode that the folder was made with.
+
+type Cmd;
+
+// A command makes the stand-in folder with a mode that no user gives a folder. False in a bug
+// model, and on a file system without modes.
+const MARKED: Bool;
+// A command that ends removes the folder with all that is in it. True only in a bug model.
+const REMOVE_ALL: Bool;
+
+type Folder =
+    | Missing
+    | Stands {
+        marked: Bool,
+        // The holds in the folder: whose each is, and whether its name says that the folder was
+        // there before and must stay.
+        holds: Set<(Cmd, Bool)>,
+    }
+
+type Phase =
+    | Idle
+    // The command has looked at the path. `keep` says that it found a folder of the user there.
+    | Looked(Bool)
+    // The command has its hold. It starts after that and ends before it lets go.
+    | Running(Bool)
+    // The command has ended and removed its hold, and not yet the folder.
+    | LetGo
+    // The process that ran the command got SIGKILL.
+    | Crashed
+
+struct Project {
+    folder: Folder,
+    phase: Map<Cmd, Phase>,
+    // Whether the user had an empty folder at the path before any command.
+    owned: Bool,
+}
+
+fn users_folder() -> Folder {
+    Stands { marked: false, holds: {} }
+}
+
+impl Project {
+    action init() -> Project {
+        let owned = one_of({true, false});
+        Project {
+            folder: if owned { users_folder() } else { Missing },
+            phase: {c -> Idle for c: Cmd},
+            owned,
+        }
+    }
+
+    // The command looks whether the path exists and what is in it. An empty folder without the
+    // mark is the user's, and so is one in which another command keeps such a hold.
+    action look(self, c: Cmd) -> Project {
+        require self.phase[c] == Idle;
+        let keep = match self.folder {
+            Missing => false,
+            Stands { marked, holds } => !marked
+            && (
+                holds == {}
+                || exists h in holds {
+                    h.1
+                }
+            ),
+        };
+        Self {
+            ..self,
+            phase: self.phase.update(c, Looked(keep)),
+        }
+    }
+
+    // The command makes the folder where none is, before its hold. Another command can remove the
+    // folder in between, and then it makes the folder again.
+    action make(self, c: Cmd) -> Project {
+        require let Looked(_) = self.phase[c];
+        require self.folder == Missing;
+        Self {
+            ..self,
+            folder: Stands { marked: MARKED, holds: {} },
+        }
+    }
+
+    // The command makes its hold in the folder, and then starts.
+    action hold(self, c: Cmd) -> Project {
+        require let Looked(keep) = self.phase[c];
+        require let Stands { marked, holds } = self.folder;
+        Self {
+            ..self,
+            folder: Stands { marked, holds: holds | {(c, keep)} },
+            phase: self.phase.update(c, Running(keep)),
+        }
+    }
+
+    // The command has ended, and its hold goes. The user's folder stays.
+    action let_go(self, c: Cmd) -> Project {
+        require let Running(keep) = self.phase[c];
+        require let Stands { marked, holds } = self.folder;
+        Self {
+            ..self,
+            folder: Stands { marked, holds: holds - {(c, keep)} },
+            phase: self.phase.update(c, if keep { Idle } else { LetGo }),
+        }
+    }
+
+    // The folder goes, unless a hold of another command is in it.
+    action release(self, c: Cmd) -> Project {
+        require self.phase[c] == LetGo;
+        let goes = match self.folder {
+            Missing => true,
+            Stands { holds,.. } => REMOVE_ALL || holds == {},
+        };
+        Self {
+            ..self,
+            folder: if goes { Missing } else { self.folder },
+            phase: self.phase.update(c, Idle),
+        }
+    }
+
+    // The process that runs the command gets SIGKILL. The system ends the command with it, and
+    // nobody cleans up.
+    action crash(self, c: Cmd) -> Project {
+        require self.phase[c] != Idle;
+        require self.phase[c] != Crashed;
+        Self {
+            ..self,
+            phase: self.phase.update(c, Crashed),
+        }
+    }
+
+    action next(self) -> Project {
+        any c: Cmd {
+            self.look(c),
+            self.make(c),
+            self.hold(c),
+            self.let_go(c),
+            self.release(c),
+            self.crash(c),
+        }
+    }
+
+    // A denied path can be created by no command while one runs: the folder stands there, and the
+    // hold of every running command keeps the others from removing it.
+    fn stands_while_one_runs(self) -> Bool {
+        all c: Cmd {
+            match self.phase[c] {
+                Running(keep) => match self.folder {
+                    Missing => false,
+                    Stands { holds,.. } => (c, keep) in holds,
+                },
+                _ => true,
+            }
+        }
+    }
+
+    // Once no command runs and nothing crashed, the project has the folders it had before, no more
+    // and no fewer.
+    fn leaves_the_folders_as_they_were(self) -> Bool {
+        (
+            all c: Cmd {
+                self.phase[c] == Idle
+            }
+        )
+        ==> self.folder == (if self.owned { users_folder() } else { Missing })
+    }
+
+    // The user's folder stays at every moment, also after a crash.
+    fn keeps_the_users_folder(self) -> Bool {
+        self.owned ==> self.folder != Missing
+    }
+}
+
+model stand_ins {
+    type Cmd = {c1, c2, c3};
+    const MARKED = true;
+    const REMOVE_ALL = false;
+    init = Project::init;
+    next = Project::next;
+    invariants = [
+        Project::stands_while_one_runs,
+        Project::leaves_the_folders_as_they_were,
+        Project::keeps_the_users_folder,
+    ];
+    symmetry = [Cmd];
+    hidden = [Project::make];
+    // Every command can crash, and then nothing moves.
+    deadlock = false;
+}
+
+// Nothing but its holds tells a stand-in from the user's folder. A command that looks after
+// another one let go and before that one removed the folder takes it for the user's, and leaves it.
+model unmarked {
+    ..stand_ins;
+    const MARKED = false;
+    expect = invariant(Project::leaves_the_folders_as_they_were);
+}
+
+// The first command that ends removes the folder under the others that still run.
+model remove_all {
+    ..stand_ins;
+    const REMOVE_ALL = true;
+    expect = invariant(Project::stands_while_one_runs);
+}
