@@ -193,6 +193,23 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     }
   );
 
+  it("shows a command of a program in /tmp nothing of /tmp but that program", async () => {
+    const program = `/tmp/app-${crypto.randomUUID()}`;
+
+    await sh('cp "$1" "$2"', [process.execPath, program]);
+
+    try {
+      await expect(
+        inHost({
+          command: `ls -d /tmp/* | grep -vx "$(dirname "$HOME")"`,
+          runtime: program,
+        })
+      ).resolves.toStrictEqual(answer(`${program}\n`));
+    } finally {
+      await sh('rm "$1"', [program]);
+    }
+  });
+
   it("hides a denied file from a command of root", async () => {
     const root = await visibleFolder();
 

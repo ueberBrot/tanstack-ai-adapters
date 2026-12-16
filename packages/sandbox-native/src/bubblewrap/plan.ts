@@ -72,23 +72,26 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
 
   const isPrivate = (at: string) => nearest(places, at)?._tag === "Private";
 
-  const folders = [
+  const program = process.execPath;
+  const programFolder = path.dirname(program);
+
+  const shown = [
     ...hostPath
       .split(":")
       .filter((folder) => path.isAbsolute(folder))
       .map((folder) => path.resolve(folder)),
-    path.dirname(process.execPath),
+    privateFolders.includes(programFolder) ? program : programFolder,
   ].filter(isPrivate);
 
-  for (const folder of new Set(folders)) {
-    const real = yield* Effect.option(fs.realPath(folder));
+  for (const at of new Set(shown)) {
+    const real = yield* Effect.option(fs.realPath(at));
 
     if (Option.isSome(real) && isPrivate(real.value)) {
       places.set(real.value, { _tag: "Read" });
     }
 
-    if (Option.isSome(real) && real.value !== folder) {
-      places.set(folder, { _tag: "Link", to: real.value });
+    if (Option.isSome(real) && real.value !== at) {
+      places.set(at, { _tag: "Link", to: real.value });
     }
   }
 });
