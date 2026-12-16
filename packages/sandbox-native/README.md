@@ -65,6 +65,7 @@ import { chat } from "@tanstack/ai";
 import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
 import {
+  hosts,
   seatbeltSandbox,
   withSeatbeltBridge,
 } from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt";
@@ -73,7 +74,7 @@ const sandbox = defineSandbox({
   id: "my-project",
   provider: seatbeltSandbox({
     dir: "~/code/my-project",
-    network: { allow: ["api.anthropic.com", "registry.npmjs.org"] },
+    network: { allow: hosts.npm },
     passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
   }),
   workspace: { source: { type: "none" } },
@@ -88,6 +89,8 @@ const result = await chat({
 });
 ```
 
+The sandbox allows the model hosts of Claude Code by itself, because the Claude Code adapter creates it. `network.allow` adds the npm registry for the tests. See [Network access](#network-access).
+
 On Linux, use `bubblewrapSandbox` and `withBubblewrapBridge` from `@ueberbrot/tanstack-ai-sandbox-native/bubblewrap` in the same places. Both modules load on both systems, so one app can choose:
 
 ```ts
@@ -98,7 +101,37 @@ const bridge = onMac ? withSeatbeltBridge : withBubblewrapBridge;
 
 The bridge middleware lets the agent call your TanStack tools. Claude Code and Codex reach them through a tool bridge that TanStack starts on `127.0.0.1`. The sandbox's proxy forwards requests to that bridge only for the run that started it, and only until the bridge closes. On macOS with `network.allowLocalBinding`, commands of every sandbox can also connect to it directly, see [What the sandbox protects](#what-the-sandbox-protects). Without the middleware, the bridge stays closed to the sandbox: the agent cannot call your tools, and Claude Code cannot ask your `policy` for approval.
 
-Commands get their own home folder, so Claude Code starts with a fresh `~/.claude` in it. Commands cannot use your login Keychain either, so Claude Code needs its login from the environment, as in a container: `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`, which the adapter passes on with its default `authMode: "api-key"`. Codex runs need `sandboxMode: "danger-full-access"`, because Codex cannot start its own sandbox inside this one, and `network.allow` for `chatgpt.com`, `auth.openai.com` and `api.openai.com`. Tools that read settings from `~`, such as git, do not see yours. Point them at your files through the sandbox's `env`, for example `GIT_CONFIG_GLOBAL`. Runs with the real Claude Code and Codex were tested on macOS only.
+Commands get their own home folder, so Claude Code starts with a fresh `~/.claude` in it. Commands cannot use your login Keychain either, so Claude Code needs its login from the environment, as in a container: `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`, which the adapter passes on with its default `authMode: "api-key"`. Codex runs need `sandboxMode: "danger-full-access"`, because Codex cannot start its own sandbox inside this one. Tools that read settings from `~`, such as git, do not see yours. Point them at your files through the sandbox's `env`, for example `GIT_CONFIG_GLOBAL`. Runs with the real Claude Code and Codex were tested on macOS only.
+
+## Network access
+
+Commands reach the network only through a proxy in your process. It forwards a request when one of these allows the host:
+
+- **The harness adapter.** A sandbox allows the model hosts of the adapter that creates it, so the agent works without an entry. The provider knows Claude Code, Codex and Grok Build. For any other adapter, such as OpenCode, list the model hosts yourself.
+- **`network.allow` with a list.** `hosts` has lists for common tools: `claudeCode`, `codex`, `github`, `grokBuild` and `npm`. Combine them with your own entries, for example `allow: [...hosts.npm, ...hosts.github, "*.example.com"]`.
+- **`network.allow: "all"`.** It allows every public host on every port. It never allows a loopback, private, link-local or cloud metadata address, also not through a name that resolves to one.
+
+A sandbox keeps the model hosts of the adapter that created it, also after `resume()`. When a thread changes its adapter and keeps its sandbox, list the hosts of the second adapter in `network.allow`.
+
+To close the network, set `policy: { capabilities: { network: "deny" } }`. Then commands reach nothing, the model host included.
+
+A command whose request was blocked gets status 403 and the reason. It can also ask for the last 20 blocked hosts of its own sandbox:
+
+```bash
+curl -s http://tanstack-sandbox.internal/blocked
+```
+
+The bridge middleware tells the agent about this command in a short system prompt, and asks it to name the missing host to you. Your app learns the same through `network.onBlocked`:
+
+```ts
+seatbeltSandbox({
+  network: {
+    onBlocked: ({ sandboxId, host, port, reason }) => {
+      console.warn(`${sandboxId}: ${host}:${port} was blocked: ${reason}`);
+    },
+  },
+});
+```
 
 ## Your code: clone or direct mount
 
@@ -129,7 +162,8 @@ All options are optional. A path is absolute or starts with `~/`.
 | `baseDir` | The folder in which each sandbox gets its own folder, as in `localProcessSandbox`. Defaults to the system temp folder. It may be a symbolic link only in a folder that your process cannot write, such as `/tmp` on macOS, and must lead to the same folder for the provider's whole life. With `dir` and `removeOnDestroy: true`, it must lie outside `dir`, because `destroy()` would remove the sandbox's folder with `dir`. Otherwise `create()` fails. |
 | `removeOnDestroy` | Whether `destroy()` removes the workspace folder, as in `localProcessSandbox`. Defaults to `true` without `dir` and `false` with it. |
 | `scrubEnv` | Environment variables that no command gets, as in `localProcessSandbox`. The same as `secrets.deny.env`. |
-| `network.allow` | The hosts that commands may reach: `api.github.com`, `*.example.com` (all subdomains, not `example.com` itself) or an IP address. Ports are not part of an entry. Nothing is allowed by default. |
+| `network.allow` | The hosts that commands may reach: `api.github.com`, `*.example.com` (all subdomains, not `example.com` itself) or an IP address. Ports are not part of an entry. `"all"` allows every public host. By default, a sandbox allows only the model hosts of the adapter that creates it. See [Network access](#network-access). |
+| `network.onBlocked` | A function that the provider calls for each request that the network rules refuse, with `sandboxId`, `host`, `port` and `reason`. The command gets its answer without waiting for it. When it throws or rejects, the provider logs a warning. |
 | `network.allowLocalBinding` | Lets a test suite start its own server and call it on loopback without the proxy (`NO_PROXY` names loopback). Defaults to `false`. On macOS it opens more than that: commands may listen on every TCP port and connect straight to any port of your Mac, see the warning below. On Linux every command has its own loopback, so the option opens only the tool bridges of the sandbox's run that were open when the command started. It has no effect when the policy denies network. |
 | `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |
 | `secrets.deny.env` | Environment variables that are never in a command's environment, even when `passEnv`, the sandbox's `env` or a command's `env` sets them. A command can still read them from the environment of your process, see [What it does not protect](#what-it-does-not-protect). |
@@ -150,7 +184,8 @@ An invalid option, or one the provider does not know, throws a `TypeError` that 
 
 The provider takes the `SandboxCreateInput` that `withSandbox()` passes:
 
-- `policy.capabilities.network: "deny"` (or a `policy.default` of `"deny"` without a network rule) gives the sandbox no network at all: no proxy channel, no proxy variables, and no network rule other than for unix sockets in the sandbox's own folders. `"allow"` and `"ask"` keep the allow-list; the harness adapter asks.
+- `policy.capabilities.network: "deny"` (or a `policy.default` of `"deny"` without a network rule) gives the sandbox no network at all, the model hosts of the adapter included: no proxy channel, no proxy variables, and no network rule other than for unix sockets in the sandbox's own folders. `"allow"` and `"ask"` keep the allow-list; the harness adapter asks.
+- `adapterName` opens the model hosts of that harness adapter: `claude-code`, `codex` or `grok-build`. Any other name opens nothing. The provider keeps the name in the sandbox's record, so a resumed sandbox has the same hosts.
 - `policy.capabilities.fileWrite: "deny"` makes the workspace read-only for commands. The temp folder stays writable, and TanStack's own setup still writes through `sandbox.fs`, except the `filesystem.denyWrite` paths.
 - `policy.commands` is enforced by the harness adapter, as with `localProcessSandbox`, not by the provider.
 - `env`, `signal` and `workspace.root` are honored. TanStack itself sets up `workspace.source`, `setup` and `secrets` through the handle.
@@ -167,7 +202,7 @@ Durable runs write their journals from inside the sandbox to `/tmp/tanstack-runs
 - **Your home folder.** `HOME` is a folder of the sandbox that `destroy()` removes, as in a container. A host login that TanStack lends to a run, such as Codex's `~/.codex/auth.json`, is copied into it and removed after the run. A refreshed token is copied back to your file.
 - **Your Keychain (macOS).** Unless you set `keychain: true`, commands cannot read your login Keychain: `~/Library/Keychains` is on the deny list, the sandbox's home has no link to it, and the profile denies the `com.apple.securityd.xpc` service. `security` still runs, but its list of keychains holds only `/Library/Keychains/System.keychain`. So `security find-generic-password` searches only that file and finds no item of your login Keychain. Commands can still reach `com.apple.SecurityServer`, which TLS clients such as Codex use to load the system's root certificates.
 - **Secret files.** Commands cannot read, change or rename the denied files and folders.
-- **Network.** Commands can connect only to a proxy in your process, and to unix sockets in the sandbox's home and temp folders and in its workspace without `dir`, so a command can serve and call its own server on such a socket. They cannot connect to a unix socket where it lies in `dir` or a `filesystem.allowWrite` entry, with limits that [What it does not protect](#what-it-does-not-protect) names. On macOS, `network.allowLocalBinding` also opens every port of your Mac and lets commands listen on every interface, see the warning above. The proxy forwards a request only to a host on the allow-list, and refuses private and loopback addresses unless the allow-list names the address itself. Every sandbox has its own channel into the proxy, so a command cannot borrow another sandbox's allow-list, unless on macOS `network.allowLocalBinding` lets it connect to that channel directly. On Linux, every command has its own network with nothing but its own loopback. A small relay in it, which runs with the Node.js or Bun of your process, hands requests to the proxy over a unix socket. On macOS, commands connect to a port of the proxy, on its IPv4 address only, so a listener on the IPv6 loopback address with the same port is out of their reach. After `destroy()`, the provider there keeps the port of the sandbox's channel bound and closes every connection to it at once, for the last 64 sandboxes of the provider that were destroyed. Meanwhile no later channel and no other listener in your process can take the port, so a process that outlives `destroy()` reaches nothing on it. With `network.allowLocalBinding`, that process can still connect straight to every port of your Mac. This costs one file descriptor per kept port, 64 at most per provider, and does not keep your process alive. The proxy never connects to a port of its own channels, or of another sandbox's tool bridge, even when the allow-list names a loopback address. This holds across all providers in your process. Commands get `HTTP_PROXY`, `HTTPS_PROXY`, the lowercase forms and `NODE_USE_ENV_PROXY=1`, so `curl`, `git` and Node's `fetch` use it.
+- **Network.** Commands can connect only to a proxy in your process, and to unix sockets in the sandbox's home and temp folders and in its workspace without `dir`, so a command can serve and call its own server on such a socket. They cannot connect to a unix socket where it lies in `dir` or a `filesystem.allowWrite` entry, with limits that [What it does not protect](#what-it-does-not-protect) names. On macOS, `network.allowLocalBinding` also opens every port of your Mac and lets commands listen on every interface, see the warning above. The proxy forwards a request only to a host that `network.allow` or the sandbox's adapter allows. It refuses loopback, private, link-local and cloud metadata addresses unless the list names the address itself, also when a name resolves to one, and always with `"all"`. Every sandbox has its own channel into the proxy, so a command cannot borrow another sandbox's allow-list or see which hosts another sandbox was refused, unless on macOS `network.allowLocalBinding` lets it connect to that channel directly. On Linux, every command has its own network with nothing but its own loopback. A small relay in it, which runs with the Node.js or Bun of your process, hands requests to the proxy over a unix socket. On macOS, commands connect to a port of the proxy, on its IPv4 address only, so a listener on the IPv6 loopback address with the same port is out of their reach. After `destroy()`, the provider there keeps the port of the sandbox's channel bound and closes every connection to it at once, for the last 64 sandboxes of the provider that were destroyed. Meanwhile no later channel and no other listener in your process can take the port, so a process that outlives `destroy()` reaches nothing on it. With `network.allowLocalBinding`, that process can still connect straight to every port of your Mac. This costs one file descriptor per kept port, 64 at most per provider, and does not keep your process alive. The proxy never connects to a port of its own channels, or of another sandbox's tool bridge, even when the allow-list names a loopback address. This holds across all providers in your process. Commands get `HTTP_PROXY`, `HTTPS_PROXY`, the lowercase forms and `NODE_USE_ENV_PROXY=1`, so `curl`, `git` and Node's `fetch` use it.
 - **Host tool bridges.** With the bridge middleware, the tool bridge that a run starts on `127.0.0.1` opens for the sandbox of that run: the proxy forwards its commands' requests to the bridge's port until the bridge closes. Without `network.allowLocalBinding`, commands cannot connect to the port directly, so a command that outlives the bridge has no way to it, and every other loopback port stays closed, and so does the bridge for other sandboxes. With it, every command on macOS can connect to every bridge, and a command on Linux to the bridges of its own run. Only the bridge that the middleware starts for a run counts, so a command cannot open a port. A bridge that TanStack's default provisioner starts stays closed, unless the allow-list names a loopback address such as `127.0.0.1`: then the proxy forwards to every loopback port that is not a channel or a bridge of this middleware, that bridge included. Such a bridge still asks for its bearer token, which TanStack gives only to the run that started it.
 - **Environment.** Commands get only the variables above, never a denied one. They get no proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` in any case, or `NODE_USE_ENV_PROXY`) from `passEnv` or `env`: the sandbox sets its own, or none without network.
 - **Leftover processes.** Each command leads its own process group. When the command exits, the rest of its group is stopped. `exec()` and the `wait()` of `spawn()` return after that. `destroy()` stops every group, then closes the sandbox's proxy channel. Calling `destroy()` again returns the same result. On macOS, a process that leaves its group is the exception, see below. On Linux, every process that a command started ends with it, also when your process is killed. When your process gets SIGKILL in the moment in which a command starts, the command does not run, but an idle `bwrap` process can stay ([a bug in bubblewrap](https://github.com/containers/bubblewrap/issues/845)).
@@ -180,7 +215,8 @@ On an Apple Silicon Mac, a command takes about 15 ms (median of 25 runs of `true
 
 - **Reads.** Commands can read every file except the denied ones, including other projects and other sandboxes' workspaces. List every secret file in `secrets.deny.files`. On Linux, commands do not see your `/tmp` and `/run`, except what lies in the sandbox's own folders, `dir`, `filesystem.allowWrite`, a folder there that your `PATH` names without `..`, or the folder of the Node.js or Bun that runs your process. When that program lies directly in `/tmp` or `/run`, and your `PATH` does not name that folder, commands see only the program.
 - **The environment of your processes (macOS).** A command can read the arguments and the environment of every process of your user, including the process that runs the provider, through `sysctl` with `KERN_PROCARGS2`. No Seatbelt rule stops this without stopping every command. `secrets.deny.env` keeps a variable out of a command's environment, not out of its reach. Start your process without the secrets that commands must not see in its environment, for example by reading them from a file in `secrets.deny.files`.
-- **Allowed hosts.** A command can send anything it can read to an allowed host. Allow only the hosts the agent needs.
+- **Allowed hosts.** A command can send anything it can read to an allowed host. That includes the model hosts that the adapter opens by itself: a command can use them with a key of its own, not only with yours. With `network.allow: "all"`, it can send it to every server on the internet. Allow only the hosts the agent needs.
+- **Public addresses near you, with `network.allow: "all"`.** The proxy knows a local machine by its private address. It treats a public address as a public host, also when it belongs to your computer or to another machine in your network, as IPv6 addresses often do. A service that listens there and that your firewall does not close is open to commands.
 - **Unix sockets of your programs in `dir` or a `filesystem.allowWrite` entry.** A command can reach a program of yours that listens on a unix socket there, such as Docker or a process manager like Overmind that runs commands outside the sandbox on request. On macOS, Seatbelt checks the socket's path only when a command connects, so the command moves the socket, or its folder, to its temp folder and connects there. On Linux, every socket that is open when a command starts is hidden, anywhere on the host. A command still reaches a socket that your program opens while the command runs, and one that the program opened by a relative path or whose folder was moved since, because the system then does not tell where it is. Keep such sockets outside `dir` and the `filesystem.allowWrite` entries.
 - **Your folder with `dir`.** A command can change every file there that `filesystem.denyWrite` does not name, including `.git/hooks`, `.git/config` and other files that your own tools run later. See [Your code: clone or direct mount](#your-code-clone-or-direct-mount).
 - **A folder on the way to a `filesystem.denyWrite` entry that does not exist yet (macOS).** A command cannot rename an existing folder above an entry, but where the folder is missing, it can move a prepared folder into its place, for example `.github` with a `workflows` folder inside for the entry `.github/workflows`. Name the folder itself, here `.github`, when that matters.

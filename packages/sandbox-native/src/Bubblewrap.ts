@@ -22,8 +22,9 @@ export type { BubblewrapSandboxOptions } from "./bubblewrap/BubblewrapOptions.ts
  * their own temp folder, cannot read the denied secret files, and reach the
  * network only through a proxy in this process that forwards requests to the
  * allowed hosts: those of `network.allow`, and the model hosts of the harness
- * adapter that creates the sandbox. All sandboxes of one provider share that proxy, and each
- * sandbox has its own channel into it, so each keeps its own allow-list.
+ * adapter that creates the sandbox. All sandboxes of one provider share that
+ * proxy, and each sandbox has its own channel into it, so each keeps its own
+ * allow-list.
  *
  * @remarks
  * The rules cover what exists when a command starts. While a command runs, it

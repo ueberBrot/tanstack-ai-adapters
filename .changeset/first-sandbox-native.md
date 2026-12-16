@@ -6,7 +6,8 @@ First release. `seatbeltSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/s
 
 - Commands write only to the workspace and their own home and temp folders, and cannot read `~/.ssh`, `~/.aws` and other secret files.
 - A host login that TanStack lends to a run, such as Codex's, goes into the sandbox's own home, never over your file.
-- Commands reach the network only through a proxy in your process that forwards requests to the allowed hosts.
+- Commands reach the network only through a proxy in your process that forwards requests to the allowed hosts: the model hosts of the harness adapter that creates the sandbox, and those of `network.allow`, which takes a list or `"all"` for every public host.
+- `network.onBlocked` tells your app which request was blocked and why. A command can read the blocked hosts of its own sandbox.
 - With the `withSeatbeltBridge` or `withBubblewrapBridge` middleware, a sandbox reaches the TanStack tool bridge of its run through its proxy, and no other loopback port.
 - On macOS, commands cannot use your login Keychain unless you set `keychain: true`.
 - `sandbox.fs` runs every call in its own small sandbox, so a command cannot redirect it with a symbolic link.

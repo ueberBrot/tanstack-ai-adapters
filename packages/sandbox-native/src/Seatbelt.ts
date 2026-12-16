@@ -22,10 +22,11 @@ export type { SeatbeltSandboxOptions } from "./seatbelt/SeatbeltOptions.ts";
  * own temp folder, cannot read the denied secret files, and reach the network
  * only through a proxy in this process that forwards requests to the allowed
  * hosts: those of `network.allow`, and the model hosts of the harness adapter
- * that creates the sandbox. All sandboxes of one provider share that proxy, and each sandbox has
- * its own channel into it, so each keeps its own allow-list. With
- * `network.allowLocalBinding`, commands also connect straight to every port
- * of the Mac, the other channels included, and may listen on every interface.
+ * that creates the sandbox. All sandboxes of one provider share that proxy,
+ * and each sandbox has its own channel into it, so each keeps its own
+ * allow-list. With `network.allowLocalBinding`, commands also connect straight
+ * to every port of the Mac, the other channels included, and may listen on
+ * every interface.
  *
  * @param options - The workspace, the network allow-list, the environment
  * and the secrets.
