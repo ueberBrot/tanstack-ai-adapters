@@ -26,7 +26,7 @@ macOS needs nothing else. Linux needs bubblewrap:
 
 | Distribution | Command | Tested |
 | --- | --- | --- |
-| Debian 13, Ubuntu 24.04 | `sudo apt-get update && sudo apt-get install -y bubblewrap` | Yes |
+| Debian 13, Ubuntu 24.04 and 26.04 | `sudo apt-get update && sudo apt-get install -y bubblewrap` | Yes |
 | Fedora, RHEL, CentOS | `sudo dnf install -y bubblewrap` | No |
 | Arch | `sudo pacman -S --noconfirm bubblewrap` | No |
 | Alpine | `sudo apk add bubblewrap` | No |
@@ -36,7 +36,7 @@ NixOS does not work, because it has no `/usr/bin/bwrap`.
 
 When the host cannot run the sandbox, `create()` rejects with a `NativeSandboxUnavailableError`. Its `reason` names the cause, and its `fixCommand` is the shell command that fixes the host, when there is one. Two hosts need more than the package:
 
-- **Ubuntu 24.04 and newer.** AppArmor there lets no program make user namespaces without a profile. Load the profile that Ubuntu ships for bubblewrap. The CI of this package runs this command:
+- **Ubuntu 24.04.** AppArmor there lets no program make user namespaces without a profile. Load the profile that Ubuntu ships for bubblewrap. Ubuntu 26.04 loads it by itself. The CI of this package runs this command:
 
   ```bash
   sudo apt-get update && sudo apt-get install -y bubblewrap apparmor-profiles
@@ -204,7 +204,7 @@ On an Apple Silicon Mac, a command takes about 15 ms (median of 25 runs of `true
 
 ## Platforms
 
-- **macOS and Linux.** `seatbeltSandbox()` throws a `NativeSandboxUnavailableError` on any system other than macOS, and `bubblewrapSandbox()` on any other than Linux. The error names the provider of the other system. `create()` rejects with the same error when the host cannot run the sandbox, see [Install](#install). The tests run on macOS, Debian 13 (bubblewrap 0.12) and Ubuntu 24.04 (bubblewrap 0.9).
+- **macOS and Linux.** `seatbeltSandbox()` throws a `NativeSandboxUnavailableError` on any system other than macOS, and `bubblewrapSandbox()` on any other than Linux. The error names the provider of the other system. `create()` rejects with the same error when the host cannot run the sandbox, see [Install](#install). The tests run on macOS, Debian 13 (bubblewrap 0.12), Ubuntu 24.04 (bubblewrap 0.9) and Ubuntu 26.04 (bubblewrap 0.11).
 - **Node.js and Bun.** The provider and its proxy run in your process on both. On Linux, the sandbox starts the runtime of your process again for each command with network, so `create()` refuses a Node.js single executable. Run the app with `node` or `bun`, or compile it with `bun build --compile`. Electron is not tested.
 
 ## Credits
