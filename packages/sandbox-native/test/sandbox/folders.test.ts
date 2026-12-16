@@ -103,7 +103,7 @@ type Recorded = typeof RecordOnDisk.Type;
 
 const boxes = ["b1", "b2"] as const;
 
-const filesInDir = isLinux ? 2000 : 500;
+const filesInDir = 2000;
 
 const recOf = (mount: MountName) => ({
   mount: mount.startsWith("dir") ? { Direct: "d1" } : "Clone",
@@ -540,9 +540,11 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     call: Promise<void>,
     signal?: AbortSignal
   ) => {
+    const settled = settle(call, signal);
+
     const before = await snapshot(b);
 
-    const { aborted, value } = await settle(call, signal);
+    const { aborted, value } = await settled;
 
     const failed = Option.isNone(value);
 
