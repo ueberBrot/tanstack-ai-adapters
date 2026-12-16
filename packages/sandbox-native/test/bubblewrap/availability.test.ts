@@ -150,6 +150,12 @@ describe("the host check of bubblewrapSandbox()", () => {
         "bwrap: No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces.\n",
     },
     {
+      appArmor: "",
+      hint: "--security-opt systempaths=unconfined",
+      stderr:
+        "bwrap: No permissions to creating new namespace, likely because the kernel does not allow non-privileged user namespaces.\n",
+    },
+    {
       appArmor: "0\n",
       hint: "--security-opt systempaths=unconfined",
       stderr:

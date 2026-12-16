@@ -7,7 +7,6 @@ import * as Result from "effect/Result";
 
 import { patternRegex, RulesRefused } from "../sandbox/rules.ts";
 import type { FileProfileInput } from "../sandbox/rules.ts";
-import { canonicalPath } from "../sandbox/workspace.ts";
 import type { Placeholder } from "./placeholders.ts";
 import { canReach, hostSockets } from "./sockets.ts";
 import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
@@ -78,20 +77,32 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
   const shown = [
     ...hostPath
       .split(":")
-      .filter((folder) => path.isAbsolute(folder))
+      .filter(
+        (folder) => path.isAbsolute(folder) && !folder.split("/").includes("..")
+      )
       .map((folder) => path.resolve(folder)),
     privateFolders.includes(programFolder) ? program : programFolder,
-  ].filter(isPrivate);
+  ]
+    .filter(isPrivate)
+    .toSorted((left, right) => depth(left) - depth(right));
 
-  for (const at of new Set(shown)) {
+  const links = new Map<string, string>();
+
+  for (const at of shown) {
     const real = yield* Effect.option(fs.realPath(at));
 
-    if (Option.isSome(real) && isPrivate(real.value)) {
-      places.set(real.value, { _tag: "Read" });
-    }
+    if (Option.isSome(real)) {
+      links.set(at, real.value);
 
-    if (Option.isSome(real) && real.value !== at) {
-      places.set(at, { _tag: "Link", to: real.value });
+      if (isPrivate(real.value)) {
+        places.set(real.value, { _tag: "Read" });
+      }
+    }
+  }
+
+  for (const [at, to] of links) {
+    if (to !== at && isPrivate(at)) {
+      places.set(at, { _tag: "Link", to });
     }
   }
 });
@@ -162,7 +173,11 @@ const protect = (places: Places, at: string) => {
 const hide = ({ input, places, roots }: Planner, at: string) => {
   const isSeen = input.everything || roots.some((root) => isIn(root, at));
 
-  if (isSeen && nearest(places, at)?._tag !== "Private") {
+  const isShown =
+    nearest(places, at)?._tag !== "Private" ||
+    [...places.keys()].some((below) => isBelow(at, below));
+
+  if (isSeen && isShown) {
     places.set(at, { _tag: "Hidden" });
   }
 };
@@ -325,12 +340,8 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets({
   });
 
   for (const named of yield* hostSockets) {
-    if (nearest(places, named)?._tag === "Private") {
-      continue;
-    }
-
-    const at = yield* canonicalPath(named).pipe(
-      Effect.orElseSucceed(() => named)
+    const { at } = yield* walkTo(typeOf, [], named).pipe(
+      Effect.orElseSucceed(() => ({ at: named }))
     );
 
     const place = nearest(places, at);

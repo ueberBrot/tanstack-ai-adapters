@@ -67,10 +67,10 @@ const appArmorFix = [
 ].join(" && ");
 
 const namespaceText =
-  /^bwrap: (?:(?:Creating|No permissions to create(?: a)?) new namespace|setting up [gu]id map|error writing to setgroups|unshare |loopback: |Can't mount proc|Failed to make \/ slave)/mu;
+  /^bwrap: (?:(?:Creating|No permissions to (?:create|create a|creating)) new namespace|setting up [gu]id map|error writing to setgroups|unshare |loopback: |Can't mount proc|Failed to make \/ slave)/mu;
 
 const containerText =
-  /No permissions to create (?:a )?new namespace|Can't mount proc|Failed to make \/ slave/u;
+  /No permissions to (?:create|create a|creating) new namespace|Can't mount proc|Failed to make \/ slave/u;
 
 export const blockedBubblewrap = (stderr: string, appArmor: string) => {
   const text = stderr.trim();

@@ -128,6 +128,28 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
     }
   });
 
+  it("gives no way to a socket that a host program opened through a link in /tmp", async () => {
+    const dir = await visibleFolder();
+
+    const link = `/tmp/link-${crypto.randomUUID()}`;
+
+    await sh('ln -s "$1" "$2"', [dir, link]);
+
+    const upstream = await startUpstream(`${link}/host.sock`, "host");
+
+    const box = await sandboxOf({ dir });
+
+    try {
+      const { stdout } = await box.process.exec(connectTo('"host.sock"'));
+
+      expect(names(stdout)).toStrictEqual(["ECONNREFUSED"]);
+    } finally {
+      await upstream.close();
+
+      await sh('rm "$1"', [link]);
+    }
+  });
+
   it("keeps the folders above the socket of a host program in place, so that no later command reaches it by another path", async () => {
     const dir = await visibleFolder();
 

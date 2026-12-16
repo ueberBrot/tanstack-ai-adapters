@@ -193,6 +193,61 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     }
   );
 
+  it.each([
+    {
+      command: "cat private/bin/key 2>/dev/null; cat bin/tool.txt",
+      name: "hides a denied folder that holds a folder of PATH",
+      path: ["private/bin", "bin"],
+      stdout: "tool\n",
+    },
+    {
+      command: "cat current/bin/tool.txt; cat current/note",
+      name: "shows a link and a folder below that link",
+      path: ["current", "current/bin"],
+      stdout: "tool\nnote\n",
+    },
+    {
+      command: "cat release/current/note",
+      name: "shows a folder and a link in that folder",
+      path: ["release", "release/current"],
+      stdout: "note\n",
+    },
+    {
+      command: "cat app/lib/secret 2>/dev/null; cat bin/tool.txt",
+      name: "shows no other folder for an entry that leaves a link with two dots",
+      path: ["app/current/../lib", "bin"],
+      stdout: "tool\n",
+    },
+  ])(
+    "$name, when PATH names it below /tmp",
+    async ({ command, path, stdout }) => {
+      const folder = await untilTestEnds(
+        FileSystem.FileSystem.pipe(
+          Effect.flatMap((fs) =>
+            fs.makeTempDirectoryScoped({ directory: "/tmp" })
+          )
+        )
+      );
+
+      await sh(
+        'cd "$1"; mkdir -p private/bin bin app/lib release/v1/bin; echo KEY > private/bin/key; echo tool | tee bin/tool.txt > release/v1/bin/tool.txt; echo note > release/v1/note; echo SECRET > app/lib/secret; ln -s release/v1 current; ln -s v1 release/current; ln -s ../release/v1 app/current',
+        [folder]
+      );
+
+      const entries = path.map((name) => `${folder}/${name}`);
+
+      await expect(
+        inHost({
+          as: `env PATH=${entries.join(":")}:"$PATH"`,
+          command: `cd ${folder}; ${command}`,
+          options: {
+            secrets: { deny: { files: [`${folder}/private`] } },
+          },
+        })
+      ).resolves.toStrictEqual(answer(stdout));
+    }
+  );
+
   it("shows a command of a program in /tmp nothing of /tmp but that program", async () => {
     const program = `/tmp/app-${crypto.randomUUID()}`;
 
