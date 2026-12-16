@@ -23,43 +23,43 @@ const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
 
 type Places = Effect.Success<ReturnType<typeof placesOf>>;
 
-const permsOf = (place: Places[number][1]) =>
-  place._tag === "Absent" && !place.keep ? ["--perms", coverMode] : [];
+const permsOf = ({ keep }: { readonly keep: boolean }) =>
+  keep ? [] : ["--perms", coverMode];
+
+const hiding = Effect.fnUntraced(function* hide(at: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const { type } = yield* fs.lstat(at);
+
+  if (type === "Directory") {
+    return { args: ["--perms", "0000", "--tmpfs", at], sealed: [at] };
+  }
+
+  yield* removeRemade(at);
+
+  return { args: ["--ro-bind", "/dev/null", at], sealed: [] };
+});
 
 const mountOf = Effect.fnUntraced(function* mount([at, place]: Places[number]) {
-  const fs = yield* FileSystem.FileSystem;
-
   const unlessGone = ["--ro-bind", at, at];
 
   switch (place._tag) {
-    case "Absent":
-    case "Other": {
-      if (place._tag === "Other") {
-        yield* removeRemade(at);
-      }
-
+    case "Absent": {
       return {
         args: [...unlessGone, ...permsOf(place), "--tmpfs", at],
         sealed: [at],
       };
     }
 
-    case "Hidden": {
-      const { type } = yield* fs.lstat(at);
-
-      if (type === "Directory") {
-        return {
-          args: [...unlessGone, "--perms", "0000", "--tmpfs", at],
-          sealed: [at],
-        };
-      }
-
+    case "Other": {
       yield* removeRemade(at);
 
-      return {
-        args: [...unlessGone, "--ro-bind", "/dev/null", at],
-        sealed: [],
-      };
+      return { args: [...unlessGone, "--tmpfs", at], sealed: [at] };
+    }
+
+    case "Hidden": {
+      const { args, sealed } = yield* hiding(at);
+
+      return { args: [...unlessGone, ...args], sealed };
     }
 
     case "Link": {
