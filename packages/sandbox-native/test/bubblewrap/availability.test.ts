@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as UserDirectories from "effect/persistence/UserDirectories";
+import * as Result from "effect/Result";
 
 import {
   bubblewrapSandbox,
@@ -12,8 +13,10 @@ import {
   blockedBubblewrap,
   installCommandFor,
 } from "../../src/bubblewrap/availability.ts";
+import { decodeOptions } from "../../src/bubblewrap/options.ts";
 import * as BubblewrapPlatform from "../../src/bubblewrap/platform.ts";
 import { Platform } from "../../src/sandbox/platform.ts";
+import { makeProvider } from "../../src/sandbox/provider.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
 
 const realPlatform = process.platform;
@@ -73,6 +76,40 @@ describe("the host check of bubblewrapSandbox()", () => {
 
     expect(refused).toMatchObject({ fixCommand, reason: "missing-bubblewrap" });
     expect(refused.message).toContain(fixCommand);
+  });
+
+  it("refuses create() on a host without bwrap before it touches the state folder", async () => {
+    const touched: string[] = [];
+
+    const host = Layer.effect(
+      FileSystem.FileSystem,
+      FileSystem.FileSystem.pipe(
+        Effect.map(
+          (fs) =>
+            ({
+              ...fs,
+              access: (_path, options) => fs.access("/missing", options),
+              makeDirectory: (path) => {
+                touched.push(path);
+
+                return fs.access("/missing");
+              },
+            }) satisfies FileSystem.FileSystem
+        )
+      )
+    );
+
+    const provider = makeProvider(
+      BubblewrapPlatform.name,
+      BubblewrapPlatform.layer.pipe(Layer.provide(host)),
+      Result.getOrThrow(decodeOptions({}))
+    );
+
+    await expect(provider.create({})).rejects.toThrow(
+      expect.objectContaining({ reason: "missing-bubblewrap" })
+    );
+
+    expect(touched).toStrictEqual([]);
   });
 
   it("gives no command on a distribution it does not know", async () => {

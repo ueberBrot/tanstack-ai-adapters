@@ -247,6 +247,8 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   return yield* Effect.gen(function* attachThenBuild() {
     const platform = yield* Platform;
 
+    const config = yield* preparedConfig(options);
+
     const access = place._tag === "New" ? place.access : place.record;
 
     const network = access.network
@@ -265,8 +267,6 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
             )
           )
       : offline;
-
-    const config = yield* preparedConfig(options);
 
     const { home, record, root, temp, workspace } = yield* placeFolders(
       config,
