@@ -604,8 +604,10 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
       );
 
       expect(result.stdout).toBe("from the hosttemp-ok\n");
-      expect(result.stderr).toContain("new.txt: ");
-      expect(result.stderr).toMatch(native.refused.write);
+
+      expect(result.stderr).toMatch(
+        new RegExp(`new\\.txt: (?:${native.refused.write.source})`, "u")
+      );
     } finally {
       await box.destroy();
     }

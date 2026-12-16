@@ -189,7 +189,11 @@ describe.skipIf(!isSupported)(
 
       expect(started.status).toBe(isLinux ? "rejected" : "fulfilled");
 
-      await Promise.allSettled([inSandbox(options, "echo x > planted")]);
+      const [again] = await Promise.allSettled([
+        inSandbox(options, "echo x > planted"),
+      ]);
+
+      expect(again.status).toBe(isLinux ? "rejected" : "fulfilled");
 
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });

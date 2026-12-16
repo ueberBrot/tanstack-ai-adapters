@@ -70,13 +70,12 @@ describe.skipIf(!isSupported)(
       );
 
       try {
-        const refused = box.fs.write("locked", "x");
-
-        await expect(refused).rejects.toThrow(
-          `${native.name}: write "locked" failed: `
+        await expect(box.fs.write("locked", "x")).rejects.toThrow(
+          new RegExp(
+            `^${native.name}: write "locked" failed: .*(?:${native.refused.write.source})$`,
+            "u"
+          )
         );
-
-        await expect(refused).rejects.toThrow(native.refused.write);
       } finally {
         await box.process.exec(native.unprotect("locked"));
       }

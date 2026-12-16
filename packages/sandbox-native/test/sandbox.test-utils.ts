@@ -258,7 +258,7 @@ export const untilTestEnds = async <A, E>(
   );
 };
 
-const processId = (text: string) => {
+export const processId = (text: string) => {
   const pid = Number(text.trim());
 
   if (!Number.isSafeInteger(pid) || pid <= 0) {

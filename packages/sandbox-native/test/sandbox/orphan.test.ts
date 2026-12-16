@@ -11,6 +11,7 @@ import {
   isRunning,
   leaveTheGroup,
   onHost,
+  processId,
   startUpstream,
   stopWhenTestEnds,
 } from "../sandbox.test-utils.ts";
@@ -159,7 +160,7 @@ describe.skipIf(!isSupported)("a process that leaves its group", () => {
     it("stops when the test that started it runs past its time limit", async () => {
       const pids = await stopWhenTestEnds(
         readHostFile(pidFile).then((text) =>
-          text.split(" ").filter(Boolean).map(Number)
+          text.split(" ").filter(Boolean).map(processId)
         )
       );
 
