@@ -32,7 +32,7 @@ import {
   stateFolder,
   writeRecord,
 } from "./record.ts";
-import { socketInside, throughRelay } from "./relay.ts";
+import { relayFailure, socketInside, throughRelay } from "./relay.ts";
 import { answerStart, awaitStart, canStartAgain, infoFd } from "./start.ts";
 import { watchFolder } from "./watch.ts";
 
@@ -277,7 +277,10 @@ export const layer = Layer.effect(
         onHost(
           makeAllowedFolders(rules.allowWrite).pipe(
             Effect.andThen(
-              Effect.retry(tryRules(rules), { times: startRetries })
+              Effect.retry(tryRules(rules), {
+                times: startRetries,
+                while: ({ message }) => !message.includes(relayFailure),
+              })
             )
           )
         ),

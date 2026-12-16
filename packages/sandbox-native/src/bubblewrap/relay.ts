@@ -53,10 +53,12 @@ Promise.all([
 );
 `;
 
+export const relayFailure = "bubblewrap: the relay to the proxy did not start";
+
 const startRelay = [
   '[ "$(',
   '(runtime="$1"; relay="$2"; shift 3; cd / && exec /usr/bin/env -i BUN_BE_BUN=1 ELECTRON_RUN_AS_NODE=1 "$runtime" -e "$relay" "$@") </dev/null 5>&- 6<&- &',
-  ')" = ok ] || { echo "bubblewrap: the relay to the proxy did not start" >&2; exit 125; }',
+  `)" = ok ] || { echo "${relayFailure}" >&2; exit 125; }`,
 ].join("\n");
 
 export const throughRelay = (
