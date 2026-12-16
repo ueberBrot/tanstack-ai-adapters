@@ -5,30 +5,33 @@ import {
 } from "@tanstack/ai-sandbox/testkit";
 import { describe, expect, it } from "vite-plus/test";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import type { SeatbeltSandboxOptions } from "../../src/Seatbelt.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
+import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 
-const onMacos = process.platform === "darwin";
-
-const unsupported = onMacos
+const unsupported = isSupported
   ? {}
-  : { unsupported: { reason: "Seatbelt runs only on macOS" } };
+  : { unsupported: { reason: "no native sandbox on this system" } };
 
-const writesToTmpLikeTheSuites: SeatbeltSandboxOptions = {
+const writesToTmpLikeTheSuites: NativeSandboxOptions = {
   filesystem: { allowWrite: ["/tmp"] },
 };
 
 const createHandle = async () => {
-  const handle = await seatbeltSandbox(writesToTmpLikeTheSuites).create({});
+  const handle = await nativeSandbox(writesToTmpLikeTheSuites).create({});
 
   return { dispose: handle.destroy, handle };
 };
 
 describe("@tanstack/ai-sandbox testkit conformance", () => {
-  it.skipIf(!onMacos)(
+  it.skipIf(!isSupported)(
     "declares what the conformance suites rely on: killable processes, writable stdin, no ports, snapshots or fork",
     async () => {
-      const provider = seatbeltSandbox(writesToTmpLikeTheSuites);
+      const provider = nativeSandbox(writesToTmpLikeTheSuites);
 
       const handle = await provider.create({});
 
@@ -52,16 +55,19 @@ describe("@tanstack/ai-sandbox testkit conformance", () => {
     }
   );
 
-  runJournalConformance({ createHandle, name: "seatbelt", ...unsupported });
+  runJournalConformance({ createHandle, name: native.name, ...unsupported });
 
-  runTakeoverConformance({ createHandle, name: "seatbelt", ...unsupported });
+  runTakeoverConformance({ createHandle, name: native.name, ...unsupported });
 
   runReaperConformance({
     createHandle,
-    mtimeListUnsupported: {
-      reason: "the reaper lists ages with GNU stat -c, which macOS stat lacks",
-    },
-    name: "seatbelt",
+    ...(!isLinux && {
+      mtimeListUnsupported: {
+        reason:
+          "the reaper lists ages with GNU stat -c, which macOS stat lacks",
+      },
+    }),
+    name: native.name,
     ...unsupported,
   });
 });

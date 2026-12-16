@@ -44,7 +44,7 @@ export class Platform extends Context.Service<
     };
     readonly groupOf: (
       handle: ChildProcessHandle
-    ) => Effect.Effect<Option.Option<number>>;
+    ) => Effect.Effect<Option.Option<number>, PlatformError>;
     readonly identityOf: (info: FileSystem.File.Info) => Option.Option<string>;
     readonly ignoresCase: boolean;
     readonly listener: Effect.Effect<Listener, PlatformError, Scope.Scope>;

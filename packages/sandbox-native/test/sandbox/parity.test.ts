@@ -6,10 +6,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { exitCodeOf, signalWithNumber } from "../../src/sandbox/exitStatus.ts";
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import { isRunning, onHost } from "../sandbox.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
+import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import { hostPidsOf, isRunning, onHost } from "../sandbox.test-utils.ts";
 
 const exists = async (path: string) =>
   await onHost(
@@ -63,7 +61,7 @@ const probeManifest = JSON.stringify({
   version: "1.0.0",
 });
 
-describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
+describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   let base = "";
 
   beforeAll(async () => {
@@ -96,7 +94,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
         `this machine cannot reach ${registry}:443`
       );
 
-      const box = await seatbeltSandbox({
+      const box = await nativeSandbox({
         network: { allow: [registry] },
       }).create({});
 
@@ -123,7 +121,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   it("puts a new workspace in a baseDir behind a link that no command can change, such as /tmp", async () => {
     const temp = "/tmp";
 
-    const box = await seatbeltSandbox({ baseDir: temp }).create({});
+    const box = await nativeSandbox({ baseDir: temp }).create({});
 
     try {
       const workspace = await output(box, 'printf %s "$(pwd -P)"');
@@ -147,7 +145,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   it("keeps a new workspace on destroy() with removeOnDestroy: false, but not its home and temp folders, and resumes it with its files in a new provider", async () => {
     const options = { baseDir: base, removeOnDestroy: false };
 
-    const box = await seatbeltSandbox(options).create({});
+    const box = await nativeSandbox(options).create({});
 
     const folders = await output(
       box,
@@ -164,7 +162,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
 
     await expect(exists(temp)).resolves.toBeFalsy();
 
-    const resumed = await seatbeltSandbox(options).resume({ id: box.id });
+    const resumed = await nativeSandbox(options).resume({ id: box.id });
 
     try {
       await expect(
@@ -176,7 +174,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   });
 
   it("gives a command the passEnv variables of the host and no other, and scrubEnv names from no source", async () => {
-    const box = await seatbeltSandbox({
+    const box = await nativeSandbox({
       passEnv: ["VITEST_POOL_ID"],
       scrubEnv: ["FROM_CREATE", "FROM_SET", "FROM_CALL"],
     }).create({ env: { FROM_CREATE: "c", KEPT: "k" } });
@@ -198,7 +196,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   });
 
   it("gives a command its folder, its input and the variables of create(), env.set() and the call", async () => {
-    const box = await seatbeltSandbox().create({ env: { MADE: "made" } });
+    const box = await nativeSandbox().create({ env: { MADE: "made" } });
 
     const print = 'echo "$MADE $LATER $CALLED $(basename $PWD)"; cat';
 
@@ -234,7 +232,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   });
 
   it("ends a command on kill() with its signal, on abort, and on destroy() also when it ignores SIGTERM, and runs none after it", async () => {
-    const box = await seatbeltSandbox().create({});
+    const box = await nativeSandbox().create({});
 
     const wait = "echo $$; exec sleep 300";
     const controller = new AbortController();
@@ -247,13 +245,23 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
         )
       );
 
+      const printed = await Promise.all(
+        children.map(async (child) => await textUntil(child, "\n"))
+      );
+
+      const pidsOf = async (texts: readonly string[]) => {
+        const found = await Promise.all(
+          texts.map(async (text) => await hostPidsOf(box, text))
+        );
+
+        return [...new Set(found.flat())];
+      };
+
+      const pids = await pidsOf(printed);
+
       const stubborn = await box.process.spawn(`trap "" TERM; ${wait}`);
 
-      await textUntil(stubborn, "\n");
-
-      const pids = await Promise.all(
-        children.map(async (child) => Number(await textUntil(child, "\n")))
-      );
+      const others = await pidsOf([await textUntil(stubborn, "\n")]);
 
       const aborted = box.process.exec(`(${wait}) > pid`, { signal });
 
@@ -261,7 +269,13 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
         .poll(async () => await output(box, "cat pid"))
         .toMatch(/\d\n/u);
 
-      pids.push(Number(await box.fs.read("pid")));
+      const abortedPids = await pidsOf([await box.fs.read("pid")]);
+
+      pids.push(
+        ...abortedPids.filter((pid) => ![...pids, ...others].includes(pid))
+      );
+
+      expect(pids.filter(isRunning)).toHaveLength(children.length + 1);
 
       await children[0]?.kill();
 
@@ -299,7 +313,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   });
 
   it("gives a command that a signal ended the exit code that a shell gives on this system", async () => {
-    const box = await seatbeltSandbox().create({});
+    const box = await nativeSandbox().create({});
 
     const numbers = [1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 14, 15];
 
@@ -332,7 +346,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   });
 
   it("reports file events through fs.watch, which TanStack's watchWorkspace uses", async () => {
-    const box = await seatbeltSandbox().create({});
+    const box = await nativeSandbox().create({});
 
     const events: string[] = [];
 
@@ -357,7 +371,7 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   });
 
   it("stops fs.watch events after stop(), and refuses to watch a missing path", async () => {
-    const box = await seatbeltSandbox().create({});
+    const box = await nativeSandbox().create({});
 
     const seen: string[] = [];
 
@@ -387,9 +401,9 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
   });
 
   it("resumes a sandbox in the system temp folder by its id", async () => {
-    const box = await seatbeltSandbox().create({});
+    const box = await nativeSandbox().create({});
 
-    const resumed = await seatbeltSandbox().resume({ id: box.id });
+    const resumed = await nativeSandbox().resume({ id: box.id });
 
     try {
       expect(resumed?.workspaceRoot).toBe(box.workspaceRoot);
@@ -402,9 +416,9 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
 
   it("resumes and removes only its own folders in baseDir", async () => {
     const baseDir = `${base}/owned`;
-    const provider = seatbeltSandbox({ baseDir });
+    const provider = nativeSandbox({ baseDir });
 
-    const elsewhere = await seatbeltSandbox({
+    const elsewhere = await nativeSandbox({
       baseDir: `${base}/elsewhere`,
     }).create({});
 
@@ -447,44 +461,47 @@ describe.skipIf(!onMacos)("parity with localProcessSandbox", () => {
     await elsewhere.destroy();
   });
 
-  it("resumes a sandbox with keychain: true without following a link that a command planted in its home", async () => {
-    const options = {
-      baseDir: `${base}/keychain`,
-      keychain: true,
-      removeOnDestroy: false,
-    };
+  it.skipIf(isLinux)(
+    "resumes a sandbox with keychain: true without following a link that a command planted in its home",
+    async () => {
+      const options = {
+        baseDir: `${base}/keychain`,
+        keychain: true,
+        removeOnDestroy: false,
+      };
 
-    const victim = `${base}/keychain-victim`;
+      const victim = `${base}/keychain-victim`;
 
-    await onHost(
-      Effect.gen(function* makeVictim() {
-        const fs = yield* FileSystem.FileSystem;
+      await onHost(
+        Effect.gen(function* makeVictim() {
+          const fs = yield* FileSystem.FileSystem;
 
-        yield* fs.makeDirectory(victim, { recursive: true });
-      })
-    );
+          yield* fs.makeDirectory(victim, { recursive: true });
+        })
+      );
 
-    const box = await seatbeltSandbox(options).create({});
+      const box = await nativeSandbox(options).create({});
 
-    await box.process.exec(
-      `rm -rf "$HOME/Library" && ln -s '${victim}' "$HOME/Library"`
-    );
+      await box.process.exec(
+        `rm -rf "$HOME/Library" && ln -s '${victim}' "$HOME/Library"`
+      );
 
-    const resumed = await seatbeltSandbox(options)
-      .resume({ id: box.id })
-      .catch(() => null);
+      const resumed = await nativeSandbox(options)
+        .resume({ id: box.id })
+        .catch(() => null);
 
-    const linked = await exists(`${victim}/Keychains`);
+      const linked = await exists(`${victim}/Keychains`);
 
-    await resumed?.destroy();
+      await resumed?.destroy();
 
-    await box.destroy();
+      await box.destroy();
 
-    expect(linked).toBeFalsy();
-  });
+      expect(linked).toBeFalsy();
+    }
+  );
 
   it("maps a path in the sandbox home onto that home", async () => {
-    const box = await seatbeltSandbox().create({});
+    const box = await nativeSandbox().create({});
 
     try {
       const home = await output(box, 'printf %s "$HOME"');

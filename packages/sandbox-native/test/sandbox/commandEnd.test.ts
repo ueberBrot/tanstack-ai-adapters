@@ -2,9 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-
-const onMacos = process.platform === "darwin";
+import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
 
 const leftover =
   '(trap "" TERM; while :; do echo x >> beats; sleep 0.02; done) >/dev/null 2>&1 & sleep 0.1';
@@ -22,7 +20,7 @@ const beatsAfter = async (
   return { later: await box.fs.read("beats"), first };
 };
 
-describe.skipIf(!onMacos)("the end of a command", () => {
+describe.skipIf(!isSupported)("the end of a command", () => {
   it.each([
     {
       call: "exec()",
@@ -43,7 +41,7 @@ describe.skipIf(!onMacos)("the end of a command", () => {
   ])(
     "comes only after $call stopped the processes that the command left behind, also one that ignores SIGTERM",
     async ({ runIn }) => {
-      const box = await seatbeltSandbox().create({});
+      const box = await nativeSandbox().create({});
 
       try {
         const { first, later } = await beatsAfter(box, runIn(box));

@@ -14,8 +14,8 @@ import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { folderIdentity } from "../../src/sandbox/folders.ts";
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
+import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
+import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
   hostWithCommands,
@@ -23,8 +23,6 @@ import {
   onHost,
   recordOf,
 } from "../sandbox.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
 
 const repository = await onHost(
   Effect.gen(function* repositoryRoot() {
@@ -209,13 +207,13 @@ const makeWorld = async () => {
 };
 
 const removeWorld = async (root: string) => {
-  await onWorld('chflags -R nouchg "$1"; chmod -R u+rwx "$1"; rm -rf "$1"', [
+  await onWorld(`${native.unlock('"$1"')}; chmod -R u+rwx "$1"; rm -rf "$1"`, [
     root,
   ]);
 };
 
 const optionsIn = (root: string, mount: MountName) => {
-  const options: SeatbeltSandboxOptions = {
+  const options: NativeSandboxOptions = {
     baseDir: `${root}/boxes`,
     removeOnDestroy: mount.endsWith("remove"),
   };
@@ -231,8 +229,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     ],
   });
 
-  const providerOf = (mount: MountName, extra: SeatbeltSandboxOptions = {}) =>
-    seatbeltSandbox({ ...optionsIn(root, mount), ...extra });
+  const providerOf = (mount: MountName, extra: NativeSandboxOptions = {}) =>
+    nativeSandbox({ ...optionsIn(root, mount), ...extra });
 
   const providers = { p1: providerOf(mounts.p1), p2: providerOf(mounts.p2) };
 
@@ -1098,7 +1096,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         await onBox(
           b,
-          'mkdir -p "$1/home" && : > "$1/home/stuck" && chflags uchg "$1/home/stuck"'
+          `mkdir -p "$1/home" && : > "$1/home/stuck" && ${native.lock('"$1/home/stuck"')}`
         );
 
         stuck.add(b);
@@ -1110,7 +1108,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           return;
         }
 
-        await onWorld(': > "$1/d1/stuck" && chflags uchg "$1/d1/stuck"', [
+        await onWorld(`: > "$1/d1/stuck" && ${native.lock('"$1/d1/stuck"')}`, [
           root,
         ]);
 
@@ -1123,7 +1121,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           return;
         }
 
-        await onBox(b, 'chflags nouchg "$1/home/stuck"');
+        await onBox(b, native.unlock('"$1/home/stuck"'));
 
         stuck.delete(b);
 
@@ -1134,7 +1132,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           return;
         }
 
-        await onWorld('chflags nouchg "$1/d1/stuck"', [root]);
+        await onWorld(native.unlock('"$1/d1/stuck"'), [root]);
 
         stuckDir = false;
 
@@ -1151,7 +1149,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
   return {
     close: async () => {
-      await onWorld('chflags -R nouchg "$1"', [root]);
+      await onWorld(native.unlock('"$1"'), [root]);
 
       await Promise.all(
         opened.map(async (handle) => {
@@ -1192,7 +1190,7 @@ const parts = 8;
 
 const runsPerPart = 1;
 
-describe.skipIf(!onMacos)(
+describe.skipIf(!isSupported)(
   "the folders of sandboxes against spec/sandbox-native-folders.spock",
   () => {
     afterAll(() => {

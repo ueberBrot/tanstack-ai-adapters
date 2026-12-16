@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
@@ -21,8 +22,8 @@ import * as Socket from "effect/socket/Socket";
 import { readHead, untilClosed } from "../src/net/stream.ts";
 import type { Pull } from "../src/net/stream.ts";
 import type { Platform } from "../src/sandbox/platform.ts";
-import * as SeatbeltPlatform from "../src/seatbelt/platform.ts";
-import { recordAttribute } from "../src/seatbelt/record.ts";
+import { quote } from "./native.test-utils.ts";
+import { isLinux, native } from "./platform.test-utils.ts";
 
 type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }
@@ -117,24 +118,14 @@ export const startUpstream = async (
 
 const plainHttp = "http";
 
-const escapedQuote = String.raw`'\''`;
-
-export const quote = (text: string) =>
-  `'${text.replaceAll("'", escapedQuote)}'`;
-
 const looseRecord = JSON.stringify({
   network: true,
   workspaceRoot: "/workspace",
   writeWorkspace: true,
 });
 
-const xattr = "/usr/bin/xattr";
-
 export const rewriteRecord = (root: string) =>
-  `${xattr} -w -s ${recordAttribute} ${quote(looseRecord)} ${quote(root)}`;
-
-export const copyRecord = (fromWord: string, toWord: string) =>
-  `${xattr} -w -s ${recordAttribute} "$(${xattr} -p -s ${recordAttribute} ${fromWord})" ${toWord}`;
+  native.writeRecord(quote(root), looseRecord);
 
 const tunnelScript = `
 const [proxy, through, url, marker] = process.argv.slice(1);
@@ -166,7 +157,8 @@ export const hostWithCommands = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(hostLayer)
 );
 
-const hostWithPlatform = SeatbeltPlatform.layer.pipe(
+const hostWithPlatform = native.layer.pipe(
+  Layer.provide(UserDirectories.layer),
   Layer.provideMerge(hostWithCommands)
 );
 
@@ -175,7 +167,12 @@ export const recordOf = async (root: string) =>
     ChildProcessSpawner.ChildProcessSpawner.pipe(
       Effect.flatMap((spawner) =>
         spawner.string(
-          ChildProcess.make(xattr, ["-p", "-s", recordAttribute, root])
+          ChildProcess.make("/bin/sh", [
+            "-c",
+            native.readRecord('"$1"'),
+            "sh",
+            root,
+          ])
         )
       ),
       Effect.provide(hostWithCommands)
@@ -203,6 +200,10 @@ export const caseSensitiveVolume = Effect.gen(function* attachVolume() {
   const folder = yield* fs.realPath(
     yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
   );
+
+  if (isLinux) {
+    return folder;
+  }
 
   const image = `${folder}/volume.dmg`;
   const mount = `${folder}/mount`;
@@ -267,13 +268,49 @@ const processId = (text: string) => {
   return pid;
 };
 
-export const stopWhenTestEnds = async (started: Promise<string>) =>
+const processesWithIdInNamespace = [
+  'for environ in $(grep -lsF -- "$1" /proc/[0-9]*/environ); do',
+  '  process="$(basename "$(dirname "$environ")")"',
+  `  [ "$(awk '/^NSpid/ { print $NF }' "/proc/$process/status" 2>/dev/null)" = "$2" ] && echo "$process"`,
+  "done; :",
+].join("\n");
+
+export const hostPidsOf = async (box: SandboxHandle, text: string) => {
+  const pid = processId(text);
+
+  if (!isLinux) {
+    return [pid];
+  }
+
+  const found = await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.string(
+          ChildProcess.make("/bin/sh", [
+            "-c",
+            processesWithIdInNamespace,
+            "sh",
+            box.id,
+            String(pid),
+          ])
+        )
+      ),
+      Effect.provide(hostWithCommands)
+    )
+  );
+
+  return found.split("\n").filter(Boolean).map(processId);
+};
+
+export const stopWhenTestEnds = async (started: Promise<readonly number[]>) =>
   await untilTestEnds(
     Effect.acquireRelease(
-      Effect.promise(async () => processId(await started)),
-      (pid) =>
+      Effect.promise(async () => await started),
+      (pids) =>
         Effect.sync(() => {
-          stopProcess(pid);
+          for (const pid of pids) {
+            stopProcess(pid);
+          }
         })
     )
   );
@@ -283,7 +320,9 @@ const leaveTheGroupCommand = (script: string) =>
 
 export const leaveTheGroup = async (box: SandboxHandle, script: string) =>
   await stopWhenTestEnds(
-    box.process.exec(leaveTheGroupCommand(script)).then(({ stdout }) => stdout)
+    box.process
+      .exec(leaveTheGroupCommand(script))
+      .then(async ({ stdout }) => await hostPidsOf(box, stdout))
   );
 
 export const median = (values: readonly number[]) => {

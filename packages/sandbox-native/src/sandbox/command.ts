@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
@@ -18,6 +19,8 @@ import type { Network } from "./rules.ts";
 import type { makeWorkspacePaths } from "./workspace.ts";
 
 const sigtermToSigkillGrace = "1 second";
+
+const startRetries = 3;
 
 export interface CommandSettings {
   readonly cwd?: string | undefined;
@@ -58,9 +61,13 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
     );
 
   yield* Effect.addFinalizer(() =>
-    kill().pipe(
-      Effect.andThen(Effect.exit(handle.exitStatus)),
-      Effect.timeoutOption(sigtermToSigkillGrace)
+    Effect.all(
+      (["SIGTERM", "SIGKILL"] as const).map((signal) =>
+        kill(signal).pipe(
+          Effect.andThen(Effect.exit(handle.exitStatus)),
+          Effect.timeoutOption(sigtermToSigkillGrace)
+        )
+      )
     )
   );
 
@@ -79,12 +86,6 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
       ? runner.workspace
       : yield* runner.paths.follow(settings.cwd);
 
-  const commandScope = yield* Scope.fork(commands, "sequential");
-
-  const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
-    Scope.close(commandScope, Exit.failCause(cause))
-  );
-
   const env = commandEnvironment({
     denyEnv: config.denyEnv,
     given: { ...settings.given, ...settings.env },
@@ -95,27 +96,41 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
     tempDirectory: runner.temp,
   });
 
-  const { handle, kill } = yield* Effect.gen(function* launch() {
-    const {
-      argv: [program, ...args],
-      options,
-    } = yield* runner.launchOf(command, { cwd, env });
+  const launch = Effect.gen(function* launchOnce() {
+    const commandScope = yield* Scope.fork(commands, "sequential");
 
-    const launched = yield* ChildProcess.make(program, args, {
-      ...options,
-      detached: true,
-      extendEnv: false,
-      forceKillAfter: sigtermToSigkillGrace,
-      stdin: settings.stdin,
+    const launched = Effect.gen(function* launchInScope() {
+      const {
+        argv: [program, ...args],
+        options,
+      } = yield* runner.launchOf(command, { cwd, env });
+
+      const child = yield* ChildProcess.make(program, args, {
+        ...options,
+        detached: true,
+        extendEnv: false,
+        forceKillAfter: sigtermToSigkillGrace,
+        stdin: settings.stdin,
+      });
+
+      return { handle: child, kill: yield* killerOf(child) };
     });
 
     return {
-      handle: launched,
-      kill: yield* killerOf(launched),
+      ...(yield* launched.pipe(
+        Scope.provide(commandScope),
+        Effect.onError((cause: Cause.Cause<unknown>) =>
+          Scope.close(commandScope, Exit.failCause(cause))
+        )
+      )),
+      stop: Scope.close(commandScope, Exit.void),
     };
-  }).pipe(Scope.provide(commandScope), closeOnFailure);
+  });
 
-  const stop = Scope.close(commandScope, Exit.void);
+  const { handle, kill, stop } = yield* Effect.retry(launch, {
+    times: startRetries,
+    while: Predicate.isTagged("PlatformError"),
+  });
 
   const ending = yield* handle.exitStatus.pipe(
     Effect.exit,

@@ -10,11 +10,8 @@ import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { pinnedBaseFolder } from "../../src/sandbox/baseFolder.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
-import { decodeOptions } from "../../src/seatbelt/options.ts";
-import * as SeatbeltPlatform from "../../src/seatbelt/platform.ts";
+import { isSupported, native } from "../platform.test-utils.ts";
 import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
 
 const refused = () => Effect.succeed("refused");
 
@@ -31,7 +28,7 @@ describe("the baseDir without the option", () => {
         yield* fs.symlink(made, `${made}/link`);
 
         const baseWith = (env: Readonly<Record<string, string>>) =>
-          pinnedBaseFolder(Result.getOrThrow(decodeOptions({})))().pipe(
+          pinnedBaseFolder(Result.getOrThrow(native.decodeOptions({})))().pipe(
             Effect.catchTag("BaseFolderMoved", refused),
             Effect.provideService(
               ConfigProvider.ConfigProvider,
@@ -40,7 +37,7 @@ describe("the baseDir without the option", () => {
           );
 
         const pinned = pinnedBaseFolder(
-          Result.getOrThrow(decodeOptions({ baseDir: `${made}/up/4` }))
+          Result.getOrThrow(native.decodeOptions({ baseDir: `${made}/up/4` }))
         )().pipe(Effect.catchTag("BaseFolderMoved", refused));
 
         const leadTo = (folder: string) =>
@@ -70,7 +67,8 @@ describe("the baseDir without the option", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(
-          Layer.mergeAll(SeatbeltPlatform.layer, UserDirectories.layer).pipe(
+          native.layer.pipe(
+            Layer.provideMerge(UserDirectories.layer),
             Layer.provideMerge(hostWithCommands)
           )
         )
@@ -89,7 +87,7 @@ describe("the baseDir without the option", () => {
   });
 });
 
-describe.skipIf(!onMacos)("the baseDir that create() pinned", () => {
+describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
   it("refuses a sandbox folder that a link swapped in after the check led out of baseDir, and removes that folder", async () => {
     const { linked, target } = await onHost(
       Effect.gen(function* linkAfterCheck() {
@@ -107,8 +105,8 @@ describe.skipIf(!onMacos)("the baseDir that create() pinned", () => {
       })
     );
 
-    const { run } = startRuntime(SeatbeltPlatform.layer);
-    const config = Result.getOrThrow(decodeOptions({}));
+    const { run } = startRuntime(native.layer);
+    const config = Result.getOrThrow(native.decodeOptions({}));
 
     const outcome = await run(
       Effect.gen(function* makeInLinkedBase() {

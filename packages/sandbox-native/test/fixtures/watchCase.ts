@@ -3,7 +3,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
+import { nativeSandbox } from "../platform.test-utils.ts";
 
 const onHost = async <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem>
@@ -31,7 +31,7 @@ const root = await onHost(
 
 const dir = `${root}/work`;
 
-const sandbox = await seatbeltSandbox({
+const sandbox = await nativeSandbox({
   dir,
   secrets: { deny: { files: [`${dir}/secrets`] } },
 }).create({});
@@ -47,7 +47,7 @@ const watches = await Promise.all([
   }),
   watch?.("REAL", (event) => {
     otherCase.push(event.path);
-  }),
+  }).catch(() => null),
 ]);
 
 await pause(300);

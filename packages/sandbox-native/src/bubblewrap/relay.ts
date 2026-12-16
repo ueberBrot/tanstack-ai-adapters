@@ -55,17 +55,17 @@ Promise.all([
 
 const startRelay = [
   'runtime="$1"; relay="$2"; command="$3"; shift 3',
-  'ready=$( (cd / && exec /usr/bin/env -i BUN_BE_BUN=1 ELECTRON_RUN_AS_NODE=1 "$runtime" -e "$relay" "$@") </dev/null & )',
+  'ready=$( (cd / && exec /usr/bin/env -i BUN_BE_BUN=1 ELECTRON_RUN_AS_NODE=1 "$runtime" -e "$relay" "$@") </dev/null 5>&- & )',
   '[ "$ready" = ok ] || { echo "bubblewrap: the relay to the proxy did not start" >&2; exit 125; }',
-  'exec /bin/sh -c "$command"',
 ].join("\n");
 
 export const throughRelay = (
   guard: string,
+  started: string,
   command: string,
   bridgePorts: readonly number[]
 ) => [
-  `${guard}\n${startRelay}`,
+  `${guard}\n${startRelay}\n${started}\nexec /bin/sh -c "$command"`,
   "sh",
   process.execPath,
   relay,

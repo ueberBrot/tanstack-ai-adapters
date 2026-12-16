@@ -5,9 +5,7 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import { fakeText } from "@tanstack/ai/testing";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-
-const onMacos = process.platform === "darwin";
+import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
 
 const isLive = async (sandbox: SandboxHandle) => {
   try {
@@ -19,9 +17,9 @@ const isLive = async (sandbox: SandboxHandle) => {
   }
 };
 
-describe.skipIf(!onMacos)("the id that create() takes", () => {
+describe.skipIf(!isSupported)("the id that create() takes", () => {
   it("replaces the stale sandbox when TanStack creates one for a record older than snapshotMaxAge", async () => {
-    const provider = seatbeltSandbox();
+    const provider = nativeSandbox();
     const seen: SandboxHandle[] = [];
     const adapter = fakeText();
 
@@ -82,7 +80,7 @@ describe.skipIf(!onMacos)("the id that create() takes", () => {
   });
 
   it("keeps one live sandbox for an id when a create() with that id aborts before it runs, while it runs or while it waits", async () => {
-    const provider = seatbeltSandbox();
+    const provider = nativeSandbox();
 
     const kept = await provider.create({ id: "kept" });
 
@@ -124,7 +122,7 @@ describe.skipIf(!onMacos)("the id that create() takes", () => {
   });
 
   it("removes the abort listener of spawn() once the process exits", async () => {
-    const box = await seatbeltSandbox().create({});
+    const box = await nativeSandbox().create({});
 
     const { signal } = new AbortController();
     const added = vi.spyOn(signal, "addEventListener");

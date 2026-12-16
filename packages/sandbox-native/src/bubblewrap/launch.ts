@@ -85,10 +85,14 @@ const guardOf = Effect.fnUntraced(function* guardMounts(places: Places) {
   return `[ "$(PATH=/usr/bin:/bin stat -c %d:%i -- ${bound.map(quote).join(" ")})" = ${quote(identities.join("\n"))} ] || { echo "bubblewrap: a folder of the sandbox was replaced while the command started" >&2; exit 125; }`;
 });
 
+const started = "echo ok >&5; exec 5>&-";
+
+export const statusFds = { info: 3, started: 5 };
+
 export interface LaunchInput {
   readonly extra?: readonly string[];
   readonly plan: PlanInput;
-  readonly script: (guard: string) => readonly string[];
+  readonly script: (guard: string, started: string) => readonly string[];
   readonly surroundings: Surroundings;
 }
 
@@ -151,7 +155,7 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
       "3",
       "/bin/sh",
       "-c",
-      ...script(guard),
+      ...script(guard, started),
     ],
     options: {
       additionalFds: {
@@ -160,6 +164,7 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
           stream: Stream.make(encoder.encode(`${args.join("\0")}\0`)),
           type: "input",
         },
+        fd5: { type: "output" },
       },
       cwd: "/",
       env: {},

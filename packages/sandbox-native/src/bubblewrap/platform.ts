@@ -1,12 +1,15 @@
 import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import { systemError } from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { collectText, exitCodeOf } from "../sandbox/exitStatus.ts";
@@ -20,7 +23,7 @@ import {
   missingBubblewrap,
   singleExecutable,
 } from "./availability.ts";
-import { bwrap, launch } from "./launch.ts";
+import { bwrap, launch, statusFds } from "./launch.ts";
 import {
   readRecord,
   recordedRoots,
@@ -60,11 +63,12 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
       ],
       unreadable: [...unreadable, yield* stateFolder],
     },
-    script: (guard) =>
+    script: (guard, started) =>
       relay === undefined
-        ? [`${guard}\nexec /bin/sh -c "$1"`, "sh", command]
+        ? [`${guard}\n${started}\nexec /bin/sh -c "$1"`, "sh", command]
         : throughRelay(
             guard,
+            started,
             command,
             network._tag === "Proxy" && network.localBinding
               ? relay.bridgePorts()
@@ -106,7 +110,11 @@ const launchFileCommand = Effect.fnUntraced(function* launchArgv(
         roots: [],
       },
     },
-    script: (guard) => [`${guard}\nexec "$@"`, "sh", ...command],
+    script: (guard, started) => [
+      `${guard}\n${started}\nexec "$@"`,
+      "sh",
+      ...command,
+    ],
     surroundings,
   });
 });
@@ -115,12 +123,24 @@ const Info = Schema.fromJsonString(
   Schema.Struct({ "child-pid": Schema.Number })
 );
 
-const groupOf = (handle: ChildProcessHandle) =>
-  collectText(handle.getOutputFd(3)).pipe(
+const groupOf = Effect.fnUntraced(function* groupOnceStarted(
+  handle: ChildProcessHandle
+) {
+  if ((yield* collectText(handle.getOutputFd(statusFds.started))) === "") {
+    return yield* systemError({
+      _tag: "Unknown",
+      description: yield* collectText(handle.stderr),
+      method: "start",
+      module: name,
+    });
+  }
+
+  return yield* collectText(handle.getOutputFd(statusFds.info)).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Info)),
     Effect.map((info) => info["child-pid"]),
     Effect.option
   );
+});
 
 const makeAllowedFolders = Effect.fnUntraced(function* makeMissing(
   folders: readonly string[]
@@ -168,7 +188,7 @@ export const layer = Layer.effect(
 
     const services = yield* Effect.context<Host>();
 
-    const onHost = Effect.provide(services);
+    const onHost = Effect.provide(Context.omit(Scope.Scope)(services));
 
     return Platform.of({
       check: Effect.gen(function* canRun() {
@@ -188,7 +208,7 @@ export const layer = Layer.effect(
         onHost(launchFileCommand(rules, command, surroundings)),
       fileTools: {
         refused:
-          /No such file or directory|Operation not permitted|Permission denied|Read-only file system/u,
+          /: (?:File exists|No such file or directory|Operation not permitted|Permission denied|Read-only file system)\n$/u,
         rename: (from, to) => [
           "/bin/sh",
           "-c",
@@ -228,7 +248,9 @@ export const layer = Layer.effect(
       prepare: (rules) =>
         onHost(
           makeAllowedFolders(rules.allowWrite).pipe(
-            Effect.andThen(Effect.scoped(tryCommand(rules)))
+            Effect.andThen(
+              Effect.retry(Effect.scoped(tryCommand(rules)), { times: 2 })
+            )
           )
         ),
       record: {

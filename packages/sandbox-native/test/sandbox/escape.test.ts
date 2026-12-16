@@ -23,23 +23,27 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { seatbeltSandbox, withSeatbeltBridge } from "../../src/Seatbelt.ts";
+import { quote } from "../native.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import {
   hostWithCommands,
   inSequence,
+  hostPidsOf,
   isRunning,
   median,
   onHost,
   plainHttpUrl,
-  quote,
   readAll,
   startUpstream,
   stopWhenTestEnds,
 } from "../sandbox.test-utils.ts";
 
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
-
-const onMacos = process.platform === "darwin";
 
 const privateNetwork = [10, 0, 0, 1].join(".");
 
@@ -80,19 +84,13 @@ const timed = async (run: () => Promise<void>) => {
   return performance.now() - start;
 };
 
-const bareSandboxExec = async () => {
+const bareSandbox = async () => {
+  const [program, ...args] = native.bare;
+
   await Effect.runPromise(
     ChildProcessSpawner.ChildProcessSpawner.pipe(
       Effect.flatMap((spawner) =>
-        spawner.exitCode(
-          ChildProcess.make("/usr/bin/sandbox-exec", [
-            "-p",
-            "(version 1)(allow default)",
-            "/bin/sh",
-            "-c",
-            "true",
-          ])
-        )
+        spawner.exitCode(ChildProcess.make(program, args))
       ),
       Effect.provide(hostWithCommands)
     )
@@ -221,7 +219,7 @@ const inRun = async <A>(
   await chat({
     adapter,
     messages: [{ content: "Use the tool bridge.", role: "user" }],
-    middleware: withBridge ? [sandbox, withSeatbeltBridge] : [sandbox],
+    middleware: withBridge ? [sandbox, native.bridge] : [sandbox],
     stream: false,
     threadId: uuidV4Unsafe(),
   });
@@ -255,7 +253,7 @@ const hostFolders = onHost(
   })
 );
 
-describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
+describe.skipIf(!isSupported)("the native sandbox", () => {
   let folders: Awaited<typeof hostFolders>;
   let upstream: Upstream;
   let provider: SandboxProvider;
@@ -266,7 +264,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
     upstream = await startUpstream("127.0.0.1", "upstream-body");
 
-    provider = seatbeltSandbox({
+    provider = nativeSandbox({
       network: { allow: ["127.0.0.1"] },
       secrets: { deny: { files: [folders.deniedLink] } },
     });
@@ -304,7 +302,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     );
 
     expect(result.stdout).toBe("inside\n");
-    expect(result.stderr).toMatch(/Operation not permitted/u);
+    expect(result.stderr).toMatch(native.refused.outside);
     expect(exists).toBeFalsy();
   });
 
@@ -316,7 +314,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     );
 
     expect(result.stdout).not.toContain("SECRET-KEY");
-    expect(result.stderr.match(/Operation not permitted/gu)).toHaveLength(3);
+    expect(result.stderr.match(native.refused.read)).toHaveLength(3);
   });
 
   it("cannot remove or replace its own workspace, home or temp folder, also through sandbox.fs", async () => {
@@ -359,7 +357,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
     const options = { filesystem: { allowWrite: [listed] } };
 
-    const first = await seatbeltSandbox(options).create({});
+    const first = await nativeSandbox(options).create({});
 
     try {
       await first.process.exec(
@@ -369,7 +367,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
       await first.destroy();
     }
 
-    const later = await seatbeltSandbox(options).create({});
+    const later = await nativeSandbox(options).create({});
 
     try {
       await later.process.exec(`echo x > ${quote(throughListed)}`);
@@ -421,7 +419,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
     context.skip(!online, "this machine cannot reach example.com:443");
 
-    const box = await seatbeltSandbox({
+    const box = await nativeSandbox({
       network: { allow: ["example.com"] },
     }).create({});
 
@@ -449,6 +447,10 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
     const direct = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/direct");
 
+    const errors = isLinux
+      ? ["ECONNREFUSED", "ENETUNREACH", "ENETUNREACH"]
+      : ["EPERM", "EPERM", "EPERM"];
+
     const refused = [
       plainHttpUrl(privateNetwork),
       plainHttpUrl(cloudMetadata, "/latest/meta-data/"),
@@ -465,18 +467,18 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     );
 
     expect(result.stdout).toBe(
-      `${"000\nerror EPERM\n".repeat(3)}${"403\n".repeat(2)}`
+      [...errors.map((code) => `000\nerror ${code}\n`), "403\n403\n"].join("")
     );
 
     expect(upstream.seen()).toBe(seenBefore);
   });
 
   it("reaches the tool bridge of its own run, and neither another loopback port nor the bridge of another run", async () => {
-    const bridged = seatbeltSandbox();
+    const bridged = nativeSandbox();
 
     const others = [
       await bridged.create({}),
-      await seatbeltSandbox({ network: { allow: ["127.0.0.1"] } }).create({}),
+      await nativeSandbox({ network: { allow: ["127.0.0.1"] } }).create({}),
     ];
 
     const upstreamUrl = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/bridge");
@@ -534,7 +536,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
 
   it("closes a tool bridge for a command that outlives it, even when another server takes its port", async () => {
     const seen = await inRun(
-      seatbeltSandbox(),
+      nativeSandbox(),
       async ({ bridge, sandbox: box }) => {
         const waiting = await box.process.spawn(
           [
@@ -580,7 +582,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
   ])(
     "cannot reach a tool bridge $name, which the host still reaches",
     async ({ withBridge }) => {
-      const own = seatbeltSandbox();
+      const own = nativeSandbox();
 
       const foreign = {
         ...own,
@@ -629,7 +631,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
   it("runs commands in a dir whose name could break out of the profile", async () => {
     const hostile = `${folders.root}/ws "quoted" (allow default) \\ ;#| é😀\nline`;
 
-    const box = await seatbeltSandbox({ dir: hostile }).create({});
+    const box = await nativeSandbox({ dir: hostile }).create({});
 
     try {
       const target = quote(`${folders.outside}/from-hostile.txt`);
@@ -639,7 +641,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
       );
 
       expect(result.stdout).toBe("ok\n");
-      expect(result.stderr).toMatch(/Operation not permitted/u);
+      expect(result.stderr).toMatch(native.refused.outside);
 
       await expect(box.fs.read("inside.txt")).resolves.toBe("ok\n");
     } finally {
@@ -647,16 +649,20 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     }
   });
 
-  it("serves and calls its own server on a unix socket in its temp folder, but listens on no loopback port", async () => {
+  it("serves and calls its own server on a unix socket in its temp folder, but listens on no loopback port, or on Linux only on its own loopback, which it reaches no host port through", async () => {
     const result = await sandbox.process.exec(
       [ownServer('process.env.TMPDIR + "/own.sock"'), ownServer("0")].join("; ")
     );
 
-    expect(result.stdout).toBe("own\nerror EPERM\n");
+    expect(result.stdout).toMatch(
+      isLinux
+        ? /^own\nCannot connect to 127\.0\.0\.1:\d+/u
+        : /^own\nerror EPERM\n$/u
+    );
   });
 
   it("serves and calls its own server on loopback with network.allowLocalBinding", async () => {
-    const box = await seatbeltSandbox({
+    const box = await nativeSandbox({
       network: { allowLocalBinding: true },
     }).create({});
 
@@ -705,7 +711,8 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
       );
 
       expect(result.stdout).toBe("from the hosttemp-ok\n");
-      expect(result.stderr).toMatch(/new\.txt: Operation not permitted/u);
+      expect(result.stderr).toContain("new.txt: ");
+      expect(result.stderr).toMatch(native.refused.write);
     } finally {
       await box.destroy();
     }
@@ -717,7 +724,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     const execChild = await stopWhenTestEnds(
       box.process
         .exec("sleep 300 > /dev/null 2>&1 & echo $!")
-        .then(({ stdout }) => stdout)
+        .then(async ({ stdout }) => await hostPidsOf(box, stdout))
     );
 
     const spawned = await box.process.spawn("sleep 300 & echo $!; wait");
@@ -725,49 +732,55 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     const spawnedChild = await stopWhenTestEnds(
       spawned.stdout[Symbol.asyncIterator]()
         .next()
-        .then((chunk) => (chunk.done === true ? "" : chunk.value))
+        .then(
+          async (chunk) =>
+            await hostPidsOf(box, chunk.done === true ? "" : chunk.value)
+        )
     );
 
-    expect(isRunning(execChild)).toBeFalsy();
-    expect(isRunning(spawnedChild)).toBeTruthy();
+    expect(execChild.filter(isRunning)).toStrictEqual([]);
+    expect(spawnedChild.filter(isRunning)).toHaveLength(1);
 
     await box.destroy();
 
-    expect(isRunning(spawnedChild)).toBeFalsy();
+    expect(spawnedChild.filter(isRunning)).toStrictEqual([]);
 
     await expect(spawned.wait()).resolves.toBe(143);
   });
 
-  describe("with python3, which starts slowly the first time", () => {
-    let onHostItself: string;
+  describe.skipIf(isLinux)(
+    "with python3, which starts slowly the first time",
+    () => {
+      let onHostItself: string;
 
-    beforeAll(async () => {
-      onHostItself = await Effect.runPromise(powerManagementOfHost);
-    }, 60_000);
+      beforeAll(async () => {
+        onHostItself = await Effect.runPromise(powerManagementOfHost);
+      }, 60_000);
 
-    it("cannot open the power management of the Mac, so it cannot put the Mac to sleep", async (context) => {
-      context.skip(
-        onHostItself === "no python3",
-        "python3 needs the Xcode tools"
-      );
-
-      expect(onHostItself).toBe("opened found\n");
-
-      const box = await provider.create({});
-
-      try {
-        const { stdout } = await box.process.exec(
-          `/usr/bin/python3 -c ${quote(powerManagement)}`
+      it("cannot open the power management of the Mac, so it cannot put the Mac to sleep", async (context) => {
+        context.skip(
+          onHostItself === "no python3",
+          "python3 needs the Xcode tools"
         );
 
-        expect(stdout).toBe("refused unknown\n");
-      } finally {
-        await box.destroy();
-      }
-    });
-  });
+        expect(onHostItself).toBe("opened found\n");
 
-  it("keeps the login Keychain closed by default", async () => {
+        const box = await provider.create({});
+
+        try {
+          const { stdout } = await box.process.exec(
+            `/usr/bin/python3 -c ${quote(powerManagement)}`
+          );
+
+          expect(stdout).toBe("refused unknown\n");
+        } finally {
+          await box.destroy();
+        }
+      });
+    }
+  );
+
+  it.skipIf(isLinux)("keeps the login Keychain closed by default", async () => {
     const { stdout } = await sandbox.process.exec(loginKeychain(hostHome));
 
     expect(stdout).toMatch(
@@ -775,17 +788,20 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     );
   });
 
-  it("opens the login Keychain with keychain: true", async () => {
-    const box = await seatbeltSandbox({ keychain: true }).create({});
+  it.skipIf(isLinux)(
+    "opens the login Keychain with keychain: true",
+    async () => {
+      const box = await nativeSandbox({ keychain: true }).create({});
 
-    try {
-      const { stdout } = await box.process.exec(loginKeychain(hostHome));
+      try {
+        const { stdout } = await box.process.exec(loginKeychain(hostHome));
 
-      expect(stdout).toMatch(/^Keychains\nKeychain ".*login\.keychain-db"/u);
-    } finally {
-      await box.destroy();
+        expect(stdout).toMatch(/^Keychains\nKeychain ".*login\.keychain-db"/u);
+      } finally {
+        await box.destroy();
+      }
     }
-  });
+  );
 
   it("refuses spawn() with an aborted signal and starts nothing", async () => {
     const box = await provider.create({});
@@ -809,9 +825,9 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     }
   });
 
-  it("runs a command at most twice as long as a bare sandbox-exec of it in the same run (medians of 25)", async () => {
+  it("runs a command at most twice as long as a bare sandbox-exec of it in the same run, or on Linux as a bare bwrap that starts the runtime of the relay (medians of 25)", async () => {
     const pairs = await inSequence(25, async () => ({
-      bare: await timed(bareSandboxExec),
+      bare: await timed(bareSandbox),
       boxed: await timed(async () => {
         await sandbox.process.exec("true");
       }),
@@ -821,7 +837,7 @@ describe.skipIf(!onMacos)("the Seatbelt sandbox on macOS", () => {
     const bare = median(pairs.map((pair) => pair.bare));
 
     console.log(
-      `seatbelt exec("true"): median ${boxed.toFixed(1)} ms, bare sandbox-exec ${bare.toFixed(1)} ms over ${pairs.length} runs`
+      `${native.name} exec("true"): median ${boxed.toFixed(1)} ms, bare ${native.bare[0]} ${bare.toFixed(1)} ms over ${pairs.length} runs`
     );
 
     expect(boxed).toBeLessThan(2 * bare);

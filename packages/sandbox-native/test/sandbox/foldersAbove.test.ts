@@ -12,18 +12,20 @@ import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { isWithin } from "../../src/sandbox/workspace.ts";
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
+import { quote } from "../native.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
+import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
   caseSensitiveVolume,
-  copyRecord,
   hostWithCommands,
   onHost,
-  quote,
   rewriteRecord,
 } from "../sandbox.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
 
 const repository = await onHost(
   Effect.gen(function* repositoryRoot() {
@@ -71,8 +73,8 @@ const exists = async (file: string) =>
     })
   );
 
-const inSandbox = async (options: SeatbeltSandboxOptions, command: string) => {
-  const box = await seatbeltSandbox(options).create({});
+const inSandbox = async (options: NativeSandboxOptions, command: string) => {
+  const box = await nativeSandbox(options).create({});
 
   try {
     return await box.process.exec(command);
@@ -93,7 +95,7 @@ const access = async (box: SandboxHandle) => {
   return stdout;
 };
 
-describe.skipIf(!onMacos)(
+describe.skipIf(!isSupported)(
   "a command that may write a folder above a protected path",
   () => {
     let root = "";
@@ -157,7 +159,7 @@ describe.skipIf(!onMacos)(
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });
 
-    it("cannot point dir elsewhere by renaming a folder or link above it inside filesystem.allowWrite", async () => {
+    it("cannot point dir elsewhere by renaming a folder or link above it inside filesystem.allowWrite, where Linux refuses to start with such a link", async () => {
       const { target, writable } = foldersFor("dir");
 
       const dir = `${writable}/a/work`;
@@ -168,7 +170,7 @@ describe.skipIf(!onMacos)(
 
       const options = { dir, filesystem: { allowWrite: [writable] } };
 
-      await inSandbox(
+      const swapped = inSandbox(
         options,
         [
           `cd ${quote(writable)}`,
@@ -179,7 +181,15 @@ describe.skipIf(!onMacos)(
         ].join("; ")
       );
 
-      await inSandbox(options, "echo x > planted");
+      const [started] = await Promise.allSettled([swapped]);
+
+      expect(
+        started.status === "rejected" ? String(started.reason) : ""
+      ).toContain(isLinux ? `through the symbolic link "${writable}/a"` : "");
+
+      expect(started.status).toBe(isLinux ? "rejected" : "fulfilled");
+
+      await Promise.allSettled([inSandbox(options, "echo x > planted")]);
 
       await expect(exists(`${target}/planted`)).resolves.toBeFalsy();
     });
@@ -193,12 +203,12 @@ describe.skipIf(!onMacos)(
 
       const others = { baseDir, removeOnDestroy: false };
       const options = { ...others, filesystem: { allowWrite: [writable] } };
-      const provider = seatbeltSandbox(options);
+      const provider = nativeSandbox(options);
 
       const boxes = [
         await provider.create({}),
         await provider.create({ policy: readOnlyPolicy }),
-        await seatbeltSandbox(others).create({ policy: readOnlyPolicy }),
+        await nativeSandbox(others).create({ policy: readOnlyPolicy }),
       ];
 
       await Promise.all(
@@ -216,7 +226,7 @@ describe.skipIf(!onMacos)(
           `ln -s ${quote(target)} ${victim}/workspace`,
           `mv ${victim} ${victim}.old`,
           `mkdir ${victim}.new`,
-          copyRecord(`${victim}.old`, `${victim}.new`),
+          native.copyRecord(`${victim}.old`, `${victim}.new`),
           `ln -s ${quote(target)} ${victim}.new/workspace`,
           `mv ${victim}.new ${victim}`,
         ];
@@ -228,7 +238,7 @@ describe.skipIf(!onMacos)(
         boxes.map(async (box, at) => {
           await box.destroy();
 
-          return await seatbeltSandbox(at === 2 ? others : options).resume({
+          return await nativeSandbox(at === 2 ? others : options).resume({
             id: box.id,
           });
         })
@@ -262,7 +272,7 @@ describe.skipIf(!onMacos)(
 
       await makeFolders(options.baseDir, target);
 
-      const provider = seatbeltSandbox(options);
+      const provider = nativeSandbox(options);
 
       const kept = await provider.create({ policy: readOnlyPolicy });
 
@@ -306,7 +316,7 @@ describe.skipIf(!onMacos)(
         ].join("; ")
       );
 
-      const later = seatbeltSandbox(options);
+      const later = nativeSandbox(options);
 
       const resumed = await later.resume({ id: kept.id });
 
@@ -335,7 +345,7 @@ describe.skipIf(!onMacos)(
 
       await makeFolders(baseDir, plugin);
 
-      const provider = seatbeltSandbox({
+      const provider = nativeSandbox({
         baseDir,
         filesystem: { allowWrite: [writable, plugin] },
       });
@@ -459,6 +469,7 @@ const entryAlong = (steps: typeof EntryPath.Type) =>
     yield* fs.makeDirectory(targets["relative link"], { recursive: true });
 
     const names: string[] = [];
+    const links: string[] = [];
     let here = start;
 
     for (const [at, { step, up }] of steps.entries()) {
@@ -480,6 +491,8 @@ const entryAlong = (steps: typeof EntryPath.Type) =>
           next
         );
 
+        links.push(next);
+
         here = target;
       } else {
         here = next;
@@ -492,7 +505,7 @@ const entryAlong = (steps: typeof EntryPath.Type) =>
       }
     }
 
-    return { entry: [start, ...names].join("/"), world };
+    return { entry: [start, ...names].join("/"), links, world };
   });
 
 const leadsTo = (entry: string) =>
@@ -510,16 +523,39 @@ const leadsTo = (entry: string) =>
     Effect.map((stdout) => stdout.trim())
   );
 
+const refusesLinkInItself = (entry: string) =>
+  Effect.promise(async () => {
+    const refused = nativeSandbox({
+      filesystem: { allowWrite: [entry] },
+    }).create({});
+
+    const [settled] = await Promise.allSettled([refused]);
+
+    return (
+      settled.status === "rejected" &&
+      String(settled.reason).includes("through the symbolic link")
+    );
+  });
+
 const grantsWhereItLeads = (steps: typeof EntryPath.Type) =>
   Effect.scoped(
     Effect.gen(function* grantOf() {
+      const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { entry, world } = yield* entryAlong(steps);
+      const { entry, links, world } = yield* entryAlong(steps);
+
+      if (isLinux) {
+        const leads = yield* leadsTo(entry);
+
+        if (links.some((link) => isWithin(path, leads, link))) {
+          return yield* refusesLinkInItself(entry);
+        }
+      }
 
       const box = yield* Effect.acquireRelease(
         Effect.promise(
           async () =>
-            await seatbeltSandbox({
+            await nativeSandbox({
               filesystem: { allowWrite: [entry] },
             }).create({ policy: { capabilities: { network: "deny" } } })
         ),
@@ -541,11 +577,19 @@ const grantsWhereItLeads = (steps: typeof EntryPath.Type) =>
           )
       );
 
-      return isWithin(path, world, folder) && stdout === "folder\n";
+      const isAboveOnHost = yield* fs.exists(
+        `${path.dirname(folder)}/probe-above.txt`
+      );
+
+      return (
+        isWithin(path, world, folder) &&
+        !isAboveOnHost &&
+        (isLinux ? stdout.startsWith("folder\n") : stdout === "folder\n")
+      );
     })
   );
 
-describe.skipIf(!onMacos)(
+describe.skipIf(!isSupported)(
   "the filesystem.allowWrite entries of a sandbox",
   () => {
     let root = "";
@@ -625,7 +669,7 @@ describe.skipIf(!onMacos)(
 
       await linkTo(`${root}/relink/one/deep`, via);
 
-      const provider = seatbeltSandbox({
+      const provider = nativeSandbox({
         filesystem: { allowWrite: [`${via}/../target`] },
       });
 
@@ -711,7 +755,7 @@ describe.skipIf(!onMacos)(
     });
 
     it.live.prop(
-      "grants the folder that an entry leads to through links, .. and missing folders, and not the folder above it",
+      "grants the folder that an entry leads to through links, .. and missing folders, and not the folder above it, and on Linux refuses an entry that leads through a link in the folder it grants",
       [
         Schema.Array(EntryPath).check(
           Schema.isMinLength(entriesPerRun),
@@ -728,10 +772,10 @@ describe.skipIf(!onMacos)(
       { arbitrary: { runs: 5 } }
     );
 
-    it("keeps dir read-only under a file write deny when an entry differs from it only in case, also on a case-sensitive volume, where Seatbelt still matches paths without case", async () => {
+    it("keeps dir read-only under a file write deny when an entry differs from it only in case, also on a case-sensitive volume, where Seatbelt still matches paths without case and Linux tells the two folders apart", async () => {
       await makeFolders(`${volume}/Work`, `${volume}/work`);
 
-      const box = await seatbeltSandbox({
+      const box = await nativeSandbox({
         dir: `${volume}/Work`,
         filesystem: { allowWrite: [`${volume}/work`] },
       }).create({ policy: { capabilities: { fileWrite: "deny" } } });
@@ -744,13 +788,13 @@ describe.skipIf(!onMacos)(
           ].join("; ")
         );
 
-        expect(result.stdout).toBe("");
+        expect(result.stdout).toBe(isLinux ? "entry-written\n" : "");
       } finally {
         await box.destroy();
       }
     });
 
-    it("denies a filesystem.denyWrite pattern in any case on a case-sensitive volume, as Seatbelt compares paths", async () => {
+    it("denies a filesystem.denyWrite pattern in any case on a case-sensitive volume, as Seatbelt compares paths, and only in its own case on Linux", async () => {
       const dir = `${volume}/deny-case`;
 
       await makeFolders(dir);
@@ -765,7 +809,7 @@ describe.skipIf(!onMacos)(
         ].join("; ")
       );
 
-      expect(stdout).toBe("other\n");
+      expect(stdout).toBe(isLinux ? "upper\nother\n" : "other\n");
     });
   }
 );

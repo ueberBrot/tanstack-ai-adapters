@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { seatbeltSandbox, withSeatbeltBridge } from "../../src/Seatbelt.ts";
+import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
 import { onHost } from "../sandbox.test-utils.ts";
 
 const claudeToken = Effect.runSync(
@@ -43,7 +43,7 @@ const harnesses = [
 
 const live = Effect.runSync(Config.String("LIVE").pipe(Config.withDefault("")));
 
-describe.skipIf(live !== "1" || process.platform !== "darwin").each(harnesses)(
+describe.skipIf(live !== "1" || !isSupported).each(harnesses)(
   "$cli in a Seatbelt sandbox",
   ({ adapter, allow, keychain }) => {
     const marker = uuidV4Unsafe();
@@ -76,7 +76,7 @@ Then reply with the output of: cat marker.txt`;
         fileEvents: false,
         id: "seatbelt-live",
         lifecycle: { destroyOnComplete: true, reuse: "none", snapshot: "none" },
-        provider: seatbeltSandbox({
+        provider: nativeSandbox({
           network: { allow },
           passEnv: ["USER"],
           dir: workspace,
@@ -88,7 +88,7 @@ Then reply with the output of: cat marker.txt`;
       const result = await chat({
         adapter,
         messages: [{ content: task, role: "user" }],
-        middleware: [withSandbox(sandbox), withSeatbeltBridge],
+        middleware: [withSandbox(sandbox), native.bridge],
         stream: false,
         threadId: uuidV4Unsafe(),
         tools: [markerTool],

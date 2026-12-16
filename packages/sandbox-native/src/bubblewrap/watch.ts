@@ -46,8 +46,8 @@ export const watchFolder = Effect.fnUntraced(function* watchInBubblewrap(
       writable: [],
       writeDenied: { except: [], paths: [], patterns: [], roots: [] },
     },
-    script: (guard) => [
-      `${guard}\nexec "$@"`,
+    script: (guard, started) => [
+      `${guard}\n${started}\nexec "$@"`,
       "sh",
       process.execPath,
       "-e",

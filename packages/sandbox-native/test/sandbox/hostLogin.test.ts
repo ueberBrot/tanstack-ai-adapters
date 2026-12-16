@@ -5,10 +5,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { seatbeltSandbox } from "../../src/Seatbelt.ts";
+import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import { onHost } from "../sandbox.test-utils.ts";
-
-const onMacos = process.platform === "darwin";
 
 const hostLogin = '{"tokens":"host"}';
 
@@ -42,14 +40,14 @@ const readHostFile = async (file: string) =>
     })
   );
 
-describe.skipIf(!onMacos)("a host login lent to a Seatbelt sandbox", () => {
+describe.skipIf(!isSupported)("a host login lent to a Seatbelt sandbox", () => {
   let host: Awaited<typeof fakeHome>;
   let sandbox: SandboxHandle;
 
   beforeAll(async () => {
     host = await fakeHome;
 
-    sandbox = await seatbeltSandbox().create({});
+    sandbox = await nativeSandbox().create({});
   });
 
   afterAll(async () => {

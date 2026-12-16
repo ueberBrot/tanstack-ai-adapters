@@ -279,7 +279,11 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
     return Option.contains(yield* typeOf(at), "Directory");
   });
 
-  for (const at of [...places.keys(), ...linkFree]) {
+  const free = yield* Effect.all(
+    linkFree.map((at) => walkTo(typeOf, roots, at))
+  );
+
+  for (const at of [...places.keys(), ...free.map((found) => found.at)]) {
     const tops = roots.filter((root) => isBelow(root, at));
 
     for (

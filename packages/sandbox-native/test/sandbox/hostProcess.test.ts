@@ -10,6 +10,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { isLinux, isSupported } from "../platform.test-utils.ts";
+
 const platform = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
 );
@@ -77,13 +79,13 @@ describe.each(runtimes)("proxy in a $name host process", ({ command }) => {
   });
 });
 
-describe.skipIf(process.platform !== "darwin").each(runtimes)(
-  "seatbeltSandbox() in a $name host process",
+describe.skipIf(!isSupported).each(runtimes)(
+  "the native sandbox in a $name host process",
   ({ command }) => {
     let output = "";
 
     beforeAll(async () => {
-      output = await outputOf(command, "seatbeltHost.ts", "20 seconds");
+      output = await outputOf(command, "sandboxHost.ts", "20 seconds");
     });
 
     it("runs a sandboxed command, reads its file and exits on its own", () => {
@@ -92,8 +94,8 @@ describe.skipIf(process.platform !== "darwin").each(runtimes)(
   }
 );
 
-describe.skipIf(process.platform !== "darwin").each(runtimes)(
-  "fs.watch on a case-insensitive volume in a $name host process",
+describe.skipIf(!isSupported).each(runtimes)(
+  "fs.watch on the volume of the system in a $name host process",
   ({ command }) => {
     let output = "";
 
@@ -101,10 +103,10 @@ describe.skipIf(process.platform !== "darwin").each(runtimes)(
       output = await outputOf(command, "watchCase.ts", "20 seconds");
     });
 
-    it("reports no name under a denied folder written in another case, and events of a folder named in another case", () => {
+    it("reports no name under a denied folder written in another case, and events of a folder named in another case, or the opposite on Linux, where case tells paths apart", () => {
       expect(JSON.parse(output)).toStrictEqual({
-        deniedName: false,
-        otherCase: true,
+        deniedName: isLinux,
+        otherCase: !isLinux,
       });
     });
   }

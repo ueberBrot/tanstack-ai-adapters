@@ -171,6 +171,11 @@ describe("the places of a command", () => {
       places: { "": "Write", hooks: "Write" },
     },
     {
+      denied: { linkFree: ["hooks/gone/dir"] },
+      name: "binds the existing folders above a missing path that must not become a link",
+      places: { "": "Write", hooks: "Write" },
+    },
+    {
       denied: { allowWrite: ["src", "gone"], everything: true },
       name: "leaves out an allowWrite entry that does not exist",
       places: { "": "Write", src: "Write" },
@@ -209,6 +214,12 @@ describe("the places of a command", () => {
       denied: { patterns: ["link/app.ts"] },
       link: "link",
       name: "a denied path that leads through a link in a writable folder",
+      to: "src",
+    },
+    {
+      denied: { linkFree: ["link/app.ts"] },
+      link: "link",
+      name: "a dir or allowWrite entry that leads through a link in a writable folder",
       to: "src",
     },
     {
