@@ -30,6 +30,7 @@ import {
   launch,
   statusFds,
 } from "./launch.ts";
+import { coverMode } from "./placeholders.ts";
 import {
   readRecord,
   recordedRoots,
@@ -224,6 +225,13 @@ export const layer = Layer.effect(
       fileCommand: (rules) => (command, surroundings) =>
         onHost(launchFileCommand(rules, command, surroundings)),
       fileTools: {
+        mkdir: (path) => [
+          "/bin/sh",
+          "-c",
+          `mkdir -p -- "$1" || exit 1; [ "$(stat -c %a -- "$1")" != ${coverMode} ] || { echo "this path, or a path below it, is denied" >&2; exit 1; }`,
+          "sh",
+          path,
+        ],
         rename: (from, to) => [
           "/bin/sh",
           "-c",

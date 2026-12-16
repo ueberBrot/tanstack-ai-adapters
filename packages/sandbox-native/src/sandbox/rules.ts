@@ -38,6 +38,7 @@ export interface FileProfileInput {
   readonly writeDenied?: ProfileInput["writeDenied"] | undefined;
   readonly linkFree: readonly string[];
   readonly pinned: readonly string[];
+  readonly readOnly?: boolean;
   readonly unreadable: readonly string[];
 }
 

@@ -18,6 +18,7 @@ import { outsideRemovedDir } from "./baseInDir.ts";
 import { startCommand, fileCommandRunner, shell } from "./command.ts";
 import type { CommandRunner, CommandSettings } from "./command.ts";
 import { keptHostVariables } from "./environment.ts";
+import type { FileCommands } from "./files.ts";
 import {
   folderIdentity,
   foldersOf,
@@ -340,16 +341,21 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     yield* platform.prepare(rules);
 
-    const file = fileCommandRunner(
-      platform.fileCommand({
-        folders: own,
-        pinned: own,
-        linkFree,
-        unreadable,
-        writeDenied,
-      }),
-      temp
-    );
+    const fileRules = {
+      folders: own,
+      pinned: own,
+      linkFree,
+      unreadable,
+      writeDenied,
+    };
+
+    const file = {
+      read: fileCommandRunner(
+        platform.fileCommand({ ...fileRules, readOnly: true }),
+        temp
+      ),
+      write: fileCommandRunner(platform.fileCommand(fileRules), temp),
+    } satisfies FileCommands;
 
     const paths = yield* makeWorkspacePaths(
       access.workspaceRoot,

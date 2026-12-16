@@ -157,7 +157,7 @@ export const hostWithCommands = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(hostLayer)
 );
 
-const hostWithPlatform = native.layer.pipe(
+export const hostWithPlatform = native.layer.pipe(
   Layer.provide(UserDirectories.layer),
   Layer.provideMerge(hostWithCommands)
 );

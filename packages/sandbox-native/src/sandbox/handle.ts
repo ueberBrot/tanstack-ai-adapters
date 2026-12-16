@@ -190,7 +190,7 @@ export const makeHandle = ({
 
     const { stop } = await run(
       sandbox.paths.follow(path).pipe(
-        Effect.flatMap(requireExisting(sandbox.file, path)),
+        Effect.flatMap(requireExisting(sandbox.file.read, path)),
         Effect.flatMap((folder) =>
           sandbox.watch(folder, (event) => {
             onEvent({

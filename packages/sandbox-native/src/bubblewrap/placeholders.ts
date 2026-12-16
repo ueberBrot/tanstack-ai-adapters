@@ -9,6 +9,8 @@ const holdOf = {
 
 const standInMode = 0o1700;
 
+export const coverMode = "1555";
+
 const isKeep = (name: string) => name.startsWith(holdOf.keep);
 
 const isHold = (name: string) => isKeep(name) || name.startsWith(holdOf.remove);

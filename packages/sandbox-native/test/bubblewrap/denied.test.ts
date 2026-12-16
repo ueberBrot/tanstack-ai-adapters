@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import { launch } from "../../src/bubblewrap/launch.ts";
 import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
 import { makeVisibleFolder } from "./linux.test-utils.ts";
 
 const Part = Schema.Literals(["a", "b"]);
@@ -190,7 +190,7 @@ describe.skipIf(!isLinux)("a denied path", () => {
       ([cases]) =>
         Effect.all(cases.map(held), { concurrency: 4 }).pipe(
           Effect.map((results) => results.every(Boolean)),
-          Effect.provide(hostWithCommands)
+          Effect.provide(hostWithPlatform)
         ),
       { arbitrary: { runs: 2 } }
     );
@@ -208,7 +208,7 @@ describe.skipIf(!isLinux)("a denied path", () => {
           writeDenied: [["a"], "b"],
         },
         false
-      ).pipe(Effect.scoped, Effect.provide(hostWithCommands))
+      ).pipe(Effect.scoped, Effect.provide(hostWithPlatform))
     );
 
     expect({ changed, readSecret }).toStrictEqual({

@@ -28,6 +28,7 @@ export interface PlanInput {
   readonly hostPath: string;
   readonly linkFree: readonly string[];
   readonly otherSandboxes: readonly string[];
+  readonly readOnly?: boolean;
   readonly readable: readonly string[];
   readonly sockets: readonly string[];
   readonly unreadable: readonly string[];
@@ -115,7 +116,7 @@ const existing = Effect.fnUntraced(function* existingOf(
 
 const addOwnFolders = Effect.fnUntraced(function* addOwn(
   places: Places,
-  { allowWrite, otherSandboxes, readable, writable }: PlanInput
+  { allowWrite, otherSandboxes, readOnly, readable, writable }: PlanInput
 ) {
   const others = otherSandboxes.filter((other) =>
     allowWrite.some((entry) => isBelow(entry, other))
@@ -125,7 +126,7 @@ const addOwnFolders = Effect.fnUntraced(function* addOwn(
     ["Write", allowWrite],
     ["Other", yield* existing(others)],
     ["Read", readable],
-    ["Write", writable],
+    [readOnly === true ? "Read" : "Write", writable],
   ] as const;
 
   for (const [_tag, folders] of tagged) {

@@ -43,6 +43,7 @@ export const layer = Layer.effect(
       },
       fileCommand: (rules) => underProfile(fileProfile(rules)),
       fileTools: {
+        mkdir: (path) => ["mkdir", "-p", "--", path],
         rename: (from, to) => [
           "perl",
           "-e",

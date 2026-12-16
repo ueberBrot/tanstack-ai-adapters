@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream";
 import { collectText } from "../sandbox/exitStatus.ts";
 import type { Launch, Surroundings } from "../sandbox/platform.ts";
 import { RulesRefused } from "../sandbox/rules.ts";
-import { hold } from "./placeholders.ts";
+import { coverMode, hold } from "./placeholders.ts";
 import { placeholdersOf, placesOf } from "./plan.ts";
 import type { PlanInput } from "./plan.ts";
 
@@ -25,6 +25,9 @@ const quote = (text: string) => `'${text.replaceAll("'", escapedQuote)}'`;
 
 type Places = Effect.Success<ReturnType<typeof placesOf>>;
 
+const permsOf = (place: Places[number][1]) =>
+  place._tag === "Absent" && !place.keep ? ["--perms", coverMode] : [];
+
 const mountOf = Effect.fnUntraced(function* mount([at, place]: Places[number]) {
   const fs = yield* FileSystem.FileSystem;
 
@@ -33,7 +36,10 @@ const mountOf = Effect.fnUntraced(function* mount([at, place]: Places[number]) {
   switch (place._tag) {
     case "Absent":
     case "Other": {
-      return { args: [...unlessGone, "--tmpfs", at], sealed: [at] };
+      return {
+        args: [...unlessGone, ...permsOf(place), "--tmpfs", at],
+        sealed: [at],
+      };
     }
 
     case "Hidden": {

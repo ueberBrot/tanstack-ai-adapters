@@ -157,18 +157,31 @@ export const fileCommandRunner =
   (command: readonly string[], input?: Uint8Array) =>
     Effect.scoped(
       Effect.gen(function* runFileCommand() {
-        const {
-          argv: [program, ...args],
-          options,
-        } = yield* launchOf(command, {
-          env: { PATH: "/usr/bin:/bin" },
-          cwd,
+        const { canStartAgain, groupOf } = yield* Platform;
+
+        const start = Effect.gen(function* startFileCommand() {
+          const {
+            argv: [program, ...args],
+            options,
+          } = yield* launchOf(command, {
+            env: { PATH: "/usr/bin:/bin" },
+            cwd,
+          });
+
+          const child = yield* ChildProcess.make(program, args, {
+            ...options,
+            extendEnv: false,
+            stdin: input === undefined ? "ignore" : Stream.make(input),
+          });
+
+          yield* groupOf(child);
+
+          return child;
         });
 
-        const handle = yield* ChildProcess.make(program, args, {
-          ...options,
-          extendEnv: false,
-          stdin: input === undefined ? "ignore" : Stream.make(input),
+        const handle = yield* Effect.retry(start, {
+          times: startRetries,
+          while: canStartAgain,
         });
 
         return yield* Effect.all(

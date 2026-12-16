@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
@@ -10,9 +11,11 @@ import { launch } from "../../src/bubblewrap/launch.ts";
 import type { PlanInput } from "../../src/bubblewrap/plan.ts";
 import { watchFolder } from "../../src/bubblewrap/watch.ts";
 import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
+import { Platform } from "../../src/sandbox/platform.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import {
   hostWithCommands,
+  hostWithPlatform,
   inSequence,
   startUpstream,
 } from "../sandbox.test-utils.ts";
@@ -33,6 +36,13 @@ interface ChangedStart {
   readonly rules?: (world: World) => Partial<PlanInput>;
 }
 
+const startsOnce = Layer.effect(
+  Platform,
+  Platform.pipe(
+    Effect.map((platform) => ({ ...platform, canStartAgain: () => false }))
+  )
+).pipe(Layer.provideMerge(hostWithPlatform));
+
 const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
   await Effect.runPromise(
     Effect.gen(function* changeBeforeStart() {
@@ -48,7 +58,7 @@ const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
         'mkdir "$1" "$2" "$1/below"; echo before | tee "$2/file" > "$1/file"'
       );
 
-      const { exitCode, stderr } = yield* fileCommandRunner(
+      const refused = yield* fileCommandRunner(
         (command, surroundings) =>
           launch({
             plan: {
@@ -75,26 +85,26 @@ const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
             Effect.provide(hostWithCommands)
           ),
         "/"
-      )(shell('echo evil > "$1/file"; echo evil > "$1/ran"', [world.folder]));
+      )(
+        shell('echo evil > "$1/file"; echo evil > "$1/ran"', [world.folder])
+      ).pipe(Effect.flip);
 
       return {
-        exitCode,
-        stderr,
+        refused: refused.message,
         files: yield* onHost(
           'cd "$1/.." && find . -mindepth 2 | sort; cat outside/file'
         ),
       };
-    }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
+    }).pipe(Effect.scoped, Effect.provide(startsOnce))
   );
 
 describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
   it("runs nothing when a writable folder became a link after the rules were read", async () => {
-    const { exitCode, files, stderr } = await startAfter({
+    const { files, refused } = await startAfter({
       change: 'rm -r "$1" && ln -s "$2" "$1"',
     });
 
-    expect(exitCode).toBe(125);
-    expect(stderr).toContain("was replaced while the command started");
+    expect(refused).toContain("was replaced while the command started");
     expect(files).toBe("./outside/file\nbefore\n");
   });
 
@@ -120,10 +130,9 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
   ])(
     "runs nothing and makes nothing on the host when $name vanished after the rules were read",
     async ({ change, left, rules = () => ({}) }) => {
-      const { exitCode, files, stderr } = await startAfter({ change, rules });
+      const { files, refused } = await startAfter({ change, rules });
 
-      expect(exitCode).not.toBe(0);
-      expect(stderr).toContain("Can't find source path");
+      expect(refused).toContain("Can't find source path");
 
       expect(files).toBe(left);
     }

@@ -11,7 +11,7 @@ import {
   nativeSandbox,
 } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
-import { hostWithCommands, inSequence, onHost } from "../sandbox.test-utils.ts";
+import { hostWithPlatform, inSequence, onHost } from "../sandbox.test-utils.ts";
 
 const writeHost = async (files: Readonly<Record<string, string>>) => {
   await onHost(
@@ -236,7 +236,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
         concurrency: casesPerRun,
       }).pipe(
         Effect.map((held) => held.every(Boolean)),
-        Effect.provide(hostWithCommands)
+        Effect.provide(hostWithPlatform)
       ),
     { arbitrary: { runs: 5 } }
   );
@@ -301,6 +301,70 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
       }
     }
   );
+
+  it("shows sandbox.fs a filesystem.denyWrite path only when it exists, refuses to make a missing one, and takes an existing one as made", async () => {
+    const dir = `${root}/missing/dir`;
+
+    await writeHost({
+      [`${dir}/.husky/pre-commit`]: "keep",
+      [`${dir}/file`]: "text",
+    });
+
+    await onHost(
+      FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeDirectory(`${dir}/.vscode`))
+      )
+    );
+
+    const box = await nativeSandbox({
+      dir,
+      filesystem: { denyWrite: [".envrc", ".github", ".husky", ".vscode"] },
+    }).create({});
+
+    const settle = async (paths: readonly string[]) =>
+      await inSequence(paths.length, async (index) => {
+        const [made] = await Promise.allSettled([
+          box.fs.mkdir(paths[index] ?? ""),
+        ]);
+
+        return made.status;
+      });
+
+    try {
+      const listed = await box.fs.list(".");
+
+      await expect(box.fs.lstat?.(".envrc")).resolves.toBeUndefined();
+
+      expect({
+        exists: [
+          await box.fs.exists(".envrc"),
+          await box.fs.exists(".github"),
+          await box.fs.exists(".vscode"),
+        ],
+        listed: listed.map(({ name }) => name).toSorted(),
+        made: await settle([".github", ".github/workflows", ".husky/_"]),
+        read: await box.fs.read("file"),
+        there: await settle([".husky", ".vscode", "new/deep", "new"]),
+      }).toStrictEqual({
+        exists: [false, false, true],
+        listed: [".husky", ".vscode", "file"],
+        made: ["rejected", "rejected", "rejected"],
+        read: "text",
+        there: ["fulfilled", "fulfilled", "fulfilled", "fulfilled"],
+      });
+
+      await expect(snapshot([dir])).resolves.toStrictEqual([
+        `${dir}/.husky`,
+        `${dir}/.husky/pre-commit=keep`,
+        `${dir}/.vscode`,
+        `${dir}/file=text`,
+        `${dir}/new`,
+        `${dir}/new/deep`,
+      ]);
+    } finally {
+      await box.destroy();
+    }
+  });
 
   it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link, where Linux tells case apart and changes a copy in the temp folder", async () => {
     const dir = `${root}/deny/dir`;

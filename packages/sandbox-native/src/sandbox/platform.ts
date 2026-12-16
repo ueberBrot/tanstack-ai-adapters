@@ -44,6 +44,7 @@ export class Platform extends Context.Service<
       rules: FileProfileInput
     ) => LaunchOf<readonly string[]>;
     readonly fileTools: {
+      readonly mkdir: (path: string) => readonly string[];
       readonly rename: (from: string, to: string) => readonly string[];
       readonly stat: readonly string[];
     };

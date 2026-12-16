@@ -41,7 +41,7 @@ const withParent = (host: string) => [
 
 const existsCommand = (hosts: readonly string[]) => ["test", "-e", ...hosts];
 
-const commandsOf = ({ rename, stat }: FileTools) => ({
+const commandsOf = ({ mkdir, rename, stat }: FileTools) => ({
   exists: existsCommand,
   list: (hosts: readonly string[]) => [
     "find",
@@ -60,7 +60,7 @@ const commandsOf = ({ rename, stat }: FileTools) => ({
     "-print0",
   ],
   lstat: (hosts: readonly string[]) => [...stat, ...hosts],
-  mkdir: (hosts: readonly string[]) => ["mkdir", "-p", "--", ...hosts],
+  mkdir: ([host = ""]: readonly string[]) => mkdir(host),
   read: (hosts: readonly string[]) => ["cat", "--", ...hosts],
   remove: (hosts: readonly string[]) => ["rm", "-rf", "--", ...hosts],
   rename: ([from = "", to = ""]: readonly string[]) => rename(from, to),
@@ -69,6 +69,13 @@ const commandsOf = ({ rename, stat }: FileTools) => ({
 });
 
 type Operation = keyof ReturnType<typeof commandsOf>;
+
+export interface FileCommands {
+  readonly read: FileCommand;
+  readonly write: FileCommand;
+}
+
+const onlyRead = new Set<Operation>(["exists", "list", "lstat", "read"]);
 
 const actOnLinks = new Set<Operation>(["lstat", "remove", "rename"]);
 
@@ -148,7 +155,7 @@ const entriesOf = (base: string, host: string, output: Uint8Array) => {
 
 export const makeSandboxFs = (
   { follow, followToEntry, toHost }: WorkspacePaths,
-  file: FileCommand,
+  file: FileCommands,
   fileTools: Platform["Service"]["fileTools"],
   run: Runner
 ) => {
@@ -186,7 +193,8 @@ export const makeSandboxFs = (
   ) =>
     Effect.gen(function* operateOnHost() {
       const hosts = yield* Effect.all(paths.map(toHost));
-      const result = yield* file(commands[operation](hosts), input);
+      const start = onlyRead.has(operation) ? file.read : file.write;
+      const result = yield* start(commands[operation](hosts), input);
 
       const { stdout } = yield* succeeded(operation, paths)(result);
 
@@ -204,7 +212,7 @@ export const makeSandboxFs = (
       await run(
         Effect.gen(function* exists() {
           const host = yield* toHost(path);
-          const { exitCode } = yield* file(commands.exists([host]));
+          const { exitCode } = yield* file.read(commands.exists([host]));
 
           return exitCode === 0;
         }).pipe(
@@ -225,7 +233,7 @@ export const makeSandboxFs = (
       await run(
         Effect.gen(function* lstat() {
           const host = yield* toHost(path);
-          const result = yield* file(commands.lstat([host]));
+          const result = yield* file.read(commands.lstat([host]));
 
           return result.stderr.endsWith(": No such file or directory\n")
             ? undefined
