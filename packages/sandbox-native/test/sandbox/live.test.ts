@@ -10,7 +10,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import { onHost } from "../sandbox.test-utils.ts";
 
 const claudeToken = Effect.runSync(
@@ -72,16 +77,17 @@ Then reply with the output of: cat marker.txt`;
         })
       );
 
+      const options = {
+        network: { allow },
+        passEnv: ["USER"],
+        dir: workspace,
+      };
+
       const sandbox = defineSandbox({
         fileEvents: false,
         id: "seatbelt-live",
         lifecycle: { destroyOnComplete: true, reuse: "none", snapshot: "none" },
-        provider: nativeSandbox({
-          network: { allow },
-          passEnv: ["USER"],
-          dir: workspace,
-          keychain,
-        }),
+        provider: nativeSandbox(isLinux ? options : { ...options, keychain }),
         workspace: { source: { type: "none" } },
       });
 
