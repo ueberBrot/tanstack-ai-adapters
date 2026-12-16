@@ -5,7 +5,7 @@ import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { exitCodeOf, signalWithNumber } from "../../src/sandbox/exitStatus.ts";
+import { exitCodeOf, signalWithNumber } from "../../src/platform/exitStatus.ts";
 import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import { hostPidsOf, isRunning, onHost } from "../sandbox.test-utils.ts";
 

@@ -7,7 +7,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
 import { launch } from "../../src/bubblewrap/launch.ts";
-import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
+import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
 import { makeVisibleFolder } from "./linux.test-utils.ts";

@@ -1,19 +1,27 @@
 import type { SandboxFs, SandboxFsStat } from "@tanstack/ai-sandbox";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
+import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-import { shell } from "./command.ts";
-import type { FileCommand } from "./command.ts";
-import { Platform } from "./platform.ts";
-import type { Services } from "./runtime.ts";
-import type { makeWorkspacePaths } from "./workspace.ts";
+import { shell } from "../platform/fileCommand.ts";
+import type { FileCommand } from "../platform/fileCommand.ts";
+import { Platform } from "../platform/platform.ts";
+import type { makeWorkspacePaths } from "./paths.ts";
 
 export type WorkspacePaths = Effect.Success<
   ReturnType<typeof makeWorkspacePaths>
 >;
 
-export type Runner = <A, E>(
-  effect: Effect.Effect<A, E, Services>,
+type FileServices =
+  | ChildProcessSpawner
+  | FileSystem.FileSystem
+  | Path.Path
+  | Platform;
+
+type Runner = <A, E>(
+  effect: Effect.Effect<A, E, FileServices>,
   signal?: AbortSignal
 ) => Promise<A>;
 

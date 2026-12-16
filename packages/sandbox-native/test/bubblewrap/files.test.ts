@@ -6,8 +6,8 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BubblewrapPlatform from "../../src/bubblewrap/platform.ts";
-import { fileCommandRunner } from "../../src/sandbox/command.ts";
-import { Platform } from "../../src/sandbox/platform.ts";
+import { fileCommandRunner } from "../../src/platform/fileCommand.ts";
+import { Platform } from "../../src/platform/platform.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
 import {

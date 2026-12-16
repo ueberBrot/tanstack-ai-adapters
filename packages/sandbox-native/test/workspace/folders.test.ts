@@ -14,7 +14,7 @@ import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { folderIdentity } from "../../src/sandbox/folders.ts";
+import { folderIdentity } from "../../src/workspace/folders.ts";
 import { state } from "../native.test-utils.ts";
 import {
   isLinux,

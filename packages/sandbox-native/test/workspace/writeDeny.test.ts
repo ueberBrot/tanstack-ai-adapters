@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
+import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
 import {
   isLinux,
   isSupported,

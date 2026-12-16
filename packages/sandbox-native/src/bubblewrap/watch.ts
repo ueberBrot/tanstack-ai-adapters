@@ -5,9 +5,9 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { collectText } from "../sandbox/exitStatus.ts";
-import { startRetries } from "../sandbox/platform.ts";
-import { RulesRefused } from "../sandbox/rules.ts";
+import { collectText } from "../platform/exitStatus.ts";
+import { startRetries } from "../platform/platform.ts";
+import { RulesRefused } from "../platform/rules.ts";
 import { launch } from "./launch.ts";
 import { awaitStart, canStartAgain } from "./start.ts";
 

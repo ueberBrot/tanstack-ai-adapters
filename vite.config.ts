@@ -52,7 +52,7 @@ const publicApiFiles = [
   "packages/sandbox-native/src/Bubblewrap.ts",
   "packages/sandbox-native/src/Seatbelt.ts",
   "packages/sandbox-native/src/bubblewrap/BubblewrapOptions.ts",
-  "packages/sandbox-native/src/sandbox/UnavailableError.ts",
+  "packages/sandbox-native/src/platform/UnavailableError.ts",
   "packages/sandbox-native/src/seatbelt/SeatbeltOptions.ts",
 ];
 

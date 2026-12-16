@@ -1,10 +1,10 @@
-import { sandboxFolderName } from "../sandbox/folders.ts";
-import { patternRegex, prefixesOf } from "../sandbox/rules.ts";
+import { patternRegex, prefixesOf } from "../platform/rules.ts";
 import type {
   FileProfileInput,
   Network,
   ProfileInput,
-} from "../sandbox/rules.ts";
+} from "../platform/rules.ts";
+import { sandboxFolderName } from "../workspace/folders.ts";
 import { recordAttribute } from "./record.ts";
 
 const backslash = "\\";

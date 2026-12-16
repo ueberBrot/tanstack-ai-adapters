@@ -7,9 +7,9 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Result from "effect/Result";
 
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
-import { pinnedBaseFolder } from "../../src/sandbox/baseFolder.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
+import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
 import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 

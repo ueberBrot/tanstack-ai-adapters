@@ -1,4 +1,4 @@
-import type { Network } from "./rules.ts";
+import type { Network } from "../platform/rules.ts";
 
 export interface EnvironmentInput {
   readonly host: Readonly<Record<string, string>>;

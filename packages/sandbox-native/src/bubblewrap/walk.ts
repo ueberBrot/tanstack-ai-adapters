@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { RulesRefused } from "../sandbox/rules.ts";
+import { RulesRefused } from "../platform/rules.ts";
 import { placeholderAt } from "./placeholders.ts";
 
 type Found =

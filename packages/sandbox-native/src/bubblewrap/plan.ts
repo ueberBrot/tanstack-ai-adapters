@@ -5,8 +5,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 
-import { patternRegex, RulesRefused } from "../sandbox/rules.ts";
-import type { FileProfileInput } from "../sandbox/rules.ts";
+import { patternRegex, RulesRefused } from "../platform/rules.ts";
+import type { FileProfileInput } from "../platform/rules.ts";
 import type { Placeholder } from "./placeholders.ts";
 import { canReach, hostSockets } from "./sockets.ts";
 import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";

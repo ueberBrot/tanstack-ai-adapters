@@ -3,8 +3,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import type { Launch, Surroundings } from "../sandbox/platform.ts";
-import { RulesRefused } from "../sandbox/rules.ts";
+import type { Launch, Surroundings } from "../platform/platform.ts";
+import { RulesRefused } from "../platform/rules.ts";
 import { removeRemade } from "./covers.ts";
 import { coverMode, hold } from "./placeholders.ts";
 import { placeholdersOf, placesOf } from "./plan.ts";

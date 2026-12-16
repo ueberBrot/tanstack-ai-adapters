@@ -4,9 +4,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { fileCommandRunner, shell } from "./command.ts";
-import { Platform } from "./platform.ts";
-import { withCanonicalParent } from "./workspace.ts";
+import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
+import { Platform } from "../platform/platform.ts";
+import { withCanonicalParent } from "./paths.ts";
 
 export const sandboxFolderName = {
   prefix: "tanstack-sandbox-",

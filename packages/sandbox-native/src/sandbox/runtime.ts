@@ -7,8 +7,8 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 
 import { SharedProxy } from "../net/sharedProxy.ts";
+import type { Platform } from "../platform/platform.ts";
 import { Locks } from "./locks.ts";
-import type { Platform } from "./platform.ts";
 
 const files = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
 

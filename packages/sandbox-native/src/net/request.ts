@@ -202,7 +202,7 @@ const parseForward: (
     return badRequest("A request URI cannot contain a fragment");
   }
 
-  const rest = target.slice("http://".length);
+  const rest = target.replace(absoluteHttp, "");
   const pathStart = rest.search(/[/?]/u);
   const authority = pathStart === -1 ? rest : rest.slice(0, pathStart);
   const path = pathStart === -1 ? "" : rest.slice(pathStart);

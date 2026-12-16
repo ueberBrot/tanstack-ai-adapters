@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { isWithin } from "../../src/sandbox/workspace.ts";
+import { isWithin } from "../../src/workspace/paths.ts";
 import { quote } from "../native.test-utils.ts";
 import {
   isLinux,

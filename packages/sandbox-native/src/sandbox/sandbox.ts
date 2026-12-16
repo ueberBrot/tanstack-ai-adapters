@@ -12,35 +12,36 @@ import * as Scope from "effect/Scope";
 
 import { relayPort } from "../net/reservedPorts.ts";
 import type { SharedProxy } from "../net/sharedProxy.ts";
-import { BaseFolderMoved } from "./baseFolder.ts";
-import type { BaseFolder } from "./baseFolder.ts";
-import { outsideRemovedDir } from "./baseInDir.ts";
-import { startCommand, fileCommandRunner, shell } from "./command.ts";
-import type { CommandRunner, CommandSettings } from "./command.ts";
-import { keptHostVariables } from "./environment.ts";
-import type { FileCommands } from "./files.ts";
+import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
+import { expandHome, isRelativePattern } from "../platform/options.ts";
+import type { SandboxConfig } from "../platform/options.ts";
+import { Platform } from "../platform/platform.ts";
+import type { SandboxRecord } from "../platform/record.ts";
+import { RulesRefused } from "../platform/rules.ts";
+import type { Network, ProfileInput } from "../platform/rules.ts";
+import { BaseFolderMoved } from "../workspace/baseFolder.ts";
+import type { BaseFolder } from "../workspace/baseFolder.ts";
+import { outsideRemovedDir } from "../workspace/baseInDir.ts";
+import type { FileCommands } from "../workspace/files.ts";
 import {
   folderIdentity,
   foldersOf,
   makeRoot,
   removeFolders,
-} from "./folders.ts";
-import type { SandboxAccess } from "./folders.ts";
-import { expandHome, isRelativePattern } from "./options.ts";
-import type { SandboxConfig } from "./options.ts";
-import { Platform } from "./platform.ts";
-import { removeRecorded, resumableRecord } from "./record.ts";
-import type { SandboxRecord } from "./record.ts";
-import { RulesRefused } from "./rules.ts";
-import type { Network, ProfileInput } from "./rules.ts";
-import { makeFolderWatch } from "./watch.ts";
+} from "../workspace/folders.ts";
+import type { SandboxAccess } from "../workspace/folders.ts";
 import {
   addedWriteFolders,
   canonicalPath,
   isWithin,
   isWithinOnDisk,
   makeWorkspacePaths,
-} from "./workspace.ts";
+} from "../workspace/paths.ts";
+import { removeRecorded, resumableRecord } from "../workspace/recorded.ts";
+import { makeFolderWatch } from "../workspace/watch.ts";
+import { startCommand } from "./command.ts";
+import type { CommandRunner, CommandSettings } from "./command.ts";
+import { keptHostVariables } from "./environment.ts";
 
 class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
   readonly provider: string;

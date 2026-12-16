@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
@@ -118,9 +119,8 @@ export const DenyWriteEntry = Schema.String.check(
   })
 );
 
-const HostPatternType = Schema.declare(
-  (input): input is HostPattern =>
-    typeof input === "object" && input !== null && "_tag" in input
+const HostPatternType = Schema.declare((input): input is HostPattern =>
+  Predicate.hasProperty(input, "_tag")
 );
 
 const AllowEntry = Schema.String.pipe(

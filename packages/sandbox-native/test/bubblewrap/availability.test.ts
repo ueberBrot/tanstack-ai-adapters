@@ -15,7 +15,7 @@ import {
 } from "../../src/bubblewrap/availability.ts";
 import { decodeOptions } from "../../src/bubblewrap/options.ts";
 import * as BubblewrapPlatform from "../../src/bubblewrap/platform.ts";
-import { Platform } from "../../src/sandbox/platform.ts";
+import { Platform } from "../../src/platform/platform.ts";
 import { makeProvider } from "../../src/sandbox/provider.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
 

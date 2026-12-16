@@ -10,8 +10,8 @@ import * as RcMap from "effect/RcMap";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { Platform } from "../platform/platform.ts";
 import type { WorkspacePaths } from "./files.ts";
-import { Platform } from "./platform.ts";
 
 const watchRecursively = (root: string) =>
   Effect.gen(function* startWatching() {
@@ -33,14 +33,13 @@ const watchRecursively = (root: string) =>
     return events;
   });
 
+export type OnChange = (event: FileSystem.WatchEvent) => void;
+
 const reportIn =
-  (
-    inFolder: (relative: string) => Option.Option<string>,
-    onChange: (event: FileSystem.WatchEvent) => void
-  ) =>
+  ({ watchedPath }: WorkspacePaths, folder: string, onChange: OnChange) =>
   (event: FileSystem.WatchEvent) =>
     Effect.sync(() => {
-      const path = inFolder(event.path);
+      const path = watchedPath(folder, event.path);
 
       if (Option.isSome(path)) {
         onChange({ ...event, path: path.value });
@@ -71,19 +70,19 @@ const listen = (
 const watchFolder = (
   commands: Scope.Scope,
   roots: Roots,
-  { watchedFrom }: WorkspacePaths,
+  paths: WorkspacePaths,
   folder: string,
-  onChange: (event: FileSystem.WatchEvent) => void
+  onChange: OnChange
 ) =>
   Effect.gen(function* watch() {
-    const { inFolder, watchRoot } = watchedFrom(folder);
+    const watchRoot = paths.watchRootOf(folder);
     const watchScope = yield* Scope.fork(commands, "sequential");
 
     const closeOnFailure = Effect.onError((cause: Cause.Cause<unknown>) =>
       Scope.close(watchScope, Exit.failCause(cause))
     );
 
-    yield* listen(roots, watchRoot, reportIn(inFolder, onChange)).pipe(
+    yield* listen(roots, watchRoot, reportIn(paths, folder, onChange)).pipe(
       Scope.provide(watchScope),
       closeOnFailure
     );
@@ -95,6 +94,6 @@ export const makeFolderWatch = (commands: Scope.Scope, paths: WorkspacePaths) =>
   Effect.gen(function* folderWatch() {
     const roots = yield* RcMap.make({ lookup: watchRecursively });
 
-    return (folder: string, onChange: (event: FileSystem.WatchEvent) => void) =>
+    return (folder: string, onChange: OnChange) =>
       watchFolder(commands, roots, paths, folder, onChange);
   });

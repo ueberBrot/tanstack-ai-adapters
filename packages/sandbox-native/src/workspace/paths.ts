@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 
-import { Platform } from "./platform.ts";
+import { Platform } from "../platform/platform.ts";
 
 class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
@@ -137,14 +137,29 @@ const lookupFrom = (
 
 const lookupOf = (path: string) => lookupFrom("/", path.split("/"), 0, []);
 
+const isInAnyOnDisk = (
+  platform: Platform["Service"],
+  path: Path.Path,
+  areas: readonly string[],
+  child: string
+) => areas.some((area) => isWithinOnDisk(platform, path, area, child));
+
+const writeFolderOf = (entry: string) =>
+  lookupOf(entry).pipe(
+    Effect.map(Option.map((lookup) => ({ ...lookup, entry })))
+  );
+
+const endsOfOthers = (lookups: readonly Lookup[], lookup: Lookup) =>
+  lookups.flatMap((other) => (other === lookup ? [] : [other.end]));
+
 const reaches = (
   platform: Platform["Service"],
   path: Path.Path,
   areas: readonly string[],
-  lookup: Lookup
+  { end, folders }: Lookup
 ) =>
-  [...lookup.folders, lookup.end].some((folder) =>
-    areas.some((area) => isWithinOnDisk(platform, path, area, folder))
+  [...folders, end].some((folder) =>
+    isInAnyOnDisk(platform, path, areas, folder)
   );
 
 export const addedWriteFolders = (
@@ -155,35 +170,24 @@ export const addedWriteFolders = (
     const path = yield* Path.Path;
     const platform = yield* Platform;
 
-    const found = Arr.getSomes(
-      yield* Effect.all(
-        entries.map((entry) =>
-          lookupOf(entry).pipe(
-            Effect.map(Option.map((lookup) => ({ ...lookup, entry })))
-          )
-        )
-      )
-    );
+    const found = Arr.getSomes(yield* Effect.all(entries.map(writeFolderOf)));
 
-    const unique = found.filter(
-      (lookup, at) =>
-        found.findIndex(
-          (other) =>
-            nameOnDisk(platform, other.end) === nameOnDisk(platform, lookup.end)
-        ) === at
+    const unique = Arr.dedupeWith(
+      found,
+      (one, other) =>
+        nameOnDisk(platform, one.end) === nameOnDisk(platform, other.end)
     );
 
     return unique
-      .filter((lookup) => {
-        const others = unique.filter((other) => other !== lookup);
-
-        return !reaches(
-          platform,
-          path,
-          [...own, ...others.map(({ end }) => end)],
-          lookup
-        );
-      })
+      .filter(
+        (lookup) =>
+          !reaches(
+            platform,
+            path,
+            [...own, ...endsOfOthers(unique, lookup)],
+            lookup
+          )
+      )
       .map(({ end, entry }) => ({ resolved: end, written: entry }));
   });
 
@@ -232,47 +236,43 @@ export const makeWorkspacePaths = (
     };
 
     const isDenied = (host: string) =>
-      denied.some((secret) => isWithinOnDisk(platform, path, secret, host));
+      isInAnyOnDisk(platform, path, denied, host);
 
     const check = (input: string, resolved: string) =>
       inSandbox(resolved) && !isDenied(resolved)
         ? Effect.void
         : Effect.fail(new OutsideWorkspace({ path: input, provider }));
 
-    const watchedFrom = (folder: string) => {
-      const watchRoot = isWithin(path, home, folder) ? home : root;
+    const watchRootOf = (folder: string) =>
+      isWithin(path, home, folder) ? home : root;
 
-      return {
-        inFolder: (relative: string) => {
-          const host = path.join(watchRoot, relative);
+    const watchedPath = (folder: string, relative: string) => {
+      const host = path.join(watchRootOf(folder), relative);
+      const below = host.split(path.sep).slice(folder.split(path.sep).length);
 
-          const below = host
-            .split(path.sep)
-            .slice(folder.split(path.sep).length);
-
-          return below.length > 0 &&
-            isWithinOnDisk(platform, path, folder, host) &&
-            !isDenied(host)
-            ? Option.some(below.join(path.sep))
-            : Option.none<string>();
-        },
-        watchRoot,
-      };
+      return below.length > 0 &&
+        isWithinOnDisk(platform, path, folder, host) &&
+        !isDenied(host)
+        ? Option.some(below.join(path.sep))
+        : Option.none<string>();
     };
 
-    const followWith = (resolve: typeof canonicalPath, input: string) =>
-      Effect.gen(function* followPath() {
-        const resolved = yield* resolve(yield* toHost(input));
+    const followWith = Effect.fnUntraced(function* followPath(
+      resolve: typeof canonicalPath,
+      input: string
+    ) {
+      const resolved = yield* resolve(yield* toHost(input));
 
-        yield* check(input, resolved);
+      yield* check(input, resolved);
 
-        return resolved;
-      });
+      return resolved;
+    });
 
     return {
       follow: (input: string) => followWith(canonicalPath, input),
       followToEntry: (input: string) => followWith(withCanonicalParent, input),
       toHost,
-      watchedFrom,
+      watchRootOf,
+      watchedPath,
     };
   });

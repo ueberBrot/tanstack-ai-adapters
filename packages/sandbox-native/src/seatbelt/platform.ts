@@ -4,8 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { Platform } from "../sandbox/platform.ts";
-import type { Launch, Surroundings } from "../sandbox/platform.ts";
+import { Platform } from "../platform/platform.ts";
+import type { Launch, Surroundings } from "../platform/platform.ts";
 import { missingSandboxExec, sandboxExec } from "./availability.ts";
 import { fileProfile, seatbeltProfile } from "./profile.ts";
 import { readRecord, writeRecord } from "./record.ts";

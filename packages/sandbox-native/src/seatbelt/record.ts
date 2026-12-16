@@ -3,9 +3,9 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Schema from "effect/Schema";
 
-import { collectText, exitCodeOf } from "../sandbox/exitStatus.ts";
-import { RecordJson, RecordNotWritten } from "../sandbox/record.ts";
-import type { SandboxRecord } from "../sandbox/record.ts";
+import { collectText, exitCodeOf } from "../platform/exitStatus.ts";
+import { RecordJson, RecordNotWritten } from "../platform/record.ts";
+import type { SandboxRecord } from "../platform/record.ts";
 
 export const recordAttribute = "tanstack-seatbelt.record";
 

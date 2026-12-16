@@ -11,11 +11,11 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { collectText, exitCodeOf } from "../sandbox/exitStatus.ts";
-import { Platform, startRetries } from "../sandbox/platform.ts";
-import type { Launch, LaunchOf } from "../sandbox/platform.ts";
-import { RulesRefused } from "../sandbox/rules.ts";
-import type { FileProfileInput, ProfileInput } from "../sandbox/rules.ts";
+import { collectText, exitCodeOf } from "../platform/exitStatus.ts";
+import { Platform, startRetries } from "../platform/platform.ts";
+import type { Launch, LaunchOf } from "../platform/platform.ts";
+import { RulesRefused } from "../platform/rules.ts";
+import type { FileProfileInput, ProfileInput } from "../platform/rules.ts";
 import type { Host } from "../sandbox/runtime.ts";
 import {
   appArmorRestriction,
@@ -46,6 +46,15 @@ const hostPath = Config.String("PATH").pipe(
   Config.withDefault(""),
   Effect.orElseSucceed(() => "")
 );
+
+const identityOf = ({ birthtime, dev, ino }: FileSystem.File.Info) => {
+  const born = Option.match(birthtime, {
+    onNone: () => 0,
+    onSome: (time) => time.getTime(),
+  });
+
+  return ino.pipe(Option.map((inode) => [dev, inode, born].join(":")));
+};
 
 const launchCommand = Effect.fnUntraced(function* launchShell(
   rules: ProfileInput,
@@ -238,19 +247,6 @@ export const layer = Layer.effect(
         ],
         stat: ["stat", "-c", "0x%f %s", "--"],
       },
-      identityOf: ({ birthtime, dev, ino }) =>
-        ino.pipe(
-          Option.map((inode) =>
-            [
-              dev,
-              inode,
-              Option.match(birthtime, {
-                onNone: () => 0,
-                onSome: (born) => born.getTime(),
-              }),
-            ].join(":")
-          )
-        ),
       ignoresCase: false,
       listener: onHost(
         Effect.gen(function* socketInState() {
@@ -304,6 +300,7 @@ export const layer = Layer.effect(
         ),
       canStartAgain,
       groupOf,
+      identityOf,
       name,
     });
   })

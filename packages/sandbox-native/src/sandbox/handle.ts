@@ -17,9 +17,14 @@ import type * as ChildProcess from "effect/process/ChildProcess";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { collectText, exitCodeOf, signalWithNumber } from "./exitStatus.ts";
-import { makeSandboxFs, requireExisting } from "./files.ts";
-import type { SandboxConfig } from "./options.ts";
+import {
+  collectText,
+  exitCodeOf,
+  signalWithNumber,
+} from "../platform/exitStatus.ts";
+import type { SandboxConfig } from "../platform/options.ts";
+import { makeSandboxFs, requireExisting } from "../workspace/files.ts";
+import type { OnChange } from "../workspace/watch.ts";
 import { runWith } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
@@ -49,6 +54,23 @@ export const capabilitiesOf = (config: SandboxConfig) =>
     snapshots: false,
     writableStdin: true,
   }) satisfies SandboxCapabilities;
+
+const resultOf = ({
+  ended,
+  handle,
+  stop,
+}: Effect.Success<ReturnType<Sandbox["start"]>>) =>
+  Effect.all(
+    {
+      exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
+      stderr: collectText(handle.stderr),
+      stdout: collectText(handle.stdout),
+    },
+    { concurrency: "unbounded" }
+  ).pipe(
+    Effect.tap(ended),
+    Effect.onInterrupt(() => stop)
+  );
 
 export interface HandleInput {
   readonly config: SandboxConfig;
@@ -89,24 +111,9 @@ export const makeHandle = ({
     ensureLive();
 
     return await run(
-      Effect.gen(function* execCommand() {
-        const { ended, handle, stop } = yield* sandbox.start(command, {
-          ...settingsOf(options),
-          stdin: "ignore",
-        });
-
-        return yield* Effect.all(
-          {
-            exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
-            stderr: collectText(handle.stderr),
-            stdout: collectText(handle.stdout),
-          },
-          { concurrency: "unbounded" }
-        ).pipe(
-          Effect.tap(ended),
-          Effect.onInterrupt(() => stop)
-        );
-      }),
+      sandbox
+        .start(command, { ...settingsOf(options), stdin: "ignore" })
+        .pipe(Effect.flatMap(resultOf)),
       options?.signal
     );
   };
@@ -188,17 +195,17 @@ export const makeHandle = ({
 
     const base = path.replace(/\/$/u, "");
 
+    const report: OnChange = (event) => {
+      onEvent({
+        path: `${base}/${event.path}`,
+        type: event._tag === "Update" ? "change" : "rename",
+      });
+    };
+
     const { stop } = await run(
       sandbox.paths.follow(path).pipe(
         Effect.flatMap(requireExisting(sandbox.file.read, path)),
-        Effect.flatMap((folder) =>
-          sandbox.watch(folder, (event) => {
-            onEvent({
-              path: `${base}/${event.path}`,
-              type: event._tag === "Update" ? "change" : "rename",
-            });
-          })
-        )
+        Effect.flatMap((folder) => sandbox.watch(folder, report))
       )
     );
 

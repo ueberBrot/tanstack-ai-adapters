@@ -82,4 +82,4 @@ export class Platform extends Context.Service<
       onReady: () => void
     ) => Stream.Stream<FileSystem.WatchEvent, PlatformError | RulesRefused>;
   }
->()("@ueberbrot/tanstack-ai-sandbox-native/sandbox/Platform") {}
+>()("@ueberbrot/tanstack-ai-sandbox-native/platform/Platform") {}

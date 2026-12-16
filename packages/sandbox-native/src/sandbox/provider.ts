@@ -10,14 +10,14 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
 import { SharedProxy } from "../net/sharedProxy.ts";
-import { pinnedBaseFolder } from "./baseFolder.ts";
-import type { BaseFolder } from "./baseFolder.ts";
+import type { SandboxConfig } from "../platform/options.ts";
+import { pinnedBaseFolder } from "../workspace/baseFolder.ts";
+import type { BaseFolder } from "../workspace/baseFolder.ts";
 import { acceptBridges } from "./bridges.ts";
 import { capabilitiesOf, makeHandle } from "./handle.ts";
 import { oneAtATime } from "./locks.ts";
-import type { SandboxConfig } from "./options.ts";
 import { startRuntime } from "./runtime.ts";
-import type { PlatformLayer } from "./runtime.ts";
+import type { PlatformLayer, Runtime } from "./runtime.ts";
 import {
   isResumable,
   makeSandbox,
@@ -77,170 +77,193 @@ interface Live {
   readonly sandbox: Sandbox;
 }
 
+interface Shared {
+  readonly base: BaseFolder;
+  readonly config: SandboxConfig;
+  readonly live: Map<string, Live>;
+  readonly named: Map<string, string>;
+  readonly provider: string;
+  readonly run: ReturnType<typeof startRuntime>["run"];
+  readonly runtime: Runtime;
+}
+
+const closeThenRemove = Effect.fnUntraced(function* closeThenRemoveFolders(
+  { base, config, live, named }: Shared,
+  id: string
+) {
+  const entry = live.get(id);
+
+  if (entry !== undefined) {
+    live.set(id, { ...entry, closed: true });
+
+    yield* entry.sandbox.close;
+  }
+
+  yield* removeSandbox(
+    config,
+    base,
+    Option.map(Option.fromUndefinedOr(entry), ({ sandbox }) => sandbox.record),
+    id
+  );
+
+  live.delete(id);
+
+  if (entry?.name !== undefined && named.get(entry.name) === id) {
+    named.delete(entry.name);
+  }
+}, Effect.uninterruptible);
+
+const destroyRoot = (shared: Shared, id: string) =>
+  oneAtATime(id, closeThenRemove(shared, id));
+
+const destroyOwn = (shared: Shared, sandbox: Sandbox) => {
+  let earlier: Exit.Exit<
+    void,
+    Effect.Error<ReturnType<typeof closeThenRemove>>
+  > = Exit.void;
+
+  const remember = (exit: typeof earlier) =>
+    Effect.sync(() => {
+      earlier = exit;
+    });
+
+  return oneAtATime(
+    sandbox.root,
+    Effect.suspend(() => {
+      const held = shared.live.get(sandbox.root)?.sandbox;
+
+      if (held === sandbox) {
+        return Effect.onExit(closeThenRemove(shared, sandbox.root), remember);
+      }
+
+      return held === undefined ? Effect.void : earlier;
+    })
+  );
+};
+
+const isOpen = ({ live }: Shared, sandbox: Sandbox) => {
+  const entry = live.get(sandbox.root);
+
+  return entry?.sandbox === sandbox && !entry.closed;
+};
+
+const adopt = (
+  shared: Shared,
+  sandbox: Sandbox,
+  env: Readonly<Record<string, string>>,
+  name: string | undefined
+) => {
+  const { config, live, named, provider, run, runtime } = shared;
+  const destroy = destroyOwn(shared, sandbox);
+
+  const handle = makeHandle({
+    createEnv: env,
+    destroy: async () => {
+      await run(destroy);
+    },
+    isLive: () => isOpen(shared, sandbox),
+    config,
+    provider,
+    runtime,
+    sandbox,
+  });
+
+  acceptBridges(handle, sandbox.bridgePorts);
+
+  live.set(sandbox.root, { closed: false, handle, name, sandbox });
+
+  if (name !== undefined) {
+    named.set(name, sandbox.root);
+  }
+
+  return handle;
+};
+
+const createNew = (
+  shared: Shared,
+  input: SandboxCreateInput,
+  name: string | undefined
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    restore(
+      createSandbox(shared.provider, shared.config, shared.base, input)
+    ).pipe(
+      Effect.map((sandbox) => adopt(shared, sandbox, input.env ?? {}, name))
+    )
+  );
+
+const replace = Effect.fnUntraced(function* destroyThenCreate(
+  shared: Shared,
+  name: string,
+  input: SandboxCreateInput
+) {
+  const previous = shared.named.get(name);
+
+  if (previous !== undefined) {
+    yield* destroyRoot(shared, previous);
+
+    shared.named.delete(name);
+  }
+
+  return yield* createNew(shared, input, name);
+});
+
+const reopen = (shared: Shared, id: string) =>
+  Effect.uninterruptibleMask((restore) =>
+    restore(reopenSandbox(shared.config, shared.base, id)).pipe(
+      Effect.map(
+        Option.map((sandbox) => adopt(shared, sandbox, {}, undefined))
+      ),
+      Effect.map(Option.getOrNull)
+    )
+  );
+
+const resumeRoot = Effect.fnUntraced(function* reopenOrCheckHeld(
+  shared: Shared,
+  id: string
+) {
+  const entry = shared.live.get(id);
+
+  if (entry === undefined || entry.closed) {
+    return yield* reopen(shared, id);
+  }
+
+  return (yield* isResumable(shared.config, shared.base, id))
+    ? entry.handle
+    : null;
+});
+
 export const makeProvider = (
   provider: string,
   platform: PlatformLayer,
   config: SandboxConfig
 ) => {
-  const base = pinnedBaseFolder(config);
-
   const { run, runtime } = startRuntime(platform);
-  const live = new Map<string, Live>();
-  const named = new Map<string, string>();
 
-  const closeThenRemove = (id: string) =>
-    Effect.uninterruptible(
-      Effect.gen(function* closeThenRemoveFolders() {
-        const entry = live.get(id);
-
-        if (entry !== undefined) {
-          live.set(id, { ...entry, closed: true });
-
-          yield* entry.sandbox.close;
-        }
-
-        yield* removeSandbox(
-          config,
-          base,
-          Option.map(
-            Option.fromUndefinedOr(entry),
-            ({ sandbox }) => sandbox.record
-          ),
-          id
-        );
-
-        live.delete(id);
-
-        if (entry?.name !== undefined && named.get(entry.name) === id) {
-          named.delete(entry.name);
-        }
-      })
-    );
-
-  const destroyRoot = (id: string) => oneAtATime(id, closeThenRemove(id));
-
-  const destroyOwn = (sandbox: Sandbox) => {
-    let earlier: Exit.Exit<
-      void,
-      Effect.Error<ReturnType<typeof closeThenRemove>>
-    > = Exit.void;
-
-    const remember = (exit: typeof earlier) =>
-      Effect.sync(() => {
-        earlier = exit;
-      });
-
-    return oneAtATime(
-      sandbox.root,
-      Effect.suspend(() => {
-        const held = live.get(sandbox.root)?.sandbox;
-
-        if (held === sandbox) {
-          return Effect.onExit(closeThenRemove(sandbox.root), remember);
-        }
-
-        return held === undefined ? Effect.void : earlier;
-      })
-    );
+  const shared: Shared = {
+    base: pinnedBaseFolder(config),
+    live: new Map(),
+    named: new Map(),
+    config,
+    provider,
+    run,
+    runtime,
   };
-
-  const adopt = (
-    sandbox: Sandbox,
-    env: Readonly<Record<string, string>>,
-    name: string | undefined
-  ) =>
-    Effect.sync(() => {
-      const destroy = destroyOwn(sandbox);
-
-      const handle = makeHandle({
-        createEnv: env,
-        destroy: async () => {
-          await run(destroy);
-        },
-        isLive: () => {
-          const entry = live.get(sandbox.root);
-
-          return entry?.sandbox === sandbox && !entry.closed;
-        },
-        config,
-        provider,
-        runtime,
-        sandbox,
-      });
-
-      acceptBridges(handle, sandbox.bridgePorts);
-
-      live.set(sandbox.root, { closed: false, handle, name, sandbox });
-
-      if (name !== undefined) {
-        named.set(name, sandbox.root);
-      }
-
-      return handle;
-    });
-
-  const createNew = (input: SandboxCreateInput, name: string | undefined) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.flatMap(
-        restore(createSandbox(provider, config, base, input)),
-        (sandbox) => adopt(sandbox, input.env ?? {}, name)
-      )
-    );
-
-  const replace = (name: string, input: SandboxCreateInput) =>
-    oneAtATime(
-      `name ${name}`,
-      Effect.gen(function* destroyThenCreate() {
-        const previous = named.get(name);
-
-        if (previous !== undefined) {
-          yield* destroyRoot(previous);
-
-          named.delete(name);
-        }
-
-        return yield* createNew(input, name);
-      })
-    );
-
-  const reopen = (id: string) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.flatMap(
-        restore(reopenSandbox(config, base, id)),
-        Option.match({
-          onNone: () => Effect.succeed(null),
-          onSome: (sandbox) => adopt(sandbox, {}, undefined),
-        })
-      )
-    );
-
-  const resumeRoot = (id: string) =>
-    oneAtATime(
-      id,
-      Effect.gen(function* reopenOrCheckHeld() {
-        const entry = live.get(id);
-
-        if (entry === undefined || entry.closed) {
-          return yield* reopen(id);
-        }
-
-        return (yield* isResumable(config, base, id)) ? entry.handle : null;
-      })
-    );
 
   return {
     capabilities: () => capabilitiesOf(config),
     create: async (input) =>
       await run(
         input.id === undefined
-          ? createNew(input, undefined)
-          : replace(input.id, input),
+          ? createNew(shared, input, undefined)
+          : oneAtATime(`name ${input.id}`, replace(shared, input.id, input)),
         input.signal
       ),
     destroy: async ({ id, signal }) => {
-      await run(destroyRoot(id), signal);
+      await run(destroyRoot(shared, id), signal);
     },
     name: provider,
-    resume: async ({ id, signal }) => await run(resumeRoot(id), signal),
+    resume: async ({ id, signal }) =>
+      await run(oneAtATime(id, resumeRoot(shared, id)), signal),
   } satisfies SandboxProvider;
 };

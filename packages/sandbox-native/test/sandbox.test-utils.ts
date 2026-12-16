@@ -21,7 +21,7 @@ import * as Socket from "effect/socket/Socket";
 
 import { readHead, untilClosed } from "../src/net/stream.ts";
 import type { Pull } from "../src/net/stream.ts";
-import type { Platform } from "../src/sandbox/platform.ts";
+import type { Platform } from "../src/platform/platform.ts";
 import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
 
