@@ -1082,6 +1082,30 @@ model rules_at_start {
     expect = invariant(State::sandboxes_written_only_by_their_own_commands);
 }
 
+// What still holds under Bubblewrap: everything but the one invariant that rules_at_start breaks.
+// One host keeps the model small.
+model rules_at_start_otherwise {
+    ..provider;
+    type Host = {h1};
+    const RULES_AT_START = true;
+    invariants = [
+        State::proxy_up_while_commands_run,
+        State::proxy_up_while_live,
+        State::destroyed_runs_nothing,
+        State::reaches_only_its_allow_list,
+        State::no_real_secret_in_env,
+        State::real_secret_only_to_its_hosts,
+        State::rights_only_from_its_creator,
+        State::denied_paths_unchanged,
+        State::refuses_only_a_moved_base,
+        State::no_host_program_reached,
+    ];
+    symmetry = [
+        Box,
+        Prov,
+    ];
+}
+
 // Commands replace the baseDir of other providers with links, and the user puts them back.
 model base_folders {
     ..provider;

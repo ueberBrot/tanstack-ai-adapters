@@ -98,6 +98,9 @@ const KEEP_RECORD: Bool;
 // destroy() removes the record before the sandbox folder, so when it cannot remove the folder, no
 // later destroy() knows the sandbox. True only in a bug model.
 const RECORD_BEFORE_FOLDER: Bool;
+// A destroy() of a sandbox whose folder is gone resolves without a look at its record, so a record
+// that an earlier destroy() could not remove stays for ever. True only in a bug model.
+const FORGET_RECORD: Bool;
 
 type Mount =
     | Clone
@@ -145,6 +148,10 @@ struct Life {
     folder: Map<Box, Folder>,
     // The record that lies outside the sandbox folder is there.
     record_file: Map<Box, Bool>,
+    // That record cannot be removed, such as one in a folder that became read-only.
+    record_stuck: Map<Box, Bool>,
+    // The last destroy() of the sandbox removed its folder and rejected because of that record.
+    record_left: Map<Box, Bool>,
     workspace: Map<Box, Workspace>,
     // dir holds the very folder that the sandbox's record names.
     same_dir: Map<Box, Bool>,
@@ -210,6 +217,8 @@ impl Life {
             options,
             folder: {b -> Unused for b: Box},
             record_file: {b -> false for b: Box},
+            record_stuck: {b -> false for b: Box},
+            record_left: {b -> false for b: Box},
             workspace: {b -> NoFiles for b: Box},
             same_dir: {b -> false for b: Box},
             reused: {d -> false for d: Dir},
@@ -316,6 +325,27 @@ impl Life {
         }
     }
 
+    // destroy() can remove the sandbox folder, or finds it gone, but cannot remove the record that
+    // lies outside it.
+    fn record_blocked(self, b: Box) -> Bool {
+        self.record_stuck[b]
+        && match self.folder[b] {
+            Recorded(r) => r.remove || r.mount != Clone,
+            Unused => false,
+            Bare => false,
+            Gone => true,
+        }
+    }
+
+    // A destroy() that finds the sandbox folder gone removes the record that is left.
+    fn remove_left(self, b: Box) -> Life {
+        Life {
+            ..self,
+            record_file: self.record_file.update(b, self.record_file[b] && FORGET_RECORD),
+            record_left: self.record_left.update(b, false),
+        }
+    }
+
     // What destroy() removes under `r`: the sandbox folder, and with removeOnDestroy the
     // workspace too. Without removeOnDestroy a clone keeps its folder and workspace. Only with
     // `whole` does it remove dir, which lies outside the sandbox folder.
@@ -418,6 +448,24 @@ impl Life {
 
     fn fail_folders(self, p: Prov, b: Box, r: Rec) -> Life {
         self.fail_removal(b, r, self.agrees(p, r) && self.intact(b, r))
+    }
+
+    // A destroy() by provider `p` that rejects. When the folders can go, it stops at the record.
+    fn fail_at(self, p: Prov, b: Box) -> Life {
+        match self.folder[b] {
+            Recorded(r) => if self.blocked(p, b) {
+                self.fail_folders(p, b, r)
+            } else {
+                Life {
+                    ..self.destroy_folders(p, b, r),
+                    record_file: self.record_file,
+                    record_left: self.record_left.update(b, true),
+                }
+            },
+            Unused => self,
+            Bare => self,
+            Gone => self,
+        }
     }
 
     // A destroy() that removed the sandbox's folders frees the create() id that named it.
@@ -530,13 +578,13 @@ impl Life {
     action drop_owner(self, p: Prov) -> Life {
         require let Some(b) = self.owner[p];
         require self.slot[p][b] == Free || self.slot[p][b] == Live(self.options[p]);
-        require !self.blocked(p, b);
+        require !self.blocked(p, b) && !self.record_blocked(b);
         let next = self.close_held(p, b).with_slot(p, b, Free).forget_owner(p, b);
         match self.folder[b] {
             Recorded(r) => next.destroy_folders(p, b, r),
             Unused => next,
             Bare => next,
-            Gone => next,
+            Gone => next.remove_left(b),
         }
     }
 
@@ -545,9 +593,8 @@ impl Life {
     action fail_drop_owner(self, p: Prov) -> Life {
         require let Some(b) = self.owner[p];
         require self.slot[p][b] == Free || self.slot[p][b] == Live(self.options[p]);
-        require self.blocked(p, b);
-        require let Recorded(r) = self.folder[b];
-        self.close_held(p, b).with_slot(p, b, Free).fail_folders(p, b, r)
+        require self.blocked(p, b) || self.record_blocked(b);
+        self.close_held(p, b).with_slot(p, b, Free).fail_at(p, b)
     }
 
     // resume() reads the record of a sandbox that this process does not hold.
@@ -639,7 +686,7 @@ impl Life {
 
     action finish_destroy(self, p: Prov, b: Box) -> Life {
         require let Closing(r) = self.slot[p][b];
-        require !self.blocked(p, b);
+        require !self.blocked(p, b) && !self.record_blocked(b);
         let next = self.with_slot(p, b, Free).forget_owner(p, b);
         if CACHE_FAILURE && self.failed[b] {
             Life {
@@ -651,7 +698,7 @@ impl Life {
                 Recorded(_rec) => next.destroy_folders(p, b, r),
                 Unused => next,
                 Bare => next,
-                Gone => next,
+                Gone => next.remove_left(b),
             }
         }
     }
@@ -661,7 +708,7 @@ impl Life {
     // it, so it leaves the copy, and the sandbox folder is gone from the path.
     action destroy_restored(self, p: Prov, b: Box) -> Life {
         require let Closing(r) = self.slot[p][b];
-        require !self.blocked(p, b);
+        require !self.blocked(p, b) && !self.record_blocked(b);
         require let Recorded(rec) = self.folder[b];
         require let Direct(_d) = rec.mount;
         require rec.remove && self.agrees(p, rec) && self.intact(b, rec);
@@ -672,12 +719,12 @@ impl Life {
         }
     }
 
-    // destroy() of a handle fails on a file it cannot remove. The handle stays closed, and a
-    // later destroy() tries again.
+    // destroy() of a handle fails on a file or a record it cannot remove. The handle stays closed,
+    // and a later destroy() tries again.
     action fail_destroy(self, p: Prov, b: Box) -> Life {
-        require let Closing(r) = self.slot[p][b];
-        require self.blocked(p, b);
-        let failed = self.with_slot(p, b, Free).fail_folders(p, b, r);
+        require let Closing(_r) = self.slot[p][b];
+        require self.blocked(p, b) || self.record_blocked(b);
+        let failed = self.with_slot(p, b, Free).fail_at(p, b);
         Life {
             ..failed,
             #old_failed: self.#old_failed.update(b, REPLAY_FAILURE),
@@ -685,13 +732,14 @@ impl Life {
     }
 
     // destroy() of an old handle once a destroy() removed the sandbox's folders. It resolves,
-    // also when its earlier destroy() failed.
+    // also when its earlier destroy() failed, and removes a record that is left.
     action destroy_removed_handle(self, p: Prov, b: Box) -> Life {
         require self.old[b];
         require self.slot[p][b] == Free;
         require self.folder[b] == Gone;
+        require !self.record_blocked(b);
         Life {
-            ..self,
+            ..self.remove_left(b),
             #replayed_failure: self.#replayed_failure || self.#old_failed[b],
         }
     }
@@ -702,7 +750,7 @@ impl Life {
     action destroy_by_id(self, p: Prov, b: Box) -> Life {
         require self.slot[p][b] == Free || HAND_BACK_CLOSING && self.slot[p][b] != Creating;
         require self.known(b);
-        require !self.blocked(p, b);
+        require !self.blocked(p, b) && !self.record_blocked(b);
         require let Recorded(r) = self.folder[b];
         if CACHE_FAILURE && self.failed[b] {
             Life {
@@ -720,9 +768,17 @@ impl Life {
     action fail_destroy_by_id(self, p: Prov, b: Box) -> Life {
         require self.slot[p][b] == Free;
         require self.known(b);
-        require self.blocked(p, b);
-        require let Recorded(r) = self.folder[b];
-        self.fail_folders(p, b, r)
+        require self.blocked(p, b) || self.record_blocked(b);
+        self.fail_at(p, b)
+    }
+
+    // provider.destroy() of an id whose folder is gone removes the record that an earlier destroy()
+    // left, also in another provider.
+    action remove_left_record(self, p: Prov, b: Box) -> Life {
+        require self.slot[p][b] == Free;
+        require self.record_left[b];
+        require !self.record_blocked(b);
+        self.remove_left(b)
     }
 
     // The user moves a clone workspace out of its sandbox folder.
@@ -783,6 +839,24 @@ impl Life {
         Life {
             ..self,
             stuck: self.stuck.update(b, false),
+        }
+    }
+
+    // The user makes the record of the sandbox impossible to remove.
+    action stick_record(self, b: Box) -> Life {
+        require self.known(b);
+        require let Recorded(_r) = self.folder[b];
+        Life {
+            ..self,
+            record_stuck: self.record_stuck.update(b, true),
+        }
+    }
+
+    action unstick_record(self, b: Box) -> Life {
+        require self.record_stuck[b];
+        Life {
+            ..self,
+            record_stuck: self.record_stuck.update(b, false),
         }
     }
 
@@ -871,6 +945,8 @@ impl Life {
                 self.move_workspace(b),
                 self.stick(b),
                 self.unstick(b),
+                self.stick_record(b),
+                self.unstick_record(b),
                 self.link_file(b),
             },
             any p: Prov,
@@ -895,6 +971,7 @@ impl Life {
                 self.fail_destroy(p, b),
                 self.destroy_by_id(p, b),
                 self.fail_destroy_by_id(p, b),
+                self.remove_left_record(p, b),
                 self.lock(p, b),
                 self.aborted_destroy(p, b),
                 self.aborted_resume(p, b),
@@ -930,7 +1007,8 @@ impl Life {
         }
     }
 
-    // The record outside the sandbox folder is there exactly as long as the sandbox. A record
+    // The record outside the sandbox folder is there exactly as long as the sandbox, and longer only
+    // while the last destroy() rejected because it could not remove the record. Any other record
     // without its folder would stay for ever, and a folder without its record could never be
     // resumed or destroyed.
     fn record_lives_with_its_folder(self) -> Bool {
@@ -939,7 +1017,7 @@ impl Life {
                 Recorded(_r) => true,
                 Unused => false,
                 Bare => false,
-                Gone => false,
+                Gone => self.record_left[b],
             }
         }
     }
@@ -1047,6 +1125,7 @@ model folders {
     const BASE_IN_DIR = false;
     const KEEP_RECORD = false;
     const RECORD_BEFORE_FOLDER = false;
+    const FORGET_RECORD = false;
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -1236,5 +1315,13 @@ model keep_record {
 model record_before_folder {
     ..folders;
     const RECORD_BEFORE_FOLDER = true;
+    expect = invariant(Life::record_lives_with_its_folder);
+}
+
+// destroy() removes the sandbox folder but not its record, and rejects. A later destroy() finds no
+// folder, resolves, and leaves the record.
+model forget_record {
+    ..folders;
+    const FORGET_RECORD = true;
     expect = invariant(Life::record_lives_with_its_folder);
 }

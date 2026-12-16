@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Match from "effect/Match";
@@ -14,6 +15,7 @@ import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { folderIdentity } from "../../src/sandbox/folders.ts";
+import { state } from "../native.test-utils.ts";
 import {
   isLinux,
   isSupported,
@@ -73,6 +75,8 @@ const Op = Schema.Union([
   Schema.TaggedStruct("lock", { b: BoxName, p: ProvName }),
   Schema.TaggedStruct("stick", { b: BoxName }),
   Schema.TaggedStruct("unstick", { b: BoxName }),
+  Schema.TaggedStruct("stickRecord", { b: BoxName }),
+  Schema.TaggedStruct("unstickRecord", { b: BoxName }),
   Schema.TaggedStruct("stickDir", {}),
   Schema.TaggedStruct("unstickDir", {}),
   Schema.TaggedStruct("linkFile", { b: BoxName }),
@@ -87,6 +91,7 @@ const RecordOnDisk = Schema.fromJsonString(
   Schema.Struct({
     mount: Schema.Literals(["Clone", "Direct"]),
     removeOnDestroy: Schema.Boolean,
+    root: Schema.String,
     rootFolder: Schema.String,
     workspace: Schema.String,
     workspaceFolder: Schema.String,
@@ -133,6 +138,34 @@ const recordedAt = async (id: string) =>
       Option.some(Schema.decodeUnknownSync(RecordOnDisk)(text.trim()))
     )
     .catch(() => Option.none<Recorded>());
+
+const recordFileOf = (id: string) =>
+  `${state}/${id.slice(id.lastIndexOf("/") + 1)}.json`;
+
+const rootsRecordedIn = async (base: string) =>
+  await onHost(
+    Effect.gen(function* listRecords() {
+      const fs = yield* FileSystem.FileSystem;
+      const names = yield* fs.readDirectory(state);
+
+      const records = yield* Effect.all(
+        names
+          .filter((name) => name.endsWith(".json"))
+          .map((name) =>
+            fs
+              .readFileString(`${state}/${name}`)
+              .pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(RecordOnDisk)),
+                Effect.option
+              )
+          )
+      );
+
+      return Arr.getSomes(records)
+        .map((record) => record.root)
+        .filter((recorded) => recorded.startsWith(`${base}/`));
+    })
+  );
 
 const signalFor = (abort: typeof Abort.Type) => {
   if (abort === "before") {
@@ -258,6 +291,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   const owners = new Map<Prov, Box>();
   const moved = new Set<Box>();
   const stuck = new Set<Box>();
+  const stuckRecords = new Set<Box>();
   const opened: SandboxHandle[] = [];
 
   let replaced = 0;
@@ -369,22 +403,31 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       })
     );
 
-  const strays = async () =>
-    await onHost(
+  const strays = async () => {
+    const base = `${root}/boxes`;
+    const known = new Set(ids.values());
+
+    const folders = await onHost(
       Effect.gen(function* listBase() {
         const fs = yield* FileSystem.FileSystem;
-        const base = `${root}/boxes`;
-        const known = new Set(ids.values());
 
         const names = (yield* fs.exists(base))
           ? yield* fs.readDirectory(base)
           : [];
 
-        return names
-          .map((name) => `${base}/${name}`)
-          .filter((path) => !known.has(path));
+        return names.map((name) => `${base}/${name}`);
       })
     );
+
+    const recordedRoots = isLinux ? await rootsRecordedIn(base) : [];
+
+    return [...new Set([...folders, ...recordedRoots])].filter(
+      (path) => !known.has(path)
+    );
+  };
+
+  const hasRecordFile = async (b: Box) =>
+    isLinux && (await exists(recordFileOf(ids.get(b) ?? "")));
 
   const saw = async () => {
     const seen = new Map<string, unknown>([
@@ -399,10 +442,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         seen.set(`workspace[${b}]`, await workspaceOf(b));
 
         if (isLinux) {
-          seen.set(
-            `record_file[${b}]`,
-            Option.isSome(await recordedAt(ids.get(b) ?? ""))
-          );
+          seen.set(`record_file[${b}]`, await hasRecordFile(b));
         }
       })
     );
@@ -517,7 +557,18 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     return true;
   };
 
+  const cannotRemoveRecord = async (b: Box) =>
+    stuckRecords.has(b) &&
+    Option.exists(
+      await recordOfBox(b),
+      ({ mount, removeOnDestroy }) => mount === "Direct" || removeOnDestroy
+    );
+
   const cannotRemove = async (p: Prov, b: Box) => {
+    if (await cannotRemoveRecord(b)) {
+      return true;
+    }
+
     if (!(await recorded(b))) {
       return false;
     }
@@ -531,12 +582,27 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   };
 
   const snapshot = async (b: Box) =>
-    JSON.stringify([await folderOf(b), await workspaceOf(b), await dirOf()]);
+    JSON.stringify([
+      await folderOf(b),
+      await workspaceOf(b),
+      await dirOf(),
+      await hasRecordFile(b),
+    ]);
+
+  const beforeDestroy = async (p: Prov, b: Box) => {
+    const there = await recorded(b);
+
+    return {
+      cannot: await cannotRemove(p, b),
+      left: !there && (await hasRecordFile(b)),
+      there,
+    };
+  };
 
   const destroyById = async (
     p: Prov,
     b: Box,
-    { cannot, there }: { readonly cannot: boolean; readonly there: boolean },
+    { cannot, left, there }: Awaited<ReturnType<typeof beforeDestroy>>,
     call: Promise<void>,
     signal?: AbortSignal
   ) => {
@@ -552,8 +618,10 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
     const acted = !aborted || (await snapshot(b)) !== before;
 
-    if (there && acted) {
-      trace.step(cannot ? "fail_destroy_by_id" : "destroy_by_id", [p, b]);
+    if ((there || left) && acted) {
+      const removal = there ? "destroy_by_id" : "remove_left_record";
+
+      trace.step(cannot ? "fail_destroy_by_id" : removal, [p, b]);
     }
 
     return failed;
@@ -606,6 +674,12 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     const id = ids.get(b) ?? "";
 
     await expect(onWorld(script, [id, root, b])).resolves.toBe(0);
+  };
+
+  const freeRecord = async (b: Box) => {
+    await expect(
+      onWorld(native.unlock('"$1"'), [recordFileOf(ids.get(b) ?? "")])
+    ).resolves.toBe(0);
   };
 
   const perform = Match.type<typeof Op.Type>().pipe(
@@ -794,15 +868,13 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           return;
         }
 
-        const cannot = await cannotRemove(p, b);
+        const before = await beforeDestroy(p, b);
 
         if (handle === undefined) {
-          const there = await recorded(b);
-
           await destroyById(
             p,
             b,
-            { cannot, there },
+            before,
             providers[p].destroy(withSignal({ id }, signal)),
             signal
           );
@@ -813,7 +885,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         await destroyHandle(
           p,
           b,
-          cannot,
+          before.cannot,
           providers[p].destroy(withSignal({ id }, signal)),
           { signal }
         );
@@ -857,7 +929,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         if (
           earlier === undefined ||
           held.has(key(p, b)) ||
-          (await folderOf(b)) !== "Gone"
+          (await folderOf(b)) !== "Gone" ||
+          (await cannotRemoveRecord(b))
         ) {
           return;
         }
@@ -954,10 +1027,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           }),
         ];
 
-        const after = {
-          cannot: await cannotRemove(p, b),
-          there: await recorded(b),
-        };
+        const after = await beforeDestroy(p, b);
 
         outcomes.push(
           ...(await inSequence(
@@ -1121,6 +1191,30 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         trace.step("stick", [b]);
       },
+      stickRecord: async ({ b }) => {
+        if (!isLinux || !(await recorded(b)) || stuckRecords.has(b)) {
+          return;
+        }
+
+        await expect(
+          onWorld(native.lock('"$1"'), [recordFileOf(ids.get(b) ?? "")])
+        ).resolves.toBe(0);
+
+        stuckRecords.add(b);
+
+        trace.step("stick_record", [b]);
+      },
+      unstickRecord: async ({ b }) => {
+        if (!stuckRecords.has(b)) {
+          return;
+        }
+
+        await freeRecord(b);
+
+        stuckRecords.delete(b);
+
+        trace.step("unstick_record", [b]);
+      },
       stickDir: async () => {
         if ((await dirOf()) === "Removed" || stuckDir) {
           return;
@@ -1169,6 +1263,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     close: async () => {
       await onWorld(native.unlock('"$1"'), [root]);
 
+      await Promise.all([...stuckRecords].map(freeRecord));
+
       await Promise.all(
         opened.map(async (handle) => {
           await handle.destroy().catch(() => null);
@@ -1204,9 +1300,22 @@ const runAgainstSpec = async ({ ops, options }: typeof Run.Type) => {
 
 const matches = { kind: "matches" };
 
+const laterRemovals: readonly (typeof Op.Type)[] = [
+  { _tag: "destroyGone", b: "b1", p: "p1" },
+  { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+  { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
+  { _tag: "createNamed", abort: "none", p: "p1" },
+];
+
 const parts = 8;
 
 const runsPerPart = 1;
+
+const onlyWithRecordOutsideTheFolder = [
+  "Life::stick_record",
+  "Life::unstick_record",
+  "Life::remove_left_record",
+];
 
 describe.skipIf(!isSupported)(
   "the folders of sandboxes against spec/sandbox-native-folders.spock",
@@ -1214,11 +1323,14 @@ describe.skipIf(!isSupported)(
     afterAll(() => {
       const { leafActions } = coverage.snapshot();
 
+      const exempt = new Set([
+        "Life::resume_closing",
+        "Life::join_destroy",
+        ...(isLinux ? [] : onlyWithRecordOutsideTheFolder),
+      ]);
+
       coverage.assertCoverage({
-        requireActions: leafActions.filter(
-          (name) =>
-            name !== "Life::resume_closing" && name !== "Life::join_destroy"
-        ),
+        requireActions: leafActions.filter((name) => !exempt.has(name)),
       });
     });
 
@@ -1408,6 +1520,32 @@ describe.skipIf(!isSupported)(
         })
       ).resolves.toStrictEqual(matches);
     });
+
+    it.skipIf(!isLinux)(
+      "rejects every destroy() and create() of the id while the record outside the folder cannot be removed, and removes it later through the handle, the id, another provider and a new create()",
+      async () => {
+        const stuckThenFree = [
+          { _tag: "createNamed", abort: "none", p: "p1" },
+          { _tag: "stickRecord", b: "b1" },
+          { _tag: "destroyWaiters", b: "b1", p: "p1" },
+          { _tag: "createNamed", abort: "none", p: "p1" },
+          { _tag: "resume", abort: "none", b: "b1", p: "p2" },
+          { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
+          { _tag: "unstickRecord", b: "b1" },
+        ] as const;
+
+        const outcomes = await inSequence(
+          laterRemovals.length,
+          async (at) =>
+            await runAgainstSpec({
+              ops: [...stuckThenFree, ...laterRemovals.slice(at, at + 1)],
+              options: { p1: "dir-keep", p2: "clone-remove" },
+            })
+        );
+
+        expect(outcomes).toStrictEqual(laterRemovals.map(() => matches));
+      }
+    );
 
     it("refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, makes nothing there, and makes dir again once destroy() removed it", async () => {
       await expect(

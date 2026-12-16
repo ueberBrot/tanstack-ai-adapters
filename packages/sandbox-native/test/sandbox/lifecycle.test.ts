@@ -68,15 +68,21 @@ const bugModelOnly = [
   "orphan_through",
   "tamper_record",
   "write_denied",
-  "write_other_sandbox",
-  ...(isLinux ? ["leave_group"] : []),
+  ...(isLinux ? ["leave_group"] : ["write_other_sandbox"]),
 ];
+
+const models = [
+  "base_folders",
+  "provider",
+  "rules_at_start",
+  "rules_at_start_otherwise",
+] as const;
 
 const coverage = createCoverageTracker();
 
 const traceOutcome = async (
   trace: Trace,
-  model: "base_folders" | "provider" | "rules_at_start" = "provider"
+  model: (typeof models)[number] = "provider"
 ) => {
   const report = await runSpockTrace(
     {
@@ -1056,6 +1062,10 @@ describe.skipIf(!isSupported)(
               }
             : matches
         );
+
+        await expect(
+          traceOutcome(run.trace, "rules_at_start_otherwise")
+        ).resolves.toStrictEqual(matches);
       } finally {
         await closeUpstreams(upstreams);
 
