@@ -1029,7 +1029,10 @@ model folders {
         Life::record_kept_until_removed,
     ];
     hidden = [Life::write_record];
-    symmetry = [Box];
+    symmetry = [
+        Box,
+        Prov,
+    ];
 }
 
 // A failed create() of a sandbox on an existing dir with removeOnDestroy removes that dir.
