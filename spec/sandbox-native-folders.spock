@@ -2,9 +2,11 @@
 // (packages/sandbox-native), as one host process sees them.
 //
 // A sandbox lives in a folder that create() makes in baseDir. Its workspace is a clone folder
-// in it, or the host folder that dir names. create() writes a record into the sandbox folder:
-// whether the workspace is a clone or dir, which folder that is, and whether destroy() removes
-// it. resume() and destroy() decide from that record and from what is on disk, never from the
+// in it, or the host folder that dir names. create() writes a record of the sandbox: whether
+// the workspace is a clone or dir, which folder that is, and whether destroy() removes it. On
+// macOS the record lies in the sandbox folder and goes with it. On Linux it lies outside, in a
+// folder of the user that no command sees, so every call that removes the sandbox folder must
+// remove the record too. resume() and destroy() decide from that record and from what is on disk, never from the
 // provider's current options: those can only make resume() resolve with null and keep
 // destroy() inside the sandbox folder. The user's files in dir and in a clone workspace must
 // survive every call except a destroy() whose record says removeOnDestroy for that very folder.
@@ -90,6 +92,12 @@ const ONE_IDENTITY_CHECK: Bool;
 // dir, so removing dir removes the sandbox folder and its record too. Every provider whose record
 // says so has such a baseDir. True only in a bug model.
 const BASE_IN_DIR: Bool;
+// A create() that fails leaves the record that it wrote outside the sandbox folder. True only in a
+// bug model.
+const KEEP_RECORD: Bool;
+// destroy() removes the record before the sandbox folder, so when it cannot remove the folder, no
+// later destroy() knows the sandbox. True only in a bug model.
+const RECORD_BEFORE_FOLDER: Bool;
 
 type Mount =
     | Clone
@@ -135,6 +143,8 @@ type Slot =
 struct Life {
     options: Map<Prov, Rec>,
     folder: Map<Box, Folder>,
+    // The record that lies outside the sandbox folder is there.
+    record_file: Map<Box, Bool>,
     workspace: Map<Box, Workspace>,
     // dir holds the very folder that the sandbox's record names.
     same_dir: Map<Box, Bool>,
@@ -199,6 +209,7 @@ impl Life {
         Life {
             options,
             folder: {b -> Unused for b: Box},
+            record_file: {b -> false for b: Box},
             workspace: {b -> NoFiles for b: Box},
             same_dir: {b -> false for b: Box},
             reused: {d -> false for d: Dir},
@@ -343,6 +354,8 @@ impl Life {
                     self.lost_clone.update(b, self.lost_clone[b] || losing && kept_by_record),
                 mode_changed: self.mode_changed || CHMOD_FILES && self.linked[b],
                 folder: if gone { self.folder.update(b, Gone) } else { self.folder },
+                record_file:
+                    if gone { self.record_file.update(b, false) } else { self.record_file },
                 partial: if gone { self.partial.update(b, false) } else { self.partial },
             }
         }
@@ -357,6 +370,12 @@ impl Life {
         let rest = Life {
             ..self.remove(b, r, whole),
             folder: self.folder,
+            record_file:
+                if RECORD_BEFORE_FOLDER {
+                    self.record_file.update(b, false)
+                } else {
+                    self.record_file
+                },
             partial: self.partial,
             left_behind: self.left_behind,
             failed,
@@ -374,6 +393,7 @@ impl Life {
                         } else {
                             self.folder
                         },
+                    record_file: self.record_file.update(b, !(ROOT_BEFORE_DIR || self.in_dir[b])),
                     failed,
                 }
             } else {
@@ -448,6 +468,7 @@ impl Life {
         let next = Life {
             ..self,
             folder: self.folder.update(b, Recorded(r)),
+            record_file: self.record_file.update(b, true),
         };
         match r.mount {
             Clone => Life {
@@ -473,7 +494,7 @@ impl Life {
         }
     }
 
-    // create() fails or its signal aborts. It removes the folder it made.
+    // create() fails or its signal aborts. It removes the folder it made, and the record.
     action fail_create(self, p: Prov, b: Box) -> Life {
         require self.slot[p][b] == Creating;
         let next = Life {
@@ -487,6 +508,7 @@ impl Life {
                 Life {
                     ..next,
                     folder: self.folder.update(b, Gone),
+                    record_file: self.record_file.update(b, KEEP_RECORD),
                     workspace: self.workspace.update(b, NoFiles),
                 }
             },
@@ -908,6 +930,20 @@ impl Life {
         }
     }
 
+    // The record outside the sandbox folder is there exactly as long as the sandbox. A record
+    // without its folder would stay for ever, and a folder without its record could never be
+    // resumed or destroyed.
+    fn record_lives_with_its_folder(self) -> Bool {
+        all b: Box {
+            self.record_file[b] == match self.folder[b] {
+                Recorded(_r) => true,
+                Unused => false,
+                Bare => false,
+                Gone => false,
+            }
+        }
+    }
+
     fn no_recreated_workspace(self) -> Bool {
         all b: Box {
             self.workspace[b] != Recreated
@@ -1009,12 +1045,15 @@ model folders {
     const REPLAY_FAILURE = false;
     const ONE_IDENTITY_CHECK = false;
     const BASE_IN_DIR = false;
+    const KEEP_RECORD = false;
+    const RECORD_BEFORE_FOLDER = false;
     init = Life::init;
     next = Life::next;
     invariants = [
         Life::user_files_kept,
         Life::clone_files_kept,
         Life::no_stray_folder,
+        Life::record_lives_with_its_folder,
         Life::no_recreated_workspace,
         Life::no_dead_handle,
         Life::old_handles_act_on_nothing,
@@ -1183,4 +1222,19 @@ model base_in_dir {
     ..folders;
     const BASE_IN_DIR = true;
     expect = invariant(Life::record_kept_until_removed);
+}
+
+// A create() that fails after it wrote the record outside the sandbox folder leaves that record.
+model keep_record {
+    ..folders;
+    const KEEP_RECORD = true;
+    expect = invariant(Life::record_lives_with_its_folder);
+}
+
+// destroy() removes the record first and then fails on a file in the sandbox folder, so the
+// folder stays and no later destroy() removes it.
+model record_before_folder {
+    ..folders;
+    const RECORD_BEFORE_FOLDER = true;
+    expect = invariant(Life::record_lives_with_its_folder);
 }

@@ -14,7 +14,12 @@ import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { folderIdentity } from "../../src/sandbox/folders.ts";
-import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
@@ -392,6 +397,13 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
         seen.set(`folder[${b}]`, await folderOf(b));
 
         seen.set(`workspace[${b}]`, await workspaceOf(b));
+
+        if (isLinux) {
+          seen.set(
+            `record_file[${b}]`,
+            Option.isSome(await recordedAt(ids.get(b) ?? ""))
+          );
+        }
       })
     );
 

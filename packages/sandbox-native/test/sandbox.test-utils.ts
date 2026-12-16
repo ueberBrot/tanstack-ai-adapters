@@ -118,7 +118,7 @@ export const startUpstream = async (
 
 const plainHttp = "http";
 
-const looseRecord = JSON.stringify({
+export const looseRecord = JSON.stringify({
   network: true,
   workspaceRoot: "/workspace",
   writeWorkspace: true,

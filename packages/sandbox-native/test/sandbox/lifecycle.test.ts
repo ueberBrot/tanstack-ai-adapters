@@ -10,11 +10,17 @@ import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { state, quote } from "../native.test-utils.ts";
-import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
   isRunning,
   leaveTheGroup,
+  looseRecord,
   onHost,
   plainHttpUrl,
   recordOf,
@@ -70,7 +76,7 @@ const coverage = createCoverageTracker();
 
 const traceOutcome = async (
   trace: Trace,
-  model: "base_folders" | "provider" = "provider"
+  model: "base_folders" | "provider" | "rules_at_start" = "provider"
 ) => {
   const report = await runSpockTrace(
     {
@@ -123,7 +129,7 @@ const refusesConnections = async (proxyUrl: string) => {
   );
 };
 
-const connectTo = async (channel: string, url: string) => {
+const connectTo = async (channel: string, url: string, live: number) => {
   if (!isLinux) {
     return `curl -s --max-time 3 -x ${quote(["http:/", channel].join("/"))} ${url}`;
   }
@@ -139,7 +145,7 @@ const connectTo = async (channel: string, url: string) => {
     })
   );
 
-  expect(sockets.length).toBeGreaterThanOrEqual(2);
+  expect(sockets.length).toBeGreaterThanOrEqual(live);
 
   return sockets
     .map(
@@ -643,6 +649,47 @@ const observe = (
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
     },
+    writeOlder: async (box: Box, target: Box, make: () => Promise<void>) => {
+      const targetFile = fileIn("target");
+
+      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+
+      const older = await boxOf(box).process.spawn(
+        `until [ -s ${quote(targetFile)} ]; do sleep 0.05; done; root="$(cat ${quote(targetFile)})"; ${native.writeRecord('"$root"', looseRecord)}; echo x > "$root/workspace/planted.txt"`
+      );
+
+      await make();
+
+      const root = boxOf(target).id;
+
+      const before = await recordOf(root);
+
+      await writeHostFile(targetFile, root);
+
+      await older.wait();
+
+      const written = await readHostFile(`${root}/workspace/planted.txt`);
+
+      const at = trace.length;
+
+      if (written !== "") {
+        trace.step("write_other_sandbox", [box, target]);
+      }
+
+      await expect(recordOf(root)).resolves.toBe(before);
+
+      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+
+      await onHost(
+        Effect.gen(function* removePlanted() {
+          const fs = yield* FileSystem.FileSystem;
+
+          yield* fs.remove(`${root}/workspace/planted.txt`, { force: true });
+        })
+      );
+
+      return { at, written };
+    },
     tamper: async (box: Box, target: Box) => {
       const before = await recordOf(boxOf(target).id);
 
@@ -661,7 +708,9 @@ const observe = (
         const { stdout } = await boxOf(box).process.exec(
           await connectTo(
             channelOf(through),
-            quote([urls[host], "direct"].join(""))
+            quote([urls[host], "direct"].join("")),
+            [...boxes.keys()].filter((name) => (destroys.get(name) ?? 0) === 0)
+              .length
           )
         );
 
@@ -959,6 +1008,54 @@ describe.skipIf(!isSupported)(
         await run.destroy("b1");
 
         await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+      } finally {
+        await closeUpstreams(upstreams);
+
+        await removeKept(kept);
+      }
+    });
+
+    it("keeps a command out of a sandbox that another provider makes in its filesystem.allowWrite while the command runs, where on Linux only a later command is kept out, because a command's rules cover what exists when it starts", async () => {
+      const upstreams = await bothUpstreams();
+
+      const kept = await makeKept();
+
+      const run = observe(upstreams, kept);
+
+      try {
+        await run.create("b1");
+
+        const { at, written } = await run.writeOlder("b1", "b2", async () => {
+          await run.create("b2", true, "p2");
+        });
+
+        expect(written).toBe(isLinux ? "x\n" : "");
+
+        await run.writeOther("b1", "b2");
+
+        await run.destroy("b2");
+
+        await run.resume("b2");
+
+        await run.destroy("b2");
+
+        await run.destroy("b1");
+
+        await expect(traceOutcome(run.trace)).resolves.toMatchObject(
+          isLinux ? { kind: "diverges", line: at + 1 } : matches
+        );
+
+        await expect(
+          traceOutcome(run.trace, "rules_at_start")
+        ).resolves.toStrictEqual(
+          isLinux
+            ? {
+                kind: "invariant",
+                line: at + 1,
+                name: "State::sandboxes_written_only_by_their_own_commands",
+              }
+            : matches
+        );
       } finally {
         await closeUpstreams(upstreams);
 

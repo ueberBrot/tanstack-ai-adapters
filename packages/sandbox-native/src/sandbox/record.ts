@@ -168,9 +168,9 @@ const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
 }: SandboxRecord) {
   if (isSameFolder(yield* folderIdentity(root), rootFolder)) {
     yield* removeFolders([root]);
-
-    yield* (yield* Platform).record.remove(root);
   }
+
+  yield* (yield* Platform).record.remove(root);
 });
 
 export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
