@@ -13,6 +13,11 @@ const invalid = [
   { code: "values.forEach(run);", name: "forEach of an array" },
   { code: "values?.forEach(run);", name: "an optional call" },
   { code: 'values["forEach"](run);', name: "a computed name" },
+  { code: "(values.forEach!)(run);", name: "a call behind a type assertion" },
+  {
+    code: "Array.prototype.forEach.call(values, run);",
+    name: "forEach through call()",
+  },
   {
     code: "[1, 2].map(double).forEach(run);",
     name: "forEach at the end of a chain",

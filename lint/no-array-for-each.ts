@@ -25,17 +25,13 @@ const create = (context: Context) => {
     }
   };
 
-  const check = ({ callee }: ESTree.CallExpression) => {
-    if (
-      callee.type === "MemberExpression" &&
-      isForEach(callee) &&
-      !effect.has(callee.object)
-    ) {
-      context.report({ messageId: "forEach", node: callee.property });
+  const check = (member: ESTree.MemberExpression) => {
+    if (isForEach(member) && !effect.has(member.object)) {
+      context.report({ messageId: "forEach", node: member.property });
     }
   };
 
-  return { CallExpression: check, Program: findEffect };
+  return { MemberExpression: check, Program: findEffect };
 };
 
 export default defineRule({
