@@ -6,6 +6,7 @@ const reasonPhrases = {
   408: "Request Timeout",
   431: "Request Header Fields Too Large",
   502: "Bad Gateway",
+  504: "Gateway Timeout",
 } as const;
 
 export type RefusalStatus = keyof typeof reasonPhrases;

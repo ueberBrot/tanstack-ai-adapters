@@ -35,6 +35,7 @@ import {
 import type { BytePull } from "./stream.ts";
 
 export interface Limits {
+  readonly answerTimeout: Duration.Input;
   readonly connectTimeout: Duration.Input;
   readonly headTimeout: Duration.Input;
   readonly maxHeadBytes: number;
@@ -299,7 +300,8 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
   pull: BytePull,
   upstream: Socket.Socket,
   request: ForwardRequest,
-  rest: Uint8Array
+  rest: Uint8Array,
+  { answerTimeout }: Limits
 ) {
   const writer = yield* upstream.writer;
 
@@ -309,7 +311,12 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
 
   yield* discardAll(pull);
 
-  return yield* Effect.never;
+  yield* Effect.sleep(answerTimeout);
+
+  return yield* new Refusal({
+    reason: `${formatAuthority(request.destination)} did not answer within ${Duration.format(Duration.fromInputUnsafe(answerTimeout))} after the client closed its side`,
+    status: 504,
+  });
 });
 
 const handle = Effect.fnUntraced(function* handle(
@@ -343,7 +350,7 @@ const handle = Effect.fnUntraced(function* handle(
 
   const answered = yield* Ref.make(false);
 
-  yield* sendRequest(pull, upstream.socket, request, rest).pipe(
+  yield* sendRequest(pull, upstream.socket, request, rest, context.limits).pipe(
     Effect.scoped,
     Effect.catchTag("Refusal", (refusal) =>
       Effect.flatMap(Ref.get(answered), (final) =>

@@ -376,6 +376,60 @@ describe("shared proxy", () => {
     );
   });
 
+  it("ends a request whose client closed its side when the destination does not answer in time", async () => {
+    const { closed, received } = await run(
+      Effect.gen(function* leaveBeforeAnswer() {
+        const upstream = yield* recordingServer("");
+
+        const proxy = yield* makeSharedProxy({
+          limits: { answerTimeout: "100 millis" },
+        });
+
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const client = yield* openClient(channel.address);
+
+        yield* client.sendAndEnd(
+          `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
+        );
+
+        return {
+          closed: yield* Effect.timeoutOption(upstream.received, "2 seconds"),
+          received: yield* client.readAll,
+        };
+      })
+    );
+
+    expect(closed.pipe(Option.isSome)).toBeTruthy();
+    expect(received).toMatch(/^HTTP\/1\.1 504 Gateway Timeout\r\n/u);
+  });
+
+  it("waits longer than that for an answer while the client stays", async () => {
+    const received = await run(
+      Effect.gen(function* answerLate() {
+        const upstream = yield* recordingServer("HTTP/1.1 200 OK\r\n\r\nlate");
+
+        const proxy = yield* makeSharedProxy({
+          limits: { answerTimeout: "50 millis" },
+        });
+
+        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+        const client = yield* openClient(channel.address);
+
+        yield* client.send(
+          `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
+        );
+
+        yield* Effect.sleep("300 millis");
+
+        yield* upstream.answer;
+
+        return yield* client.readAll;
+      })
+    );
+
+    expect(received).toMatch(/^HTTP\/1\.1 200 OK\r\n[\s\S]*late$/u);
+  });
+
   it("answers 408 to a client that never finishes its request head", async () => {
     const status = await run(
       Effect.gen(function* timeOutSlowClient() {
