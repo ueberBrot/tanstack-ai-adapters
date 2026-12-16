@@ -99,6 +99,19 @@ const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
   );
 
 describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
+  it("gives a command its variables also when they are named like those of the script that starts it", async () => {
+    const names = ["command", "ready", "relay", "runtime", "state"];
+
+    const box = await sandboxOf();
+
+    const { stdout } = await box.process.exec(
+      names.map((name) => `echo "$${name}"`).join("; "),
+      { env: Object.fromEntries(names.map((name) => [name, `my ${name}`])) }
+    );
+
+    expect(stdout).toBe(names.map((name) => `my ${name}\n`).join(""));
+  });
+
   it("runs nothing when a writable folder became a link after the rules were read", async () => {
     const { files, refused } = await startAfter({
       change: 'rm -r "$1" && ln -s "$2" "$1"',

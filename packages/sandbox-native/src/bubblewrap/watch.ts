@@ -8,7 +8,8 @@ import * as Stream from "effect/Stream";
 import { collectText } from "../sandbox/exitStatus.ts";
 import { startRetries } from "../sandbox/platform.ts";
 import { RulesRefused } from "../sandbox/rules.ts";
-import { awaitStart, canStartAgain, launch } from "./launch.ts";
+import { launch } from "./launch.ts";
+import { awaitStart, canStartAgain } from "./start.ts";
 
 const watcher = `
 const fs = require("node:fs");

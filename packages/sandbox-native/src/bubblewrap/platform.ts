@@ -23,13 +23,7 @@ import {
   missingBubblewrap,
   singleExecutable,
 } from "./availability.ts";
-import {
-  awaitStart,
-  bwrap,
-  canStartAgain,
-  launch,
-  statusFds,
-} from "./launch.ts";
+import { bwrap, launch } from "./launch.ts";
 import { coverMode } from "./placeholders.ts";
 import {
   readRecord,
@@ -39,6 +33,7 @@ import {
   writeRecord,
 } from "./record.ts";
 import { socketInside, throughRelay } from "./relay.ts";
+import { answerStart, awaitStart, canStartAgain, infoFd } from "./start.ts";
 import { watchFolder } from "./watch.ts";
 
 export const name = "bubblewrap";
@@ -139,7 +134,7 @@ const groupOf = Effect.fnUntraced(function* groupOnceStarted(
 ) {
   yield* awaitStart(handle);
 
-  return yield* collectText(handle.getOutputFd(statusFds.info)).pipe(
+  return yield* collectText(handle.getOutputFd(infoFd)).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Info)),
     Effect.map((info) => info["child-pid"]),
     Effect.option
@@ -172,6 +167,7 @@ const tryCommand = Effect.fnUntraced(function* runOnce({
 
   const { exitCode, stderr } = yield* Effect.all(
     {
+      answered: answerStart(handle),
       exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
       stderr: collectText(handle.stderr),
     },

@@ -1,17 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import { isPlatformError, systemError } from "effect/PlatformError";
-import type { PlatformError } from "effect/PlatformError";
-import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
-import { collectText } from "../sandbox/exitStatus.ts";
 import type { Launch, Surroundings } from "../sandbox/platform.ts";
 import { RulesRefused } from "../sandbox/rules.ts";
 import { coverMode, hold } from "./placeholders.ts";
 import { placeholdersOf, placesOf } from "./plan.ts";
 import type { PlanInput } from "./plan.ts";
+import { started } from "./start.ts";
 
 export const bwrap = "/usr/bin/bwrap";
 
@@ -100,28 +97,6 @@ const guardOf = Effect.fnUntraced(function* guardMounts(places: Places) {
   return `[ "$(PATH=/usr/bin:/bin stat -c %d:%i -- ${bound.map(quote).join(" ")})" = ${quote(identities.join("\n"))} ] || { echo "bubblewrap: a folder of the sandbox was replaced while the command started" >&2; exit 125; }`;
 });
 
-const started = "echo ok >&5; exec 5>&-";
-
-export const statusFds = { info: 3, started: 5 };
-
-export const awaitStart = Effect.fnUntraced(function* untilStarted(
-  handle: ChildProcessHandle
-) {
-  if ((yield* collectText(handle.getOutputFd(statusFds.started))) === "") {
-    yield* systemError({
-      _tag: "Unknown",
-      description: yield* collectText(handle.stderr),
-      method: "start",
-      module: "bubblewrap",
-    });
-  }
-});
-
-export const canStartAgain = (error: PlatformError | RulesRefused) =>
-  isPlatformError(error) &&
-  error.reason.method !== "spawn" &&
-  error.reason.description?.startsWith("bwrap: execvp ") !== true;
-
 export interface LaunchInput {
   readonly extra?: readonly string[];
   readonly plan: PlanInput;
@@ -198,6 +173,7 @@ export const launch = Effect.fnUntraced(function* launchInBubblewrap({
           type: "input",
         },
         fd5: { type: "output" },
+        fd6: { type: "input" },
       },
       cwd: "/",
       env: {},
