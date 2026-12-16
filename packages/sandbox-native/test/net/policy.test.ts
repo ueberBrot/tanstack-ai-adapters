@@ -1,14 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NetAddress from "effect/net/NetAddress";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { parseHost } from "../../src/net/host.ts";
+import { hosts } from "../../src/net/Hosts.ts";
+import { withModelHosts } from "../../src/net/modelHosts.ts";
 import {
   allowsAddress,
   allowsHost,
   parseHostPattern,
 } from "../../src/net/policy.ts";
+import { between, specialPurpose } from "./address.test-utils.ts";
 
 const Label = Schema.String.check(
   Schema.isPattern(/^[a-z](?:[a-z0-9-]{0,14}[a-z0-9])?$/u)
@@ -35,6 +39,41 @@ const policyOf = (...entries: string[]) => ({
 });
 
 const hostOf = (input: string) => Result.getOrThrow(parseHost(input));
+
+const bytesOf = (address: string) => {
+  const parsed = NetAddress.ipFromStringUnsafe(address);
+
+  return NetAddress.isIpv4Address(parsed)
+    ? NetAddress.ipv4ToOctets(parsed)
+    : NetAddress.ipv6ToOctets(parsed);
+};
+
+const numberOf = (bytes: readonly number[]) =>
+  bytes.reduce((before, byte) => before * 256n + BigInt(byte), 0n);
+
+const addressAt = (range: string, part: number) => {
+  const [first = "", last = ""] = range.split(" to ");
+  const bytes = bytesOf(first);
+  const start = numberOf(bytes);
+  const size = numberOf(bytesOf(last)) - start + 1n;
+  const value = start + (BigInt(part) * size) / 2n ** 32n;
+
+  const found = Uint8Array.from(bytes, (_byte, index) =>
+    Number((value / 256n ** BigInt(bytes.length - 1 - index)) % 256n)
+  );
+
+  return NetAddress.formatIp(
+    found.length === 4
+      ? NetAddress.ipv4FromBytesUnsafe(found)
+      : NetAddress.ipv6FromBytesUnsafe(found)
+  );
+};
+
+const spellings = {
+  mapped: (address: string) => `::ffff:${address}`,
+  nat64: (address: string) => `64:ff9b::${address}`,
+  plain: (address: string) => address,
+};
 
 const withCase = (text: string, mask: readonly boolean[]) =>
   Array.from(text, (character, index) =>
@@ -125,4 +164,73 @@ describe("allow-list entries", () => {
   ])("refuses the entry %j", (entry) => {
     expect(Result.isFailure(parseHostPattern(entry))).toBeTruthy();
   });
+});
+
+describe('allow: "all"', () => {
+  it.prop(
+    "allows every public address and no other one, as a destination and as what a name resolves to, in every spelling",
+    [
+      Schema.Literals([...specialPurpose, ...between]),
+      Schema.Int.check(Schema.isBetween({ maximum: 2 ** 32 - 1, minimum: 0 })),
+      Schema.Literals(["mapped", "nat64", "plain"]),
+    ],
+    ([range, part, spelling]) => {
+      const address = addressAt(range, part);
+
+      const spelled = address.includes(":")
+        ? address
+        : spellings[spelling](address);
+
+      const isPublic = between.includes(range);
+
+      return (
+        allowsHost({ allow: "all" }, hostOf(spelled)) === isPublic &&
+        allowsAddress(
+          { allow: "all" },
+          NetAddress.ipFromStringUnsafe(spelled)
+        ) === isPublic
+      );
+    },
+    { arbitrary: { runs: 1000 } }
+  );
+
+  it.prop("allows every name", [Name], ([labels]) =>
+    allowsHost({ allow: "all" }, hostOf(labels.join(".")))
+  );
+
+  it.each(["0x7f.1", "127.1", "2130706433", "0177.0.0.1", "[fe80::1%25en0]"])(
+    "takes %j neither as a name nor as an address",
+    (input) => {
+      expect(Result.isFailure(parseHost(input))).toBeTruthy();
+    }
+  );
+});
+
+describe("the hosts of a harness adapter", () => {
+  it("have entries that the allow-list takes", () => {
+    const entries = Object.values(hosts).flat();
+
+    expect(
+      entries.filter((entry) => Result.isFailure(parseHostPattern(entry)))
+    ).toStrictEqual([]);
+  });
+
+  it.each([
+    { adapter: "claude-code", added: hosts.claudeCode },
+    { adapter: "codex", added: hosts.codex },
+    { adapter: "grok-build", added: hosts.grokBuild },
+  ] as const)(
+    "add those of $adapter to the list, and nothing to all or without an adapter",
+    ({ adapter, added }) => {
+      const { allow } = policyOf("example.com");
+
+      expect(withModelHosts(allow, Option.some(adapter))).toStrictEqual(
+        policyOf("example.com", ...added).allow
+      );
+
+      expect(withModelHosts("all", Option.some(adapter))).toBe("all");
+
+      expect(withModelHosts(allow, Option.none())).toBe(allow);
+    }
+  );
 });
