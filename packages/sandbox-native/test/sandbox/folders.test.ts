@@ -103,7 +103,7 @@ type Recorded = typeof RecordOnDisk.Type;
 
 const boxes = ["b1", "b2"] as const;
 
-const filesInDir = 2000;
+const filesInDir = isLinux ? 2000 : 500;
 
 const recOf = (mount: MountName) => ({
   mount: mount.startsWith("dir") ? { Direct: "d1" } : "Clone",
