@@ -11,7 +11,7 @@ import type * as Stream from "effect/Stream";
 
 import type { Listener } from "../net/sharedProxy.ts";
 import type { RecordNotWritten, SandboxRecord } from "./record.ts";
-import type { FileProfileInput, ProfileInput } from "./rules.ts";
+import type { FileProfileInput, ProfileInput, RulesRefused } from "./rules.ts";
 import type { NativeSandboxUnavailableError } from "./UnavailableError.ts";
 
 export interface Launch {
@@ -27,7 +27,7 @@ export interface Surroundings {
 export type LaunchOf<Command> = (
   command: Command,
   surroundings: Surroundings
-) => Effect.Effect<Launch, PlatformError, Scope.Scope>;
+) => Effect.Effect<Launch, PlatformError | RulesRefused, Scope.Scope>;
 
 export class Platform extends Context.Service<
   Platform,
@@ -51,7 +51,10 @@ export class Platform extends Context.Service<
     readonly name: string;
     readonly prepare: (
       rules: ProfileInput
-    ) => Effect.Effect<void, NativeSandboxUnavailableError | PlatformError>;
+    ) => Effect.Effect<
+      void,
+      NativeSandboxUnavailableError | PlatformError | RulesRefused
+    >;
     readonly record: {
       readonly read: (
         root: string
@@ -67,6 +70,6 @@ export class Platform extends Context.Service<
     readonly watch: (
       root: string,
       onReady: () => void
-    ) => Stream.Stream<FileSystem.WatchEvent, PlatformError>;
+    ) => Stream.Stream<FileSystem.WatchEvent, PlatformError | RulesRefused>;
   }
 >()("@ueberbrot/tanstack-ai-sandbox-native/sandbox/Platform") {}

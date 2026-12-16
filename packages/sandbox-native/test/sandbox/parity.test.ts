@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 
 import { exitCodeOf, signalWithNumber } from "../../src/sandbox/exitStatus.ts";
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import { isRunning, onHost } from "../seatbelt.test-utils.ts";
+import { isRunning, onHost } from "../sandbox.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 

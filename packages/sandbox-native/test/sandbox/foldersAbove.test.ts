@@ -21,7 +21,7 @@ import {
   onHost,
   quote,
   rewriteRecord,
-} from "../seatbelt.test-utils.ts";
+} from "../sandbox.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 

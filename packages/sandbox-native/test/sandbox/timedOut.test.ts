@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import { isRunning, leaveTheGroup, onHost } from "../seatbelt.test-utils.ts";
+import { isRunning, leaveTheGroup, onHost } from "../sandbox.test-utils.ts";
 
 const pidFile = Effect.runSync(
   Config.String("LEFT_GROUP_PID_FILE").pipe(Config.withDefault(""))

@@ -12,7 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import { hostWithCommands } from "../seatbelt.test-utils.ts";
+import { hostWithCommands } from "../sandbox.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 

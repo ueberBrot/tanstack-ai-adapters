@@ -35,7 +35,7 @@ import {
   readAll,
   startUpstream,
   stopWhenTestEnds,
-} from "../seatbelt.test-utils.ts";
+} from "../sandbox.test-utils.ts";
 
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
 

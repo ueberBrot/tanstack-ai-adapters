@@ -1,0 +1,256 @@
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { collectText, exitCodeOf } from "../sandbox/exitStatus.ts";
+import { Platform } from "../sandbox/platform.ts";
+import type { LaunchOf } from "../sandbox/platform.ts";
+import type { FileProfileInput, ProfileInput } from "../sandbox/rules.ts";
+import type { Host } from "../sandbox/runtime.ts";
+import {
+  appArmorRestriction,
+  blockedBubblewrap,
+  missingBubblewrap,
+  singleExecutable,
+} from "./availability.ts";
+import { bwrap, launch } from "./launch.ts";
+import {
+  readRecord,
+  recordedRoots,
+  removeRecord,
+  stateFolder,
+  writeRecord,
+} from "./record.ts";
+import { socketInside, throughRelay } from "./relay.ts";
+import { watchFolder } from "./watch.ts";
+
+export const name = "bubblewrap";
+
+const hostPath = Config.String("PATH").pipe(
+  Config.withDefault(""),
+  Effect.orElseSucceed(() => "")
+);
+
+const launchCommand = Effect.fnUntraced(function* launchShell(
+  rules: ProfileInput,
+  command: string,
+  surroundings: Parameters<LaunchOf<string>>[1]
+) {
+  const path = yield* Path.Path;
+  const { allowWrite, network, pinned, unreadable } = rules;
+  const relay = network._tag === "Proxy" ? network.relay : undefined;
+
+  return yield* launch({
+    extra: relay === undefined ? [] : ["--ro-bind", relay.socket, socketInside],
+    plan: {
+      ...rules,
+      everything: true,
+      hostPath: yield* hostPath,
+      otherSandboxes: allowWrite.length === 0 ? [] : yield* recordedRoots,
+      readable: [
+        ...rules.writeDenied.except.map((own) => path.dirname(own)),
+        ...pinned,
+      ],
+      unreadable: [...unreadable, yield* stateFolder],
+    },
+    script: (guard) =>
+      relay === undefined
+        ? [`${guard}\nexec /bin/sh -c "$1"`, "sh", command]
+        : throughRelay(
+            guard,
+            command,
+            network._tag === "Proxy" && network.localBinding
+              ? relay.bridgePorts()
+              : []
+          ),
+    surroundings,
+  });
+});
+
+const launchFileCommand = Effect.fnUntraced(function* launchArgv(
+  rules: FileProfileInput,
+  command: readonly string[],
+  surroundings: Parameters<LaunchOf<string>>[1]
+) {
+  const path = yield* Path.Path;
+
+  const folders = [
+    ...new Set(
+      rules.folders.map((folder) =>
+        rules.pinned.includes(folder) ? folder : path.dirname(folder)
+      )
+    ),
+  ];
+
+  return yield* launch({
+    plan: {
+      ...rules,
+      allowWrite: [],
+      everything: false,
+      hostPath: "",
+      otherSandboxes: [],
+      readable: [],
+      sockets: [],
+      writable: folders,
+      writeDenied: rules.writeDenied ?? {
+        except: [],
+        paths: [],
+        patterns: [],
+        roots: [],
+      },
+    },
+    script: (guard) => [`${guard}\nexec "$@"`, "sh", ...command],
+    surroundings,
+  });
+});
+
+const Info = Schema.fromJsonString(
+  Schema.Struct({ "child-pid": Schema.Number })
+);
+
+const groupOf = (handle: ChildProcessHandle) =>
+  collectText(handle.getOutputFd(3)).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Info)),
+    Effect.map((info) => info["child-pid"]),
+    Effect.option
+  );
+
+const makeAllowedFolders = Effect.fnUntraced(function* makeMissing(
+  folders: readonly string[]
+) {
+  const fs = yield* FileSystem.FileSystem;
+
+  for (const folder of folders) {
+    if (!(yield* fs.exists(folder))) {
+      yield* fs.makeDirectory(folder, { recursive: true });
+    }
+  }
+});
+
+const tryCommand = Effect.fnUntraced(function* runTrue(rules: ProfileInput) {
+  const {
+    argv: [program, ...args],
+    options,
+  } = yield* launchCommand(rules, "true", { cwd: "/", env: {} });
+
+  const handle = yield* ChildProcess.make(program, args, {
+    ...options,
+    extendEnv: false,
+    stdin: "ignore",
+  });
+
+  const { exitCode, stderr } = yield* Effect.all(
+    {
+      exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
+      stderr: collectText(handle.stderr),
+    },
+    { concurrency: "unbounded" }
+  );
+
+  if (exitCode !== 0) {
+    yield* Effect.fail(blockedBubblewrap(stderr, yield* appArmorRestriction));
+  }
+});
+
+const isSingleExecutable = () => process.getBuiltinModule("node:sea")?.isSea();
+
+export const layer = Layer.effect(
+  Platform,
+  Effect.gen(function* bubblewrapPlatform() {
+    const fs = yield* FileSystem.FileSystem;
+
+    const services = yield* Effect.context<Host>();
+
+    const onHost = Effect.provide(services);
+
+    return Platform.of({
+      check: Effect.gen(function* canRun() {
+        if (isSingleExecutable()) {
+          yield* Effect.fail(singleExecutable);
+        }
+
+        yield* fs
+          .access(bwrap, { ok: true })
+          .pipe(
+            Effect.catchTag("PlatformError", () => onHost(missingBubblewrap))
+          );
+      }),
+      command: (rules) => (command, surroundings) =>
+        onHost(launchCommand(rules, command, surroundings)),
+      fileCommand: (rules) => (command, surroundings) =>
+        onHost(launchFileCommand(rules, command, surroundings)),
+      fileTools: {
+        refused:
+          /No such file or directory|Operation not permitted|Permission denied|Read-only file system/u,
+        rename: (from, to) => [
+          "/bin/sh",
+          "-c",
+          'if [ "$1" = "$2" ]; then [ -e "$1" ] || [ -L "$1" ]; else exec mv -fT -- "$1" "$2"; fi',
+          "sh",
+          from,
+          to,
+        ],
+        stat: ["stat", "-c", "0x%f %s", "--"],
+      },
+      identityOf: ({ birthtime, dev, ino }) =>
+        ino.pipe(
+          Option.map((inode) =>
+            [
+              dev,
+              inode,
+              Option.match(birthtime, {
+                onNone: () => 0,
+                onSome: (born) => born.getTime(),
+              }),
+            ].join(":")
+          )
+        ),
+      ignoresCase: false,
+      listener: onHost(
+        Effect.gen(function* socketInState() {
+          const path = yield* Path.Path;
+
+          const folder = yield* fs.makeTempDirectoryScoped({
+            directory: yield* stateFolder,
+            prefix: "proxy-",
+          });
+
+          return { _tag: "Unix", path: path.join(folder, "socket") } as const;
+        })
+      ),
+      prepare: (rules) =>
+        onHost(
+          makeAllowedFolders(rules.allowWrite).pipe(
+            Effect.andThen(Effect.scoped(tryCommand(rules)))
+          )
+        ),
+      record: {
+        read: (root) => onHost(readRecord(root)),
+        remove: (root) => onHost(removeRecord(root)),
+        write: (record) => onHost(writeRecord(record)),
+      },
+      watch: (root, onReady) =>
+        Stream.unwrap(
+          onHost(
+            Effect.gen(function* watchFromHost() {
+              return yield* watchFolder(
+                root,
+                yield* hostPath,
+                [yield* stateFolder],
+                onReady
+              );
+            })
+          )
+        ),
+      groupOf,
+      name,
+    });
+  })
+);

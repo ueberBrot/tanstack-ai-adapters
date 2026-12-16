@@ -7,7 +7,7 @@ import { fileCommandRunner, shell } from "../../src/sandbox/command.ts";
 import type { ProfileInput } from "../../src/sandbox/rules.ts";
 import { underProfile } from "../../src/seatbelt/platform.ts";
 import { seatbeltProfile } from "../../src/seatbelt/profile.ts";
-import { hostWithCommands } from "../seatbelt.test-utils.ts";
+import { hostWithCommands } from "../sandbox.test-utils.ts";
 
 const emptyProfile = {
   allowWrite: [],

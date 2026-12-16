@@ -6,7 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
-import { onHost } from "../seatbelt.test-utils.ts";
+import { onHost } from "../sandbox.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 

@@ -7,7 +7,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
-import { hostWithCommands, onHost } from "../seatbelt.test-utils.ts";
+import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 

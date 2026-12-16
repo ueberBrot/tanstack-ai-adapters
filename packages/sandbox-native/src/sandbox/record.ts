@@ -46,6 +46,10 @@ const ownName = new RegExp(
   "u"
 );
 
+const noBirthTime = ":0";
+
+const roundedByNodeNotByBun = 1;
+
 const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
   base: BaseFolder,
   id: string
@@ -61,6 +65,20 @@ const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
 
   return owned ? yield* platform.record.read(id) : Option.none<SandboxRecord>();
 });
+
+const isSameFolder = (found: Option.Option<string>, recorded: string) => {
+  const [device, inode, born = "0"] = recorded.split(":");
+
+  return Option.exists(found, (identity) => {
+    const [deviceNow, inodeNow, bornNow = "0"] = identity.split(":");
+
+    return (
+      deviceNow === device &&
+      inodeNow === inode &&
+      Math.abs(Number(bornNow) - Number(born)) <= roundedByNodeNotByBun
+    );
+  });
+};
 
 const assess = Effect.fnUntraced(function* matchRecord(
   config: SandboxConfig,
@@ -83,9 +101,16 @@ const assess = Effect.fnUntraced(function* matchRecord(
 
   const agrees = sameMount && record.removeOnDestroy === config.removeOnDestroy;
 
+  const whole = agrees && isSameFolder(workspace, record.workspaceFolder);
+
   return {
-    own: Option.contains(root, record.rootFolder),
-    whole: agrees && Option.contains(workspace, record.workspaceFolder),
+    disposable:
+      whole &&
+      record.mount === "Direct" &&
+      record.removeOnDestroy &&
+      !record.workspaceFolder.endsWith(noBirthTime),
+    own: isSameFolder(root, record.rootFolder),
+    whole,
   };
 });
 
@@ -141,7 +166,7 @@ const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
   root,
   rootFolder,
 }: SandboxRecord) {
-  if (Option.contains(yield* folderIdentity(root), rootFolder)) {
+  if (isSameFolder(yield* folderIdentity(root), rootFolder)) {
     yield* removeFolders([root]);
 
     yield* (yield* Platform).record.remove(root);
@@ -161,7 +186,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   }
 
   const record = found.value;
-  const { own, whole } = yield* assess(config, record);
+  const { disposable, own } = yield* assess(config, record);
 
   if (!own) {
     return;
@@ -178,7 +203,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     return;
   }
 
-  if (whole && record.mount === "Direct" && record.removeOnDestroy) {
+  if (disposable) {
     yield* removeFolders([workspace]);
   }
 

@@ -12,7 +12,7 @@ import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
 import { decodeOptions } from "../../src/seatbelt/options.ts";
 import * as SeatbeltPlatform from "../../src/seatbelt/platform.ts";
-import { hostWithCommands, onHost } from "../seatbelt.test-utils.ts";
+import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 

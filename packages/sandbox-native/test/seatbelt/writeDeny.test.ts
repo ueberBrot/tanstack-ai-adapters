@@ -8,11 +8,7 @@ import { seatbeltSandbox } from "../../src/Seatbelt.ts";
 import { underProfile } from "../../src/seatbelt/platform.ts";
 import { seatbeltProfile } from "../../src/seatbelt/profile.ts";
 import type { SeatbeltSandboxOptions } from "../../src/seatbelt/SeatbeltOptions.ts";
-import {
-  hostWithCommands,
-  inSequence,
-  onHost,
-} from "../seatbelt.test-utils.ts";
+import { hostWithCommands, inSequence, onHost } from "../sandbox.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 

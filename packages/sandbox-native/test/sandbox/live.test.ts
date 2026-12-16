@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { seatbeltSandbox, withSeatbeltBridge } from "../../src/Seatbelt.ts";
-import { onHost } from "../seatbelt.test-utils.ts";
+import { onHost } from "../sandbox.test-utils.ts";
 
 const claudeToken = Effect.runSync(
   Config.option(Config.String("CLAUDE_CODE_OAUTH_TOKEN"))

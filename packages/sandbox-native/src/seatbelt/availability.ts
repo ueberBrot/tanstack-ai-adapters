@@ -8,7 +8,7 @@ export const unsupportedPlatform = (platform: string) =>
     : new NativeSandboxUnavailableError(
         "unsupported-platform",
         platform === "linux"
-          ? "seatbeltSandbox() runs only on macOS, and this host runs Linux. Use bubblewrapSandbox() from @ueberbrot/tanstack-ai-sandbox-native/bubblewrap on Linux; a later release of this package adds it."
+          ? "seatbeltSandbox() runs only on macOS, and this host runs Linux. Use bubblewrapSandbox() from @ueberbrot/tanstack-ai-sandbox-native/bubblewrap on Linux."
           : `seatbeltSandbox() runs only on macOS, and this host runs ${platform}. This package has no sandbox for ${platform} yet.`
       );
 

@@ -13,7 +13,7 @@ import {
   onHost,
   startUpstream,
   stopWhenTestEnds,
-} from "../seatbelt.test-utils.ts";
+} from "../sandbox.test-utils.ts";
 
 const onMacos = process.platform === "darwin";
 

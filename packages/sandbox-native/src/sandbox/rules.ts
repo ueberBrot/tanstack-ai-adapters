@@ -1,3 +1,9 @@
+import * as Data from "effect/Data";
+
+export class RulesRefused extends Data.TaggedError("RulesRefused")<{
+  readonly message: string;
+}> {}
+
 export type Network =
   | { readonly _tag: "Offline" }
   | {
