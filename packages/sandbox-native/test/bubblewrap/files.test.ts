@@ -96,6 +96,16 @@ const existsWhile = async ({
   );
 
 describe.skipIf(!isLinux)("sandbox.fs of bubblewrapSandbox()", () => {
+  it("makes a folder that exists already with the mode of a covered stand-in, but is none", async () => {
+    const dir = await visibleFolder();
+
+    await sh('mkdir -m 1555 "$1/shared"', [dir]);
+
+    const box = await sandboxOf({ dir });
+
+    await expect(box.fs.mkdir("shared")).resolves.toBeUndefined();
+  });
+
   it("leaves TanStack's watchWorkspace quiet once a command ended whose rules deny a missing path, also when sandbox.fs reads", async () => {
     const dir = await visibleFolder();
 

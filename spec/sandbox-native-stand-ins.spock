@@ -19,6 +19,9 @@ type Cmd;
 const MARKED: Bool;
 // A command that ends removes the folder with all that is in it. True only in a bug model.
 const REMOVE_ALL: Bool;
+// A command looks at the mark again before it removes the folder. False in a bug model, and on a file system
+// without modes.
+const LOOKS_AGAIN: Bool;
 
 type Folder =
     | Missing
@@ -92,6 +95,16 @@ impl Project {
         }
     }
 
+    // The user makes the folder, after a command looked and found none.
+    action user_makes(self) -> Project {
+        require self.folder == Missing;
+        Self {
+            ..self,
+            folder: users_folder(),
+            owned: true,
+        }
+    }
+
     // The command makes its hold in the folder, and then starts.
     action hold(self, c: Cmd) -> Project {
         require let Looked(keep) = self.phase[c];
@@ -114,12 +127,14 @@ impl Project {
         }
     }
 
-    // The folder goes, unless a hold of another command is in it.
+    // The folder goes, unless a hold of another command is in it. The command looks at the mark right
+    // before, because the user can have made the folder since the command looked the first time. The
+    // system does the two in two steps, and a folder that the user makes between them is lost.
     action release(self, c: Cmd) -> Project {
         require self.phase[c] == LetGo;
         let goes = match self.folder {
             Missing => true,
-            Stands { holds,.. } => REMOVE_ALL || holds == {},
+            Stands { marked, holds } => (REMOVE_ALL || holds == {}) && (marked || !LOOKS_AGAIN),
         };
         Self {
             ..self,
@@ -140,6 +155,10 @@ impl Project {
     }
 
     action next(self) -> Project {
+        any { self.user_makes(), self.step_of_a_command(), }
+    }
+
+    action step_of_a_command(self) -> Project {
         any c: Cmd {
             self.look(c),
             self.make(c),
@@ -185,6 +204,7 @@ model stand_ins {
     type Cmd = {c1, c2, c3};
     const MARKED = true;
     const REMOVE_ALL = false;
+    const LOOKS_AGAIN = true;
     init = Project::init;
     next = Project::next;
     invariants = [
@@ -203,6 +223,8 @@ model stand_ins {
 model unmarked {
     ..stand_ins;
     const MARKED = false;
+    const LOOKS_AGAIN = false;
+    next = Project::step_of_a_command;
     expect = invariant(Project::leaves_the_folders_as_they_were);
 }
 
@@ -211,4 +233,13 @@ model remove_all {
     ..stand_ins;
     const REMOVE_ALL = true;
     expect = invariant(Project::stands_while_one_runs);
+}
+
+// A command trusts what it found before it started, and removes the folder that the user made in
+// between.
+model looks_once {
+    ..stand_ins;
+    const LOOKS_AGAIN = false;
+    invariants = [Project::keeps_the_users_folder];
+    expect = invariant(Project::keeps_the_users_folder);
 }

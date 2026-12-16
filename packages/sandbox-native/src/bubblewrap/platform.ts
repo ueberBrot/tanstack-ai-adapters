@@ -224,7 +224,7 @@ export const layer = Layer.effect(
         mkdir: (path) => [
           "/bin/sh",
           "-c",
-          `mkdir -p -- "$1" || exit 1; [ "$(stat -c %a -- "$1")" != ${coverMode} ] || { echo "this path, or a path below it, is denied" >&2; exit 1; }`,
+          `mkdir -p -- "$1" || exit 1; [ "$(stat -c %a -- "$1")" != ${coverMode} ] || [ "$(stat -c %d -- "$1")" = "$(stat -c %d -- "$1/..")" ] || { echo "this path, or a path below it, is denied" >&2; exit 1; }`,
           "sh",
           path,
         ],

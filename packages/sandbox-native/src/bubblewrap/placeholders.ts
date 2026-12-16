@@ -11,6 +11,8 @@ const standInMode = 0o1700;
 
 export const coverMode = "1555";
 
+const isMarked = (mode: number) => mode % 0o2000 === standInMode;
+
 const isKeep = (name: string) => name.startsWith(holdOf.keep);
 
 const isHold = (name: string) => isKeep(name) || name.startsWith(holdOf.remove);
@@ -24,7 +26,7 @@ export const placeholderAt = Effect.fnUntraced(function* classify(at: string) {
   const fs = yield* FileSystem.FileSystem;
   const { mode } = yield* fs.lstat(at);
   const names = yield* fs.readDirectory(at);
-  const isStandIn = mode % 0o2000 === standInMode;
+  const isStandIn = isMarked(mode);
 
   return {
     isHeld: (isStandIn || names.length > 0) && names.every(isHold),
@@ -46,14 +48,21 @@ export const hold = ({ at, keep }: Placeholder) =>
 
       yield* fs.makeDirectory(held, { mode: standInMode, recursive: true });
 
-      return held;
+      const { mode } = yield* fs.lstat(held);
+
+      return { hasModes: isMarked(mode), held };
     }),
-    Effect.fnUntraced(function* release(held: string) {
+    Effect.fnUntraced(function* release({ hasModes, held }) {
       const fs = yield* FileSystem.FileSystem;
 
       yield* Effect.ignore(fs.remove(`${held}/`));
 
-      if (!keep) {
+      const isStandIn = fs.lstat(at).pipe(
+        Effect.map(({ mode }) => isMarked(mode) || !hasModes),
+        Effect.orElseSucceed(() => false)
+      );
+
+      if (!keep && (yield* isStandIn)) {
         yield* Effect.ignore(fs.remove(`${at}/`));
       }
     })

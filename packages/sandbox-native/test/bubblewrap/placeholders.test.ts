@@ -24,7 +24,7 @@ type Command = (typeof commands)[number];
 
 const Step = Schema.Tuple([
   Schema.Literals(commands),
-  Schema.Literals(["next", "next", "next", "next", "next", "crash"]),
+  Schema.Literals(["next", "next", "next", "next", "next", "crash", "user"]),
 ]);
 
 const Run = Schema.Struct({
@@ -70,6 +70,8 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
   const root = yield* makeProject(owned);
   const at = `${root}/${denied}`;
   const holders = new Map<string, Command>();
+
+  let isOwned = owned;
 
   const folder = Effect.gen(function* lookAtFolder() {
     if (!(yield* fs.exists(at))) {
@@ -123,9 +125,9 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
 
     const pausing = {
       ...fs,
-      remove: (path, options) =>
-        (path === `${at}/` ? pause : Effect.void).pipe(
-          Effect.andThen(fs.remove(path, options))
+      lstat: (path) =>
+        (path === at ? pause : Effect.void).pipe(
+          Effect.andThen(fs.lstat(path))
         ),
     } satisfies FileSystem.FileSystem;
 
@@ -135,7 +137,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
   });
 
   const deniedOf = (command: Command) =>
-    command === "c2" && !owned ? `${denied}/below` : denied;
+    command === "c2" && !isOwned ? `${denied}/below` : denied;
 
   const lifeOf = function* lifeOf(command: Command) {
     for (;;) {
@@ -143,23 +145,26 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
       const letting = Deferred.makeUnsafe<boolean>();
       const goOn = Deferred.makeUnsafe<boolean>();
       const ending = Deferred.makeUnsafe<boolean>();
-      const held: Placeholder[] = [];
-      const keeps = () => held.some(({ keep }) => keep);
+      const planned: Placeholder[] = [];
+
+      let isKept = false;
 
       yield Effect.gen(function* look() {
-        held.push(...placeholdersOf(yield* planOf(root, deniedOf(command))));
+        planned.push(...placeholdersOf(yield* planOf(root, deniedOf(command))));
 
-        yield* log("look", command, "Looked", { Looked: keeps() });
+        isKept = planned.some(({ keep }) => keep);
+
+        yield* log("look", command, "Looked", { Looked: isKept });
       });
 
       yield Effect.gen(function* makeHold() {
-        yield* holdUntil(held, letting, goOn).pipe(Scope.provide(scope));
+        yield* holdUntil(planned, letting, goOn).pipe(Scope.provide(scope));
 
         for (const name of yield* fs.readDirectory(at)) {
           holders.set(name, holders.get(name) ?? command);
         }
 
-        yield* log("hold", command, "Running", { Running: keeps() });
+        yield* log("hold", command, "Running", { Running: isKept });
       });
 
       yield Effect.gen(function* removeHold() {
@@ -168,12 +173,12 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
           Effect.forkDetach
         );
 
-        yield* Deferred.await(keeps() ? ending : letting);
+        yield* Deferred.await(isKept ? ending : letting);
 
-        yield* log("let_go", command, keeps() ? "Idle" : "LetGo");
+        yield* log("let_go", command, isKept ? "Idle" : "LetGo");
       });
 
-      if (!keeps()) {
+      if (!isKept) {
         yield Effect.gen(function* removeFolder() {
           yield* Deferred.succeed(goOn, true);
 
@@ -195,7 +200,15 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
     !["Crashed", "Idle"].includes(phases.get(command) ?? "Idle");
 
   for (const [command, how] of steps) {
-    if (how === "crash" && isBusy(command)) {
+    if (how === "user") {
+      if (!(yield* fs.exists(at))) {
+        yield* fs.makeDirectory(at);
+
+        isOwned = true;
+
+        trace.step("user_makes", [], { folder: yield* folder, owned: true });
+      }
+    } else if (how === "crash" && isBusy(command)) {
       yield* log("crash", command, "Crashed");
     } else if (phases.get(command) !== "Crashed") {
       yield* lives[command].next().value;
@@ -227,6 +240,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
   return {
     nothingCrashed: [...phases.values()].every((phase) => phase === "Idle"),
     outcome: report.outcome,
+    owned: isOwned,
     stands: yield* fs.exists(at),
   };
 }, Effect.scoped);
@@ -235,6 +249,8 @@ const take = (...taken: readonly Command[]) =>
   taken.map((command) => [command, "next"] as const);
 
 const crash = (command: Command) => [command, "crash"] as const;
+
+const userMakes = ["c1", "user"] as const;
 
 describe.skipIf(!isLinux)(
   "the stand-in folders of commands against spec/sandbox-native-stand-ins.spock",
@@ -277,6 +293,26 @@ describe.skipIf(!isLinux)(
         stands: true,
       },
       {
+        name: "keeps the folder that the user makes after a command looked and before it has its hold",
+        run: {
+          owned: false,
+          steps: [...take("c1"), userMakes, ...take("c1", "c1", "c1")],
+        },
+        stands: true,
+      },
+      {
+        name: "keeps the folder that the user makes when another command removed the stand-in, and before this one does",
+        run: {
+          owned: false,
+          steps: [
+            ...take("c1", "c1", "c1", "c3", "c3", "c3", "c1"),
+            userMakes,
+            ...take("c3"),
+          ],
+        },
+        stands: true,
+      },
+      {
         name: "removes the folder that a crash left without a hold",
         run: {
           owned: false,
@@ -306,9 +342,9 @@ describe.skipIf(!isLinux)(
       ([run]) =>
         againstSpec(run).pipe(
           Effect.map(
-            ({ nothingCrashed, outcome, stands }) =>
+            ({ nothingCrashed, outcome, owned, stands }) =>
               outcome.kind === "matches" &&
-              (!nothingCrashed || stands === run.owned)
+              (!nothingCrashed || stands === owned)
           ),
           Effect.provide(hostWithCommands)
         ),
