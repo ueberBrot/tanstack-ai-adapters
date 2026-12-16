@@ -5,6 +5,7 @@ Community adapters for [TanStack AI](https://tanstack.com/ai). Each adapter is i
 | Package | What it does |
 | --- | --- |
 | [`@ueberbrot/tanstack-ai-isolate-agentos`](packages/isolate-agentos/README.md) | Runs TanStack AI Code Mode programs in a local agentOS VM. |
+| [`@ueberbrot/tanstack-ai-sandbox-native`](packages/sandbox-native/README.md) | Runs coding agents such as Claude Code in a native sandbox on macOS and Linux. |
 
 ## Development
 

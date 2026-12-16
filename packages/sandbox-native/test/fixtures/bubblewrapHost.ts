@@ -26,14 +26,16 @@ const Options = Schema.fromJsonString(
   })
 );
 
-const report = async (found: Readonly<Record<string, number | string>>) => {
+const report = async (
+  found: Readonly<Record<string, number | string | undefined>>
+) => {
   await Effect.runPromise(Console.log(JSON.stringify(found)));
 };
 
 const { command, options } = await Effect.runPromise(
   Config.all({
-    command: Config.String("HOST_COMMAND"),
-    options: Config.String("HOST_OPTIONS"),
+    command: Config.String("HOST_COMMAND").pipe(Config.withDefault("true")),
+    options: Config.String("HOST_OPTIONS").pipe(Config.withDefault("{}")),
   })
 );
 
@@ -58,5 +60,7 @@ try {
     throw error;
   }
 
-  await report({ message: error.message, reason: error.reason });
+  const { fixCommand, message, reason } = error;
+
+  await report({ fixCommand, message, reason });
 }
