@@ -145,7 +145,7 @@ describe("request bodies", () => {
     },
   ])("takes only $name", ({ before, valid }) => {
     expect(
-      everyByte.filter((byte) => outcomeOf(before + byte) !== 400)
+      everyByte.filter((byte) => outcomeOf(before + byte) !== "BadRequest")
     ).toStrictEqual(everyByte.filter((byte) => valid.test(byte)));
   });
 
@@ -159,6 +159,6 @@ describe("request bodies", () => {
     { body: "0\r\nX-T: 1\n\r\n", name: "a bare line feed after a trailer" },
     { body: "10000000000000\r\n", name: "a size above 2^52" },
   ])("refuses a chunked body with $name", ({ body }) => {
-    expect(outcomeOf(body)).toBe(400);
+    expect(outcomeOf(body)).toBe("BadRequest");
   });
 });

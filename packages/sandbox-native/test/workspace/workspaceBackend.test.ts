@@ -100,6 +100,13 @@ describe.skipIf(!isSupported)(
       );
     });
 
+    it.each(["/workspace//sub/a.txt", "/workspace/sub//a.txt", "//sub/a.txt"])(
+      "reads %s, where slashes follow each other, as the path with one slash",
+      async (path) => {
+        await expect(box.fs.read(path)).resolves.toBe("12345");
+      }
+    );
+
     it("gives stat and realpath of files and links", async () => {
       const backend = sandboxWorkspaceBackend(box);
 

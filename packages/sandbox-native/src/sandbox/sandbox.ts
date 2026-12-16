@@ -187,9 +187,7 @@ export type Place =
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit)
     ? removeFolders([root]).pipe(
-        Effect.andThen(
-          Platform.pipe(Effect.flatMap(({ record }) => record.remove(root)))
-        ),
+        Effect.andThen(Platform.use(({ record }) => record.remove(root))),
         Effect.ignore
       )
     : Effect.void;

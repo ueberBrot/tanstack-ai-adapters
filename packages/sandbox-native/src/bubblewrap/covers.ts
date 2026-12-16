@@ -9,8 +9,7 @@ const isMadeByBwrap = ({ mode, size, type }: FileSystem.File.Info) =>
 
 export const removeRemade = (at: string) =>
   Effect.acquireRelease(
-    FileSystem.FileSystem.pipe(
-      Effect.flatMap((fs) => fs.lstat(at)),
+    FileSystem.FileSystem.use((fs) => fs.lstat(at)).pipe(
       Effect.map(isMadeByBwrap)
     ),
     Effect.fnUntraced(function* removeLeftOver(lookedAlike: boolean) {

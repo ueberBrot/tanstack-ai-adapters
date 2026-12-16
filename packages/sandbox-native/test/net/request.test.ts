@@ -4,6 +4,7 @@ import * as Bytes from "effect/Bytes";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import { formatHostPort } from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -12,7 +13,6 @@ import * as Schema from "effect/Schema";
 
 import {
   clientResponseHead,
-  formatAuthority,
   forwardHead,
   parseRequestHead,
 } from "../../src/net/request.ts";
@@ -196,7 +196,7 @@ describe("request and response heads", () => {
 
       return (
         request._tag === "Connect" &&
-        formatAuthority(request.destination) === authority
+        formatHostPort(request.destination) === authority
       );
     }
   );
@@ -249,7 +249,7 @@ describe("request and response heads", () => {
       return (
         forwardHead(request) === forwarded &&
         Equal.equals(request.body, body) &&
-        formatAuthority(request.destination) === origin
+        formatHostPort(request.destination) === origin
       );
     }
   );
@@ -370,6 +370,6 @@ describe("request and response heads", () => {
       name: "a Content-Length with a letter",
     },
   ])("refuses $name with 400", ({ head }) => {
-    expect(statusOf(head)).toStrictEqual(Option.some(400));
+    expect(statusOf(head)).toStrictEqual(Option.some("BadRequest"));
   });
 });

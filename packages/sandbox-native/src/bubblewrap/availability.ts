@@ -35,8 +35,7 @@ export const installCommandFor = (osRelease: string) => {
 };
 
 const readText = (path: string) =>
-  FileSystem.FileSystem.pipe(
-    Effect.flatMap((fs) => fs.readFileString(path)),
+  FileSystem.FileSystem.use((fs) => fs.readFileString(path)).pipe(
     Effect.orElseSucceed(() => "")
   );
 

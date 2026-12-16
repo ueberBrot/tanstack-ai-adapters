@@ -1,11 +1,11 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Filter from "effect/Filter";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
-import * as Result from "effect/Result";
 
 import { patternRegex, RulesRefused } from "../platform/rules.ts";
 import type { FileProfileInput } from "../platform/rules.ts";
@@ -257,7 +257,7 @@ const denyNames = Effect.fnUntraced(function* denyNamesIn(
 
   const [denied, others] = Arr.partition(
     yield* fs.readDirectory(found.at),
-    (name) => (matches.test(name) ? Result.succeed(name) : Result.fail(name))
+    Filter.fromPredicate((name) => matches.test(name))
   );
 
   for (const name of denied) {

@@ -39,7 +39,7 @@ export const lstatIfThere = Effect.fnUntraced(function* lstat(path: string) {
   const fs = yield* FileSystem.FileSystem;
 
   return yield* fs.lstat(path).pipe(
-    Effect.map(Option.some),
+    Effect.asSome,
     Effect.catchReason("PlatformError", "NotFound", () =>
       Effect.succeed(Option.none<FileSystem.File.Info>())
     )

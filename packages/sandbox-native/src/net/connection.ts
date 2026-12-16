@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as Dns from "effect/net/Dns";
+import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Pull from "effect/Pull";
@@ -19,11 +20,10 @@ import type { Policy } from "./policy.ts";
 import { Refusal, refusalResponse } from "./refusal.ts";
 import {
   clientResponseHead,
-  formatAuthority,
   forwardHead,
   parseRequestHead,
 } from "./request.ts";
-import type { Destination, ProxyRequest } from "./request.ts";
+import type { ProxyRequest } from "./request.ts";
 import { reservedPorts } from "./reservedPorts.ts";
 import {
   copyAll,
@@ -49,14 +49,12 @@ export interface ConnectionContext {
 
 type ForwardRequest = Extract<ProxyRequest, { readonly _tag: "Forward" }>;
 
-const connectionEstablished = new TextEncoder().encode(
-  "HTTP/1.1 200 Connection Established\r\n\r\n"
-);
+const connectionEstablished = "HTTP/1.1 200 Connection Established\r\n\r\n";
 
 const relay = Effect.fnUntraced(function* relayOneWay(
   pull: BytePull,
   to: Socket.Socket,
-  first: Uint8Array
+  first: string | Uint8Array
 ) {
   const writer = yield* to.writer;
 
@@ -85,7 +83,7 @@ const relayResponse: (
       Effect.fail(
         new Refusal({
           reason: `The response head is larger than ${maxHeadBytes} bytes`,
-          status: 502,
+          status: "BadGateway",
         })
       )
     ),
@@ -120,11 +118,6 @@ const relayResponse: (
     )
   );
 
-const describe = (destination: Destination) =>
-  destination.host._tag === "Name"
-    ? destination.host.name
-    : NetAddress.formatIp(destination.host.address);
-
 const lookup = Effect.fnUntraced(function* lookup(
   { dns, policy }: ConnectionContext,
   name: string
@@ -134,7 +127,7 @@ const lookup = Effect.fnUntraced(function* lookup(
       (dnsError) =>
         new Refusal({
           reason: `Cannot resolve ${name}: ${dnsError.reason}`,
-          status: 502,
+          status: "BadGateway",
         })
     )
   );
@@ -144,7 +137,7 @@ const lookup = Effect.fnUntraced(function* lookup(
   if (refused !== undefined) {
     return yield* new Refusal({
       reason: `Blocked by the sandbox network policy: ${name} resolves to ${NetAddress.formatIp(refused)}, which is not a public address`,
-      status: 403,
+      status: "Forbidden",
     });
   }
 
@@ -153,33 +146,35 @@ const lookup = Effect.fnUntraced(function* lookup(
 
 const resolve = Effect.fnUntraced(function* resolve(
   context: ConnectionContext,
-  destination: Destination
+  destination: Host.HostPort
 ) {
   const { host, port } = destination;
 
-  if (host._tag === "Address" && allowsBridge(context.policy, destination)) {
-    return [host.address] as const;
+  if (
+    NetAddress.isIpAddress(host) &&
+    allowsBridge(context.policy, destination)
+  ) {
+    return [host] as const;
   }
 
   if (!allowsHost(context.policy, host)) {
     return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${describe(destination)} is not on the allow-list`,
-      status: 403,
+      reason: `Blocked by the sandbox network policy: ${Host.formatHost(host)} is not on the allow-list`,
+      status: "Forbidden",
     });
   }
 
-  const addresses =
-    host._tag === "Address"
-      ? [host.address]
-      : yield* lookup(context, host.name);
+  const addresses = NetAddress.isIpAddress(host)
+    ? [host]
+    : yield* lookup(context, host);
 
   if (
     reservedPorts.has(port) &&
     addresses.some((address) => !isPublicAddress(address))
   ) {
     return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${formatAuthority(destination)} is a sandbox proxy channel or another sandbox's tool bridge`,
-      status: 403,
+      reason: `Blocked by the sandbox network policy: ${Host.formatHostPort(destination)} is a sandbox proxy channel or another sandbox's tool bridge`,
+      status: "Forbidden",
     });
   }
 
@@ -223,7 +218,7 @@ const connectTo = Effect.fnUntraced(function* connectToAddress(
 
 const connect = Effect.fnUntraced(function* connect(
   context: ConnectionContext,
-  destination: Destination
+  destination: Host.HostPort
 ) {
   const addresses = yield* resolve(context, destination);
 
@@ -235,8 +230,8 @@ const connect = Effect.fnUntraced(function* connect(
     Effect.mapError(
       (socketError) =>
         new Refusal({
-          reason: `Cannot connect to ${formatAuthority(destination)}: ${socketError.message}`,
-          status: 502,
+          reason: `Cannot connect to ${Host.formatHostPort(destination)}: ${socketError.message}`,
+          status: "BadGateway",
         })
     )
   );
@@ -249,7 +244,7 @@ const headTimeout = (limits: Limits) =>
       Effect.fail(
         new Refusal({
           reason: `The request head did not arrive within ${Duration.format(Duration.fromInputUnsafe(limits.headTimeout))}`,
-          status: 408,
+          status: "RequestTimeout",
         })
       ),
   });
@@ -285,7 +280,7 @@ const sendBody = Effect.fnUntraced(function* sendBody(
             new Refusal({
               reason:
                 "The client stopped sending before the request body ended",
-              status: 400,
+              status: "BadRequest",
             })
           )
         )
@@ -362,8 +357,8 @@ const handle = Effect.fnUntraced(function* handle(
       (final) => final,
       () =>
         new Refusal({
-          reason: `${formatAuthority(request.destination)} did not answer within ${Duration.format(Duration.fromInputUnsafe(idleTimeout))} after the client closed its side`,
-          status: 504,
+          reason: `${Host.formatHostPort(request.destination)} did not answer within ${Duration.format(Duration.fromInputUnsafe(idleTimeout))} after the client closed its side`,
+          status: "GatewayTimeout",
         })
     ),
     Effect.asVoid

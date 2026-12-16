@@ -117,8 +117,8 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
     return {
       ...(yield* launched.pipe(
         Scope.provide(commandScope),
-        Effect.onExit((exit) =>
-          Exit.isFailure(exit) ? Scope.close(commandScope, exit) : Effect.void
+        Effect.onExitIf(Exit.isFailure, (exit) =>
+          Scope.close(commandScope, exit)
         )
       )),
       ended: Deferred.await(cleaned),

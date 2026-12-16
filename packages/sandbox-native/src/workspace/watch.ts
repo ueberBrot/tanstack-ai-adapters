@@ -24,10 +24,7 @@ const watchRecursively = Effect.fnUntraced(function* startWatching(
     .watch(root, () => {
       Deferred.doneUnsafe(ready, Effect.succeed(true));
     })
-    .pipe(
-      Stream.runForEach((event) => PubSub.publish(events, event)),
-      Effect.forkScoped
-    );
+    .pipe(Stream.runIntoPubSub(events), Effect.forkScoped);
 
   yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watching)));
 
