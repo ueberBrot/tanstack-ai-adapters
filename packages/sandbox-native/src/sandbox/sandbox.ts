@@ -4,6 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -302,7 +303,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const unreadable = Arr.dedupe([
       ...config.denyFiles,
-      ...(yield* Effect.all(config.denyFiles.map(canonicalPath))),
+      ...(yield* pipe(config.denyFiles, Effect.forEach(canonicalPath))),
     ]);
 
     const own = [workspace, home, temp];
@@ -338,7 +339,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       except: [home, temp],
       paths: Arr.dedupe([
         ...deniedPaths,
-        ...(yield* Effect.all(deniedPaths.map(canonicalPath))),
+        ...(yield* pipe(deniedPaths, Effect.forEach(canonicalPath))),
       ]),
       patterns: config.denyWrite.filter(isRelativePattern),
       roots: hostRoots,

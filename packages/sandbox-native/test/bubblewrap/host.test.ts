@@ -6,14 +6,16 @@ import * as FileSystem from "effect/FileSystem";
 import { quote } from "../native.test-utils.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import {
+  fileOf,
   plainHttpUrl,
   startUpstream,
   untilTestEnds,
 } from "../sandbox.test-utils.ts";
 import { sh, visibleFolder } from "./linux.test-utils.ts";
 
-const fixture = new URL("../fixtures/bubblewrapHost.ts", import.meta.url)
-  .pathname;
+const fixture = fileOf(
+  new URL("../fixtures/bubblewrapHost.ts", import.meta.url)
+);
 
 interface HostCase {
   readonly as?: string;

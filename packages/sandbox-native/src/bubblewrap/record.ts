@@ -71,10 +71,9 @@ export const recordedRoots = Effect.gen(function* everyRoot() {
   const state = yield* stateFolder;
   const names = yield* fs.readDirectory(state);
 
-  const records = yield* Effect.all(
-    names
-      .filter((name) => name.endsWith(extension))
-      .map((name) => recordIn(path.join(state, name))),
+  const records = yield* Effect.forEach(
+    names.filter((name) => name.endsWith(extension)),
+    (name) => recordIn(path.join(state, name)),
     { concurrency: "unbounded" }
   );
 

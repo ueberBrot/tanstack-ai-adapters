@@ -6,9 +6,12 @@ import {
 } from "@tanstack/ai-sandbox";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import { sandboxWorkspaceBackend } from "@tanstack/ai-sandbox/harness";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
+import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 
 import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
@@ -235,9 +238,12 @@ const treeOf = Effect.fnUntraced(function* readTree(folder: string) {
   const fs = yield* FileSystem.FileSystem;
   const names = yield* fs.readDirectory(folder, { recursive: true });
 
-  return (yield* Effect.all(
-    names.toSorted().map((name) => entryOf(fs, folder, name))
-  )).join("\0");
+  const entries = yield* pipe(
+    Arr.sort(names, Order.String),
+    Effect.forEach((name) => entryOf(fs, folder, name))
+  );
+
+  return entries.join("\0");
 });
 
 const casesPerRun = 8;
@@ -413,7 +419,7 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
       ),
     ],
     ([changed]) =>
-      Effect.all(changed.map(changes), { concurrency: casesPerRun }).pipe(
+      Effect.forEach(changed, changes, { concurrency: casesPerRun }).pipe(
         Effect.map((held) => held.every(Boolean)),
         Effect.provide(hostWithCommands)
       ),
@@ -429,7 +435,7 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
       ),
     ],
     ([listings]) =>
-      Effect.all(listings.map(lists), { concurrency: casesPerRun }).pipe(
+      Effect.forEach(listings, lists, { concurrency: casesPerRun }).pipe(
         Effect.map((held) => held.every(Boolean)),
         Effect.provide(hostWithCommands)
       ),
@@ -445,7 +451,7 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
       ),
     ],
     ([written]) =>
-      Effect.all(written.map(writes), { concurrency: casesPerRun }).pipe(
+      Effect.forEach(written, writes, { concurrency: casesPerRun }).pipe(
         Effect.map((held) => held.every(Boolean)),
         Effect.provide(hostWithCommands)
       ),

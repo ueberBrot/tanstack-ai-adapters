@@ -1,12 +1,15 @@
 import type * as Arr from "effect/Array";
+import * as Bytes from "effect/Bytes";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import type * as Option from "effect/Option";
+import * as Pull from "effect/Pull";
 import type * as Socket from "effect/socket/Socket";
 
 import { Refusal } from "./refusal.ts";
 
-export type Pull = Effect.Effect<
-  Option.Option<Arr.NonEmptyReadonlyArray<Uint8Array>>,
+export type BytePull = Pull.Pull<
+  Arr.NonEmptyReadonlyArray<Uint8Array>,
   Socket.SocketError
 >;
 
@@ -15,52 +18,26 @@ interface ReceivedHead {
   readonly rest: Uint8Array;
 }
 
-export const untilClosed = (
-  pull: Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>
-) =>
-  pull.pipe(
-    Effect.map(Option.some),
-    Effect.catchReason(
-      "SocketError",
-      "SocketCloseError",
-      () => Effect.succeedNone
-    )
-  );
-
-export const concatBytes = (parts: readonly Uint8Array[]) => {
-  let length = 0;
-
-  for (const part of parts) {
-    length += part.length;
-  }
-
-  const joined = new Uint8Array(length);
-  let offset = 0;
-
-  for (const part of parts) {
-    joined.set(part, offset);
-
-    offset += part.length;
-  }
-
-  return joined;
-};
+export const untilClosed: (
+  pull: Effect.Effect<Pull.Success<BytePull>, Socket.SocketError>
+) => BytePull = Effect.catchReason("SocketError", "SocketCloseError", () =>
+  Cause.done()
+);
 
 export const encodeLatin1 = (text: string) =>
   Uint8Array.from(text, (character) => character.codePointAt(0) ?? 0);
 
-export const copyAll: (
-  pull: Pull,
-  writer: Socket.Writer
-) => Effect.Effect<void, Socket.SocketError> = (pull, writer) =>
+export const copyAll = (pull: BytePull, writer: Socket.Writer) =>
   pull.pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.void,
-        onSome: (chunks) =>
-          Effect.andThen(writer.writeAll(chunks), copyAll(pull, writer)),
-      })
-    )
+    Effect.flatMap((chunks) => writer.writeAll(chunks)),
+    Effect.forever,
+    Pull.catchDone(() => Effect.void)
+  );
+
+export const discardAll = (pull: BytePull) =>
+  pull.pipe(
+    Effect.forever,
+    Pull.catchDone(() => Effect.void)
   );
 
 const decodeLatin1 = (bytes: Uint8Array) =>
@@ -87,7 +64,7 @@ const splitAtHead = (bytes: Uint8Array, end: number) => ({
 });
 
 const readMore: (
-  pull: Pull,
+  pull: BytePull,
   maxHeadBytes: number,
   received: Uint8Array
 ) => Effect.Effect<
@@ -95,33 +72,29 @@ const readMore: (
   Refusal | Socket.SocketError
 > = (pull, maxHeadBytes, received) =>
   pull.pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeedNone,
-        onSome: (chunks) => {
-          const bytes = concatBytes([received, ...chunks]);
-          const end = endOfHead(bytes, received.length - 3);
-          const size = end === -1 ? bytes.length : end;
+    Effect.flatMap((chunks) => {
+      const bytes = Bytes.concat([received, ...chunks]);
+      const end = endOfHead(bytes, received.length - 3);
+      const size = end === -1 ? bytes.length : end;
 
-          if (size > maxHeadBytes) {
-            return Effect.fail(
-              new Refusal({
-                reason: `The request head is larger than ${maxHeadBytes} bytes`,
-                status: 431,
-              })
-            );
-          }
+      if (size > maxHeadBytes) {
+        return Effect.fail(
+          new Refusal({
+            reason: `The request head is larger than ${maxHeadBytes} bytes`,
+            status: 431,
+          })
+        );
+      }
 
-          return end === -1
-            ? readMore(pull, maxHeadBytes, bytes)
-            : Effect.succeedSome(splitAtHead(bytes, end));
-        },
-      })
-    )
+      return end === -1
+        ? readMore(pull, maxHeadBytes, bytes)
+        : Effect.succeedSome(splitAtHead(bytes, end));
+    }),
+    Pull.catchDone(() => Effect.succeedNone)
   );
 
 export const readHead = (
-  pull: Pull,
+  pull: BytePull,
   maxHeadBytes: number,
   received: Uint8Array = new Uint8Array()
 ) => {

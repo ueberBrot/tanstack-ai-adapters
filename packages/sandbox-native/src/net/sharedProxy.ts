@@ -111,7 +111,7 @@ const keepPortAfterClose = Effect.fnUntraced(function* keepPort(
     ] as const;
   });
 
-  yield* Effect.all(released.map(closeScope), { discard: true });
+  yield* Effect.forEach(released, closeScope, { discard: true });
 });
 
 interface ProxyState {

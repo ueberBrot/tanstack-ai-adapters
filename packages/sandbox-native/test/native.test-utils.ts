@@ -1,5 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as UserDirectories from "effect/persistence/UserDirectories";
+import * as CommandLine from "effect/process/CommandLine";
+import * as Result from "effect/Result";
 
 import type { LaunchOf } from "../src/platform/platform.ts";
 import type { ProfileInput } from "../src/platform/rules.ts";
@@ -7,10 +9,8 @@ import type { PlatformLayer } from "../src/sandbox/runtime.ts";
 import type { seatbeltSandbox, withSeatbeltBridge } from "../src/Seatbelt.ts";
 import type { decodeOptions } from "../src/seatbelt/options.ts";
 
-const escapedQuote = String.raw`'\''`;
-
-export const quote = (text: string) =>
-  `'${text.replaceAll("'", escapedQuote)}'`;
+export const quote = (word: string) =>
+  Result.getOrThrow(CommandLine.quote(word));
 
 export const state = Effect.runSync(
   UserDirectories.UserDirectories.pipe(

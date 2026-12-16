@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
@@ -45,54 +46,53 @@ interface Lookup {
   readonly folders: readonly string[];
 }
 
-const lookupFrom = (
+const lookupFrom: (
   current: string,
   names: readonly string[],
   links: number,
   folders: readonly string[]
-): Effect.Effect<
+) => Effect.Effect<
   Option.Option<Lookup>,
   PlatformError,
   FileSystem.FileSystem | Path.Path
-> =>
-  Effect.gen(function* lookup() {
-    const fs = yield* FileSystem.FileSystem;
-    const paths = yield* Path.Path;
-    const [name, ...rest] = names;
+> = Effect.fnUntraced(function* lookup(current, names, links, folders) {
+  const fs = yield* FileSystem.FileSystem;
+  const paths = yield* Path.Path;
+  const [name, ...rest] = names;
 
-    if (name === undefined) {
-      return Option.some({ end: current, folders });
-    }
+  if (name === undefined) {
+    return Option.some({ end: current, folders });
+  }
 
-    if (name === "" || name === ".") {
-      return yield* lookupFrom(current, rest, links, folders);
-    }
+  if (name === "" || name === ".") {
+    return yield* lookupFrom(current, rest, links, folders);
+  }
 
-    if (name === "..") {
-      return yield* lookupFrom(paths.dirname(current), rest, links, folders);
-    }
+  if (name === "..") {
+    return yield* lookupFrom(paths.dirname(current), rest, links, folders);
+  }
 
-    const next = paths.join(current, name);
-    const seen = [...folders, current];
-    const info = yield* lstatIfThere(next);
+  const next = paths.join(current, name);
+  const seen = [...folders, current];
+  const info = yield* lstatIfThere(next);
 
-    if (Option.isNone(info) || info.value.type !== "SymbolicLink") {
-      return yield* lookupFrom(next, rest, links, seen);
-    }
+  if (Option.isNone(info) || info.value.type !== "SymbolicLink") {
+    return yield* lookupFrom(next, rest, links, seen);
+  }
 
-    if (links >= linkLimit) {
-      return Option.none();
-    }
+  if (links >= linkLimit) {
+    return Option.none();
+  }
 
-    const target = yield* fs.readLink(next);
+  const target = yield* fs.readLink(next);
 
-    return yield* lookupFrom(
-      target.startsWith("/") ? "/" : current,
-      [...target.split("/"), ...rest],
-      links + 1,
-      seen
-    );
-  });
+  return yield* lookupFrom(
+    target.startsWith("/") ? "/" : current,
+    [...target.split("/"), ...rest],
+    links + 1,
+    seen
+  );
+});
 
 const lookupOf = (path: string) => lookupFrom("/", path.split("/"), 0, []);
 
@@ -128,7 +128,9 @@ export const addedWriteFolders = Effect.fnUntraced(function* added(
   const path = yield* Path.Path;
   const platform = yield* Platform;
 
-  const found = Arr.getSomes(yield* Effect.all(entries.map(writeFolderOf)));
+  const found = Arr.getSomes(
+    yield* pipe(entries, Effect.forEach(writeFolderOf))
+  );
 
   const unique = Arr.dedupeWith(
     found,

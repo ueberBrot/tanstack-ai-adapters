@@ -300,7 +300,9 @@ describe("the places of a command", () => {
         const holdAll = planIn(root, {
           patterns: ["deploy/prod", "empty"],
         }).pipe(
-          Effect.tap((places) => Effect.all(placeholdersOf(places).map(hold)))
+          Effect.tap((places) =>
+            Effect.forEach(placeholdersOf(places), hold, { discard: true })
+          )
         );
 
         const afterSecond = yield* Effect.scoped(

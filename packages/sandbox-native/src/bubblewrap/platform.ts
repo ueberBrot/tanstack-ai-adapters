@@ -154,11 +154,14 @@ const makeAllowedFolders = Effect.fnUntraced(function* makeMissing(
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  for (const folder of folders) {
-    if (!(yield* fs.exists(folder))) {
-      yield* fs.makeDirectory(folder, { recursive: true });
-    }
-  }
+  yield* Effect.forEach(
+    folders,
+    (folder) =>
+      fs
+        .makeDirectory(folder, { recursive: true })
+        .pipe(Effect.when(Effect.map(fs.exists(folder), (there) => !there))),
+    { discard: true }
+  );
 });
 
 const nowhere = { cwd: "/", env: {} };

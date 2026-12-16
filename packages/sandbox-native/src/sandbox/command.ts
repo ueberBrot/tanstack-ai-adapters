@@ -54,13 +54,14 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
     );
 
   yield* Effect.addFinalizer(() =>
-    Effect.all(
-      (["SIGTERM", "SIGKILL"] as const).map((signal) =>
+    Effect.forEach(
+      ["SIGTERM", "SIGKILL"] as const,
+      (signal) =>
         kill(signal).pipe(
           Effect.andThen(Effect.exit(handle.exitStatus)),
           Effect.timeoutOption(sigtermToSigkillGrace)
-        )
-      )
+        ),
+      { discard: true }
     )
   );
 

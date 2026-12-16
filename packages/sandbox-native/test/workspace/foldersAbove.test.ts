@@ -46,9 +46,11 @@ const makeFolders = async (...folders: readonly string[]) => {
     Effect.gen(function* makeAll() {
       const fs = yield* FileSystem.FileSystem;
 
-      for (const folder of folders) {
-        yield* fs.makeDirectory(folder, { recursive: true });
-      }
+      yield* Effect.forEach(
+        folders,
+        (folder) => fs.makeDirectory(folder, { recursive: true }),
+        { discard: true }
+      );
     })
   );
 };
@@ -768,7 +770,7 @@ describe.skipIf(!isSupported)(
         ),
       ],
       ([entries]) =>
-        Effect.all(entries.map(grantsWhereItLeads), {
+        Effect.forEach(entries, grantsWhereItLeads, {
           concurrency: entriesPerRun,
         }).pipe(
           Effect.map((held) => held.every(Boolean)),

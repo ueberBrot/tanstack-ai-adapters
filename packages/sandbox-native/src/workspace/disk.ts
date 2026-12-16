@@ -2,36 +2,27 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 
-export const canonicalPath = Effect.fnUntraced(function* canonical(
+export const canonicalPath: (
   path: string
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const paths = yield* Path.Path;
-  const missing: string[] = [];
-  let existing = path;
+) => Effect.Effect<string, PlatformError, FileSystem.FileSystem | Path.Path> =
+  Effect.fnUntraced(function* canonical(path) {
+    const fs = yield* FileSystem.FileSystem;
+    const paths = yield* Path.Path;
+    const parent = paths.dirname(path);
 
-  for (;;) {
-    const resolved = yield* fs.realPath(existing).pipe(
-      Effect.map(Option.some),
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone)
-    );
+    const fromParent =
+      parent === path
+        ? Effect.succeed(path)
+        : Effect.map(canonicalPath(parent), (real) =>
+            paths.join(real, paths.basename(path))
+          );
 
-    if (Option.isSome(resolved)) {
-      return paths.join(resolved.value, ...missing.toReversed());
-    }
-
-    const parent = paths.dirname(existing);
-
-    if (parent === existing) {
-      return path;
-    }
-
-    missing.push(paths.basename(existing));
-
-    existing = parent;
-  }
-});
+    return yield* fs
+      .realPath(path)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => fromParent));
+  });
 
 export const withCanonicalParent = Effect.fnUntraced(function* canonicalParent(
   path: string

@@ -1,6 +1,7 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
@@ -74,7 +75,7 @@ export const removeFolders = Effect.fnUntraced(function* remove(
   folders: readonly string[]
 ) {
   const platform = yield* Platform;
-  const own = yield* Effect.all(folders.map(withCanonicalParent));
+  const own = yield* pipe(folders, Effect.forEach(withCanonicalParent));
 
   const removeOwn = fileCommandRunner(
     platform.fileCommand({

@@ -2,6 +2,7 @@ import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import { describe, expect, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -9,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Dns from "effect/net/Dns";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Random from "effect/Random";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -161,10 +163,10 @@ describe("shared proxy", () => {
           yield* upstream.arrived(head.length);
         }
 
-        const ends = [
-          ...cuts.map((cut) => cut % (body.length + 1)),
-          body.length,
-        ].toSorted((left, right) => left - right);
+        const ends = Arr.sort(
+          [...cuts.map((cut) => cut % (body.length + 1)), body.length],
+          Order.Number
+        );
 
         for (const [index, end] of pipelined ? [] : ends.entries()) {
           yield* client.send(body.slice(ends[index - 1] ?? 0, end));

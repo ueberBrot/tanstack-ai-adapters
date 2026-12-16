@@ -2,6 +2,8 @@ import type { SandboxFs, SandboxFsStat } from "@tanstack/ai-sandbox";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
+import * as Match from "effect/Match";
 import type * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
@@ -88,25 +90,13 @@ const onlyRead = new Set<Operation>(["exists", "list", "lstat", "read"]);
 
 const actOnLinks = new Set<Operation>(["lstat", "remove", "rename"]);
 
-const statType = (mode: number) => {
-  switch (mode - (mode % 0o1_0000)) {
-    case 0o4_0000: {
-      return "dir";
-    }
-
-    case 0o10_0000: {
-      return "file";
-    }
-
-    case 0o12_0000: {
-      return "symlink";
-    }
-
-    default: {
-      return "other";
-    }
-  }
-};
+const statType = (mode: number) =>
+  Match.value(mode - (mode % 0o1_0000)).pipe(
+    Match.when(0o4_0000, () => "dir" as const),
+    Match.when(0o10_0000, () => "file" as const),
+    Match.when(0o12_0000, () => "symlink" as const),
+    Match.orElse(() => "other" as const)
+  );
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -176,7 +166,7 @@ export const makeSandboxFs = (
   ) {
     const followed = actOnLinks.has(operation) ? followToEntry : follow;
 
-    yield* Effect.all(paths.map(followed)).pipe(
+    yield* Effect.forEach(paths, followed, { discard: true }).pipe(
       Effect.catchTag("PlatformError", () => Effect.void)
     );
 
@@ -199,7 +189,7 @@ export const makeSandboxFs = (
     paths: readonly string[],
     input?: Uint8Array
   ) {
-    const hosts = yield* Effect.all(paths.map(toHost));
+    const hosts = yield* pipe(paths, Effect.forEach(toHost));
     const start = onlyRead.has(operation) ? file.read : file.write;
     const result = yield* start(commands[operation](hosts), input);
 

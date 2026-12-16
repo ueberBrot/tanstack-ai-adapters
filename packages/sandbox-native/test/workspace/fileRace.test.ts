@@ -258,8 +258,10 @@ describe.skipIf(!isSupported)(
                 recursive: true,
               });
 
-              yield* Effect.all(
-                files.map((file) => fs.writeFileString(file, "keep"))
+              yield* Effect.forEach(
+                files,
+                (file) => fs.writeFileString(file, "keep"),
+                { discard: true }
               );
             })
           );

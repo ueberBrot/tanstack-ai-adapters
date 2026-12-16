@@ -7,6 +7,7 @@ import type {
 } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
@@ -74,15 +75,15 @@ const reopenSandbox = Effect.fnUntraced(function* reopenWithSharedProxy(
 interface Live {
   readonly closed: boolean;
   readonly handle: SandboxHandle;
-  readonly name: string | undefined;
+  readonly name: Option.Option<string>;
   readonly sandbox: Sandbox;
 }
 
 interface Shared {
   readonly base: BaseFolder;
   readonly config: SandboxConfig;
-  readonly live: Map<string, Live>;
-  readonly named: Map<string, string>;
+  readonly live: MutableHashMap.MutableHashMap<string, Live>;
+  readonly named: MutableHashMap.MutableHashMap<string, string>;
   readonly provider: string;
   readonly run: ReturnType<typeof startRuntime>["run"];
   readonly runtime: Runtime;
@@ -92,25 +93,30 @@ const closeThenRemove = Effect.fnUntraced(function* closeThenRemoveFolders(
   { base, config, live, named }: Shared,
   id: string
 ) {
-  const entry = live.get(id);
+  const entry = MutableHashMap.get(live, id);
 
-  if (entry !== undefined) {
-    live.set(id, { ...entry, closed: true });
+  if (Option.isSome(entry)) {
+    MutableHashMap.set(live, id, { ...entry.value, closed: true });
 
-    yield* entry.sandbox.close;
+    yield* entry.value.sandbox.close;
   }
 
   yield* removeSandbox(
     config,
     base,
-    Option.map(Option.fromUndefinedOr(entry), ({ sandbox }) => sandbox.record),
+    entry.pipe(Option.map(({ sandbox }) => sandbox.record)),
     id
   );
 
-  live.delete(id);
+  MutableHashMap.remove(live, id);
 
-  if (entry?.name !== undefined && named.get(entry.name) === id) {
-    named.delete(entry.name);
+  const name = entry.pipe(Option.flatMap((removed) => removed.name));
+
+  if (
+    Option.isSome(name) &&
+    Option.contains(MutableHashMap.get(named, name.value), id)
+  ) {
+    MutableHashMap.remove(named, name.value);
   }
 }, Effect.uninterruptible);
 
@@ -125,32 +131,32 @@ const destroyOwn = (shared: Shared, sandbox: Sandbox) => {
   return oneAtATime(
     sandbox.root,
     Effect.suspend(() => {
-      const held = shared.live.get(sandbox.root)?.sandbox;
+      const held = MutableHashMap.get(shared.live, sandbox.root);
 
-      if (held === sandbox) {
+      if (Option.exists(held, (entry) => entry.sandbox === sandbox)) {
         return Effect.onExit(closeThenRemove(shared, sandbox.root), (exit) =>
           Ref.set(earlier, exit)
         );
       }
 
-      return held === undefined
+      return Option.isNone(held)
         ? Effect.void
         : Effect.flatten(Ref.get(earlier));
     })
   );
 };
 
-const isOpen = ({ live }: Shared, sandbox: Sandbox) => {
-  const entry = live.get(sandbox.root);
-
-  return entry?.sandbox === sandbox && !entry.closed;
-};
+const isOpen = ({ live }: Shared, sandbox: Sandbox) =>
+  Option.exists(
+    MutableHashMap.get(live, sandbox.root),
+    (entry) => entry.sandbox === sandbox && !entry.closed
+  );
 
 const adopt = (
   shared: Shared,
   sandbox: Sandbox,
   env: Readonly<Record<string, string>>,
-  name: string | undefined
+  name: Option.Option<string>
 ) => {
   const { config, live, named, provider, run, runtime } = shared;
   const destroy = destroyOwn(shared, sandbox);
@@ -169,10 +175,15 @@ const adopt = (
 
   acceptBridges(handle, sandbox.bridgePorts);
 
-  live.set(sandbox.root, { closed: false, handle, name, sandbox });
+  MutableHashMap.set(live, sandbox.root, {
+    closed: false,
+    handle,
+    name,
+    sandbox,
+  });
 
-  if (name !== undefined) {
-    named.set(name, sandbox.root);
+  if (Option.isSome(name)) {
+    MutableHashMap.set(named, name.value, sandbox.root);
   }
 
   return handle;
@@ -181,7 +192,7 @@ const adopt = (
 const createNew = (
   shared: Shared,
   input: SandboxCreateInput,
-  name: string | undefined
+  name: Option.Option<string>
 ) =>
   Effect.uninterruptibleMask((restore) =>
     restore(
@@ -196,22 +207,22 @@ const replace = Effect.fnUntraced(function* destroyThenCreate(
   name: string,
   input: SandboxCreateInput
 ) {
-  const previous = shared.named.get(name);
+  const previous = MutableHashMap.get(shared.named, name);
 
-  if (previous !== undefined) {
-    yield* destroyRoot(shared, previous);
+  if (Option.isSome(previous)) {
+    yield* destroyRoot(shared, previous.value);
 
-    shared.named.delete(name);
+    MutableHashMap.remove(shared.named, name);
   }
 
-  return yield* createNew(shared, input, name);
+  return yield* createNew(shared, input, Option.some(name));
 });
 
 const reopen = (shared: Shared, id: string) =>
   Effect.uninterruptibleMask((restore) =>
     restore(reopenSandbox(shared.config, shared.base, id)).pipe(
       Effect.map(
-        Option.map((sandbox) => adopt(shared, sandbox, {}, undefined))
+        Option.map((sandbox) => adopt(shared, sandbox, {}, Option.none()))
       ),
       Effect.map(Option.getOrNull)
     )
@@ -221,14 +232,14 @@ const resumeRoot = Effect.fnUntraced(function* reopenOrCheckHeld(
   shared: Shared,
   id: string
 ) {
-  const entry = shared.live.get(id);
+  const entry = MutableHashMap.get(shared.live, id);
 
-  if (entry === undefined || entry.closed) {
+  if (Option.isNone(entry) || entry.value.closed) {
     return yield* reopen(shared, id);
   }
 
   return (yield* isResumable(shared.config, shared.base, id))
-    ? entry.handle
+    ? entry.value.handle
     : null;
 });
 
@@ -241,8 +252,8 @@ export const makeProvider = (
 
   const shared: Shared = {
     base: pinnedBaseFolder(config),
-    live: new Map(),
-    named: new Map(),
+    live: MutableHashMap.empty(),
+    named: MutableHashMap.empty(),
     config,
     provider,
     run,
@@ -254,7 +265,7 @@ export const makeProvider = (
     create: async (input) =>
       await run(
         input.id === undefined
-          ? createNew(shared, input, undefined)
+          ? createNew(shared, input, Option.none())
           : oneAtATime(`name ${input.id}`, replace(shared, input.id, input)),
         input.signal
       ),

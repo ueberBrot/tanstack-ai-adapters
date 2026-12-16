@@ -2,6 +2,8 @@ import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Config from "effect/Config";
+import * as Console from "effect/Console";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -64,11 +66,9 @@ const powerManagement = [
 ].join("\n");
 
 const timed = async (run: () => Promise<void>) => {
-  const start = performance.now();
+  const [duration] = await Effect.runPromise(Effect.timed(Effect.promise(run)));
 
-  await run();
-
-  return performance.now() - start;
+  return Duration.toMillis(duration);
 };
 
 const bareSandbox = async () => {
@@ -781,8 +781,10 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     const boxed = median(pairs.map((pair) => pair.boxed));
     const bare = median(pairs.map((pair) => pair.bare));
 
-    console.log(
-      `${native.name} exec("true"): median ${boxed.toFixed(1)} ms, bare ${native.bare[0]} ${bare.toFixed(1)} ms over ${pairs.length} runs`
+    await Effect.runPromise(
+      Console.log(
+        `${native.name} exec("true"): median ${boxed.toFixed(1)} ms, bare ${native.bare[0]} ${bare.toFixed(1)} ms over ${pairs.length} runs`
+      )
     );
 
     expect(boxed).toBeLessThan(isLinux ? 100 : 2 * bare);

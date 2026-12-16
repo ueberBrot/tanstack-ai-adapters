@@ -1,5 +1,6 @@
 import { hostForSandbox } from "@tanstack/ai-sandbox";
 import * as Equal from "effect/Equal";
+import * as Match from "effect/Match";
 import type * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
@@ -52,27 +53,23 @@ export const parseHostPattern = (input: string) => {
     : parseHost(host).pipe(Result.flatMap(toPattern(input, wildcard)));
 };
 
-const matches = (host: RequestHost) => (pattern: HostPattern) => {
-  switch (pattern._tag) {
-    case "Address": {
-      return (
-        host._tag === "Address" && Equal.equals(pattern.address, host.address)
-      );
-    }
-
-    case "Exact": {
-      return host._tag === "Name" && host.name === pattern.name;
-    }
-
-    case "Subdomains": {
-      return host._tag === "Name" && host.name.endsWith(`.${pattern.parent}`);
-    }
-
-    default: {
-      return pattern satisfies never;
-    }
-  }
-};
+const matches = (host: RequestHost) =>
+  Match.type<HostPattern>().pipe(
+    Match.tag(
+      "Address",
+      ({ address }) =>
+        host._tag === "Address" && Equal.equals(address, host.address)
+    ),
+    Match.tag(
+      "Exact",
+      ({ name }) => host._tag === "Name" && host.name === name
+    ),
+    Match.tag(
+      "Subdomains",
+      ({ parent }) => host._tag === "Name" && host.name.endsWith(`.${parent}`)
+    ),
+    Match.exhaustive
+  );
 
 export const allowsHost = (policy: Policy, host: RequestHost) =>
   policy.allow.some(matches(host));
