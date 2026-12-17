@@ -6,7 +6,13 @@ import * as FileSystem from "effect/FileSystem";
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { onHost, readAll } from "../sandbox.test-utils.ts";
-import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
+import {
+  connectTo,
+  listenOn,
+  sandboxOf,
+  sh,
+  visibleFolder,
+} from "./linux.test-utils.ts";
 
 const untilGo = (file: string, then: string) =>
   `echo started > ${file}.started; while [ ! -e ${file} ]; do sleep 0.02; done; ${then}`;
@@ -216,41 +222,55 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
     }
   );
 
-  it("is that a command reaches a host socket that its program bound by a relative path, because the system then does not tell where it is", async () => {
-    const root = await visibleFolder();
+  it.each<{
+    readonly as?: string;
+    readonly name: string;
+    readonly path: (folder: string) => string;
+    readonly socket: (folder: string) => string;
+  }>([
+    {
+      name: "that its program bound by a relative path, because the system then does not tell where it is",
+      path: () => "socket",
+      socket: (folder) => `${folder}/socket`,
+    },
+    {
+      name: "whose path is not valid UTF-8",
+      path: (folder) => String.raw`"$(printf '${folder}/\377')"`,
+      socket: (folder) => String.raw`"$(printf '${folder}/\377')"`,
+    },
+    {
+      as: "sudo -n unshare --net",
+      name: "of a program in another network namespace",
+      path: (folder) => `${folder}/socket`,
+      socket: (folder) => `${folder}/socket`,
+    },
+    {
+      as: "sudo -n",
+      name: "that its program opened through a link in a folder that the user may not enter",
+      path: (folder) => `${folder}/closed/link/socket`,
+      socket: (folder) => `${folder}/socket`,
+    },
+  ])(
+    "is that a command reaches a host socket $name",
+    async ({ as, path, socket }) => {
+      const root = await visibleFolder();
 
-    await sh(
-      `cd "$1" && (setsid perl -MIO::Socket::UNIX -e 'my $server = IO::Socket::UNIX->new(Local => "relative.sock", Listen => 1); alarm 4; while (my $client = $server->accept) { print $client "host" }' >/dev/null 2>&1 &) ; while [ ! -S relative.sock ]; do sleep 0.02; done`,
-      [root]
-    );
+      await sh(
+        'cd "$1" && mkdir closed && ln -s .. closed/link && sudo -n chown 0:0 closed && sudo -n chmod 700 closed',
+        [root]
+      );
 
-    const box = await sandboxOf();
+      const answers = await listenOn([path(root)], { as, from: root });
 
-    const { stdout } = await box.process.exec(
-      `node -e 'require("node:net").connect("${root}/relative.sock").on("data", (text) => console.log(String(text))).on("error", (error) => console.log(error.code))'`
-    );
+      const box = await sandboxOf();
 
-    expect(stdout).toBe("host\n");
-  });
+      const { stdout } = await box.process.exec(connectTo([socket(root)]));
 
-  it("is that a command reaches a host socket whose path is not valid UTF-8", async () => {
-    const root = await visibleFolder();
+      await expect(answers()).resolves.toBe("host");
 
-    const socket = String.raw`"$ARGV[0]/\xff"`;
-
-    await sh(
-      `(setsid perl -MIO::Socket::UNIX -e 'my $server = IO::Socket::UNIX->new(Local => ${socket}, Listen => 1); alarm 4; sleep' "$1" >/dev/null 2>&1 &) ; while [ -z "$(ls "$1")" ]; do sleep 0.02; done`,
-      [root]
-    );
-
-    const box = await sandboxOf();
-
-    const { stdout } = await box.process.exec(
-      `perl -MIO::Socket::UNIX -e 'print IO::Socket::UNIX->new(Peer => ${socket}) ? "connected" : $!' ${root}`
-    );
-
-    expect(stdout).toBe("connected");
-  });
+      expect(stdout).toBe("host");
+    }
+  );
 
   it("is that denyWrite takes no * directly in dir, and the error asks for the file names", () => {
     expect(() =>

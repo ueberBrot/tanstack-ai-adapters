@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import { systemError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import { isIn } from "../../src/bubblewrap/walk.ts";
+import { isBelow, isIn } from "../../src/bubblewrap/walk.ts";
 
 const Name = Schema.Array(
   Schema.Literals(["a", "B", ".", "é", " ", "\t", "\n", "\\n", "0001: 1 2"])
@@ -13,21 +13,32 @@ const Name = Schema.Array(
 
 const Digit = Schema.Int.check(Schema.isBetween({ maximum: 7, minimum: 0 }));
 
-const Folder = Schema.Struct({
+const Depth = Schema.Int.check(Schema.isBetween({ maximum: 3, minimum: 0 }));
+
+const HostRights = Schema.Struct({
   digits: Schema.Struct({ group: Digit, others: Digit, owner: Digit }),
   isMine: Schema.Boolean,
   isOfMyGroup: Schema.Boolean,
-  name: Name,
 });
 
-export const HostSocket = Schema.Struct({
-  folders: Schema.Array(Folder).check(Schema.isMaxLength(3)),
-  isGone: Schema.Boolean,
+type Rights = typeof HostRights.Type;
+
+export const HostTree = Schema.Struct({
+  allowed: Schema.Option(Depth),
+  folders: Schema.Array(
+    Schema.Struct({ name: Name, rights: HostRights })
+  ).check(Schema.isMaxLength(3)),
   isInWritable: Schema.Boolean,
-  name: Name,
+  onPath: Schema.Option(Depth),
+  sockets: Schema.Array(
+    Schema.Struct({
+      depth: Depth,
+      name: Name,
+      now: Schema.Literals(["File", "Gone", "Socket"]),
+      rights: HostRights,
+    })
+  ).check(Schema.isMaxLength(2)),
 });
-
-type Rights = typeof Folder.Type;
 
 const me = { gid: process.getgid?.() ?? 0, uid: process.getuid?.() ?? 0 };
 
@@ -49,40 +60,15 @@ const mayEnter = (folder: Rights) => myDigit(folder) % 2 === 1;
 
 const mayList = (folder: Rights) => myDigit(folder) >= 4;
 
-const modeOf = ({ digits: { group, others, owner } }: Rights) =>
-  0o4_0000 + owner * 0o100 + group * 0o010 + others;
+const mayWrite = (socket: Rights) => [2, 3, 6, 7].includes(myDigit(socket));
+
+const permissionsOf = ({ digits: { group, others, owner } }: Rights) =>
+  owner * 0o100 + group * 0o010 + others;
 
 const open: Rights = {
   digits: { group: 7, others: 7, owner: 7 },
   isMine: true,
   isOfMyGroup: true,
-  name: [],
-};
-
-export const placed = (
-  { folders, isGone, isInWritable, name }: typeof HostSocket.Type,
-  index: number
-) => {
-  const top = `${isInWritable ? "/work" : "/srv"}/${index}`;
-
-  const names = folders.map(
-    (folder, depth) => `${depth}${folder.name.join("")}`
-  );
-
-  const folderAt = (depth: number) => [top, ...names.slice(0, depth)].join("/");
-
-  return {
-    isGone,
-    above: [open, ...folders].map(
-      (rights, depth) => [folderAt(depth), rights] as const
-    ),
-    at: `${folderAt(names.length)}/s${name.join("")}`,
-    isReached:
-      !isGone &&
-      folders.every(
-        (folder) => mayEnter(folder) || (isInWritable && folder.isMine)
-      ),
-  };
 };
 
 const tableOf = (paths: readonly string[]) =>
@@ -97,91 +83,172 @@ const tableOf = (paths: readonly string[]) =>
     "",
   ].join("\n");
 
-export const kernelWith = (sockets: readonly ReturnType<typeof placed>[]) => {
+const placed = (
+  { allowed, folders, isInWritable, onPath, sockets }: typeof HostTree.Type,
+  index: number
+) => {
+  const top = `${isInWritable ? "/work" : "/srv"}/${index}`;
+
+  const names = folders.map(({ name }, depth) => `${depth}${name.join("")}`);
+
+  const folderAt = (depth: number) => [top, ...names.slice(0, depth)].join("/");
+
+  return {
+    allowed: allowed.pipe(Option.map(folderAt), Option.toArray),
+    folders: [open, ...folders.map(({ rights }) => rights)].map(
+      (rights, depth) => [folderAt(depth), rights] as const
+    ),
+    onPath: onPath.pipe(Option.map(folderAt), Option.toArray),
+    sockets: sockets.map(({ depth, name, now, rights }, nth) => ({
+      at: `${folderAt(depth)}/s${nth}${name.join("")}`,
+      now,
+      rights,
+    })),
+  };
+};
+
+export const withoutSockets = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.updateService(effect, FileSystem.FileSystem, (fs) => ({
+    ...fs,
+    readFileString: (path, encoding) =>
+      path === "/proc/net/unix"
+        ? Effect.succeed(tableOf([]))
+        : fs.readFileString(path, encoding),
+  }));
+
+const refused = (method: string, _tag: "NotFound" | "PermissionDenied") =>
+  systemError({ _tag, method, module: "FileSystem" });
+
+export const hostWith = (trees: readonly (typeof HostTree.Type)[]) => {
+  const all = trees.map(placed);
+  const sockets = all.flatMap((tree) => tree.sockets);
+
   const folders = new Map<string, Rights>([
     ["/", open],
     ["/srv", open],
     ["/work", open],
-    ...sockets.flatMap(({ above }) => above),
+    ...all.flatMap((tree) => tree.folders),
   ]);
 
-  const mayLookIn = (folder: string) =>
-    me.uid === 0 ||
-    [...folders].every(
-      ([above, rights]) => !isIn(above, folder) || mayEnter(rights)
+  const above = (path: string) =>
+    [...folders].filter(([folder]) => isBelow(folder, path));
+
+  const isSeen = (path: string) =>
+    me.uid === 0 || above(path).every(([, rights]) => mayEnter(rights));
+
+  const canMount = (path: string) =>
+    isSeen(path) &&
+    above(path).every(
+      ([, rights]) =>
+        (rights.isMine && rights.isOfMyGroup) ||
+        (mayEnter(rights) && mayList(rights))
     );
 
+  const allowWrite = all.flatMap((tree) => tree.allowed).filter(canMount);
+
+  const onPath = all
+    .flatMap((tree) => tree.onPath)
+    .filter((folder) => isSeen(folder) && !folder.includes(":"));
+
+  const mayChange = (path: string, { isMine }: Rights) =>
+    isMine && ["/work", ...allowWrite].some((writable) => isIn(writable, path));
+
+  const there = new Map<
+    string,
+    { readonly rights: Rights; readonly type: FileSystem.File.Type }
+  >();
+
+  for (const [at, rights] of folders) {
+    there.set(at, { rights, type: "Directory" });
+  }
+
+  for (const { at, now, rights } of sockets) {
+    if (now !== "Gone") {
+      there.set(at, { rights, type: now });
+    }
+  }
+
   const lstat = Effect.fnUntraced(function* look(path: string) {
-    const parent = path.slice(0, path.lastIndexOf("/")) || "/";
-    const at = path.endsWith("/.") ? parent : path;
-    const folder = folders.get(at);
+    const found = there.get(path);
 
-    if (folders.has(parent) && !mayLookIn(parent)) {
-      return yield* systemError({
-        _tag: "PermissionDenied",
-        method: "lstat",
-        module: "FileSystem",
-      });
+    if (!isSeen(path)) {
+      return yield* refused("lstat", "PermissionDenied");
     }
 
-    if (
-      folder === undefined &&
-      !sockets.some((socket) => socket.at === at && !socket.isGone)
-    ) {
-      return yield* systemError({
-        _tag: "NotFound",
-        method: "lstat",
-        module: "FileSystem",
-      });
+    if (found === undefined) {
+      return yield* refused("lstat", "NotFound");
     }
+
+    const { rights, type } = found;
 
     return {
+      type,
       atime: Option.none(),
       birthtime: Option.none(),
       blksize: Option.none(),
       blocks: Option.none(),
       dev: 1n,
-      gid: Option.some(folder?.isOfMyGroup === false ? somebodyElse : me.gid),
+      gid: Option.some(rights.isOfMyGroup ? me.gid : somebodyElse),
       ino: Option.none(),
-      mode: folder === undefined ? 0o14_0777 : modeOf(folder),
+      mode: 0o10_0000 + permissionsOf(rights),
       mtime: Option.none(),
       nlink: Option.none(),
       rdev: Option.none(),
       size: zero,
-      type: folder === undefined ? "Socket" : "Directory",
-      uid: Option.some(folder?.isMine === false ? somebodyElse : me.uid),
+      uid: Option.some(rights.isMine ? me.uid : somebodyElse),
     } satisfies FileSystem.File.Info;
   });
 
-  const access = Effect.fnUntraced(function* list(path: string) {
-    yield* lstat(path);
+  const access: FileSystem.FileSystem["access"] = Effect.fnUntraced(
+    function* tryAccess(path, options) {
+      const at = path.replace(/\/\.$/u, "");
 
-    const rights = folders.get(path.replace(/\/\.$/u, ""));
+      yield* lstat(at);
 
-    if (me.uid !== 0 && rights !== undefined && !mayList(rights)) {
-      yield* systemError({
-        _tag: "PermissionDenied",
-        method: "access",
-        module: "FileSystem",
-      });
+      const rights = there.get(at)?.rights ?? open;
+
+      const isAllowed = [
+        at === path || mayEnter(rights),
+        options?.readable !== true || mayList(rights),
+        options?.writable !== true || mayWrite(rights),
+      ].every(Boolean);
+
+      if (me.uid !== 0 && !isAllowed) {
+        yield* refused("access", "PermissionDenied");
+      }
     }
+  );
+
+  const layer = FileSystem.layerNoop({
+    access,
+    lstat,
+    exists: () => Effect.succeed(true),
+    readFileString: () => Effect.succeed(tableOf(sockets.map(({ at }) => at))),
+    realPath: (path) => lstat(path).pipe(Effect.as(path)),
   });
 
   return {
-    canMount: (path: string) =>
-      [...folders].every(
-        ([above, rights]) =>
-          above === path ||
-          !isIn(above, path) ||
-          (mayEnter(rights) && mayList(rights))
-      ),
-    layer: FileSystem.layerNoop({
-      access,
-      lstat,
-      exists: () => Effect.succeed(true),
-      readFileString: () =>
-        Effect.succeed(tableOf(sockets.map((socket) => socket.at))),
-      realPath: Effect.succeed,
+    allowWrite,
+    canMount,
+    layer,
+    onPath,
+    sockets: sockets.map(({ at, now, rights }) => {
+      const steps = [
+        ...above(at).map(
+          ([folder, own]) =>
+            [folder, mayEnter(own) || mayChange(folder, own)] as const
+        ),
+        [at, mayWrite(rights) || mayChange(at, rights)] as const,
+      ];
+
+      return {
+        at,
+        isReached: now === "Socket" && steps.every(([, isPassed]) => isPassed),
+        mayBeReached:
+          (now === "Socket" || !isSeen(at)) &&
+          steps.every(([step, isPassed]) => isPassed || !isSeen(step)),
+        places: steps.flatMap(([step]) => (canMount(step) ? [step] : [])),
+      };
     }),
   };
 };

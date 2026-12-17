@@ -3,6 +3,7 @@ import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
+import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { quote } from "../native.test-utils.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import {
@@ -11,7 +12,13 @@ import {
   startUpstream,
   untilTestEnds,
 } from "../sandbox.test-utils.ts";
-import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
+import {
+  connectTo,
+  listenOn,
+  sandboxOf,
+  sh,
+  visibleFolder,
+} from "./linux.test-utils.ts";
 
 const fixture = fileOf(
   new URL("../fixtures/bubblewrapHost.ts", import.meta.url)
@@ -89,15 +96,6 @@ const withPublicAddresses = `sudo -n env "PATH=$PATH" unshare --net sh -c ${quot
     'exec "$@"',
   ].join(" && ")
 )} sh ${quote(process.execPath)} ${quote(ownWebServer)}`;
-
-const connected =
-  "perl -MIO::Socket::UNIX -e 'print grep { IO::Socket::UNIX->new(Peer => $_) } @ARGV' \"$@\"";
-
-const listenOn = async (sockets: readonly string[], as = "") =>
-  await sh(
-    `(setsid ${as} perl -MIO::Socket::UNIX -e 'umask 0; my @open = map { IO::Socket::UNIX->new(Local => $_, Listen => 9) } @ARGV; alarm 4; sleep' "$@" >/dev/null 2>&1 &); for socket; do while ! sudo -n test -S "$socket"; do sleep 0.02; done; done`,
-    sockets
-  );
 
 const runtimes = [
   { name: "Node.js", runtime: process.execPath },
@@ -424,18 +422,111 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
         [root]
       );
 
-      await listenOn([socket], owner);
+      const answers = await listenOn([socket], { as: owner });
 
       const { output } = await inHost({
         as,
-        command: `set -- ${socket}; ${connected}; echo ran`,
+        command: `${connectTo([socket])} | grep host; echo ran`,
       });
 
-      await sh('sudo -n rm -rf "$1/folder"', [root]);
+      await expect(answers()).resolves.toBe("host");
 
       expect(output).toContain(String.raw`"stdout":"ran\n"`);
     }
   );
+
+  it("runs a command of root with a runtime in the home folder of a user who has a socket in a closed folder there", async () => {
+    const home = await visibleFolder();
+
+    const socket = `${home}/.ssh/agent`;
+
+    await sh(
+      'cd "$1" && mkdir .nvm .ssh && cp "$2" .nvm/node && chmod 711 . && chmod 700 .ssh',
+      [home, process.execPath]
+    );
+
+    const answers = await listenOn([socket]);
+
+    const { output } = await inHost({
+      as: "sudo -n",
+      command: "echo ran",
+      runtime: `${home}/.nvm/node`,
+    });
+
+    await expect(answers()).resolves.toBe("host");
+
+    expect(output).toContain(String.raw`"stdout":"ran\n"`);
+  });
+
+  it.each([
+    { mode: "777", name: "in a closed folder there", socket: "closed/socket" },
+    { mode: "755", name: "that only its owner may use", socket: "socket" },
+  ])(
+    "runs a program of PATH in a folder that the user may not list, when somebody else has a socket $name",
+    async ({ mode, socket }) => {
+      const folder = await visibleFolder();
+
+      await sh(
+        `cd "$1" && printf '#!/bin/sh\necho found\n' > tool && chmod +x tool && mkdir -m 700 closed && sudo -n chown 0:0 closed . && sudo -n chmod 711 .`,
+        [folder]
+      );
+
+      const answers = await listenOn([`${folder}/${socket}`], {
+        as: "sudo -n",
+      });
+
+      await sh(`sudo -n chmod ${mode} "$1"`, [`${folder}/${socket}`]);
+
+      await expect(
+        inHost({ as: `env PATH=${folder}:"$PATH"`, command: "tool" })
+      ).resolves.toStrictEqual(answer("found\n"));
+
+      await expect(answers()).resolves.toBe("host");
+    }
+  );
+
+  it.each([
+    { name: "dir", options: (folder: string) => ({ dir: folder }) },
+    {
+      name: "a filesystem.allowWrite entry",
+      options: (folder: string) => ({ filesystem: { allowWrite: [folder] } }),
+    },
+  ])(
+    "refuses create() and names the socket, when somebody else has one in $name that the user may not list",
+    async ({ options }) => {
+      const folder = await visibleFolder();
+
+      await sh('sudo -n chown 0:0 "$1" && sudo -n chmod 733 "$1"', [folder]);
+
+      const answers = await listenOn([`${folder}/socket`], { as: "sudo -n" });
+
+      const create = bubblewrapSandbox(options(folder)).create({});
+
+      await expect(create).rejects.toThrow(`${folder}/socket`);
+
+      await expect(answers()).resolves.toBe("host");
+    }
+  );
+
+  it("hides only the socket in a dir that the user owns and may not list", async () => {
+    const dir = await visibleFolder();
+
+    const socket = `${dir}/socket`;
+
+    await sh('echo kept > "$1/file"; chmod 333 "$1"', [dir]);
+
+    const answers = await listenOn([socket]);
+
+    const box = await sandboxOf({ dir });
+
+    const { stdout } = await box.process.exec(
+      `${connectTo([socket])} | grep host; cat file`
+    );
+
+    await expect(answers()).resolves.toBe("host");
+
+    expect(stdout).toBe("kept\n");
+  });
 
   it("connects to no socket of a host program, whatever its name holds, nor to one in a closed folder that the command opens", async () => {
     const dir = await visibleFolder();
@@ -452,21 +543,17 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
 
     await sh('cd "$1"; mkdir "two  spaces" closed', [dir]);
 
-    await listenOn(sockets);
-
-    await expect
-      .poll(async () => await sh(connected, sockets))
-      .toBe(sockets.join(""));
+    const answers = await listenOn(sockets.map(quote));
 
     await sh('chmod 000 "$1/closed"', [dir]);
 
     const box = await sandboxOf({ dir });
 
     const { stdout } = await box.process.exec(
-      `chmod 700 closed; set -- ${sockets.map(quote).join(" ")}; ${connected}; echo done`
+      `chmod 700 closed; ${connectTo(sockets.map(quote))} | grep host; echo done`
     );
 
-    await sh('chmod 700 "$1/closed"', [dir]);
+    await expect(answers()).resolves.toBe("host".repeat(sockets.length));
 
     expect(stdout).toBe("done\n");
   });
