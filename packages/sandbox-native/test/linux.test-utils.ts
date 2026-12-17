@@ -53,7 +53,7 @@ export const onLinux: NativePlatform = {
         allowWrite: [],
         everything: false,
         hostPath: "",
-        linkFree: [],
+        waypoints: [],
         otherSandboxes: [],
         readable: [],
         sockets: [],

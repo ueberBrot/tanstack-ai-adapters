@@ -181,7 +181,7 @@ const tryCommand = Effect.fnUntraced(function* runOnce({
 });
 
 const tryBubblewrap = launchFileCommand(
-  { folders: [], linkFree: [], pinned: [], unreadable: [] },
+  { folders: [], pinned: [], unreadable: [], waypoints: [] },
   ["/bin/sh", "-c", ":"],
   nowhere
 ).pipe(Effect.flatMap(tryCommand), Effect.scoped);

@@ -36,12 +36,12 @@ const workspace = Effect.gen(function* makeWorkspace() {
 interface Denied {
   readonly allowWrite?: readonly string[];
   readonly everything?: boolean;
-  readonly linkFree?: readonly string[];
   readonly otherSandboxes?: readonly string[];
   readonly outside?: readonly string[];
   readonly paths?: readonly string[];
   readonly patterns?: readonly string[];
   readonly unreadable?: readonly string[];
+  readonly waypoints?: readonly string[];
 }
 
 const planIn = Effect.fnUntraced(function* planWorkspace(
@@ -49,12 +49,12 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
   {
     allowWrite = [],
     everything = false,
-    linkFree = [],
     otherSandboxes = [],
     outside = [],
     paths = [],
     patterns = [],
     unreadable = [],
+    waypoints = [],
   }: Denied
 ) {
   const under = (names: readonly string[]) =>
@@ -63,11 +63,11 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
   return yield* placesOf({
     allowWrite: under(allowWrite),
     hostPath: "/usr/bin",
-    linkFree: under(linkFree),
     otherSandboxes: under(otherSandboxes),
     readable: [],
     sockets: [],
     unreadable: under(unreadable),
+    waypoints: under(waypoints),
     writable: [root],
     writeDenied: {
       except: [],
@@ -167,13 +167,13 @@ describe("the places of a command", () => {
       places: { "": "Write", secret: "Hidden" },
     },
     {
-      denied: { linkFree: ["hooks/pre-commit"] },
-      name: "binds the folders above a path that must not become a link",
+      denied: { waypoints: ["hooks"] },
+      name: "binds a folder that the path of a rule enters and leaves again",
       places: { "": "Write", hooks: "Write" },
     },
     {
-      denied: { linkFree: ["hooks/gone/dir"] },
-      name: "binds the existing folders above a missing path that must not become a link",
+      denied: { waypoints: ["hooks/gone"] },
+      name: "binds the existing folders above a missing folder that the path of a rule enters and leaves again",
       places: { "": "Write", hooks: "Write" },
     },
     {
@@ -218,7 +218,7 @@ describe("the places of a command", () => {
       to: "src",
     },
     {
-      denied: { linkFree: ["link/app.ts"] },
+      denied: { waypoints: ["link"] },
       link: "link",
       name: "a dir or allowWrite entry that leads through a link in a writable folder",
       to: "src",

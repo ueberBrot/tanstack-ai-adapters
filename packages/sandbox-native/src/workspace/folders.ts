@@ -87,9 +87,9 @@ export const removeFolders = Effect.fnUntraced(function* remove(
   const removeOwn = fileCommandRunner(
     platform.fileCommand({
       folders,
-      linkFree: [],
       pinned: [],
       unreadable: [],
+      waypoints: [],
     }),
     "/"
   );

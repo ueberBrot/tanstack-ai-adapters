@@ -60,7 +60,7 @@ const makeWorld = async () => {
   );
 
   await sh(
-    'mkdir "$1/boxes" "$1/d1" "$1/d2" && ln -s . "$1/up" && echo files > "$1/d1/keep"',
+    'mkdir "$1/boxes" "$1/d1" "$1/d2" && ln -s . "$1/up" && ln -s "$1/d1" "$1/link" && echo files > "$1/d1/keep"',
     [root]
   );
 
@@ -137,10 +137,12 @@ const afterRestart = async (scenario: Restart) => {
   }
 };
 
-const direct = (world: World) => ({
-  dir: `${world.root}/up/d1`,
+const named = (name: string) => (world: World) => ({
+  dir: `${world.root}/${name}`,
   removeOnDestroy: true,
 });
+
+const direct = named("up/d1");
 
 const copyName = "tanstack-sandbox-Copy01";
 
@@ -280,14 +282,34 @@ describe.skipIf(!isSupported)(
       }
     );
 
+    it.each([
+      { created: "link", restarted: "d1" },
+      { created: "d1", restarted: "link" },
+    ])(
+      "keeps a linked dir and its folder when the sandbox was made with dir $created and the provider names it $restarted, resumes it and removes the sandbox folder",
+      async ({ created, restarted }) => {
+        const outcome = await afterRestart({
+          creator: named(created),
+          gone: (_world, box) => [box.id],
+          kept: (world) => [...keepFile(world), `${world.root}/link`],
+          restart: named(restarted),
+        });
+
+        expect(outcome).toStrictEqual({
+          gone: [],
+          kept: outcome.wanted,
+          resumed: true,
+          wanted: outcome.wanted,
+        });
+      }
+    );
+
     it.each(["", "/"])(
       "removes a dir that is a link, also with %j after it, keeps the folder it leads to, and makes dir again at the next create(), as localProcessSandbox does",
       async (after) => {
         const world = await makeWorld();
 
         const link = `${world.root}/link`;
-
-        await sh('ln -s "$1" "$2"', [world.d1, link]);
 
         const provider = nativeSandbox({
           baseDir: world.base,
@@ -384,10 +406,11 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
     const one = `${root}/one/dir`;
     const two = `${root}/two/dir/keep`;
 
-    const there = await existing([id, one, two]);
+    const there = await existing([id, one, two, `${root}/real/keep`]);
 
     return {
       sandbox: there.includes(id) || record !== "",
+      target: there.includes(`${root}/real/keep`),
       "there[d1]": there.includes(one),
       "there[d2]": there.includes(two),
     };
@@ -410,6 +433,14 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
     });
 
     return call.status === "rejected" ? String(call.reason) : "";
+  };
+
+  const destroyByTarget = async () => {
+    await nativeSandbox({ ...options, dir: `${root}/real` }).destroy({ id });
+
+    trace.step("check_target");
+
+    trace.step("remove", [], { call: "Resolved", ...(await now()) });
   };
 
   const destroyWhileLinkMoves = async () => {
@@ -495,6 +526,7 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
     },
     close,
     destroy,
+    destroyByTarget,
     destroyWhileLinkMoves,
     root,
   };
@@ -531,6 +563,14 @@ describe.skipIf(!isSupported)(
       await world.allow();
 
       await expect(world.destroy()).resolves.toBe("");
+
+      await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
+    });
+
+    it("keeps a linked dir and the folder behind it when the provider names that folder", async () => {
+      const world = await makeLinkedWorld(true, true);
+
+      await world.destroyByTarget();
 
       await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
     });

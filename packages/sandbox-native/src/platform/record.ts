@@ -15,6 +15,7 @@ export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
 
 const RecordFields = Schema.Struct({
   adapter: Schema.OptionFromOptionalKey(Adapter),
+  dir: Schema.OptionFromOptionalKey(Schema.String),
   mount: Schema.Literals(["Clone", "Direct"]),
   network: Schema.Boolean,
   removeOnDestroy: Schema.Boolean,

@@ -59,6 +59,9 @@ const isSameFolder = Effect.fnUntraced(function* sameFolder(
   });
 });
 
+export const pathOfDir = ({ dir }: SandboxConfig) =>
+  dir.pipe(Option.map(withCanonicalParent), Effect.transposeOption);
+
 const assess = Effect.fnUntraced(function* matchRecord(
   config: SandboxConfig,
   record: SandboxRecord
@@ -70,10 +73,7 @@ const assess = Effect.fnUntraced(function* matchRecord(
     isSameFolder(record.workspace, record.workspaceFolder),
   ]);
 
-  const dir = yield* Effect.fromOption(config.dir).pipe(
-    Effect.flatMap(withCanonicalParent),
-    Effect.option
-  );
+  const dir = Option.flatten(yield* Effect.option(pathOfDir(config)));
 
   const leadsTo = yield* Effect.fromOption(dir).pipe(
     Effect.flatMap(fs.realPath),
@@ -91,8 +91,9 @@ const assess = Effect.fnUntraced(function* matchRecord(
   return {
     disposable: dir.pipe(
       Option.filter(
-        () =>
+        (at) =>
           whole &&
+          Option.contains(record.dir, at) &&
           record.removeOnDestroy &&
           !record.workspaceFolder.endsWith(noBirthTime)
       )

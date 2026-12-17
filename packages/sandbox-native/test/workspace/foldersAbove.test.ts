@@ -783,8 +783,10 @@ describe.skipIf(!isSupported)(
       { name: "a clean path", spelling: "area/link" },
       { name: "a / at the end", spelling: "area/link/" },
       { name: "a . in it", spelling: "area/./link" },
+      { name: "a link above it", spelling: "via/link" },
+      { name: "a link that leads to it", spelling: "hop" },
     ])(
-      "never works in another project after a command tried to point the link that dir names at it, with $name, as spec/sandbox-native-allow-write.spock says",
+      "works in the user's project after a command tried to remove the link that dir names and to point it at another one, with $name, as spec/sandbox-native-allow-write.spock says",
       async ({ spelling }) => {
         const world = `${root}/linked-${uuidV4Unsafe()}`;
         const folders = { f1: `${world}/project`, f2: `${world}/other` };
@@ -793,6 +795,10 @@ describe.skipIf(!isSupported)(
         await makeFolders(...Record.values(folders), `${world}/area`);
 
         await linkTo(folders.f1, link);
+
+        await linkTo(`${world}/area`, `${world}/via`);
+
+        await linkTo(link, `${world}/hop`);
 
         const trace = createTrace({
           leads_to: { Some: "f1" },
@@ -864,15 +870,33 @@ describe.skipIf(!isSupported)(
     );
 
     it.each([
-      { name: "a link that commands may write", spelling: "area/link" },
-      { name: "a link that commands may not write", spelling: "link" },
-      { name: "more links than the provider follows", spelling: "chain" },
+      {
+        entry: "area/link/../key",
+        moves: "area/link",
+        name: "a link that commands may write and ..",
+      },
+      {
+        entry: "link/../key",
+        moves: "link",
+        name: "a link that commands may not write and ..",
+      },
+      {
+        entry: "chain/../key",
+        moves: "chain",
+        name: "more links than the provider follows and ..",
+      },
+      {
+        entry: "named-key",
+        moves: "named/sub",
+        name: "a link whose target passes a folder that commands may write and ..",
+      },
     ])(
-      "hands out no sandbox that can read the file of a secrets.deny.files entry with .. after $name, also once a command tried to point the link elsewhere, as spec/sandbox-native-allow-write.spock says",
-      async ({ spelling }) => {
+      "hands out no sandbox that can read the file of a secrets.deny.files entry that leads through $name, also once a command tried to lead it elsewhere, as spec/sandbox-native-allow-write.spock says",
+      async ({ entry, moves }) => {
         const world = `${root}/denied-${uuidV4Unsafe()}`;
         const folders = { f1: `${world}/named`, f2: `${world}/other` };
-        const link = `${world}/${spelling}`;
+        const moved = `${world}/${moves}`;
+        const isChain = moves === "chain";
 
         await makeFolders(
           `${world}/area`,
@@ -889,23 +913,27 @@ describe.skipIf(!isSupported)(
               { discard: true }
             );
 
-            yield* spelling === "chain"
-              ? chainOfLinks(`${folders.f1}/sub`, link)
-              : fs.symlink(`${folders.f1}/sub`, link);
+            yield* fs.symlink(`${folders.f1}/sub/../key`, `${world}/named-key`);
+
+            yield* fs.symlink(`${folders.f1}/sub`, `${world}/area/link`);
+
+            yield* fs.symlink(`${folders.f1}/sub`, `${world}/link`);
+
+            yield* chainOfLinks(`${folders.f1}/sub`, `${world}/chain`);
           })
         );
 
         const trace = createTrace({
           leads_to: "f1",
           named: "f1",
-          too_long: spelling === "chain",
+          too_long: isChain,
         });
 
         const provider = nativeSandbox({
           filesystem: {
             allowWrite: [`${world}/area`, ...Record.values(folders)],
           },
-          secrets: { deny: { files: [`${link}/../key`] } },
+          secrets: { deny: { files: [`${world}/${entry}`] } },
         });
 
         const readKeys = Record.values(folders)
@@ -913,17 +941,21 @@ describe.skipIf(!isSupported)(
           .join("; ");
 
         const pointAtOther = [
-          ["rm", link],
-          ["ln", "-s", `${folders.f2}/sub`, link],
+          ["mv", moved, `${moved}.old`],
+          ["ln", "-s", `${folders.f2}/sub`, moved],
         ]
           .map((words) => words.map(quote).join(" "))
           .join("; ");
 
         const linkNow = async () =>
-          await onHost(
-            FileSystem.FileSystem.pipe(
-              Effect.flatMap((fs) => fs.readLink(link)),
-              Effect.map((to) => (to === `${folders.f2}/sub` ? "f2" : "f1"))
+          await Effect.runPromise(
+            ChildProcessSpawner.ChildProcessSpawner.pipe(
+              Effect.flatMap((spawner) =>
+                spawner.string(
+                  ChildProcess.make("/bin/cat", [`${world}/${entry}`])
+                )
+              ),
+              Effect.provide(hostWithCommands)
             )
           );
 

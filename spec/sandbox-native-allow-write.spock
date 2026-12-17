@@ -7,16 +7,16 @@
 //
 // And dir of the same provider, for a dir that is itself a link in a folder that commands may
 // write. Each create() works in the folder that the link leads to then. So a command that points
-// the link at another project redirects every later sandbox. A command may remove the link, and
-// the next create() then makes an empty folder at its path. The sandbox's rules name the path of
-// the link, and the system compares that path with the one a command opens. So the rule holds only
-// when it names the path as the system spells it, without a / at the end, //, . or .. in it.
+// the link at another project redirects every later sandbox, and one that removes the link makes
+// them work in an empty folder. The sandbox's rules keep the link in place, and the system compares
+// the path they name with the one a command opens. So the rule holds only when it names the link as
+// the system spells it, without a / at the end, //, . or .. in it, and without a link above it.
 //
 // And an entry of secrets.deny.files or filesystem.denyWrite whose path passes through a link, also
-// when `..` follows the link. Each create() denies the file that the entry leads to then. So a
-// command that points the link elsewhere opens the file that the user named to every later
-// sandbox. On macOS the rules keep the link in place. Linux cannot do that, so create() refuses an
-// entry whose link a command may replace. On both, create() refuses an entry with more links than
+// when `..` follows the link, or a folder that the link's target names. Each create() denies the file that the entry leads to then. So a
+// command that points the link elsewhere, or puts a link where that folder was, opens the file that
+// the user named to every later sandbox. The rules keep both in place, but Linux cannot do that for
+// a link, so there create() refuses an entry whose link a command may replace. On both, create() refuses an entry with more links than
 // the provider follows.
 
 type Box;
@@ -26,8 +26,8 @@ type Folder;
 // The provider grants the folder that a second lookup of the entry reaches, not the folder that
 // its first lookup reached and checked. True only in a bug model.
 const LOOK_UP_TWICE: Bool;
-// The rule names the link as the user wrote dir, such as area/link/ or area/./link, which is no
-// path that the system compares. True only in a bug model.
+// The rule names the link as the user wrote dir, such as area/link/ or via/link, where via is a
+// link too. That is no path that the system compares. True only in a bug model.
 const RULE_AS_WRITTEN: Bool;
 // create() neither keeps the link of a deny entry in place nor refuses the entry. True only in a
 // bug model.
@@ -134,13 +134,13 @@ impl Entry {
 }
 
 struct LinkedDir {
-    // The folder that the link leads to now, or None once a command removed the link.
+    // The folder that the link leads to now, or None when the link is gone.
     leads_to: Option<Folder>,
     // The user's project, which the user made the link lead to.
     project: Folder,
     phase: Map<Box, Phase>,
-    // The folder that the sandbox works in, or None for an empty folder that create() made where
-    // the link was.
+    // The folder that the sandbox works in, or None before create() and for an empty folder that
+    // create() made where the link was.
     works_in: Map<Box, Option<Folder>>,
 }
 
@@ -165,23 +165,21 @@ impl LinkedDir {
         }
     }
 
+    // A command tries to remove the link. The rules of the sandbox refuse it.
     action remove(self, b: Box) -> LinkedDir {
         require self.phase[b] == Live;
-        require self.leads_to != None;
         Self {
             ..self,
-            leads_to: None,
+            leads_to: if RULE_AS_WRITTEN { None } else { self.leads_to },
         }
     }
 
-    // A command tries to make a link to another folder where the removed link was. The rules of
-    // the sandbox refuse it.
+    // A command tries to make a link to another folder in its place. The rules refuse that too.
     action point_at(self, b: Box, f: Folder) -> LinkedDir {
         require self.phase[b] == Live;
-        require self.leads_to == None;
         Self {
             ..self,
-            leads_to: if RULE_AS_WRITTEN { Some(f) } else { None },
+            leads_to: if RULE_AS_WRITTEN { Some(f) } else { self.leads_to },
         }
     }
 
@@ -201,10 +199,10 @@ impl LinkedDir {
         }
     }
 
-    // No sandbox works in another project, whatever the commands of earlier ones tried.
-    fn works_in_no_other_project(self) -> Bool {
+    // Every sandbox works in the user's project, whatever the commands of earlier ones tried.
+    fn works_in_the_project(self) -> Bool {
         all b: Box {
-            self.works_in[b] == None || self.works_in[b] == Some(self.project)
+            self.phase[b] == Live ==> self.works_in[b] == Some(self.project)
         }
     }
 }
@@ -316,7 +314,7 @@ model linked_dir {
     const DROP_ENTRY = false;
     init = LinkedDir::init;
     next = LinkedDir::next;
-    invariants = [LinkedDir::works_in_no_other_project];
+    invariants = [LinkedDir::works_in_the_project];
     symmetry = [
         Box,
         Folder,
@@ -329,7 +327,7 @@ model linked_dir {
 model rule_as_written {
     ..linked_dir;
     const RULE_AS_WRITTEN = true;
-    expect = invariant(LinkedDir::works_in_no_other_project);
+    expect = invariant(LinkedDir::works_in_the_project);
 }
 
 model denied_path {

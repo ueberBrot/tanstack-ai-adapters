@@ -38,9 +38,14 @@ import {
   deniedPaths,
   isWithin,
   isWithinOnDisk,
+  lookupOf,
   makeWorkspacePaths,
 } from "../workspace/paths.ts";
-import { removeRecorded, resumableRecord } from "../workspace/recorded.ts";
+import {
+  pathOfDir,
+  removeRecorded,
+  resumableRecord,
+} from "../workspace/recorded.ts";
 import { makeFolderWatch } from "../workspace/watch.ts";
 import { startCommand } from "./command.ts";
 import type { CommandRunner, CommandSettings } from "./command.ts";
@@ -102,9 +107,9 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
   const prepareInRoot = fileCommandRunner(
     platform.fileCommand({
       folders: [root],
-      linkFree: [],
       pinned: [root],
       unreadable: [],
+      waypoints: [],
     }),
     "/"
   );
@@ -232,6 +237,7 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
 
   const record = {
     ...access,
+    dir: yield* pathOfDir(config),
     mount: Option.isSome(config.dir) ? "Direct" : "Clone",
     removeOnDestroy: config.removeOnDestroy,
     root,
@@ -305,7 +311,12 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       ...config.passEnv,
     ]);
 
-    const unreadable = yield* deniedPaths(config.denyFiles);
+    const denied = yield* deniedPaths(config.denyFiles);
+    const unreadable = denied.paths;
+
+    const unwritable = yield* deniedPaths(
+      config.denyWrite.filter((entry) => !isRelativePattern(entry))
+    );
 
     const own = [workspace, home, temp];
 
@@ -313,7 +324,12 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const added = yield* addedWriteFolders(config.allowWrite, own);
 
-    const listed = added.map(({ resolved }) => resolved);
+    const listed = added.map(({ end }) => end);
+
+    const toDir = yield* config.dir.pipe(
+      Option.map(lookupOf),
+      Effect.transposeOption
+    );
 
     const writable = [
       ...(access.writeWorkspace ? [workspace] : []),
@@ -321,11 +337,14 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       temp,
     ];
 
-    const linkFree = Arr.dedupe([
-      ...listed,
-      ...added.map(({ written }) => written),
-      ...Option.toArray(config.dir),
-    ]);
+    const waypoints = Arr.dedupe(
+      [
+        ...added,
+        ...Option.toArray(Option.flatten(toDir)),
+        denied,
+        unwritable,
+      ].flatMap((lookup) => lookup.waypoints)
+    );
 
     const hostRoots = [
       ...(Option.isSome(config.dir) ? [workspace] : []),
@@ -334,9 +353,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const writeDenied = {
       except: [home, temp],
-      paths: yield* deniedPaths(
-        config.denyWrite.filter((entry) => !isRelativePattern(entry))
-      ),
+      paths: unwritable.paths,
       patterns: config.denyWrite.filter(isRelativePattern),
       roots: hostRoots,
     };
@@ -347,9 +364,9 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       pinned: own,
       sockets: Option.isSome(config.dir) ? [home, temp] : writable,
       writeDenied,
-      linkFree,
       network,
       unreadable,
+      waypoints,
       writable,
     } satisfies ProfileInput;
 
@@ -358,8 +375,8 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const fileRules = {
       folders: own,
       pinned: own,
-      linkFree,
       unreadable,
+      waypoints,
       writeDenied,
     };
 

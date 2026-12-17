@@ -39,7 +39,7 @@ export const onMacos: NativePlatform = {
       seatbeltProfile({
         allowWrite: [],
         keychain: false,
-        linkFree: [],
+        waypoints: [],
         network: { _tag: "Offline" },
         pinned: [],
         sockets: [],

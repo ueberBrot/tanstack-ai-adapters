@@ -65,7 +65,7 @@ const existsWhile = async ({
           fileCommandRunner(
             fileCommand({
               folders: [folder],
-              linkFree: [],
+              waypoints: [],
               pinned: [folder],
               unreadable: [`${folder}/${secret}`],
             }),

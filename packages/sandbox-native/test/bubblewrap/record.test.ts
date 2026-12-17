@@ -166,6 +166,7 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
         Effect.flatMap((platform) =>
           platform.record.write({
             adapter: Option.none(),
+            dir: Option.none(),
             mount: "Clone",
             network: true,
             removeOnDestroy: true,

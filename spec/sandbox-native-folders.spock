@@ -22,8 +22,8 @@
 // In Life, dir is a folder at a path without links. Removal is destroy() of one sandbox whose dir
 // the user named through links. A folder above dir can be a link, which can lead to another folder
 // at any time, also while destroy() runs. destroy() removes the very dir that it compared with the
-// record. dir can be a link itself. Then destroy() removes only the link. A link goes as a whole or
-// not at all, so when destroy() cannot remove it, the sandbox's own folders and record still go,
+// record. dir can be a link itself. Then destroy() removes only the link, and neither the link nor
+// the folder when its provider names the folder instead. A link goes as a whole or not at all, so when destroy() cannot remove it, the sandbox's own folders and record still go,
 // and the call rejects. A folder can go in part, so there the record stays for the next destroy().
 
 type Box;
@@ -114,6 +114,9 @@ const FOLLOW_AGAIN: Bool;
 // When dir is a link that destroy() cannot remove, the sandbox's folders and record stay too. True
 // only in a bug model.
 const LINK_KEEPS_SANDBOX: Bool;
+// destroy() compares only the folder that dir leads to with the record, not the path that names
+// it. True only in a bug model.
+const ANY_NAME: Bool;
 // destroy() resolves although it could not remove dir. True only in a bug model.
 const SILENT_REST: Bool;
 
@@ -1133,6 +1136,8 @@ struct Removal {
     removable: Bool,
     // The dir in that folder is still there.
     there: Map<Dir, Bool>,
+    // When dir is a link, the user's folder that it leads to is still there.
+    target: Bool,
     // The sandbox's own folders and its record are there.
     sandbox: Bool,
     call: Call,
@@ -1149,6 +1154,7 @@ impl Removal {
             is_link,
             removable,
             there: {d -> true for d: Dir},
+            target: true,
             sandbox: true,
             call: NotCalled,
         }
@@ -1189,6 +1195,24 @@ impl Removal {
         Self {
             ..self,
             call: Checked(found),
+        }
+    }
+
+    // dir is a link, and the provider that calls destroy() names the folder behind it. That is not
+    // the dir of the record, so only the sandbox goes.
+    action check_target(self) -> Removal {
+        require self.sandbox;
+        require self.is_link;
+        require match self.call {
+            Checked(_d) => false,
+            NotCalled => true,
+            Rejected => true,
+            Resolved => true,
+        };
+        Self {
+            ..self,
+            target: !ANY_NAME,
+            call: Checked(None),
         }
     }
 
@@ -1235,6 +1259,7 @@ impl Removal {
             },
             self.allow(),
             self.check(),
+            self.check_target(),
             self.remove(),
             self.fail(),
             self.destroy_gone(),
@@ -1246,6 +1271,11 @@ impl Removal {
         all d: Dir {
             d == self.recorded || self.there[d]
         }
+    }
+
+    // destroy() never removes the folder that a linked dir leads to.
+    fn target_kept(self) -> Bool {
+        self.target
     }
 
     // After destroy(), a dir that is a link never holds back the sandbox's own folders.
@@ -1301,6 +1331,7 @@ model folders {
     const FORGET_RECORD = false;
     const FOLLOW_AGAIN = false;
     const LINK_KEEPS_SANDBOX = false;
+    const ANY_NAME = false;
     const SILENT_REST = false;
     init = Life::init;
     next = Life::next;
@@ -1509,6 +1540,7 @@ model removal {
     next = Removal::next;
     invariants = [
         Removal::other_dirs_kept,
+        Removal::target_kept,
         Removal::link_holds_nothing_back,
         Removal::folder_keeps_the_record,
     ];
@@ -1525,6 +1557,15 @@ model follow_again {
     const FOLLOW_AGAIN = true;
     step_properties = [];
     expect = invariant(Removal::other_dirs_kept);
+}
+
+// A provider names the folder that the linked dir of the sandbox leads to, and destroy() removes
+// that folder with the user's files.
+model any_name {
+    ..removal;
+    const ANY_NAME = true;
+    step_properties = [];
+    expect = invariant(Removal::target_kept);
 }
 
 // dir is a link in a folder that the process cannot write, so every destroy() fails, and the

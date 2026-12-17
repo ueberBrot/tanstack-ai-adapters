@@ -114,6 +114,39 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
     }
   );
 
+  it.each(["dir", "real"])(
+    "refuses a baseDir that leads through dir and out of it again, when destroy() would remove that way (dir is %s)",
+    async (dir) => {
+      const root = await onHost(
+        Effect.gen(function* baseThroughDir() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const made = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
+
+          yield* fs.makeDirectory(`${made}/real`);
+
+          yield* fs.makeDirectory(`${made}/outside`);
+
+          yield* fs.symlink(`${made}/real`, `${made}/dir`);
+
+          yield* fs.symlink(`${made}/outside`, `${made}/real/out`);
+
+          return made;
+        })
+      );
+
+      await expect(
+        nativeSandbox({
+          baseDir: `${root}/dir/out/boxes`,
+          dir: `${root}/${dir}`,
+          removeOnDestroy: true,
+        }).create({})
+      ).rejects.toThrow("choose a baseDir outside dir");
+    }
+  );
+
   it("refuses a sandbox folder that a link swapped in after the check led out of baseDir, and removes that folder", async () => {
     const { linked, target } = await onHost(
       Effect.gen(function* linkAfterCheck() {

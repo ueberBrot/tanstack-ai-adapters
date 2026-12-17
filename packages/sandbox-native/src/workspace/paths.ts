@@ -37,58 +37,70 @@ const linkLimit = 32;
 
 interface Lookup {
   readonly end: string;
+  readonly endLinks: readonly string[];
   readonly folders: readonly string[];
-  readonly links: readonly string[];
+  readonly waypoints: readonly string[];
 }
+
+const noLookup: Lookup = { end: "/", endLinks: [], folders: [], waypoints: [] };
 
 const namesOf = (path: string) =>
   path.split("/").filter((name) => name !== "" && name !== ".");
 
 const lookupFrom: (
-  current: string,
+  passed: Lookup,
   names: readonly string[],
-  links: readonly string[],
-  folders: readonly string[]
+  links: number
 ) => Effect.Effect<
   Option.Option<Lookup>,
   PlatformError,
   FileSystem.FileSystem | Path.Path
-> = Effect.fnUntraced(function* lookup(current, names, links, folders) {
+> = Effect.fnUntraced(function* lookup(passed, names, links) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
+  const { end, endLinks, waypoints } = passed;
   const [name, ...rest] = names;
 
   if (name === undefined) {
-    return Option.some({ end: current, folders, links });
+    return Option.some(passed);
   }
 
   if (name === "..") {
-    return yield* lookupFrom(paths.dirname(current), rest, links, folders);
+    return yield* lookupFrom(
+      { ...passed, end: paths.dirname(end), waypoints: [...waypoints, end] },
+      rest,
+      links
+    );
   }
 
-  const next = paths.join(current, name);
-  const seen = [...folders, current];
+  const next = paths.join(end, name);
+  const folders = [...passed.folders, end];
   const info = yield* lstatIfThere(next);
 
   if (Option.isNone(info) || info.value.type !== "SymbolicLink") {
-    return yield* lookupFrom(next, rest, links, seen);
+    return yield* lookupFrom({ ...passed, end: next, folders }, rest, links);
   }
 
-  if (links.length >= linkLimit) {
+  if (links >= linkLimit) {
     return Option.none();
   }
 
   const target = yield* fs.readLink(next);
 
   return yield* lookupFrom(
-    target.startsWith("/") ? "/" : current,
+    {
+      end: target.startsWith("/") ? "/" : end,
+      endLinks: rest.length === 0 ? [...endLinks, next] : endLinks,
+      waypoints: [...waypoints, next],
+      folders,
+    },
     [...namesOf(target), ...rest],
-    [...links, [next, ...rest].join("/")],
-    seen
+    links + 1
   );
 });
 
-const lookupOf = (path: string) => lookupFrom("/", namesOf(path), [], []);
+export const lookupOf = (path: string) =>
+  lookupFrom(noLookup, namesOf(path), 0);
 
 const isInAnyOnDisk = (
   platform: Platform["Service"],
@@ -96,11 +108,6 @@ const isInAnyOnDisk = (
   areas: readonly string[],
   child: string
 ) => areas.some((area) => isWithinOnDisk(platform, path, area, child));
-
-const writeFolderOf = (entry: string) =>
-  lookupOf(entry).pipe(
-    Effect.map(Option.map((lookup) => ({ ...lookup, entry })))
-  );
 
 const endsOfOthers = (lookups: readonly Lookup[], lookup: Lookup) =>
   lookups.flatMap((other) => (other === lookup ? [] : [other.end]));
@@ -122,9 +129,7 @@ export const addedWriteFolders = Effect.fnUntraced(function* added(
   const path = yield* Path.Path;
   const platform = yield* Platform;
 
-  const found = Arr.getSomes(
-    yield* pipe(entries, Effect.forEach(writeFolderOf))
-  );
+  const found = Arr.getSomes(yield* pipe(entries, Effect.forEach(lookupOf)));
 
   const unique = Arr.dedupeWith(
     found,
@@ -132,17 +137,15 @@ export const addedWriteFolders = Effect.fnUntraced(function* added(
       nameOnDisk(platform, one.end) === nameOnDisk(platform, other.end)
   );
 
-  return unique
-    .filter(
-      (lookup) =>
-        !reaches(
-          platform,
-          path,
-          [...own, ...endsOfOthers(unique, lookup)],
-          lookup
-        )
-    )
-    .map(({ end, entry }) => ({ resolved: end, written: entry }));
+  return unique.filter(
+    (lookup) =>
+      !reaches(
+        platform,
+        path,
+        [...own, ...endsOfOthers(unique, lookup)],
+        lookup
+      )
+  );
 });
 
 const completeLookupOf = Effect.fnUntraced(function* lookupOrRefuse(
@@ -171,11 +174,14 @@ export const deniedPaths = Effect.fnUntraced(function* denied(
 
   const ends = lookups.map(({ end }) => end);
 
-  return Arr.dedupe([
-    ...lookups.flatMap(({ links }) => links),
-    ...ends,
-    ...(yield* pipe(ends, Effect.forEach(canonicalPath))),
-  ]);
+  return {
+    paths: Arr.dedupe([
+      ...lookups.flatMap(({ endLinks }) => endLinks),
+      ...ends,
+      ...(yield* pipe(ends, Effect.forEach(canonicalPath))),
+    ]),
+    waypoints: lookups.flatMap(({ waypoints }) => waypoints),
+  };
 });
 
 export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(

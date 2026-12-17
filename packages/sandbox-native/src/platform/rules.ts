@@ -20,12 +20,12 @@ export type Network =
 export interface ProfileInput {
   readonly allowWrite: readonly string[];
   readonly keychain: boolean;
-  readonly linkFree: readonly string[];
   readonly network: Network;
   readonly pinned: readonly string[];
   readonly sockets: readonly string[];
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
+  readonly waypoints: readonly string[];
   readonly writeDenied: {
     readonly except: readonly string[];
     readonly paths: readonly string[];
@@ -37,10 +37,10 @@ export interface ProfileInput {
 export interface FileProfileInput {
   readonly folders: readonly string[];
   readonly writeDenied?: ProfileInput["writeDenied"] | undefined;
-  readonly linkFree: readonly string[];
   readonly pinned: readonly string[];
   readonly readOnly?: boolean;
   readonly unreadable: readonly string[];
+  readonly waypoints: readonly string[];
 }
 
 export const patternRegex = (pattern: string) =>

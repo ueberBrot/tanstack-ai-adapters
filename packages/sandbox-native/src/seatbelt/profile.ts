@@ -77,11 +77,17 @@ const keychainServices = ["com.apple.securityd.xpc"];
 const globalNames = (names: readonly string[]) =>
   names.map((name) => `(global-name ${sbplString(name)})`);
 
-const keepInPlace = (pinned: readonly string[], linkFree: readonly string[]) =>
+const keepInPlace = (
+  pinned: readonly string[],
+  replaceable: readonly string[] = []
+) =>
   rule(
     "deny file-write-unlink file-write-create",
     literals(
-      Arr.dedupe([...pinned, ...[...pinned, ...linkFree].flatMap(foldersAbove)])
+      Arr.dedupe([
+        ...pinned,
+        ...[...pinned, ...replaceable].flatMap(foldersAbove),
+      ])
     )
   );
 
@@ -230,11 +236,11 @@ const networkRules = (network: Network) => {
 export const seatbeltProfile = ({
   allowWrite,
   keychain,
-  linkFree,
   network,
   pinned,
   sockets,
   unreadable,
+  waypoints,
   writable,
   writeDenied,
 }: ProfileInput) =>
@@ -251,8 +257,8 @@ export const seatbeltProfile = ({
     ...sandboxFoldersBelow(allowWrite, writable),
     ...writeDeniedRules(writeDenied),
     `(deny file-write-xattr (xattr ${sbplString(recordAttribute)}))`,
-    ...keepInPlace(pinned, linkFree),
-    ...noLinksAt(linkFree),
+    ...keepInPlace([...pinned, ...waypoints], allowWrite),
+    ...noLinksAt(allowWrite),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(denyUnlink, literals(Arr.dedupe(unreadable.flatMap(foldersAbove)))),
@@ -271,9 +277,9 @@ const systemFiles = [
 
 export const fileProfile = ({
   folders,
-  linkFree,
   pinned,
   unreadable,
+  waypoints,
   writeDenied,
 }: FileProfileInput) =>
   [
@@ -287,8 +293,7 @@ export const fileProfile = ({
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read* file-write*", subpaths(folders)),
     ...(writeDenied === undefined ? [] : writeDeniedRules(writeDenied)),
-    ...keepInPlace(pinned, linkFree),
-    ...noLinksAt(linkFree),
+    ...keepInPlace([...pinned, ...waypoints]),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(denyUnlink, literals(Arr.dedupe(unreadable.flatMap(foldersAbove)))),
     "",
