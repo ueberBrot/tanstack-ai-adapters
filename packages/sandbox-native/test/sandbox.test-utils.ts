@@ -225,14 +225,22 @@ export const chainOfLinks = Effect.fnUntraced(function* chain(
 });
 
 const hdiutil = (args: readonly string[]) =>
-  ChildProcessSpawner.ChildProcessSpawner.pipe(
-    Effect.flatMap((spawner) =>
-      spawner.exitCode(ChildProcess.make("/usr/bin/hdiutil", args))
+  ChildProcess.make("/usr/bin/hdiutil", args).pipe(
+    Effect.flatMap((handle) =>
+      Effect.all(
+        {
+          code: handle.exitCode,
+          output: Stream.mkString(Stream.decodeText(handle.all)),
+        },
+        { concurrency: "unbounded" }
+      )
     ),
     Effect.filterOrFail(
-      (code) => code === 0,
-      (code) => new Error(`hdiutil ${args.join(" ")} exited with ${code}`)
-    )
+      ({ code }) => code === 0,
+      ({ code, output }) =>
+        new Error(`hdiutil ${args.join(" ")} exited with ${code}: ${output}`)
+    ),
+    Effect.scoped
   );
 
 const diskImage = (format: string) =>
