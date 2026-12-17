@@ -122,15 +122,16 @@ const outcomeOf = (input: typeof PathCase.Type) =>
       });
 
       return yield* Effect.tryPromise(async () => {
+        const virtualRoot = `${workspaceRoot.first}work${workspaceRoot.after}`;
+
         const box = await provider.create({
-          workspace: {
-            root: `${workspaceRoot.first}work${workspaceRoot.after}`,
-            source: { type: "none" },
-          },
+          workspace: { root: virtualRoot, source: { type: "none" } },
         });
 
         try {
           await box.fs.write("/work/file", "x");
+
+          await box.fs.read(`${virtualRoot}/file`);
 
           const { stdout } = await box.process.exec(script, {
             env: { AREA: `${root}/area` },
