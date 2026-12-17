@@ -74,23 +74,36 @@ const holdPort = (port: number, socket: Scope.Closeable) =>
 
 const closedPortsKept = 64;
 
-const letProcessExit = Effect.serviceOption(NodeSocket.NetSocket).pipe(
+const unrefServer = Effect.serviceOption(NodeSocket.NetSocket).pipe(
   Effect.map(Option.map((connection) => connection.server?.unref()))
 );
 
 const endEveryConnection = (connection: Socket.Socket) =>
-  letProcessExit.pipe(
+  unrefServer.pipe(
     Effect.andThen(Effect.scoped(Socket.readerBytes(connection)))
   );
 
-const connectOnce = (port: number) =>
-  NodeSocket.makeNet({ host: "127.0.0.1", port }).pipe(
+const connectOnce = (address: NetAddress.SocketAddress) =>
+  NodeSocket.makeNet(
+    address._tag === "UnixPathAddress"
+      ? { path: address.path }
+      : { host: "127.0.0.1", port: address.port }
+  ).pipe(
     Effect.flatMap(Socket.readerBytes),
     Effect.flatten,
     Effect.scoped,
     Effect.timeout("1 second"),
     Effect.ignore
   );
+
+const letProcessExit = Effect.fnUntraced(function* holdNoProcess({
+  address,
+  run,
+}: SocketServer.SocketServer["Service"]) {
+  yield* Effect.forkScoped(run(endEveryConnection));
+
+  yield* connectOnce(address);
+}, Effect.scoped);
 
 const closeScope = (scope: Scope.Closeable) => Scope.close(scope, Exit.void);
 
@@ -99,12 +112,9 @@ type KeptOpen = Ref.Ref<readonly Scope.Closeable[]>;
 const keepPortAfterClose = Effect.fnUntraced(function* keepPort(
   keptOpen: KeptOpen,
   server: SocketServer.SocketServer["Service"],
-  socket: Scope.Closeable,
-  port: number
+  socket: Scope.Closeable
 ) {
   yield* Effect.forkIn(server.run(endEveryConnection), socket);
-
-  yield* connectOnce(port);
 
   const released = yield* Ref.modify(keptOpen, (kept) => {
     const next = [...kept, socket];
@@ -159,6 +169,7 @@ const attachChannel = Effect.fnUntraced(function* attach(
   const socket = yield* Scope.fork(proxyScope, "sequential");
 
   const server = yield* listen(listener).pipe(
+    Effect.tap(letProcessExit),
     Scope.provide(socket),
     Effect.onError(() => closeScope(socket))
   );
@@ -171,7 +182,7 @@ const attachChannel = Effect.fnUntraced(function* attach(
     yield* holdPort(address.port, socket);
 
     yield* Effect.addFinalizer(() =>
-      keepPortAfterClose(keptOpen, server, socket, address.port)
+      keepPortAfterClose(keptOpen, server, socket)
     );
   }
 
