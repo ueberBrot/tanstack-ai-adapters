@@ -109,7 +109,7 @@ type Recorded = typeof RecordOnDisk.Type;
 
 const boxes = ["b1", "b2"] as const;
 
-const filesInDir = 2000;
+const lockedFolders = 100;
 
 const recOf = (mount: MountName) => ({
   mount: mount.startsWith("dir") ? { Direct: "d1" } : "Clone",
@@ -972,25 +972,17 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
         await onBox(
           b,
-          `i=0; while [ "$i" -lt ${filesInDir} ]; do : > "$2/d1/many-$i"; i=$((i + 1)); done; cp -pR "$1" "$2/copy-$3" && echo theirs > "$2/copy-$3/restored"`
+          `mkdir -p "$2/d1/${"locked/".repeat(lockedFolders)}" && find "$2/d1/locked" -depth -exec chmod 500 {} + && cp -pR "$1" "$2/copy-$3" && echo theirs > "$2/copy-$3/restored"`
         );
 
         const restoring = onHost(
           Effect.gen(function* restoreWhileDirGoes() {
             const fs = yield* FileSystem.FileSystem;
 
-            const changedAt = fs
-              .stat(`${root}/d1`)
-              .pipe(
-                Effect.map(({ mtime }) => Option.getOrThrow(mtime).getTime())
-              );
-
-            const full = yield* changedAt;
-
-            yield* changedAt.pipe(
+            yield* fs.stat(`${root}/d1/locked`).pipe(
               Effect.repeat({
                 schedule: Schedule.spaced("1 millis"),
-                until: (now) => now !== full,
+                until: ({ mode }) => mode % 0o1000 === 0o700,
               })
             );
 
