@@ -69,7 +69,7 @@ const otherProvider = () => {
 };
 
 const networkPrompt: unknown = expect.stringMatching(
-  /403.*curl -s http:\/\/tanstack-sandbox\.internal\/blocked.*network\.allow/u
+  /403.*curl -s http:\/\/tanstack-sandbox\.internal\/blocked.*which host was blocked/u
 );
 
 describe.skipIf(!isSupported)("the system prompt about the network", () => {

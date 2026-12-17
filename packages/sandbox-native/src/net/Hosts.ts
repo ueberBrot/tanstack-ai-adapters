@@ -21,8 +21,8 @@ export const hosts = {
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
   ],
-  /** The model API of Grok Build. */
-  grokBuild: ["api.x.ai"],
+  /** The model API of Grok Build, and the hosts of a `grok login`. */
+  grokBuild: ["api.x.ai", "cli-chat-proxy.grok.com", "auth.x.ai"],
   /** The npm registry. */
   npm: ["registry.npmjs.org"],
 } as const;

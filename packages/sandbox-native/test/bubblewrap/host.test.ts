@@ -75,18 +75,20 @@ const ownUrls = ["8.8.4.4:8080", "[2606:4700::1]:8080"].map((authority) =>
 const ownWebServer =
   'require("node:http").createServer((_, answer) => answer.end("reached")).listen(8080); setTimeout(process.exit, 4000)';
 
-const withPublicAddresses = (nonlocalBind: string) =>
-  `sudo -n unshare --net sh -c ${quote(
-    [
-      "ip link set lo up",
-      "ip addr add 8.8.4.4/32 dev lo",
-      "ip addr add 2606:4700::1/128 dev lo",
-      "echo $1 > /proc/sys/net/ipv4/ip_nonlocal_bind",
-      '("$2" -e "$3" >/dev/null 2>&1 &)',
-      "shift 3",
-      'exec "$@"',
-    ].join(" && ")
-  )} sh ${nonlocalBind} ${quote(process.execPath)} ${quote(ownWebServer)}`;
+const withPublicAddresses = `sudo -n unshare --net sh -c ${quote(
+  [
+    "ip link set lo up",
+    "ip addr add 8.8.4.4/32 dev lo",
+    "ip addr add 2606:4700::1/128 dev lo",
+    "ip link add outside type dummy",
+    "ip link set outside up",
+    "ip route add default dev outside",
+    "echo 1 > /proc/sys/net/ipv4/ip_nonlocal_bind",
+    '("$1" -e "$2" >/dev/null 2>&1 &)',
+    "shift 2",
+    'exec "$@"',
+  ].join(" && ")
+)} sh ${quote(process.execPath)} ${quote(ownWebServer)}`;
 
 const runtimes = [
   { name: "Node.js", runtime: process.execPath },
@@ -119,7 +121,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
 
       await expect(
         inHost({
-          as: withPublicAddresses("0"),
+          as: withPublicAddresses,
           command: `curl -g -s ${urls.join(" ")}`,
           options: { network: { allow: "all" } },
           runtime,
@@ -142,7 +144,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
 
       await expect(
         inHost({
-          as: withPublicAddresses("0"),
+          as: withPublicAddresses,
           command: `curl -g -s --retry 3 --retry-all-errors ${ownUrls.join(" ")}`,
           options: { network: { allow } },
           runtime,
@@ -150,15 +152,26 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
       ).resolves.toStrictEqual(answer("reachedreached"));
     });
 
-    it("does not take a foreign address for its own where Linux lets a program listen on any address", async () => {
+    it("connects to a foreign public address, also where Linux lets a program listen on any address", async () => {
+      await expect(
+        inHost({
+          as: withPublicAddresses,
+          command: `curl -s -m 1 ${plainHttpUrl("1.1.1.1:8080")} || echo "curl $?"`,
+          options: { network: { allow: "all" } },
+          runtime,
+        })
+      ).resolves.toStrictEqual(answer("curl 28\n"));
+    });
+
+    it("says that it cannot connect to an address without a route", async () => {
       const { output } = await inHost({
-        as: withPublicAddresses("1"),
-        command: "curl -s http://1.1.1.1:8080",
+        as: withPublicAddresses,
+        command: `curl -g -s ${plainHttpUrl("[2606:4700::2]:8080")}`,
         options: { network: { allow: "all" } },
         runtime,
       });
 
-      expect(output).toContain("Cannot connect to 1.1.1.1:8080");
+      expect(output).toContain("Cannot connect to [2606:4700::2]:8080");
     });
 
     it("starts with a proxy socket as long as Linux allows, and refuses create() when the path is one byte longer", async () => {

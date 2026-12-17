@@ -121,7 +121,7 @@ A command whose request was blocked gets status 403 and the reason. It can also 
 curl -s http://tanstack-sandbox.internal/blocked
 ```
 
-The bridge middleware tells the agent about this command in a short system prompt, and asks it to name the missing host to you. Your app learns the same through `network.onBlocked`:
+The bridge middleware tells the agent about this command in a short system prompt, and asks it to tell you which host was blocked and why. With `systemPromptMode: "replace"`, Claude Code gets this text in place of its own prompt when a run has no system prompt, so give such a run one. Your app learns the same through `network.onBlocked`:
 
 ```ts
 seatbeltSandbox({

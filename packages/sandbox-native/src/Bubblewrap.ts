@@ -68,6 +68,8 @@ export const bubblewrapSandbox: (
  * closed. With `network.allowLocalBinding`, a command also connects to the
  * bridge without the proxy. In a sandbox with network, it also adds a short
  * system prompt that tells the agent how to find out which host was blocked and
- * why. Add it after `withSandbox()`.
+ * why. Claude Code with `systemPromptMode: "replace"` gets it in place of its
+ * own prompt when the run has no system prompt, so give such a run one. Add it
+ * after `withSandbox()`.
  */
 export const withBubblewrapBridge = bridgeMiddleware("bubblewrap-bridge");

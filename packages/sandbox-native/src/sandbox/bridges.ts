@@ -67,9 +67,9 @@ export const runBridgeProvisioner = (run: CapabilityContext) =>
   }) satisfies ToolBridgeProvisioner;
 
 const networkPrompt = [
-  "Your commands reach the network only through a proxy that allows certain hosts.",
+  "Your commands reach the network only through a proxy that blocks some hosts.",
   `When a request fails with status 403, run \`curl -s http://${reportHost}${reportPath}\`: it names the hosts that were blocked and says why.`,
-  "Do not work around a blocked host. Tell the user which host is missing from `network.allow`.",
+  "Do not work around a blocked host. Tell the user which host was blocked and why.",
 ].join(" ");
 
 export const bridgeMiddleware = (name: string) =>
