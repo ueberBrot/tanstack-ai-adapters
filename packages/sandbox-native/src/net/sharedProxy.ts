@@ -13,7 +13,7 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
-import type * as SocketServer from "effect/socket/SocketServer";
+import * as SocketServer from "effect/socket/SocketServer";
 
 import { addBlocked } from "./blocked.ts";
 import type { Blocked } from "./blocked.ts";
@@ -74,35 +74,40 @@ const holdPort = (port: number, socket: Scope.Closeable) =>
 
 const closedPortsKept = 64;
 
-const unrefServer = Effect.serviceOption(NodeSocket.NetSocket).pipe(
-  Effect.map(Option.map((connection) => connection.server?.unref()))
-);
-
-const endEveryConnection = (connection: Socket.Socket) =>
-  unrefServer.pipe(
-    Effect.andThen(Effect.scoped(Socket.readerBytes(connection)))
-  );
+const endConnection = (connection: Socket.Socket) =>
+  Effect.scoped(Socket.readerBytes(connection));
 
 const connectOnce = (address: NetAddress.SocketAddress) =>
   NodeSocket.makeNet(
     address._tag === "UnixPathAddress"
       ? { path: address.path }
       : { host: "127.0.0.1", port: address.port }
-  ).pipe(
-    Effect.flatMap(Socket.readerBytes),
-    Effect.flatten,
-    Effect.scoped,
-    Effect.timeout("1 second"),
-    Effect.ignore
-  );
+  ).pipe(Effect.flatMap(Socket.readerBytes), Effect.flatten, Effect.scoped);
 
-const letProcessExit = Effect.fnUntraced(function* holdNoProcess({
+const letProcessExit = Effect.fnUntraced(function* unrefServer({
   address,
   run,
 }: SocketServer.SocketServer["Service"]) {
-  yield* Effect.forkScoped(run(endEveryConnection));
+  const isUnreffed = yield* Ref.make(false);
 
-  yield* connectOnce(address);
+  const unref = Effect.serviceOption(NodeSocket.NetSocket).pipe(
+    Effect.map(
+      Option.flatMapNullishOr((connection) => connection.server?.unref())
+    ),
+    Effect.flatMap((server) => Ref.set(isUnreffed, Option.isSome(server)))
+  );
+
+  yield* Effect.forkScoped(
+    run((connection) => Effect.andThen(unref, endConnection(connection)))
+  );
+
+  const ended = yield* Effect.exit(connectOnce(address));
+
+  if (!(yield* Ref.get(isUnreffed))) {
+    yield* new SocketServer.SocketServerError({
+      reason: new SocketServer.SocketServerUnknownError({ cause: ended }),
+    });
+  }
 }, Effect.scoped);
 
 const closeScope = (scope: Scope.Closeable) => Scope.close(scope, Exit.void);
@@ -114,7 +119,7 @@ const keepPortAfterClose = Effect.fnUntraced(function* keepPort(
   server: SocketServer.SocketServer["Service"],
   socket: Scope.Closeable
 ) {
-  yield* Effect.forkIn(server.run(endEveryConnection), socket);
+  yield* Effect.forkIn(server.run(endConnection), socket);
 
   const released = yield* Ref.modify(keptOpen, (kept) => {
     const next = [...kept, socket];
