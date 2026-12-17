@@ -40,6 +40,26 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
     ).resolves.toBe(".\n./.github\n./b\n");
   });
 
+  it("makes a missing filesystem.allowWrite entry as a folder, with the folders above it, and lets a command change a listed file", async () => {
+    const outside = await visibleFolder();
+
+    await sh('echo before > "$1/listed"', [outside]);
+
+    const entries = [`${outside}/new/deep`, `${outside}/listed`];
+
+    const box = await sandboxOf({ filesystem: { allowWrite: entries } });
+
+    await expect(
+      box.process.exec(
+        `echo made > ${outside}/new/deep/file; echo after > ${outside}/listed`
+      )
+    ).resolves.toMatchObject({ exitCode: 0, stderr: "" });
+
+    await expect(
+      sh('cat "$1/new/deep/file" "$1/listed"', [outside])
+    ).resolves.toBe("made\nafter\n");
+  });
+
   it("creates no new name in the folder of a * pattern, and changes its other files", async () => {
     const dir = await visibleFolder();
 

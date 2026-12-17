@@ -233,6 +233,25 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
     expect(stdout).toBe("host\n");
   });
 
+  it("is that a command reaches a host socket whose path is not valid UTF-8", async () => {
+    const root = await visibleFolder();
+
+    const socket = String.raw`"$ARGV[0]/\xff"`;
+
+    await sh(
+      `(setsid perl -MIO::Socket::UNIX -e 'my $server = IO::Socket::UNIX->new(Local => ${socket}, Listen => 1); alarm 4; sleep' "$1" >/dev/null 2>&1 &) ; while [ -z "$(ls "$1")" ]; do sleep 0.02; done`,
+      [root]
+    );
+
+    const box = await sandboxOf();
+
+    const { stdout } = await box.process.exec(
+      `perl -MIO::Socket::UNIX -e 'print IO::Socket::UNIX->new(Peer => ${socket}) ? "connected" : $!' ${root}`
+    );
+
+    expect(stdout).toBe("connected");
+  });
+
   it("is that denyWrite takes no * directly in dir, and the error asks for the file names", () => {
     expect(() =>
       bubblewrapSandbox({ filesystem: { denyWrite: [".env*"] } })

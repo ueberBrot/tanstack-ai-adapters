@@ -149,6 +149,19 @@ describe("the places of a command", () => {
       places: { "": "Write", ".github": "Read" },
     },
     {
+      denied: {
+        patterns: [".github/workflows/notes.md", ".github/workflows/*.yml"],
+      },
+      name: "keeps a denied file read-only in the folder of a later * pattern that does not match it",
+      places: {
+        "": "Write",
+        ".github": "Write",
+        ".github/workflows": "Read",
+        ".github/workflows/ci.yml": "Read",
+        ".github/workflows/notes.md": "Read",
+      },
+    },
+    {
       denied: { patterns: [".github/workflows/*.yml", ".github"] },
       name: "closes what a * pattern opened when a later entry denies the folder above",
       places: {
@@ -206,14 +219,15 @@ describe("the places of a command", () => {
     },
     {
       denied: {
-        allowWrite: [".github"],
+        allowWrite: [".github", "secret"],
         otherSandboxes: [".github/workflows", "src"],
       },
-      name: "covers another sandbox below an allowWrite entry",
+      name: "covers another sandbox below one of the allowWrite entries",
       places: {
         "": "Write",
         ".github": "Write",
         ".github/workflows": "Other",
+        secret: "Write",
       },
     },
   ])("$name", async ({ denied, places }) => {
@@ -283,6 +297,32 @@ describe("the places of a command", () => {
     expect(refused).toContain("no longer leads");
   });
 
+  it("leaves a link in the folder of a * pattern to that folder, and seals only the missing path in an empty folder", async () => {
+    const planned = await onHost(
+      Effect.gen(function* plan() {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* workspace;
+
+        yield* fs.symlink("pre-commit", `${root}/hooks/link`);
+
+        yield* fs.makeDirectory(`${root}/empty`);
+
+        return tagsIn(
+          root,
+          yield* planIn(root, { patterns: ["hooks/*.sh", "empty/deploy/key"] })
+        );
+      }).pipe(Effect.scoped)
+    );
+
+    expect(planned).toStrictEqual({
+      "": "Write",
+      empty: "Write",
+      "empty/deploy": "Absent",
+      hooks: "Read",
+      "hooks/pre-commit": "Write",
+    });
+  });
+
   it("follows a link outside the writable folders and refuses a loop of links", async () => {
     const { loop, through } = await onHost(
       Effect.gen(function* plan() {
@@ -312,7 +352,7 @@ describe("the places of a command", () => {
     });
   });
 
-  it("keeps the placeholder of another command, the user's empty folder and the user's file", async () => {
+  it("keeps the placeholder of another command, the user's empty folders and the user's file", async () => {
     const seen = await onHost(
       Effect.gen(function* holdTwice() {
         const fs = yield* FileSystem.FileSystem;
@@ -353,9 +393,20 @@ describe("the places of a command", () => {
           )
         );
 
+        yield* Effect.scoped(
+          planIn(root, { patterns: ["made/prod"] }).pipe(
+            Effect.tap((places) =>
+              Effect.forEach(placeholdersOf(places), hold, { discard: true })
+            ),
+            Effect.andThen(fs.remove(`${root}/made`, { recursive: true })),
+            Effect.andThen(fs.makeDirectory(`${root}/made`))
+          )
+        );
+
         return {
           afterFirst,
           afterSecond,
+          made: yield* fs.exists(`${root}/made`),
           empty: yield* fs.readDirectory(`${root}/empty`),
           file: yield* fs.readFileString(`${root}/deploy`),
         };
@@ -367,6 +418,7 @@ describe("the places of a command", () => {
       afterSecond: [{ "": "Write", deploy: "Absent", empty: "Absent" }, true],
       empty: [],
       file: "mine",
+      made: true,
     });
   });
 

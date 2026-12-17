@@ -330,6 +330,28 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     }
   );
 
+  it("shows nothing of /tmp for a folder of PATH in dir that is a link to it, as a command can make one", async () => {
+    const dir = await visibleFolder();
+
+    const folder = await untilTestEnds(
+      FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) =>
+          fs.makeTempDirectoryScoped({ directory: "/tmp" })
+        )
+      )
+    );
+
+    await sh('echo SECRET > "$1/key"; ln -s "$1" "$2/bin"', [folder, dir]);
+
+    await expect(
+      inHost({
+        as: `env PATH=${dir}/bin:"$PATH"`,
+        command: `cat bin/key ${folder}/key 2>/dev/null; echo ran`,
+        options: { dir },
+      })
+    ).resolves.toStrictEqual(answer("ran\n"));
+  });
+
   it("shows a command of a program in /tmp nothing of /tmp but that program", async () => {
     const program = `/tmp/app-${uuidV4Unsafe()}`;
 
