@@ -37,6 +37,7 @@ export interface NativePlatform {
     readonly read: RegExp;
     readonly write: RegExp;
   };
+  readonly removeRecord: (word: string) => string;
   readonly sandbox: typeof seatbeltSandbox;
   readonly underRules: (
     writable: readonly string[],

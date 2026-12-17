@@ -215,39 +215,63 @@ const hdiutil = (args: readonly string[]) =>
     )
   );
 
-export const caseSensitiveVolume = Effect.gen(function* attachVolume() {
-  const fs = yield* FileSystem.FileSystem;
+const diskImage = (format: string) =>
+  Effect.gen(function* attachVolume() {
+    const fs = yield* FileSystem.FileSystem;
 
-  const folder = yield* fs.realPath(
-    yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
-  );
+    const folder = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
+    );
 
-  if (isLinux) {
-    return folder;
-  }
+    const image = `${folder}/volume.dmg`;
+    const mount = `${folder}/mount`;
 
-  const image = `${folder}/volume.dmg`;
-  const mount = `${folder}/mount`;
+    const attach = hdiutil([
+      "attach",
+      "-nobrowse",
+      "-mountpoint",
+      mount,
+      image,
+    ]);
 
-  yield* hdiutil([
-    "create",
-    "-size",
-    "16m",
-    "-fs",
-    "Case-sensitive APFS",
-    "-volname",
-    "seatbelt",
-    "-o",
-    image,
-  ]);
+    const detach = hdiutil(["detach", "-force", mount]);
 
-  yield* Effect.acquireRelease(
-    hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
-    () => Effect.ignore(hdiutil(["detach", "-force", mount]))
-  );
+    yield* hdiutil([
+      "create",
+      "-size",
+      "16m",
+      "-fs",
+      format,
+      "-volname",
+      "seatbelt",
+      "-o",
+      image,
+    ]);
 
-  return mount;
-}).pipe(Effect.provide(hostWithCommands));
+    yield* Effect.acquireRelease(attach, () => Effect.ignore(detach));
+
+    return {
+      mount,
+      remount: async () => {
+        await Effect.runPromise(
+          detach.pipe(Effect.andThen(attach), Effect.provide(hostWithCommands))
+        );
+      },
+    };
+  }).pipe(Effect.provide(hostWithCommands));
+
+export const exFatVolume = diskImage("ExFAT");
+
+export const caseSensitiveVolume = isLinux
+  ? FileSystem.FileSystem.pipe(
+      Effect.flatMap((fs) =>
+        fs
+          .makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
+          .pipe(Effect.flatMap(fs.realPath))
+      ),
+      Effect.provide(hostLayer)
+    )
+  : diskImage("Case-sensitive APFS").pipe(Effect.map(({ mount }) => mount));
 
 export const fileOf = (url: URL) =>
   Effect.runSync(

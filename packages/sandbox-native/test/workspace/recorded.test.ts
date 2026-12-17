@@ -1,13 +1,24 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Scope from "effect/Scope";
 
-import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
-import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
+import {
+  exFatVolume,
+  hostWithCommands,
+  onHost,
+} from "../sandbox.test-utils.ts";
 
 const sh = async (script: string, args: readonly string[]) =>
   await Effect.runPromise(
@@ -258,5 +269,160 @@ describe.skipIf(!isSupported)(
         });
       }
     );
+
+    it.each(["", "/"])(
+      "removes a dir that is a link, also with %j after it, keeps the folder it leads to, and makes dir again at the next create(), as localProcessSandbox does",
+      async (after) => {
+        const world = await makeWorld();
+
+        const link = `${world.root}/link`;
+
+        await sh('ln -s "$1" "$2"', [world.d1, link]);
+
+        const provider = nativeSandbox({
+          baseDir: world.base,
+          dir: `${link}${after}`,
+          removeOnDestroy: true,
+        });
+
+        try {
+          const box = await provider.create({});
+
+          await provider.destroy({ id: box.id });
+
+          await expect(
+            existing([link, box.id, ...keepFile(world)])
+          ).resolves.toStrictEqual(keepFile(world));
+
+          const next = await provider.create({});
+
+          await next.fs.write("new", "x");
+
+          await expect(existing([`${link}/new`])).resolves.toStrictEqual([
+            `${link}/new`,
+          ]);
+
+          await next.destroy();
+        } finally {
+          await sh('rm -rf "$1"', [world.root]);
+        }
+      }
+    );
+
+    it("removes dir and the sandbox folder through the handle that create() returned, also when the record on disk is gone", async () => {
+      const world = await makeWorld();
+
+      try {
+        const box = await nativeSandbox({
+          baseDir: world.base,
+          ...direct(world),
+        }).create({});
+
+        await sh(native.removeRecord('"$1"'), [box.id]);
+
+        await box.destroy();
+
+        await expect(existing([box.id, world.d1])).resolves.toStrictEqual([]);
+      } finally {
+        await sh('rm -rf "$1"', [world.root]);
+      }
+    });
   }
 );
+
+describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
+  const scope = Effect.runSync(Scope.make());
+
+  const started = {
+    mount: "",
+    remount: async () => {
+      await Promise.resolve();
+    },
+  };
+
+  beforeAll(async () => {
+    Object.assign(
+      started,
+      await Effect.runPromise(exFatVolume.pipe(Scope.provide(scope)))
+    );
+  });
+
+  afterAll(async () => {
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  });
+
+  it("keeps the folder that the user made again at the path of dir, which got the device and inode of the old one", async () => {
+    const world = await makeWorld();
+
+    const dir = `${started.mount}/project`;
+
+    const options = { dir, baseDir: world.base, removeOnDestroy: true };
+
+    const identity = async () => await sh('stat -f "%d:%i" "$1"', [dir]);
+
+    try {
+      const box = await nativeSandbox(options).create({});
+
+      const before = await identity();
+
+      await sh('rmdir "$1"', [dir]);
+
+      await started.remount();
+
+      await sh('mkdir "$1" && echo mine > "$1/new-work"', [dir]);
+
+      await expect(identity()).resolves.toBe(before);
+
+      const later = nativeSandbox(options);
+
+      await expect(later.resume({ id: box.id })).resolves.toBeNull();
+
+      await later.destroy({ id: box.id });
+
+      await expect(
+        existing([box.id, `${dir}/new-work`])
+      ).resolves.toStrictEqual([`${dir}/new-work`]);
+    } finally {
+      await sh('rm -rf "$1"', [world.root]);
+    }
+  });
+
+  it("resumes and removes dir after a remount that changed nothing", async () => {
+    const world = await makeWorld();
+
+    const dir = `${started.mount}/kept`;
+
+    const options = { dir, baseDir: world.base, removeOnDestroy: true };
+
+    try {
+      const box = await nativeSandbox(options).create({});
+
+      await started.remount();
+
+      const later = nativeSandbox(options);
+
+      await expect(later.resume({ id: box.id })).resolves.not.toBeNull();
+
+      await later.destroy({ id: box.id });
+
+      await expect(existing([box.id, dir])).resolves.toStrictEqual([]);
+    } finally {
+      await sh('rm -rf "$1"', [world.root]);
+    }
+  });
+
+  it("is not resumed, because a command could write the ._ file that holds its record there", async () => {
+    const options = {
+      baseDir: `${started.mount}/boxes`,
+      removeOnDestroy: false,
+    };
+
+    const box = await nativeSandbox(options).create({});
+
+    await box.destroy();
+
+    await expect(
+      nativeSandbox(options).resume({ id: box.id })
+    ).resolves.toBeNull();
+  });
+});

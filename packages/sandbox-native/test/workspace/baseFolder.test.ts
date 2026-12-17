@@ -11,7 +11,7 @@ import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
-import { isSupported, native } from "../platform.test-utils.ts";
+import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
 import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 
 const refused = () => Effect.succeed("refused");
@@ -89,6 +89,31 @@ describe("the baseDir without the option", () => {
 });
 
 describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
+  it.each(["", "/", "//", "/."])(
+    "refuses a baseDir that is a link in a folder that commands could write, also with %j after it",
+    async (after) => {
+      const root = await onHost(
+        Effect.gen(function* linkedBase() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const made = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
+
+          yield* fs.makeDirectory(`${made}/target`);
+
+          yield* fs.symlink(`${made}/target`, `${made}/base`);
+
+          return made;
+        })
+      );
+
+      await expect(
+        nativeSandbox({ baseDir: `${root}/base${after}` }).create({})
+      ).rejects.toThrow(/is a link in a folder that commands could write/u);
+    }
+  );
+
   it("refuses a sandbox folder that a link swapped in after the check led out of baseDir, and removes that folder", async () => {
     const { linked, target } = await onHost(
       Effect.gen(function* linkAfterCheck() {
