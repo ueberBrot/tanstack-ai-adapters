@@ -33,6 +33,15 @@ const toPattern = (input: string, wildcard: boolean) => (host: Host.Host) => {
 };
 
 export const parseHostPattern = (input: string) => {
+  if (input.toLowerCase() === "all") {
+    return Result.fail(
+      new InvalidHost({
+        input,
+        reason: 'write `allow: "all"`, without a list, for every public host',
+      })
+    );
+  }
+
   const wildcard = input.startsWith("*.");
   const host = wildcard ? input.slice(2) : input;
 
