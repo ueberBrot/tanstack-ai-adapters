@@ -194,11 +194,11 @@ catalogs:
       specifier: ^4.2.1
       version: 4.2.1
     '@tanstack/ai':
-      specifier: ^1.13.1
-      version: 1.13.1
+      specifier: ^1.15.0
+      version: 1.15.0
     '@tanstack/ai-claude-code':
-      specifier: ~1.2.0
-      version: 1.2.0
+      specifier: ^1.4.0
+      version: 1.4.0
     '@tanstack/ai-code-mode':
       specifier: ^1.2.0
       version: 1.2.0
@@ -206,8 +206,8 @@ catalogs:
       specifier: ^1.3.0
       version: 1.3.0
     '@tanstack/ai-sandbox':
-      specifier: ^1.7.2
-      version: 1.7.2
+      specifier: ^1.7.3
+      version: 1.7.3
     effect:
       specifier: ^4.2.1
       version: 4.2.1
@@ -275,8 +275,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@copilotkit/aimock':
-        specifier: ^1.59.0
-        version: 1.59.0(vitest@5.1.2)
+        specifier: ^1.59.2
+        version: 1.59.2(vitest@5.1.2)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
@@ -285,19 +285,19 @@ importers:
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
       '@tanstack/ai':
         specifier: 'catalog:'
-        version: 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
+        version: 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       '@tanstack/ai-anthropic':
-        specifier: ~1.3.1
-        version: 1.3.1(@tanstack/ai@1.13.1)(zod@4.6.7)
+        specifier: ^1.4.1
+        version: 1.4.1(@tanstack/ai@1.15.0)(zod@4.6.7)
       '@tanstack/ai-claude-code':
         specifier: 'catalog:'
-        version: 1.2.0(@tanstack/ai-sandbox@1.7.2)(@tanstack/ai@1.13.1)
+        version: 1.4.0(@tanstack/ai-sandbox@1.7.3)(@tanstack/ai@1.15.0)
       '@tanstack/ai-code-mode':
         specifier: 'catalog:'
-        version: 1.2.0(@tanstack/ai@1.13.1)(zod@4.6.7)
+        version: 1.2.0(@tanstack/ai@1.15.0)(zod@4.6.7)
       '@tanstack/ai-codex':
         specifier: 'catalog:'
-        version: 1.3.0(@tanstack/ai-sandbox@1.7.2)(@tanstack/ai@1.13.1)
+        version: 1.3.0(@tanstack/ai-sandbox@1.7.3)(@tanstack/ai@1.15.0)
       '@tanstack/ai-isolate-node':
         specifier: ^1.1.0
         version: 1.1.0(@tanstack/ai-code-mode@1.2.0)
@@ -308,14 +308,14 @@ importers:
         specifier: ^1.1.0
         version: 1.1.0(@tanstack/ai-code-mode@1.2.0)
       '@tanstack/ai-openai':
-        specifier: ^1.2.1
-        version: 1.2.1(@tanstack/ai@1.13.1)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)
+        specifier: ^1.3.0
+        version: 1.3.0(@tanstack/ai@1.15.0)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)
       '@tanstack/ai-sandbox':
         specifier: 'catalog:'
-        version: 1.7.2(@tanstack/ai@1.13.1)(vitest@5.1.2)(zod@4.6.7)
+        version: 1.7.3(@tanstack/ai@1.15.0)(vitest@5.1.2)(zod@4.6.7)
       '@tanstack/ai-sandbox-local-process':
         specifier: ^1.0.1
-        version: 1.0.1(@tanstack/ai-sandbox@1.7.2)
+        version: 1.0.1(@tanstack/ai-sandbox@1.7.3)
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -333,19 +333,19 @@ importers:
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
       '@tanstack/ai':
         specifier: 'catalog:'
-        version: 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
+        version: 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       '@tanstack/ai-claude-code':
         specifier: 'catalog:'
-        version: 1.2.0(@tanstack/ai-sandbox@1.7.2)(@tanstack/ai@1.13.1)
+        version: 1.4.0(@tanstack/ai-sandbox@1.7.3)(@tanstack/ai@1.15.0)
       '@tanstack/ai-codex':
         specifier: 'catalog:'
-        version: 1.3.0(@tanstack/ai-sandbox@1.7.2)(@tanstack/ai@1.13.1)
+        version: 1.3.0(@tanstack/ai-sandbox@1.7.3)(@tanstack/ai@1.15.0)
       '@tanstack/ai-harness':
-        specifier: ^0.8.0
-        version: 0.8.0(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.13.1)
+        specifier: ^0.9.0
+        version: 0.9.0(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.15.0)
       '@tanstack/ai-sandbox':
         specifier: 'catalog:'
-        version: 1.7.2(@tanstack/ai-harness@0.8.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.13.1)(vitest@5.1.2)
+        version: 1.7.3(@tanstack/ai-harness@0.9.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.15.0)(vitest@5.1.2)
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -557,8 +557,8 @@ packages:
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
     engines: {node: '>=0.1.90'}
 
-  '@copilotkit/aimock@1.59.0':
-    resolution: {integrity: sha512-ChQh1sPR3yojhnn9H6PuObTTw8i8YRNxpGn3TkZw712iHIq3yvkSK0/OQOeE/IlIJMRh0DUYjFnri7YjMozn6A==}
+  '@copilotkit/aimock@1.59.2':
+    resolution: {integrity: sha512-eqi+9r9Psl4WNszL7JA11jrskF7vH57kkjbsLH0VgqBLeoCzpbZit23LyUMRp/1hngNXQfwxzVleBwtDWUO8wg==}
     engines: {node: '>=20.15.0'}
     hasBin: true
     peerDependencies:
@@ -1437,20 +1437,20 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@tanstack/ai-anthropic@1.3.1':
-    resolution: {integrity: sha512-HMGgHEMTuzft/90trsumZTfz8fg9rRuIMgAADeTkoZQVPLghktbC6mdEW0guZoYr9+wQI1QJLvRMsTvID95ZVQ==}
+  '@tanstack/ai-anthropic@1.4.1':
+    resolution: {integrity: sha512-vlHCbCKN5HVNVpzy+FealYHhjQgVRioyCzcOcto/24uHWTpocGhRMOfMcyuO7/vGZ5cLAtTUMDPkNwDAv+OjvQ==}
     peerDependencies:
       '@anthropic-ai/vertex-sdk': ^0.19.0
-      '@tanstack/ai': ^1.12.0
+      '@tanstack/ai': ^1.15.0
     peerDependenciesMeta:
       '@anthropic-ai/vertex-sdk':
         optional: true
 
-  '@tanstack/ai-claude-code@1.2.0':
-    resolution: {integrity: sha512-Iw6kTVer3+fYioC8Sxzji/7xD5BwFaVs3zAPfpglcPLMoSsoq8umJGwlTHG+DMdzvJDFAmQB7Qj9qX0ogv/LRw==}
+  '@tanstack/ai-claude-code@1.4.0':
+    resolution: {integrity: sha512-a4a4HCeEv9MCm9GBJrh0i3691gk8Np/DSrHc79vC/Q7avKz06AmUlNnX7BIJyTJ/IXZhh7cJ7iHg6LzJef1hqQ==}
     peerDependencies:
-      '@tanstack/ai': ^1.12.0
-      '@tanstack/ai-sandbox': ^1.7.2
+      '@tanstack/ai': ^1.15.0
+      '@tanstack/ai-sandbox': ^1.7.3
 
   '@tanstack/ai-code-mode@1.2.0':
     resolution: {integrity: sha512-mh2tDhpMOwECeeT9WShcdtwfqI+ugeQg1HWdMHantCYqwDMwOTXU7H1xx+IP4w+TZZe04svNLReegqqJc+sAww==}
@@ -1472,11 +1472,11 @@ packages:
   '@tanstack/ai-event-client@1.2.0':
     resolution: {integrity: sha512-TvGe2ph27AiDjqCbERQu7ots/Q1E747JO5oPigw/t3wG0H9BRGmobPQGVI7ti4hjx3dcHTzOKgBweeyzTxQqRg==}
 
-  '@tanstack/ai-harness@0.8.0':
-    resolution: {integrity: sha512-1jhuKQ1XqIzeakh2x9eyxpbw/WvHgwZ2tZ4UUzcZG1m4FhtrUanJC1vRprk9vsRT+PuqyOnP/H8L/K+4GqNJag==}
+  '@tanstack/ai-harness@0.9.0':
+    resolution: {integrity: sha512-fiSlVu/3o2in4orClbJL5jjGnCHcvScH5SMwFhOxzpyMT2pSLY4wOW5zKvbYqm1gI2PRPxein9LN1vK9taQ20Q==}
     peerDependencies:
       '@opentelemetry/api': '>=1.9.0'
-      '@tanstack/ai': ^1.12.0
+      '@tanstack/ai': ^1.15.0
       '@tanstack/ai-persistence': ^1.2.0
       '@vscode/ripgrep': ^1.15.0
       turndown: ^7.2.0
@@ -1505,10 +1505,10 @@ packages:
     peerDependencies:
       '@tanstack/ai-code-mode': ^1.1.0
 
-  '@tanstack/ai-openai@1.2.1':
-    resolution: {integrity: sha512-pponoXFabLcCgy0YROP0lscs2vtipr0ZxKxh5RLONZkDg8Azoj+QgC5XDhhxAAkwimLPs9nsyC5DAu1Z7uCBwg==}
+  '@tanstack/ai-openai@1.3.0':
+    resolution: {integrity: sha512-SOWoof0bVmngetfUQIH/H6rgsJnSPAvTM/a41O3wo9lv6GeiGYTFw57vmhjgVzG3VotsKlxXE/RaOdHL04L7Dg==}
     peerDependencies:
-      '@tanstack/ai': ^1.10.1
+      '@tanstack/ai': ^1.12.0
 
   '@tanstack/ai-persistence@1.2.0':
     resolution: {integrity: sha512-ut7Sv4YkSCZKxMRVFaTVhLsWIyan3dkI0KCkiFiq3jbSLLMNniHqFKfgSEsps64WZ+qnfch4xKcJLUqr6qwF+w==}
@@ -1524,12 +1524,12 @@ packages:
     peerDependencies:
       '@tanstack/ai-sandbox': ^1.7.0
 
-  '@tanstack/ai-sandbox@1.7.2':
-    resolution: {integrity: sha512-RV4ou3Yiw+lVK7SyJO2yYvxUPiqwO3J1c4pIQW3peubJD7v+w4RRaYBIVDXvULLDlKVSz1od67CrDAlnNVs6Yg==}
+  '@tanstack/ai-sandbox@1.7.3':
+    resolution: {integrity: sha512-l+lfjw/ZpSMWXpdmKu/4KLRMuy6kgM4sK/q6f2YuP9Fw9ZCbiZRjptAlwz6jZS7kmjEa6HUUlMJD3Av3lzsd0w==}
     peerDependencies:
       '@ngrok/ngrok': ^1.0.0
-      '@tanstack/ai': ^1.12.0
-      '@tanstack/ai-harness': ^0.8.0
+      '@tanstack/ai': ^1.15.0
+      '@tanstack/ai-harness': ^0.9.0
       '@tanstack/ai-persistence': ^1.2.0
       vitest: ^4.1.10
     peerDependenciesMeta:
@@ -1542,12 +1542,12 @@ packages:
       vitest:
         optional: true
 
-  '@tanstack/ai-skills@1.0.7':
-    resolution: {integrity: sha512-QfB+QaKNaWttk2dBF3k3A5691ivTDm+Si/m7WQyB4RoI5XVKQEMCVIbIcs1gPbcYTw75hYYpCcuBCMJ0n3k5RQ==}
+  '@tanstack/ai-skills@1.0.8':
+    resolution: {integrity: sha512-SteGJa57QZwRFiTVhcUeRvI/PWzDsE6dRtf7CMBJrDjRC/KLgoBCxuuUtOp/So5dYUcwkkoAGEqYt7wXNG3K1w==}
     engines: {node: '>=18'}
     peerDependencies:
-      '@tanstack/ai': ^1.12.0
-      '@tanstack/ai-harness': ^0.8.0
+      '@tanstack/ai': ^1.15.0
+      '@tanstack/ai-harness': ^0.9.0
       vitest: ^4.1.10
       zod: ^3.0.0 || ^4.0.0
     peerDependenciesMeta:
@@ -1559,8 +1559,11 @@ packages:
   '@tanstack/ai-utils@1.1.0':
     resolution: {integrity: sha512-li47v/794azVLourgteS/+jjH/ZF+cIp/3RMVA1VybtKAFiMy3ZGxREU10OzfUghMzYLdfpK2l6ahvlWxNVHug==}
 
-  '@tanstack/ai@1.13.1':
-    resolution: {integrity: sha512-WYgl0nTMWSKHPxd5WXMs2XUD+NQoTDS6j65vFQCXjkgwT4aYlG9O9FqwJyNcHaA+27t2prNlWKwObIlR5Qgu8w==}
+  '@tanstack/ai-utils@1.2.0':
+    resolution: {integrity: sha512-qIq7PMGwo9G6KBxh0XwJeT/LI88exq0ixbq+seMrEW6Mpz3rAOaxcqf6lT5gBndaWG9Ede8QdCzVcmL2dldQDg==}
+
+  '@tanstack/ai@1.15.0':
+    resolution: {integrity: sha512-Rf0vtWvErq8GbB4pCgiOjSilw0HnkviFetRfObRWA+pgVxZB0ct6fbqX0+xSeZ7iR9z8kN2oqhDKYxQnj9GW0w==}
     engines: {node: '>=18'}
     peerDependencies:
       '@opentelemetry/api': '>=1.9.0'
@@ -1573,10 +1576,10 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  '@tanstack/openai-base@1.1.3':
-    resolution: {integrity: sha512-1OcdX9wtM7e/1HdL3IwEXmTQ/iORPwBQGtQY9yLFDx4M9wJu/q7dyPoIoigqLTbC2n5P5yuL/aemTD9UfwLrsw==}
+  '@tanstack/openai-base@1.4.0':
+    resolution: {integrity: sha512-H7UuXumjAFC4jWEKgzhR5Syk8Ml1CeKKJO2cNQJOeQ3KjZeuECgwz32ZguIUSxCTVYrJ9uOPnU5GPTwyM+21Jw==}
     peerDependencies:
-      '@tanstack/ai': ^1.10.1
+      '@tanstack/ai': ^1.15.0
 
   '@tanstack/store@0.11.3':
     resolution: {integrity: sha512-/Mt3h2Qe67HmRMc5SJ+8jM2Fp7O4fBbwOlS0ujUvx34KgAvkvdLSHrJatv0PJG5fbvlDsACTawMMY4ptCpVI8w==}
@@ -3894,7 +3897,7 @@ snapshots:
   '@colors/colors@1.5.0':
     optional: true
 
-  '@copilotkit/aimock@1.59.0(vitest@5.1.2)':
+  '@copilotkit/aimock@1.59.2(vitest@5.1.2)':
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000)
 
@@ -4556,63 +4559,63 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@tanstack/ai-anthropic@1.3.1(@tanstack/ai@1.13.1)(zod@4.6.7)':
+  '@tanstack/ai-anthropic@1.4.1(@tanstack/ai@1.15.0)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.135.0(zod@4.6.7)
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-utils': 1.1.0
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-utils': 1.2.0
     transitivePeerDependencies:
       - zod
 
-  '@tanstack/ai-claude-code@1.2.0(@tanstack/ai-sandbox@1.7.2)(@tanstack/ai@1.13.1)':
+  '@tanstack/ai-claude-code@1.4.0(@tanstack/ai-sandbox@1.7.3)(@tanstack/ai@1.15.0)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-sandbox': 1.7.2(@tanstack/ai@1.13.1)(vitest@5.1.2)(zod@4.6.7)
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-sandbox': 1.7.3(@tanstack/ai@1.15.0)(vitest@5.1.2)(zod@4.6.7)
 
-  '@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.13.1)(zod@4.6.7)':
+  '@tanstack/ai-code-mode@1.2.0(@tanstack/ai@1.15.0)(zod@4.6.7)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       sucrase: 3.35.1
       zod: 4.6.7
 
-  '@tanstack/ai-codex@1.3.0(@tanstack/ai-sandbox@1.7.2)(@tanstack/ai@1.13.1)':
+  '@tanstack/ai-codex@1.3.0(@tanstack/ai-sandbox@1.7.3)(@tanstack/ai@1.15.0)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-sandbox': 1.7.2(@tanstack/ai@1.13.1)(vitest@5.1.2)(zod@4.6.7)
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-sandbox': 1.7.3(@tanstack/ai@1.15.0)(vitest@5.1.2)(zod@4.6.7)
 
   '@tanstack/ai-event-client@1.2.0':
     dependencies:
       '@tanstack/devtools-event-client': 0.4.4
 
-  '@tanstack/ai-harness@0.8.0(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.13.1)':
+  '@tanstack/ai-harness@0.9.0(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.15.0)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-persistence': 1.2.0(@tanstack/ai@1.13.1)(vitest@5.1.2)
-      '@tanstack/ai-utils': 1.1.0
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-persistence': 1.2.0(@tanstack/ai@1.15.0)(vitest@5.1.2)
+      '@tanstack/ai-utils': 1.2.0
       '@tanstack/store': 0.11.3
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
 
   '@tanstack/ai-isolate-node@1.1.0(@tanstack/ai-code-mode@1.2.0)':
     dependencies:
-      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.13.1)(zod@4.6.7)
+      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.15.0)(zod@4.6.7)
       isolated-vm: 6.2.0
 
   '@tanstack/ai-isolate-quickjs-bun@1.1.0(@tanstack/ai-code-mode@1.2.0)':
     dependencies:
-      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.13.1)(zod@4.6.7)
+      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.15.0)(zod@4.6.7)
       quickjs-bun: 0.1.2
 
   '@tanstack/ai-isolate-quickjs@1.1.0(@tanstack/ai-code-mode@1.2.0)':
     dependencies:
-      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.13.1)(zod@4.6.7)
+      '@tanstack/ai-code-mode': 1.2.0(@tanstack/ai@1.15.0)(zod@4.6.7)
       quickjs-emscripten: 0.31.0
 
-  '@tanstack/ai-openai@1.2.1(@tanstack/ai@1.13.1)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)':
+  '@tanstack/ai-openai@1.3.0(@tanstack/ai@1.15.0)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       '@tanstack/ai-utils': 1.1.0
-      '@tanstack/openai-base': 1.1.3(@tanstack/ai@1.13.1)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)
+      '@tanstack/openai-base': 1.4.0(@tanstack/ai@1.15.0)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)
       openai: 7.71.0(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
@@ -4623,65 +4626,67 @@ snapshots:
       - ws
       - zod
 
-  '@tanstack/ai-persistence@1.2.0(@tanstack/ai@1.13.1)(vitest@5.1.2)':
+  '@tanstack/ai-persistence@1.2.0(@tanstack/ai@1.15.0)(vitest@5.1.2)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       '@tanstack/ai-utils': 1.1.0
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000)
 
-  '@tanstack/ai-sandbox-local-process@1.0.1(@tanstack/ai-sandbox@1.7.2)':
+  '@tanstack/ai-sandbox-local-process@1.0.1(@tanstack/ai-sandbox@1.7.3)':
     dependencies:
-      '@tanstack/ai-sandbox': 1.7.2(@tanstack/ai@1.13.1)(vitest@5.1.2)(zod@4.6.7)
+      '@tanstack/ai-sandbox': 1.7.3(@tanstack/ai@1.15.0)(vitest@5.1.2)(zod@4.6.7)
       '@tanstack/ai-utils': 1.1.0
 
-  '@tanstack/ai-sandbox@1.7.2(@tanstack/ai-harness@0.8.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.13.1)(vitest@5.1.2)':
+  '@tanstack/ai-sandbox@1.7.3(@tanstack/ai-harness@0.9.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.15.0)(vitest@5.1.2)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-skills': 1.0.7(@tanstack/ai-harness@0.8.0)(@tanstack/ai@1.13.1)(vitest@5.1.2)
-      '@tanstack/ai-utils': 1.1.0
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-skills': 1.0.8(@tanstack/ai-harness@0.9.0)(@tanstack/ai@1.15.0)(vitest@5.1.2)
+      '@tanstack/ai-utils': 1.2.0
     optionalDependencies:
-      '@tanstack/ai-harness': 0.8.0(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.13.1)
-      '@tanstack/ai-persistence': 1.2.0(@tanstack/ai@1.13.1)(vitest@5.1.2)
+      '@tanstack/ai-harness': 0.9.0(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.15.0)
+      '@tanstack/ai-persistence': 1.2.0(@tanstack/ai@1.15.0)(vitest@5.1.2)
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000)
     transitivePeerDependencies:
       - zod
 
-  '@tanstack/ai-sandbox@1.7.2(@tanstack/ai@1.13.1)(vitest@5.1.2)(zod@4.6.7)':
+  '@tanstack/ai-sandbox@1.7.3(@tanstack/ai@1.15.0)(vitest@5.1.2)(zod@4.6.7)':
     dependencies:
       '@modelcontextprotocol/server': 2.4.0
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-skills': 1.0.7(@tanstack/ai@1.13.1)(vitest@5.1.2)(zod@4.6.7)
-      '@tanstack/ai-utils': 1.1.0
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-skills': 1.0.8(@tanstack/ai@1.15.0)(vitest@5.1.2)(zod@4.6.7)
+      '@tanstack/ai-utils': 1.2.0
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000)
     transitivePeerDependencies:
       - zod
 
-  '@tanstack/ai-skills@1.0.7(@tanstack/ai-harness@0.8.0)(@tanstack/ai@1.13.1)(vitest@5.1.2)':
+  '@tanstack/ai-skills@1.0.8(@tanstack/ai-harness@0.9.0)(@tanstack/ai@1.15.0)(vitest@5.1.2)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
     optionalDependencies:
-      '@tanstack/ai-harness': 0.8.0(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.13.1)
+      '@tanstack/ai-harness': 0.9.0(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.15.0)
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000)
 
-  '@tanstack/ai-skills@1.0.7(@tanstack/ai@1.13.1)(vitest@5.1.2)(zod@4.6.7)':
+  '@tanstack/ai-skills@1.0.8(@tanstack/ai@1.15.0)(vitest@5.1.2)(zod@4.6.7)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000)
 
   '@tanstack/ai-utils@1.1.0': {}
 
-  '@tanstack/ai@1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)':
+  '@tanstack/ai-utils@1.2.0': {}
+
+  '@tanstack/ai@1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)':
     dependencies:
       '@ag-ui/core': 1.0.0(zod@4.6.7)
       '@cfworker/json-schema': 4.1.8
       '@standard-schema/spec': 1.1.0
       '@tanstack/ai-event-client': 1.2.0
-      '@tanstack/ai-utils': 1.1.0
+      '@tanstack/ai-utils': 1.2.0
       fast-json-patch: 3.1.2
       partial-json: 0.1.7
     optionalDependencies:
@@ -4691,10 +4696,10 @@ snapshots:
 
   '@tanstack/devtools-event-client@0.4.4': {}
 
-  '@tanstack/openai-base@1.1.3(@tanstack/ai@1.13.1)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)':
+  '@tanstack/openai-base@1.4.0(@tanstack/ai@1.15.0)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
-      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
-      '@tanstack/ai-utils': 1.1.0
+      '@tanstack/ai': 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-utils': 1.2.0
       openai: 7.71.0(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
