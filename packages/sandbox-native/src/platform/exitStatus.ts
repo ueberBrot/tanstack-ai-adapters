@@ -1,3 +1,4 @@
+import * as Channel from "effect/Channel";
 import * as Option from "effect/Option";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Record from "effect/Record";
@@ -23,4 +24,7 @@ export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
 };
 
 export const collectText = <E>(stream: Stream.Stream<Uint8Array, E>) =>
-  Stream.mkString(Stream.decodeText(stream));
+  stream.pipe(
+    Stream.pipeThroughChannel(Channel.decodeText("utf-8", { ignoreBOM: true })),
+    Stream.mkString
+  );
