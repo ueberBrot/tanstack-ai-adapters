@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -165,6 +165,35 @@ describe.skipIf(!isLinux)("sandbox.fs of bubblewrapSandbox()", () => {
     await watching.stop();
 
     await expect(sh('ls -A "$1"', [dir])).resolves.toBe("file\n");
+  });
+
+  it("logs a warning when the process of fs.watch was killed, and reports events again after the next fs.watch", async () => {
+    const dir = await visibleFolder();
+
+    const box = await sandboxOf({ dir });
+
+    const log = vi.spyOn(console, "log");
+    const events: string[] = [];
+
+    try {
+      await box.fs.watch?.(".", () => {});
+
+      await sh('pkill -KILL -f "[s]ay.*$1"', [dir]);
+
+      await expect
+        .poll(() => log.mock.calls.flat().map(String).join("\n"))
+        .toContain(`fs.watch of ${JSON.stringify(dir)}`);
+
+      await box.fs.watch?.(".", ({ path }) => {
+        events.push(path);
+      });
+
+      await box.fs.write("seen.txt", "");
+
+      await expect.poll(() => events).toContain("./seen.txt");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("starts a call again when a denied file vanished after the rules were read", async () => {
