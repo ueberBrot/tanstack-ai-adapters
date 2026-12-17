@@ -402,6 +402,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const watch = yield* makeFolderWatch(commands, paths);
 
     const runner: CommandRunner = {
+      defaults: platform.variables(rules),
       launchOf: platform.command(rules),
       commands,
       config,

@@ -74,16 +74,38 @@ describe.skipIf(process.platform !== "darwin")(
     );
 
     it.each([
-      { env: {}, file: "/etc/ssl/cert.pem", name: "the one of macOS" },
+      { file: "/etc/ssl/cert.pem", name: "by default", network: "allow" },
       {
         env: { SSL_CERT_FILE: "/own.pem" },
         file: "/own.pem",
-        name: "the one that the sandbox's env names",
+        name: "with a file in the sandbox's env",
+        network: "allow",
       },
-    ])(
-      "gives commands a file of root certificates: $name",
-      async ({ env, file }) => {
-        const box = await seatbeltSandbox().create({ env });
+      {
+        file: "",
+        name: "with the variable on the deny list",
+        network: "allow",
+        options: { scrubEnv: ["SSL_CERT_FILE"] },
+      },
+      {
+        file: "",
+        name: "with trustd",
+        network: "allow",
+        options: { trustd: true },
+      },
+      {
+        file: "/etc/ssl/cert.pem",
+        name: "with trustd in a sandbox without network",
+        network: "deny",
+        options: { trustd: true },
+      },
+    ] as const)(
+      "names '$file' as the root certificates $name",
+      async ({ env = {}, file, network, options = {} }) => {
+        const box = await seatbeltSandbox(options).create({
+          policy: { capabilities: { network } },
+          env,
+        });
 
         try {
           await expect(

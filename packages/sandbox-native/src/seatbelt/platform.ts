@@ -42,11 +42,8 @@ export const layer = Layer.effect(
       command: (rules) => {
         const launchOf = underProfile(seatbeltProfile(rules));
 
-        return (command, { cwd, env }) =>
-          launchOf(["/bin/sh", "-c", command], {
-            env: { ...certificateVariables(rules), ...env },
-            cwd,
-          });
+        return (command, options) =>
+          launchOf(["/bin/sh", "-c", command], options);
       },
       fileCommand: (rules) => underProfile(fileProfile(rules)),
       fileTools: {
@@ -72,6 +69,7 @@ export const layer = Layer.effect(
         remove: () => Effect.void,
         write: (record) => withSpawner(writeRecord(record)),
       },
+      variables: certificateVariables,
       watch: (root, onReady) => fs.watch(root, { recursive: true, onReady }),
       name,
     });

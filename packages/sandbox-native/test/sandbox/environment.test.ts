@@ -28,11 +28,13 @@ const names = [
   "TEMP",
   "CLAUDE_CODE_TMPDIR",
   "XDG_RUNTIME_DIR",
+  "SSL_CERT_FILE",
 ] as const;
 
 const Names = Schema.Array(Schema.Literals(names));
 
 const Input = Schema.Struct({
+  defaults: Names,
   denyEnv: Names,
   given: Names,
   host: Names,
@@ -72,9 +74,10 @@ const onlyFromSandbox = new Set<string>([
 
 const environmentOf = (
   network: Parameters<typeof commandEnvironment>[0]["network"],
-  { denyEnv, given, host, passEnv }: typeof Input.Type
+  { defaults, denyEnv, given, host, passEnv }: typeof Input.Type
 ) =>
   commandEnvironment({
+    defaults: variables("default", defaults),
     given: variables("given", given),
     homeDirectory: "/home",
     host: variables("host", host),
@@ -86,7 +89,7 @@ const environmentOf = (
 
 describe("a command's environment", () => {
   it.prop(
-    "holds the given variables, the host's kept and passed ones, no denied one, and no proxy, home or temp folder but the sandbox's",
+    "holds the given variables, the host's kept and passed ones, the defaults for the others, no denied one, and no proxy, home or temp folder but the sandbox's",
     [Input],
     ([input]) => {
       const environment = environmentOf({ _tag: "Offline" }, input);
@@ -98,6 +101,7 @@ describe("a command's environment", () => {
       const passed = new Set(["PATH", "LANG", "LC_ALL", ...input.passEnv]);
 
       return Equal.equals(environment, {
+        ...variables("default", input.defaults.filter(allowed)),
         ...variables(
           "host",
           input.host.filter((name) => allowed(name) && passed.has(name))
@@ -116,7 +120,7 @@ describe("a command's environment", () => {
     ({ direct, localBinding }) => {
       const environment = environmentOf(
         { localBinding, _tag: "Proxy", port: 4000 },
-        { denyEnv: [], given: [], host: names, passEnv: names }
+        { defaults: [], denyEnv: [], given: [], host: names, passEnv: names }
       );
 
       expect(environment).toStrictEqual({
