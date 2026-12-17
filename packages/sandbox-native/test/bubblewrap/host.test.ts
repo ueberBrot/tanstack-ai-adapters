@@ -11,7 +11,7 @@ import {
   startUpstream,
   untilTestEnds,
 } from "../sandbox.test-utils.ts";
-import { sh, visibleFolder } from "./linux.test-utils.ts";
+import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
 
 const fixture = fileOf(
   new URL("../fixtures/bubblewrapHost.ts", import.meta.url)
@@ -89,6 +89,15 @@ const withPublicAddresses = `sudo -n env "PATH=$PATH" unshare --net sh -c ${quot
     'exec "$@"',
   ].join(" && ")
 )} sh ${quote(process.execPath)} ${quote(ownWebServer)}`;
+
+const connected =
+  "perl -MIO::Socket::UNIX -e 'print grep { IO::Socket::UNIX->new(Peer => $_) } @ARGV' \"$@\"";
+
+const listenOn = async (sockets: readonly string[], as = "") =>
+  await sh(
+    `(setsid ${as} perl -MIO::Socket::UNIX -e 'umask 0; my @open = map { IO::Socket::UNIX->new(Local => $_, Listen => 9) } @ARGV; alarm 4; sleep' "$@" >/dev/null 2>&1 &); for socket; do while ! sudo -n test -S "$socket"; do sleep 0.02; done; done`,
+    sockets
+  );
 
 const runtimes = [
   { name: "Node.js", runtime: process.execPath },
@@ -376,37 +385,69 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     expect(output).toContain(String.raw`"stdout":"0\n"`);
   });
 
-  it.each([
-    {
-      as: "sudo -n",
-      name: "root, and the socket lies in a user's folder",
-      socket: "",
-    },
-    {
-      as: "",
-      name: "a user, and the socket lies in root's folder",
-      socket: "sudo -n",
-    },
-  ])(
-    "runs commands when the host runs as $name that nobody else enters",
-    async ({ as, socket }) => {
+  it.each(
+    ["700", "711", "750", "755"].flatMap((mode) => [
+      { mode, as: "sudo -n", name: "root", owner: "", whose: "a user" },
+      { mode, as: "", name: "a user", owner: "sudo -n", whose: "root" },
+    ])
+  )(
+    "runs a command that cannot connect to the socket, when the host runs as $name and the socket lies in a folder of $whose with mode $mode",
+    async ({ as, mode, owner }) => {
       const root = await visibleFolder();
 
+      const socket = `${root}/folder/socket`;
+
       await sh(
-        `cd "$1"; chmod 755 .; mkdir -m 700 closed; [ -z "${socket}" ] || ${socket} chown 0 closed; (${socket} setsid perl -MIO::Socket::UNIX -e 'my $server = IO::Socket::UNIX->new(Local => "$ARGV[0]/closed/socket", Listen => 1); open my $ready, ">", "$ARGV[0]/closed/ready"; alarm 4; $server->accept' "$1" >/dev/null 2>&1 &); while ! sudo -n test -e closed/ready; do sleep 0.02; done`,
+        `cd "$1"; chmod 755 .; ${owner} mkdir folder; ${owner} chmod ${mode} folder`,
         [root]
       );
 
+      await listenOn([socket], owner);
+
       const { output } = await inHost({
         as,
-        command: `echo ran; cat ${root}/closed/ready`,
+        command: `set -- ${socket}; ${connected}; echo ran`,
       });
 
-      expect(output).toContain(String.raw`"stdout":"ran\n"`);
+      await sh('sudo -n rm -rf "$1/folder"', [root]);
 
-      await sh('sudo -n rm -rf "$1/closed"', [root]);
+      expect(output).toContain(String.raw`"stdout":"ran\n"`);
     }
   );
+
+  it("connects to no socket of a host program, whatever its name holds, nor to one in a closed folder that the command opens", async () => {
+    const dir = await visibleFolder();
+
+    const sockets = [
+      "two  spaces/s",
+      " first",
+      "last ",
+      "tab\t",
+      "line\nbreak",
+      "end of line\n",
+      "closed/s",
+    ].map((name) => `${dir}/${name}`);
+
+    await sh('cd "$1"; mkdir "two  spaces" closed', [dir]);
+
+    await listenOn(sockets);
+
+    await expect
+      .poll(async () => await sh(connected, sockets))
+      .toBe(sockets.join(""));
+
+    await sh('chmod 000 "$1/closed"', [dir]);
+
+    const box = await sandboxOf({ dir });
+
+    const { stdout } = await box.process.exec(
+      `chmod 700 closed; set -- ${sockets.map(quote).join(" ")}; ${connected}; echo done`
+    );
+
+    await sh('chmod 700 "$1/closed"', [dir]);
+
+    expect(stdout).toBe("done\n");
+  });
 
   it("refuses create() with the text of bwrap when the host lets nobody make a namespace, and leaves no folder", async () => {
     const baseDir = await visibleFolder();

@@ -1,13 +1,17 @@
+import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { hold } from "../../src/bubblewrap/placeholders.ts";
 import { placeholdersOf, placesOf } from "../../src/bubblewrap/plan.ts";
+import { isIn } from "../../src/bubblewrap/walk.ts";
 import { onHost } from "../sandbox.test-utils.ts";
+import { HostSocket, kernelWith, placed } from "./sockets.test-utils.ts";
 
 const files = [
   ".env",
@@ -87,6 +91,25 @@ const tagsIn = (
     places
       .filter(([at]) => at.startsWith(root))
       .map(([at, { _tag }]) => [at.slice(root.length + 1), _tag])
+  );
+
+const hiddenWith = (kernel: ReturnType<typeof kernelWith>, dir: string) =>
+  placesOf({
+    allowWrite: [],
+    everything: true,
+    hostPath: "",
+    linkFree: [],
+    otherSandboxes: [],
+    readable: [],
+    sockets: [],
+    unreadable: [],
+    writable: [dir],
+    writeDenied: { except: [], paths: [], patterns: [], roots: [] },
+  }).pipe(
+    Effect.map((places) =>
+      places.filter(([, { _tag }]) => _tag === "Hidden").map(([at]) => at)
+    ),
+    Effect.provide([kernel.layer, NodePath.layer])
   );
 
 describe("the places of a command", () => {
@@ -346,4 +369,47 @@ describe("the places of a command", () => {
       file: "mine",
     });
   });
+
+  it("hides a socket alone when its folder, which nobody may list, also holds dir", async () => {
+    const socket = placed(
+      {
+        folders: [
+          {
+            digits: { group: 1, others: 1, owner: 3 },
+            isMine: false,
+            isOfMyGroup: false,
+            name: [],
+          },
+        ],
+        isGone: false,
+        isInWritable: false,
+        name: [],
+      },
+      0
+    );
+
+    await expect(
+      Effect.runPromise(hiddenWith(kernelWith([socket]), "/srv/0/0/dir"))
+    ).resolves.toStrictEqual(["/srv/0/0/s"]);
+  });
+
+  it.effect.prop(
+    "hides every socket of a host program that a command could connect to, and plans only mounts that bubblewrap can make, for every name and every folder",
+    [Schema.Array(HostSocket).check(Schema.isMaxLength(4))],
+    ([given]) => {
+      const sockets = given.map(placed);
+      const kernel = kernelWith(sockets);
+
+      return hiddenWith(kernel, "/work").pipe(
+        Effect.map(
+          (hidden) =>
+            hidden.every(kernel.canMount) &&
+            sockets.every(
+              ({ at, isReached }) =>
+                !isReached || hidden.some((above) => isIn(above, at))
+            )
+        )
+      );
+    }
+  );
 });
