@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 
 import { Platform } from "../platform/platform.ts";
+import { RulesRefused } from "../platform/rules.ts";
 import { canonicalPath, lstatIfThere, withCanonicalParent } from "./disk.ts";
 
 class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
@@ -37,12 +38,16 @@ const linkLimit = 32;
 interface Lookup {
   readonly end: string;
   readonly folders: readonly string[];
+  readonly links: readonly string[];
 }
+
+const namesOf = (path: string) =>
+  path.split("/").filter((name) => name !== "" && name !== ".");
 
 const lookupFrom: (
   current: string,
   names: readonly string[],
-  links: number,
+  links: readonly string[],
   folders: readonly string[]
 ) => Effect.Effect<
   Option.Option<Lookup>,
@@ -54,11 +59,7 @@ const lookupFrom: (
   const [name, ...rest] = names;
 
   if (name === undefined) {
-    return Option.some({ end: current, folders });
-  }
-
-  if (name === "" || name === ".") {
-    return yield* lookupFrom(current, rest, links, folders);
+    return Option.some({ end: current, folders, links });
   }
 
   if (name === "..") {
@@ -73,7 +74,7 @@ const lookupFrom: (
     return yield* lookupFrom(next, rest, links, seen);
   }
 
-  if (links >= linkLimit) {
+  if (links.length >= linkLimit) {
     return Option.none();
   }
 
@@ -81,13 +82,13 @@ const lookupFrom: (
 
   return yield* lookupFrom(
     target.startsWith("/") ? "/" : current,
-    [...target.split("/"), ...rest],
-    links + 1,
+    [...namesOf(target), ...rest],
+    [...links, [next, ...rest].join("/")],
     seen
   );
 });
 
-const lookupOf = (path: string) => lookupFrom("/", path.split("/"), 0, []);
+const lookupOf = (path: string) => lookupFrom("/", namesOf(path), [], []);
 
 const isInAnyOnDisk = (
   platform: Platform["Service"],
@@ -144,16 +145,17 @@ export const addedWriteFolders = Effect.fnUntraced(function* added(
     .map(({ end, entry }) => ({ resolved: end, written: entry }));
 });
 
-const withoutParentSteps = Effect.fnUntraced(function* followParentSteps(
+const completeLookupOf = Effect.fnUntraced(function* lookupOrRefuse(
   entry: string
 ) {
-  const path = yield* Path.Path;
-  const names = entry.split("/");
-  const after = names.lastIndexOf("..") + 1;
-  const above = yield* lookupOf(names.slice(0, after).join("/"));
+  const { name } = yield* Platform;
 
-  return above.pipe(
-    Option.map(({ end }) => path.join(end, ...names.slice(after)))
+  return yield* Effect.fromOption(
+    yield* lookupOf(entry),
+    () =>
+      new RulesRefused({
+        message: `${name}: ${JSON.stringify(entry)} leads through more than ${linkLimit} symbolic links: name the path that they lead to`,
+      })
   );
 });
 
@@ -162,14 +164,17 @@ export const deniedPaths = Effect.fnUntraced(function* denied(
 ) {
   const path = yield* Path.Path;
 
-  const named = [
-    ...entries.map((entry) => path.resolve(entry)),
-    ...Arr.getSomes(yield* pipe(entries, Effect.forEach(withoutParentSteps))),
-  ];
+  const lookups = yield* pipe(
+    Arr.dedupe(entries.flatMap((entry) => [path.resolve(entry), entry])),
+    Effect.forEach(completeLookupOf)
+  );
+
+  const ends = lookups.map(({ end }) => end);
 
   return Arr.dedupe([
-    ...named,
-    ...(yield* pipe(named, Effect.forEach(canonicalPath))),
+    ...lookups.flatMap(({ links }) => links),
+    ...ends,
+    ...(yield* pipe(ends, Effect.forEach(canonicalPath))),
   ]);
 });
 

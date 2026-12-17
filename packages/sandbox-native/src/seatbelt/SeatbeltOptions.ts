@@ -101,7 +101,8 @@ export interface SeatbeltSandboxOptions {
        * of the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`,
        * `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`,
        * `~/.kube`, `~/.netrc` and, unless `keychain` is `true`,
-       * `~/Library/Keychains`.
+       * `~/Library/Keychains`. A path that leads through more than 32 symbolic
+       * links is refused.
        */
       readonly files?: readonly string[];
     };
@@ -137,7 +138,8 @@ export interface SeatbeltSandboxOptions {
      * entry. Its last name may hold `*` for any part of that name, as in
      * `.github/workflows/*.yml`. `*` never matches `/`, and is refused in a
      * folder name, because a command could move a folder of a new name into
-     * place. `?` is refused too. Matching ignores case, as macOS does.
+     * place. `?` is refused too, and so is a path that leads through more
+     * than 32 symbolic links. Matching ignores case, as macOS does.
      */
     readonly denyWrite?: readonly string[];
   };

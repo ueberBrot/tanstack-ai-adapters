@@ -95,7 +95,8 @@ export interface BubblewrapSandboxOptions {
        * could write the folder above it: an empty folder stands there, also
        * on the host, until the command ends. A file that the host creates
        * while a command runs is readable for that command. A path that leads
-       * through a symbolic link in a writable folder is refused.
+       * through a symbolic link in a writable folder, or through more than 32
+       * symbolic links, is refused.
        */
       readonly files?: readonly string[];
     };
@@ -125,7 +126,8 @@ export interface BubblewrapSandboxOptions {
      * and directly in `dir`, as in `.env*`: name the files instead. `?` is
      * refused too. Matching respects case. An entry that does not exist is an
      * empty folder while a command runs, also on the host. An entry that leads
-     * through a symbolic link in a writable folder is refused.
+     * through a symbolic link in a writable folder, or through more than 32
+     * symbolic links, is refused.
      */
     readonly denyWrite?: readonly string[];
   };
