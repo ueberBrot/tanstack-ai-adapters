@@ -46,11 +46,19 @@ export const foldersOf = Effect.fnUntraced(function* folders(
   };
 });
 
+const identityOf = ({ birthtime, dev, ino }: FileSystem.File.Info) => {
+  const born = Option.match(birthtime, {
+    onNone: () => 0,
+    onSome: (time) => time.getTime(),
+  });
+
+  return ino.pipe(Option.map((inode) => [dev, inode, born].join(":")));
+};
+
 export const folderIdentity = Effect.fnUntraced(function* identity(
   folder: string
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const { identityOf } = yield* Platform;
 
   const info = yield* Effect.option(fs.lstat(folder));
 

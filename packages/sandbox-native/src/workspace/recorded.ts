@@ -40,19 +40,24 @@ const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
   return owned ? yield* platform.record.read(id) : Option.none<SandboxRecord>();
 });
 
-const isSameFolder = (found: Option.Option<string>, recorded: string) => {
+const isSameFolder = Effect.fnUntraced(function* sameFolder(
+  folder: string,
+  recorded: string
+) {
+  const { birthTimeMovesBack } = yield* Platform;
   const [device, inode, born = "0"] = recorded.split(":");
 
-  return Option.exists(found, (identity) => {
+  return Option.exists(yield* folderIdentity(folder), (identity) => {
     const [deviceNow, inodeNow, bornNow = "0"] = identity.split(":");
+    const later = Number(bornNow) - Number(born);
 
     return (
       deviceNow === device &&
       inodeNow === inode &&
-      Math.abs(Number(bornNow) - Number(born)) <= roundedByNodeNotByBun
+      (birthTimeMovesBack ? later : Math.abs(later)) <= roundedByNodeNotByBun
     );
   });
-};
+});
 
 const assess = Effect.fnUntraced(function* matchRecord(
   config: SandboxConfig,
@@ -60,9 +65,9 @@ const assess = Effect.fnUntraced(function* matchRecord(
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  const [root, workspace] = yield* Effect.all([
-    folderIdentity(record.root),
-    folderIdentity(record.workspace),
+  const [own, sameWorkspace] = yield* Effect.all([
+    isSameFolder(record.root, record.rootFolder),
+    isSameFolder(record.workspace, record.workspaceFolder),
   ]);
 
   const sameMount = Option.isNone(config.dir)
@@ -75,7 +80,7 @@ const assess = Effect.fnUntraced(function* matchRecord(
 
   const agrees = sameMount && record.removeOnDestroy === config.removeOnDestroy;
 
-  const whole = agrees && isSameFolder(workspace, record.workspaceFolder);
+  const whole = agrees && sameWorkspace;
 
   return {
     disposable:
@@ -83,7 +88,7 @@ const assess = Effect.fnUntraced(function* matchRecord(
       record.mount === "Direct" &&
       record.removeOnDestroy &&
       !record.workspaceFolder.endsWith(noBirthTime),
-    own: isSameFolder(root, record.rootFolder),
+    own,
     whole,
   };
 });
@@ -134,7 +139,7 @@ const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
   root,
   rootFolder,
 }: SandboxRecord) {
-  if (isSameFolder(yield* folderIdentity(root), rootFolder)) {
+  if (yield* isSameFolder(root, rootFolder)) {
     yield* removeFolders([root]);
   }
 
@@ -164,10 +169,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     return;
   }
 
-  const { home, temp, workspace } = yield* foldersOf(
-    record.root,
-    Option.some(record.workspace)
-  );
+  const { home, temp } = yield* foldersOf(record.root, Option.none());
 
   if (record.mount === "Clone" && !record.removeOnDestroy) {
     yield* removeFolders([temp, home]);
@@ -176,7 +178,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   }
 
   if (disposable) {
-    yield* removeFolders([workspace]);
+    yield* removeFolders(Option.toArray(config.dir));
   }
 
   yield* removeRoot(record);

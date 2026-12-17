@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { Platform } from "../platform/platform.ts";
@@ -31,6 +30,7 @@ export const layer = Layer.effect(
     );
 
     return Platform.of({
+      birthTimeMovesBack: true,
       canStartAgain: () => false,
       check: fs
         .access(sandboxExec, { ok: true })
@@ -55,8 +55,6 @@ export const layer = Layer.effect(
         stat: ["stat", "-f", "0o%p %z", "--"],
       },
       groupOf: () => Effect.succeedNone,
-      identityOf: ({ dev, ino }) =>
-        ino.pipe(Option.map((inode) => `${dev}:${inode}`)),
       ignoresCase: true,
       listener: Effect.succeed({ _tag: "Tcp" }),
       prepare: () => Effect.void,
