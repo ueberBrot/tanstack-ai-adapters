@@ -16,6 +16,7 @@ const emptyProfile = {
   network: { _tag: "Offline" },
   pinned: [],
   sockets: [],
+  trustd: false,
   unreadable: [],
   writable: [],
   writeDenied: { except: [], paths: [], patterns: [], roots: [] },

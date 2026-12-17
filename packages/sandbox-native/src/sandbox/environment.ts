@@ -4,6 +4,7 @@ import * as Record from "effect/Record";
 import type { Network } from "../platform/rules.ts";
 
 export interface EnvironmentInput {
+  readonly defaults: Readonly<Record<string, string>>;
   readonly host: Readonly<Record<string, string>>;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
@@ -38,6 +39,7 @@ const proxyVariables = (network: Network) => {
 };
 
 export const commandEnvironment = ({
+  defaults,
   denyEnv,
   given,
   homeDirectory,
@@ -52,6 +54,7 @@ export const commandEnvironment = ({
   return {
     ...pipe(
       {
+        ...defaults,
         ...pipe(
           host,
           Record.filter((_value, name) => passed.has(name))

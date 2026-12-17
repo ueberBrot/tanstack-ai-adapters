@@ -24,6 +24,7 @@ export interface ProfileInput {
   readonly network: Network;
   readonly pinned: readonly string[];
   readonly sockets: readonly string[];
+  readonly trustd: boolean;
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
   readonly writeDenied: {

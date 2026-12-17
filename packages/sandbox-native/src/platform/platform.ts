@@ -77,6 +77,9 @@ export class Platform extends Context.Service<
         PlatformError | RecordNotWritten | Schema.SchemaError
       >;
     };
+    readonly variables: (
+      rules: ProfileInput
+    ) => Readonly<Record<string, string>>;
     readonly watch: (
       root: string,
       onReady: () => void
