@@ -319,11 +319,9 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
   );
 
   for (const at of [...places.keys(), ...free.map((found) => found.at)]) {
-    const tops = roots.filter((root) => isBelow(root, at));
-
     for (
       let folder = path.dirname(at);
-      tops.some((top) => isBelow(top, folder));
+      roots.some((root) => isBelow(root, folder));
       folder = path.dirname(folder)
     ) {
       if (
