@@ -18,6 +18,13 @@
 // Several providers with their own options may share one baseDir, and their calls interleave.
 // A call can fail, or see its signal abort while it waits, at any step. destroy() itself runs
 // to its end once it started, and the call then rejects with the abort.
+//
+// In Life, dir is a folder at a path without links. Removal is destroy() of one sandbox whose dir
+// the user named through links. A folder above dir can be a link, which can lead to another folder
+// at any time, also while destroy() runs. destroy() removes the very dir that it compared with the
+// record. dir can be a link itself. Then destroy() removes only the link. A link goes as a whole or
+// not at all, so when destroy() cannot remove it, the sandbox's own folders and record still go,
+// and the call rejects. A folder can go in part, so there the record stays for the next destroy().
 
 type Box;
 
@@ -101,6 +108,14 @@ const RECORD_BEFORE_FOLDER: Bool;
 // A destroy() of a sandbox whose folder is gone resolves without a look at its record, so a record
 // that an earlier destroy() could not remove stays for ever. True only in a bug model.
 const FORGET_RECORD: Bool;
+// destroy() follows the links above dir once to compare dir with the record, and again to remove
+// it. True only in a bug model.
+const FOLLOW_AGAIN: Bool;
+// When dir is a link that destroy() cannot remove, the sandbox's folders and record stay too. True
+// only in a bug model.
+const LINK_KEEPS_SANDBOX: Bool;
+// destroy() resolves although it could not remove dir. True only in a bug model.
+const SILENT_REST: Bool;
 
 type Mount =
     | Clone
@@ -1098,6 +1113,165 @@ impl Life {
     }
 }
 
+type Call =
+    | NotCalled
+    // destroy() compared dir with the record. It found dir in that folder, or dir is not the one
+    // that the record names.
+    | Checked(Option<Dir>)
+    | Rejected
+    | Resolved
+
+// Each Dir is a folder of the user that a link above dir can lead to, with a dir of its own.
+struct Removal {
+    // The folder that the link above dir leads to now.
+    leads_to: Dir,
+    // The folder that it led to when create() made the sandbox.
+    recorded: Dir,
+    // dir is a link itself.
+    is_link: Bool,
+    // The process may remove dir from the folder it lies in.
+    removable: Bool,
+    // The dir in that folder is still there.
+    there: Map<Dir, Bool>,
+    // The sandbox's own folders and its record are there.
+    sandbox: Bool,
+    call: Call,
+}
+
+impl Removal {
+    action init() -> Removal {
+        let recorded = one_of({d for d: Dir});
+        let is_link = one_of({true, false});
+        let removable = one_of({true, false});
+        Removal {
+            leads_to: recorded,
+            recorded,
+            is_link,
+            removable,
+            there: {d -> true for d: Dir},
+            sandbox: true,
+            call: NotCalled,
+        }
+    }
+
+    // The link above dir is pointed at another folder.
+    action relink(self, d: Dir) -> Removal {
+        require d != self.leads_to;
+        Self {
+            ..self,
+            leads_to: d,
+        }
+    }
+
+    // The user lets the process remove dir.
+    action allow(self) -> Removal {
+        require !self.removable;
+        Self {
+            ..self,
+            removable: true,
+        }
+    }
+
+    // destroy() starts and compares dir with the record.
+    action check(self) -> Removal {
+        require self.sandbox;
+        require match self.call {
+            Checked(_d) => false,
+            NotCalled => true,
+            Rejected => true,
+            Resolved => true,
+        };
+        let found = if self.leads_to == self.recorded && self.there[self.recorded] {
+            Some(self.recorded)
+        } else {
+            None
+        };
+        Self {
+            ..self,
+            call: Checked(found),
+        }
+    }
+
+    // destroy() removes dir, when it is the one that the record names, and the sandbox.
+    action remove(self) -> Removal {
+        require let Checked(found) = self.call;
+        require self.removable || found == None;
+        let there = match found {
+            Some(d) => self.there.update(if FOLLOW_AGAIN { self.leads_to } else { d }, false),
+            None => self.there,
+        };
+        Self {
+            ..self,
+            there,
+            sandbox: false,
+            call: Resolved,
+        }
+    }
+
+    // destroy() cannot remove dir.
+    action fail(self) -> Removal {
+        require let Checked(Some(_d)) = self.call;
+        require !self.removable;
+        Self {
+            ..self,
+            sandbox: !self.is_link || LINK_KEEPS_SANDBOX,
+            call: if SILENT_REST { Resolved } else { Rejected },
+        }
+    }
+
+    // destroy() of a sandbox that is gone.
+    action destroy_gone(self) -> Removal {
+        require !self.sandbox;
+        Self {
+            ..self,
+            call: Resolved,
+        }
+    }
+
+    action next(self) -> Removal {
+        any {
+            any d: Dir {
+                self.relink(d)
+            },
+            self.allow(),
+            self.check(),
+            self.remove(),
+            self.fail(),
+            self.destroy_gone(),
+        }
+    }
+
+    // destroy() removes no dir but the one that the record names.
+    fn other_dirs_kept(self) -> Bool {
+        all d: Dir {
+            d == self.recorded || self.there[d]
+        }
+    }
+
+    // After destroy(), a dir that is a link never holds back the sandbox's own folders.
+    fn link_holds_nothing_back(self) -> Bool {
+        self.is_link && self.call == Rejected ==> !self.sandbox
+    }
+
+    // After a destroy() that failed on a folder, the record is there for the next one.
+    fn folder_keeps_the_record(self) -> Bool {
+        !self.is_link && self.call == Rejected ==> self.sandbox
+    }
+
+    // A destroy() that was to remove dir resolves only once that dir is gone.
+    fn rest_is_told(self, next: Removal) -> Bool {
+        match self.call {
+            Checked(found) => match found {
+                Some(d) => next.call == Resolved ==> next.there[d] == false,
+                None => true,
+            },
+            NotCalled => true,
+            Rejected => true,
+            Resolved => true,
+        }
+    }
+}
+
 model folders {
     type Box = {b1, b2};
     type Dir = {d1};
@@ -1125,6 +1299,9 @@ model folders {
     const KEEP_RECORD = false;
     const RECORD_BEFORE_FOLDER = false;
     const FORGET_RECORD = false;
+    const FOLLOW_AGAIN = false;
+    const LINK_KEEPS_SANDBOX = false;
+    const SILENT_REST = false;
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -1323,4 +1500,44 @@ model forget_record {
     ..folders;
     const FORGET_RECORD = true;
     expect = invariant(Life::record_lives_with_its_folder);
+}
+
+model removal {
+    ..folders;
+    type Dir = {d1, d2};
+    init = Removal::init;
+    next = Removal::next;
+    invariants = [
+        Removal::other_dirs_kept,
+        Removal::link_holds_nothing_back,
+        Removal::folder_keeps_the_record,
+    ];
+    step_properties = [Removal::rest_is_told];
+    hidden = [];
+    symmetry = [Dir];
+    deadlock = false;
+}
+
+// A link above dir leads elsewhere once destroy() compared dir with the record, and destroy()
+// removes the dir there.
+model follow_again {
+    ..removal;
+    const FOLLOW_AGAIN = true;
+    step_properties = [];
+    expect = invariant(Removal::other_dirs_kept);
+}
+
+// dir is a link in a folder that the process cannot write, so every destroy() fails, and the
+// sandbox's folders and record stay for ever.
+model link_keeps_sandbox {
+    ..removal;
+    const LINK_KEEPS_SANDBOX = true;
+    expect = invariant(Removal::link_holds_nothing_back);
+}
+
+// destroy() leaves dir and does not say so.
+model silent_rest {
+    ..removal;
+    const SILENT_REST = true;
+    expect = step_property(Removal::rest_is_told);
 }

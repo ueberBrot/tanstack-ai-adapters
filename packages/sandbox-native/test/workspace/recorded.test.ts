@@ -3,10 +3,18 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
+import { createCoverageTracker, createTrace } from "vitest-spock";
+import { runSpockTrace } from "vitest-spock/node";
 
+import { removeSandbox } from "../../src/sandbox/sandbox.ts";
+import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import {
   isLinux,
   isSupported,
@@ -17,7 +25,9 @@ import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
   exFatVolume,
   hostWithCommands,
+  hostWithPlatform,
   onHost,
+  recordOf,
 } from "../sandbox.test-utils.ts";
 
 const sh = async (script: string, args: readonly string[]) =>
@@ -327,6 +337,214 @@ describe.skipIf(!isSupported)(
         await sh('rm -rf "$1"', [world.root]);
       }
     });
+  }
+);
+
+const removalCoverage = createCoverageTracker();
+
+const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
+  const { base, root } = await makeWorld();
+
+  await sh(
+    [
+      'mkdir "$1/real" "$1/one" "$1/two" && echo files > "$1/real/keep"',
+      'ln -s "$1/one" "$1/to"',
+      isLink
+        ? 'ln -s "$1/real" "$1/one/dir" && ln -s "$1/real" "$1/two/dir"'
+        : 'cp -R "$1/real" "$1/one/dir" && cp -R "$1/real" "$1/two/dir"',
+    ].join(" && "),
+    [root]
+  );
+
+  const options = {
+    baseDir: base,
+    dir: `${root}/to/dir`,
+    removeOnDestroy: true,
+  };
+
+  const provider = nativeSandbox(options);
+
+  const { id } = await provider.create({});
+
+  const mode = async (bits: string) =>
+    await sh('chmod "$2" "$1/one"', [root, bits]);
+
+  await mode(removable ? "755" : "555");
+
+  const trace = createTrace({
+    is_link: isLink,
+    leads_to: "d1",
+    recorded: "d1",
+    removable,
+  });
+
+  const now = async () => {
+    const record = await recordOf(id).catch(() => "");
+
+    const one = `${root}/one/dir`;
+    const two = `${root}/two/dir/keep`;
+
+    const there = await existing([id, one, two]);
+
+    return {
+      sandbox: there.includes(id) || record !== "",
+      "there[d1]": there.includes(one),
+      "there[d2]": there.includes(two),
+    };
+  };
+
+  const destroy = async () => {
+    const before = await now();
+
+    const [call] = await Promise.allSettled([provider.destroy({ id })]);
+
+    if (before.sandbox) {
+      trace.step("check");
+    }
+
+    const ended = call.status === "rejected" ? "fail" : "remove";
+
+    trace.step(before.sandbox ? ended : "destroy_gone", [], {
+      call: call.status === "rejected" ? "Rejected" : "Resolved",
+      ...(await now()),
+    });
+
+    return call.status === "rejected" ? String(call.reason) : "";
+  };
+
+  const destroyWhileLinkMoves = async () => {
+    const config = Result.getOrThrow(native.decodeOptions(options));
+
+    await Effect.runPromise(
+      Effect.gen(function* removeWhileLinkMoves() {
+        const fs = yield* FileSystem.FileSystem;
+
+        const pointElsewhere = yield* Effect.cached(
+          fs
+            .remove(`${root}/to`)
+            .pipe(Effect.andThen(fs.symlink(`${root}/two`, `${root}/to`)))
+        );
+
+        yield* removeSandbox(
+          config,
+          pinnedBaseFolder(config),
+          Option.none(),
+          id
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            realPath: (at) =>
+              fs
+                .realPath(at)
+                .pipe(
+                  Effect.tap(
+                    at.startsWith(`${root}/to`) ? pointElsewhere : Effect.void
+                  )
+                ),
+          })
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide([hostWithPlatform, UserDirectories.layer])
+      )
+    );
+
+    trace.step("check");
+
+    trace.step("relink", ["d2"], { leads_to: "d2" });
+
+    trace.step("remove", [], { call: "Resolved", ...(await now()) });
+  };
+
+  const close = async () => {
+    const repository = await onHost(
+      Path.Path.pipe(
+        Effect.flatMap((path) =>
+          path.fromFileUrl(new URL("../../../..", import.meta.url))
+        )
+      )
+    );
+
+    const report = await runSpockTrace(
+      {
+        model: "removal",
+        ndjson: trace.toNdjson(),
+        spec: "spec/sandbox-native-folders.spock",
+      },
+      { rootDir: repository }
+    );
+
+    removalCoverage.record(report, trace.lines());
+
+    const real = await existing([`${root}/real/keep`]);
+
+    await mode("755");
+
+    await provider.destroy({ id });
+
+    await sh('rm -rf "$1"', [root]);
+
+    return { kept: real.length > 0, outcome: report.outcome };
+  };
+
+  return {
+    allow: async () => {
+      await mode("755");
+
+      trace.step("allow", [], { removable: true });
+    },
+    close,
+    destroy,
+    destroyWhileLinkMoves,
+    root,
+  };
+};
+
+const matchesAndKeeps = { kept: true, outcome: { kind: "matches" } };
+
+describe.skipIf(!isSupported)(
+  "destroy() of a dir that the user named through links, as spec/sandbox-native-folders.spock says",
+  () => {
+    afterAll(() => {
+      removalCoverage.assertCoverage({
+        requireActions: removalCoverage
+          .snapshot()
+          .leafActions.filter((name) => name.startsWith("Removal::")),
+      });
+    });
+
+    it("removes the sandbox's own folders and rejects when dir is a link that it cannot remove, and resolves the next time", async () => {
+      const world = await makeLinkedWorld(true, false);
+
+      await expect(world.destroy()).resolves.toContain(`${world.root}/one/dir`);
+
+      await expect(world.destroy()).resolves.toBe("");
+
+      await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
+    });
+
+    it("keeps the record when it cannot remove a dir that is a folder, so the next destroy() removes the rest", async () => {
+      const world = await makeLinkedWorld(false, false);
+
+      await expect(world.destroy()).resolves.toContain(`${world.root}/one/dir`);
+
+      await world.allow();
+
+      await expect(world.destroy()).resolves.toBe("");
+
+      await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
+    });
+
+    it.each([{ isLink: false }, { isLink: true }])(
+      "removes the dir that it compared with the record, not the one that a link above dir leads to meanwhile (dir is a link itself: $isLink)",
+      async ({ isLink }) => {
+        const world = await makeLinkedWorld(isLink, true);
+
+        await world.destroyWhileLinkMoves();
+
+        await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
+      }
+    );
   }
 );
 
