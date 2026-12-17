@@ -7,10 +7,22 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { identity } from "effect/Function";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
-import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
-import { hostPidsOf, isRunning, onHost } from "../sandbox.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
+import {
+  hostPidsOf,
+  hostWithCommands,
+  isRunning,
+  onHost,
+} from "../sandbox.test-utils.ts";
 
 const exists = async (path: string) =>
   await onHost(
@@ -19,6 +31,18 @@ const exists = async (path: string) =>
 
       return yield* fs.exists(path);
     })
+  );
+
+const exitOnHost = async (script: string, path: string) =>
+  await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.exitCode(
+          ChildProcess.make("/bin/sh", ["-c", script, "sh", path])
+        )
+      ),
+      Effect.provide(hostWithCommands)
+    )
   );
 
 const output = async (sandbox: SandboxHandle, command: string) => {
@@ -339,6 +363,37 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
         await expect(call).rejects.toThrow(/was destroyed$/u);
       })
     );
+  });
+
+  it("refuses every call on a handle whose destroy() could not remove the folders, and removes them with the next destroy()", async () => {
+    const box = await nativeSandbox({ baseDir: base }).create({});
+
+    const stuck = `${box.id}/home/stuck`;
+
+    await box.process.exec(': > "$HOME/stuck"');
+
+    await expect(exitOnHost(native.lock('"$1"'), stuck)).resolves.toBe(0);
+
+    try {
+      await expect(box.destroy()).rejects.toThrow(box.id);
+
+      await Promise.all(
+        [
+          box.process.exec("true"),
+          box.process.spawn("true"),
+          box.fs.exists("."),
+          box.fs.watch?.(".", () => {}),
+        ].map(async (call) => {
+          await expect(call).rejects.toThrow(/was destroyed$/u);
+        })
+      );
+    } finally {
+      await exitOnHost(native.unlock('"$1"'), stuck);
+    }
+
+    await box.destroy();
+
+    await expect(exists(box.id)).resolves.toBeFalsy();
   });
 
   it.each(endingSignals)(
