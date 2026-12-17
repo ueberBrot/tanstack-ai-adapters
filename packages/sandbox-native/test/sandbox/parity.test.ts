@@ -9,7 +9,6 @@ import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { exitCodeOf, signalWithNumber } from "../../src/platform/exitStatus.ts";
 import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import { hostPidsOf, isRunning, onHost } from "../sandbox.test-utils.ts";
 
@@ -42,6 +41,33 @@ const textUntil = async ({ stdout }: SpawnHandle, end: string) =>
   );
 
 const unset = (name: string) => ["${", name, "-none}"].join("");
+
+const signalsWithCrashReportOnMacos = [
+  "ABRT",
+  "FPE",
+  "ILL",
+  "QUIT",
+  "SEGV",
+  "SYS",
+  "TRAP",
+];
+
+const endingSignals = [
+  "ALRM",
+  "BUS",
+  "HUP",
+  "INT",
+  "KILL",
+  "PIPE",
+  "PROF",
+  "TERM",
+  "USR1",
+  "USR2",
+  "VTALRM",
+  "XCPU",
+  "XFSZ",
+  ...(isLinux ? signalsWithCrashReportOnMacos : []),
+];
 
 const registry = "registry.npmjs.org";
 
@@ -315,38 +341,33 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     );
   });
 
-  it("gives a command that a signal ended the exit code that a shell gives on this system", async () => {
-    const box = await nativeSandbox().create({});
+  it.each(endingSignals)(
+    "gives a command that SIG%s ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
+    async (signal) => {
+      const box = await nativeSandbox().create({});
 
-    const numbers = [1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 14, 15];
+      try {
+        const inShell = Number(
+          await output(box, `sh -c 'kill -${signal} $$'; echo $?`)
+        );
 
-    try {
-      const names = await output(
-        box,
-        `for n in ${numbers.join(" ")}; do kill -l $n; done`
-      );
+        const { exitCode } = await box.process.exec(`kill -${signal} $$`);
 
-      const known = numbers.map((number) => {
-        const signal = signalWithNumber(number) ?? "SIGUSR1";
+        const child = await box.process.spawn("echo started; exec sleep 300");
 
-        return `${signal.slice(3)} ${exitCodeOf({ _tag: "Signaled", signal })}`;
-      });
+        await textUntil(child, "started\n");
 
-      expect(known).toStrictEqual(
-        names
-          .toUpperCase()
-          .trim()
-          .split("\n")
-          .map((name, at) => `${name} ${128 + (numbers[at] ?? 0)}`)
-      );
+        await child.kill(inShell - 128);
 
-      const { exitCode } = await box.process.exec("kill -USR1 $$");
-
-      expect(exitCode).toBeGreaterThanOrEqual(128);
-    } finally {
-      await box.destroy();
+        expect([exitCode, await child.wait()]).toStrictEqual([
+          inShell,
+          inShell,
+        ]);
+      } finally {
+        await box.destroy();
+      }
     }
-  });
+  );
 
   it("reports file events through fs.watch, which TanStack's watchWorkspace uses", async () => {
     const box = await nativeSandbox().create({});
