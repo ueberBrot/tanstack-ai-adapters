@@ -14,7 +14,7 @@ class BaseFolderInDir extends Data.TaggedError("BaseFolderInDir")<{
   readonly provider: string;
 }> {
   override get message() {
-    return `${this.provider}: baseDir ${JSON.stringify(this.base)} is dir ${JSON.stringify(this.dir)} or lies in it, and destroy() removes dir with removeOnDestroy: choose a baseDir outside dir`;
+    return `${this.provider}: baseDir ${JSON.stringify(this.base)} is dir ${JSON.stringify(this.dir)} or lies in it, and with removeOnDestroy destroy() removes that folder or the link to it: choose a baseDir outside dir`;
   }
 }
 
