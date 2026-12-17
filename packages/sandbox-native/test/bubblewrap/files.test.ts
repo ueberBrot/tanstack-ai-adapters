@@ -178,25 +178,64 @@ describe.skipIf(!isLinux)("sandbox.fs of bubblewrapSandbox()", () => {
       name: "makes a folder that nobody can open",
     },
   ])(
-    "reports events through fs.watch also after a command $name",
+    "reports events of every other entry through fs.watch before and after a command $name",
     async ({ act }) => {
       const box = await sandboxOf({});
 
       const events: string[] = [];
 
-      await box.fs.mkdir("folder");
+      const changesSeen = async (text: string) => {
+        events.length = 0;
 
-      await box.fs.watch?.(".", ({ path }) => {
-        events.push(path);
-      });
+        await box.fs.write("notes.txt", text);
+
+        await box.fs.write("src/a.ts", text);
+
+        await expect
+          .poll(() => events)
+          .toStrictEqual(expect.arrayContaining(["./notes.txt", "./src/a.ts"]));
+      };
+
+      const watch = async () =>
+        await box.fs.watch?.(".", ({ path }) => {
+          events.push(path);
+        });
+
+      await box.process.exec("mkdir folder src; touch notes.txt src/a.ts");
+
+      const watching = await watch();
 
       await box.process.exec(act);
 
-      await box.fs.write("later.txt", "");
+      await changesSeen("the watcher saw the command");
 
-      await expect.poll(() => events).toContain("./later.txt");
+      await watching?.stop();
+
+      await watch();
+
+      await changesSeen("the watcher started after the command");
     }
   );
+
+  it("logs a warning when the workspace itself goes while fs.watch runs", async () => {
+    const dir = await visibleFolder();
+
+    const box = await sandboxOf({ dir });
+
+    const log = vi.spyOn(console, "log");
+
+    try {
+      await box.fs.watch?.(".", () => {});
+
+      await sh('rm -r "$1"; mkdir "$1"', [dir]);
+
+      await expect
+        .poll(() => log.mock.calls.flat().map(String).join("\n"))
+        .toContain(`fs.watch of ${JSON.stringify(dir)}`);
+    } finally {
+      log.mockRestore();
+    }
+  });
 
   it("logs a warning when the process of fs.watch was killed, and reports events again after the next fs.watch", async () => {
     const dir = await visibleFolder();
