@@ -1,0 +1,9 @@
+% Only `connectTo` in net/connection.ts opens a connection to a host that a command named.
+%
+% It runs after the allow list and the check for the computer's own addresses. `connectOnce` in
+% net/sharedProxy.ts only reaches the proxy on 127.0.0.1.
+opens("packages/sandbox-native/src/net/connection.ts#connectTo").
+opens("packages/sandbox-native/src/net/sharedProxy.ts#connectOnce").
+may_open(Symbol) :- opens(Opener), within(Symbol, Opener).
+ref(From, Connect, _, File, Line), within(From, "packages/sandbox-native/src"),
+matchesRegex(Connect, "^@effect/platform-node-shared/NodeSocket#(make|layer)"), !may_open(From)

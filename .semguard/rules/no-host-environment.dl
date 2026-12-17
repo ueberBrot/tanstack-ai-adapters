@@ -1,0 +1,10 @@
+% Start a process with `extendEnv: false` in the options of `ChildProcess.make`.
+%
+% The environment of the host holds the user's tokens. A command gets only what its options name.
+clean(File, Line) :-
+  ts:expr(Call, _, call, make, File, Line), ts:argument(Call, _, Options),
+  ts:property(Options, "extendEnv", Value), ts:expr(Value, _, boolean, "false", _, _).
+starts("effect/process/ChildProcess#make").
+starts("effect/process#ChildProcess").
+ref(From, Start, _, File, Line), starts(Start),
+within(From, "packages/sandbox-native/src"), !clean(File, Line)
