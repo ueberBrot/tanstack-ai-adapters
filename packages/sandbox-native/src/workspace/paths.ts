@@ -4,12 +4,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 
 import { Platform } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
-import { canonicalPath, lstatIfThere, withCanonicalParent } from "./disk.ts";
+import type { ProfileInput } from "../platform/rules.ts";
+import {
+  canonicalPath,
+  linkLimit,
+  lstatIfThere,
+  withCanonicalParent,
+} from "./disk.ts";
 
 class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
@@ -33,41 +40,47 @@ export const isWithinOnDisk = (
   child: string
 ) => isWithin(path, nameOnDisk(platform, parent), nameOnDisk(platform, child));
 
-const linkLimit = 32;
-
 interface Lookup {
   readonly end: string;
   readonly endLinks: readonly string[];
   readonly folders: readonly string[];
-  readonly waypoints: readonly string[];
+  readonly waypoints: ProfileInput["waypoints"];
+  readonly written: string;
 }
-
-const noLookup: Lookup = { end: "/", endLinks: [], folders: [], waypoints: [] };
 
 const namesOf = (path: string) =>
   path.split("/").filter((name) => name !== "" && name !== ".");
+
+const tooManyLinks = (provider: string, written: string) =>
+  new RulesRefused({
+    message: `${provider}: ${JSON.stringify(written)} leads through more than ${linkLimit} symbolic links: name the path that they lead to`,
+  });
 
 const lookupFrom: (
   passed: Lookup,
   names: readonly string[],
   links: number
 ) => Effect.Effect<
-  Option.Option<Lookup>,
-  PlatformError,
-  FileSystem.FileSystem | Path.Path
+  Lookup,
+  PlatformError | RulesRefused,
+  FileSystem.FileSystem | Path.Path | Platform
 > = Effect.fnUntraced(function* lookup(passed, names, links) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
-  const { end, endLinks, waypoints } = passed;
+  const { end, endLinks, waypoints, written } = passed;
   const [name, ...rest] = names;
 
   if (name === undefined) {
-    return Option.some(passed);
+    return passed;
   }
 
   if (name === "..") {
     return yield* lookupFrom(
-      { ...passed, end: paths.dirname(end), waypoints: [...waypoints, end] },
+      {
+        ...passed,
+        end: paths.dirname(end),
+        waypoints: [...waypoints, { at: end, written }],
+      },
       rest,
       links
     );
@@ -82,7 +95,7 @@ const lookupFrom: (
   }
 
   if (links >= linkLimit) {
-    return Option.none();
+    return yield* tooManyLinks((yield* Platform).name, written);
   }
 
   const target = yield* fs.readLink(next);
@@ -91,16 +104,21 @@ const lookupFrom: (
     {
       end: target.startsWith("/") ? "/" : end,
       endLinks: rest.length === 0 ? [...endLinks, next] : endLinks,
-      waypoints: [...waypoints, next],
+      waypoints: [...waypoints, { at: next, written }],
       folders,
+      written,
     },
     [...namesOf(target), ...rest],
     links + 1
   );
 });
 
-export const lookupOf = (path: string) =>
-  lookupFrom(noLookup, namesOf(path), 0);
+export const lookupOf = (written: string) =>
+  lookupFrom(
+    { end: "/", endLinks: [], folders: [], waypoints: [], written },
+    namesOf(written),
+    0
+  );
 
 const isInAnyOnDisk = (
   platform: Platform["Service"],
@@ -122,17 +140,21 @@ const reaches = (
     isInAnyOnDisk(platform, path, areas, folder)
   );
 
+const fewerWaypoints = Order.mapInput(
+  Order.Number,
+  ({ waypoints }: Lookup) => waypoints.length
+);
+
 export const addedWriteFolders = Effect.fnUntraced(function* added(
   entries: readonly string[],
   own: readonly string[]
 ) {
   const path = yield* Path.Path;
   const platform = yield* Platform;
-
-  const found = Arr.getSomes(yield* pipe(entries, Effect.forEach(lookupOf)));
+  const found = yield* pipe(entries, Effect.forEach(lookupOf));
 
   const unique = Arr.dedupeWith(
-    found,
+    found.toSorted(fewerWaypoints),
     (one, other) =>
       nameOnDisk(platform, one.end) === nameOnDisk(platform, other.end)
   );
@@ -148,20 +170,6 @@ export const addedWriteFolders = Effect.fnUntraced(function* added(
   );
 });
 
-const completeLookupOf = Effect.fnUntraced(function* lookupOrRefuse(
-  entry: string
-) {
-  const { name } = yield* Platform;
-
-  return yield* Effect.fromOption(
-    yield* lookupOf(entry),
-    () =>
-      new RulesRefused({
-        message: `${name}: ${JSON.stringify(entry)} leads through more than ${linkLimit} symbolic links: name the path that they lead to`,
-      })
-  );
-});
-
 export const deniedPaths = Effect.fnUntraced(function* denied(
   entries: readonly string[]
 ) {
@@ -169,17 +177,17 @@ export const deniedPaths = Effect.fnUntraced(function* denied(
 
   const lookups = yield* pipe(
     Arr.dedupe(entries.flatMap((entry) => [path.resolve(entry), entry])),
-    Effect.forEach(completeLookupOf)
+    Effect.forEach(lookupOf)
   );
 
-  const ends = lookups.map(({ end }) => end);
-
   return {
-    paths: Arr.dedupe([
-      ...lookups.flatMap(({ endLinks }) => endLinks),
-      ...ends,
-      ...(yield* pipe(ends, Effect.forEach(canonicalPath))),
-    ]),
+    paths: Arr.dedupe(
+      lookups.flatMap(({ end, endLinks, written }) => [
+        written,
+        ...endLinks,
+        end,
+      ])
+    ),
     waypoints: lookups.flatMap(({ waypoints }) => waypoints),
   };
 });

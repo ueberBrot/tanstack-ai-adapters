@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -15,6 +16,7 @@ import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
+import { FolderIdentity } from "../../src/platform/record.ts";
 import { folderIdentity } from "../../src/workspace/folders.ts";
 import { state } from "../native.test-utils.ts";
 import {
@@ -93,9 +95,9 @@ const RecordOnDisk = Schema.fromJsonString(
     mount: Schema.Literals(["Clone", "Direct"]),
     removeOnDestroy: Schema.Boolean,
     root: Schema.String,
-    rootFolder: Schema.String,
+    rootFolder: FolderIdentity,
     workspace: Schema.String,
-    workspaceFolder: Schema.String,
+    workspaceFolder: FolderIdentity,
   })
 );
 
@@ -134,9 +136,9 @@ const identityOf = async (path: string) =>
   Option.getOrUndefined(await onHost(folderIdentity(path)));
 
 const deviceAndInode = async (path: string) => {
-  const identity = await identityOf(path);
+  const { device, inode } = (await identityOf(path)) ?? {};
 
-  return identity?.split(":").slice(0, 2).join(":");
+  return [device, inode].join(":");
 };
 
 const recordedAt = async (id: string) =>
@@ -347,7 +349,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     const record = await recordOfBox(b);
 
     return record.pipe(
-      Option.filter(({ rootFolder }) => rootFolder === folder)
+      Option.filter(({ rootFolder }) => Equal.equals(rootFolder, folder))
     );
   };
 
@@ -363,7 +365,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     return Option.match(await recordOfBox(b), {
       onNone: () => "Bare",
       onSome: (record) =>
-        record.rootFolder === folder
+        Equal.equals(record.rootFolder, folder)
           ? { Recorded: recOfRecord(record) }
           : "Gone",
     });
@@ -470,7 +472,10 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
   const intact = async (b: Box, record: Recorded) =>
     record.mount === "Clone"
       ? (await workspaceOf(b)) === "Files"
-      : (await identityOf(record.workspace)) === record.workspaceFolder;
+      : Equal.equals(
+          await identityOf(record.workspace),
+          record.workspaceFolder
+        );
 
   const opens = async (p: Prov, b: Box) => {
     const record = await ownRecord(b);

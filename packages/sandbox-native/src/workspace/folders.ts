@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
-import type { SandboxRecord } from "../platform/record.ts";
+import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
 
 export const sandboxFolderName = {
   prefix: "tanstack-sandbox-",
@@ -50,7 +50,12 @@ const identityOf = ({ birthtime, dev, ino }: FileSystem.File.Info) => {
     onSome: (time) => time.getTime(),
   });
 
-  return ino.pipe(Option.map((inode) => [dev, inode, born].join(":")));
+  return ino.pipe(
+    Option.map(
+      (inode) =>
+        ({ device: dev, born, inode }) satisfies typeof FolderIdentity.Type
+    )
+  );
 };
 
 export const folderIdentity = Effect.fnUntraced(function* identity(

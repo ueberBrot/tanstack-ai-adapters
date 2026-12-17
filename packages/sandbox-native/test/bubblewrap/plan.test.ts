@@ -67,7 +67,7 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
     readable: [],
     sockets: [],
     unreadable: under(unreadable),
-    waypoints: under(waypoints),
+    waypoints: under(waypoints).map((at) => ({ at, written: at })),
     writable: [root],
     writeDenied: {
       except: [],

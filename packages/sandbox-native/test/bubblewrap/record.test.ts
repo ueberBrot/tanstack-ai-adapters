@@ -9,6 +9,7 @@ import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { decodeOptions } from "../../src/bubblewrap/options.ts";
 import * as BubblewrapPlatform from "../../src/bubblewrap/platform.ts";
 import { Platform } from "../../src/platform/platform.ts";
+import type { SandboxRecord } from "../../src/platform/record.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { removeRecorded } from "../../src/workspace/recorded.ts";
 import { state } from "../native.test-utils.ts";
@@ -18,7 +19,9 @@ import { sh, visibleFolder } from "./linux.test-utils.ts";
 
 interface Change {
   readonly infoOf?: (info: FileSystem.File.Info) => FileSystem.File.Info;
-  readonly workspaceFolderOf?: (recorded: string) => string;
+  readonly workspaceFolderOf?: (
+    recorded: SandboxRecord["workspaceFolder"]
+  ) => SandboxRecord["workspaceFolder"];
 }
 
 const same = <A>(value: A) => value;
@@ -170,9 +173,9 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
             mount: "Clone",
             network: true,
             removeOnDestroy: true,
-            rootFolder: "1:2:3",
+            rootFolder: { born: 3, device: 1n, inode: 2n },
             workspace: `${root}/workspace`,
-            workspaceFolder: "1:2:3",
+            workspaceFolder: { born: 3, device: 1n, inode: 2n },
             workspaceRoot: "/workspace",
             writeWorkspace: true,
             root,
@@ -220,7 +223,7 @@ describe.skipIf(!isLinux)("destroy() with removeOnDestroy on Linux", () => {
       destroyAfter(() =>
         Effect.succeed({
           infoOf: (info) => ({ ...info, birthtime: Option.none() }),
-          workspaceFolderOf: (recorded) => recorded.replace(/:\d+$/u, ":0"),
+          workspaceFolderOf: (recorded) => ({ ...recorded, born: 0 }),
         })
       )
     ).resolves.toStrictEqual({ dir: true, sandbox: false });

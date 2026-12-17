@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
-import type { SandboxRecord } from "../platform/record.ts";
+import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
 import type { BaseFolder } from "./baseFolder.ts";
 import { typeIfThere, withCanonicalParent } from "./disk.ts";
 import {
@@ -19,8 +19,6 @@ const ownName = new RegExp(
   `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
   "u"
 );
-
-const noBirthTime = ":0";
 
 const roundedByNodeNotByBun = 1;
 
@@ -42,18 +40,16 @@ const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
 
 const isSameFolder = Effect.fnUntraced(function* sameFolder(
   folder: string,
-  recorded: string
+  { born, device, inode }: typeof FolderIdentity.Type
 ) {
   const { birthTimeMovesBack } = yield* Platform;
-  const [device, inode, born = "0"] = recorded.split(":");
 
-  return Option.exists(yield* folderIdentity(folder), (identity) => {
-    const [deviceNow, inodeNow, bornNow = "0"] = identity.split(":");
-    const later = Number(bornNow) - Number(born);
+  return Option.exists(yield* folderIdentity(folder), (now) => {
+    const later = now.born - born;
 
     return (
-      deviceNow === device &&
-      inodeNow === inode &&
+      now.device === device &&
+      now.inode === inode &&
       (birthTimeMovesBack ? later : Math.abs(later)) <= roundedByNodeNotByBun
     );
   });
@@ -84,20 +80,18 @@ const assess = Effect.fnUntraced(function* matchRecord(
     ? record.mount === "Clone"
     : record.mount === "Direct" && Option.contains(leadsTo, record.workspace);
 
-  const agrees = sameMount && record.removeOnDestroy === config.removeOnDestroy;
+  const whole =
+    sameMount &&
+    sameWorkspace &&
+    record.removeOnDestroy === config.removeOnDestroy;
 
-  const whole = agrees && sameWorkspace;
+  const hasBirthTime = record.workspaceFolder.born !== 0;
 
   return {
-    disposable: dir.pipe(
-      Option.filter(
-        (at) =>
-          whole &&
-          Option.contains(record.dir, at) &&
-          record.removeOnDestroy &&
-          !record.workspaceFolder.endsWith(noBirthTime)
-      )
-    ),
+    disposable:
+      whole && hasBirthTime && record.removeOnDestroy
+        ? record.dir.pipe(Option.filter((at) => Option.contains(dir, at)))
+        : Option.none<string>(),
     own,
     whole,
   };
@@ -197,7 +191,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
 
     yield* removeFolders([dir]).pipe(
       Effect.tapError(() =>
-        removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)))
+        removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)), Effect.ignore)
       )
     );
   }

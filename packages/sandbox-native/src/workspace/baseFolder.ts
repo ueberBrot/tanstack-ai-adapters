@@ -25,6 +25,16 @@ const systemTemp = Config.String("TMPDIR").pipe(
   Config.withDefault("/tmp")
 );
 
+export const writtenBaseFolder = Effect.fnUntraced(function* writtenBase({
+  baseDir,
+}: SandboxConfig) {
+  const path = yield* Path.Path;
+
+  return Option.isSome(baseDir)
+    ? baseDir.value
+    : path.resolve(yield* systemTemp);
+});
+
 export const pinnedBaseFolder = (config: SandboxConfig) => {
   const first = Ref.makeUnsafe(Option.none<string>());
 
@@ -32,11 +42,7 @@ export const pinnedBaseFolder = (config: SandboxConfig) => {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const platform = yield* Platform;
-    const { baseDir } = yield* expandPaths(config);
-
-    const base = Option.isSome(baseDir)
-      ? baseDir.value
-      : path.resolve(yield* systemTemp);
+    const base = yield* writtenBaseFolder(yield* expandPaths(config));
 
     yield* fs.makeDirectory(base, { recursive: true });
 

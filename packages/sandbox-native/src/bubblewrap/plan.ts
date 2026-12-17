@@ -34,7 +34,7 @@ export interface PlanInput {
   readonly readable: readonly string[];
   readonly sockets: readonly string[];
   readonly unreadable: readonly string[];
-  readonly waypoints: readonly string[];
+  readonly waypoints: FileProfileInput["waypoints"];
   readonly writable: readonly string[];
   readonly writeDenied: NonNullable<FileProfileInput["writeDenied"]>;
 }
@@ -315,7 +315,7 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
 
   const passed = yield* pipe(
     waypoints,
-    Effect.forEach((at) => walkTo(typeOf, roots, at))
+    Effect.forEach(({ at, written }) => walkTo(typeOf, roots, at, written))
   );
 
   for (const at of [

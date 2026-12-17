@@ -13,6 +13,12 @@ export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
   }
 }
 
+export const FolderIdentity = Schema.Struct({
+  born: Schema.Number,
+  device: Schema.BigIntFromString,
+  inode: Schema.BigIntFromString,
+});
+
 const RecordFields = Schema.Struct({
   adapter: Schema.OptionFromOptionalKey(Adapter),
   dir: Schema.OptionFromOptionalKey(Schema.String),
@@ -20,9 +26,9 @@ const RecordFields = Schema.Struct({
   network: Schema.Boolean,
   removeOnDestroy: Schema.Boolean,
   root: Schema.String,
-  rootFolder: Schema.String,
+  rootFolder: FolderIdentity,
   workspace: Schema.String,
-  workspaceFolder: Schema.String,
+  workspaceFolder: FolderIdentity,
   workspaceRoot: Schema.String,
   writeWorkspace: Schema.Boolean,
 });

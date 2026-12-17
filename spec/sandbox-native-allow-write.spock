@@ -214,6 +214,8 @@ struct DeniedPath {
     named: Folder,
     // The entry leads through more links than the provider follows.
     too_long: Bool,
+    // A command may replace the link, and the rules cannot keep it in place, as on Linux.
+    loose: Bool,
     phase: Map<Box, Phase>,
     // The folder whose file the sandbox denies.
     denies: Map<Box, Option<Folder>>,
@@ -223,10 +225,12 @@ impl DeniedPath {
     action init() -> DeniedPath {
         let named = one_of(folders());
         let too_long = one_of({true, false});
+        let loose = one_of({true, false});
         DeniedPath {
             leads_to: named,
             named,
             too_long,
+            loose,
             phase: {b -> Absent for b: Box},
             denies: {b -> None for b: Box},
         }
@@ -235,6 +239,7 @@ impl DeniedPath {
     action create(self, b: Box) -> DeniedPath {
         require self.phase[b] == Absent;
         require !self.too_long || DROP_ENTRY;
+        require !self.loose || LINK_NOT_KEPT;
         Self {
             ..self,
             phase: self.phase.update(b, Live),
@@ -245,6 +250,7 @@ impl DeniedPath {
     // provider.create() rejects, because of the link or the number of links.
     action refuse(self, b: Box) -> DeniedPath {
         require self.phase[b] == Absent;
+        require self.too_long || self.loose;
         self
     }
 

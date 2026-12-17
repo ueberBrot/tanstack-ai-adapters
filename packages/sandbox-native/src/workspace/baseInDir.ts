@@ -5,6 +5,7 @@ import * as Path from "effect/Path";
 
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
+import { writtenBaseFolder } from "./baseFolder.ts";
 import { canonicalPath } from "./disk.ts";
 import { isWithinOnDisk, lookupOf } from "./paths.ts";
 
@@ -33,15 +34,11 @@ export const outsideRemovedDir = Effect.fnUntraced(function* checkBase(
   const platform = yield* Platform;
   const real = yield* canonicalPath(dir);
 
-  const passed = yield* config.baseDir.pipe(
-    Option.map(lookupOf),
-    Effect.transposeOption
+  const { folders, waypoints } = yield* lookupOf(
+    yield* writtenBaseFolder(config)
   );
 
-  const needed = [
-    base,
-    ...Option.toArray(Option.flatten(passed)).flatMap((to) => to.folders),
-  ];
+  const needed = [base, ...folders, ...waypoints.map(({ at }) => at)];
 
   if (needed.some((at) => isWithinOnDisk(platform, path, real, at))) {
     return yield* new BaseFolderInDir({

@@ -1,4 +1,3 @@
-import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
@@ -337,14 +336,12 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       temp,
     ];
 
-    const waypoints = Arr.dedupe(
-      [
-        ...added,
-        ...Option.toArray(Option.flatten(toDir)),
-        denied,
-        unwritable,
-      ].flatMap((lookup) => lookup.waypoints)
-    );
+    const waypoints = [
+      ...added,
+      ...Option.toArray(toDir),
+      denied,
+      unwritable,
+    ].flatMap((lookup) => lookup.waypoints);
 
     const hostRoots = [
       ...(Option.isSome(config.dir) ? [workspace] : []),

@@ -926,6 +926,7 @@ describe.skipIf(!isSupported)(
         const trace = createTrace({
           leads_to: "f1",
           named: "f1",
+          loose: isLinux && moves === "area/link",
           too_long: isChain,
         });
 
@@ -1014,6 +1015,99 @@ describe.skipIf(!isSupported)(
         expect(report.outcome).toStrictEqual({ kind: "matches" });
       }
     );
+
+    it("denies the file that a secrets.deny.files entry leads to after the host changed a link on its path while the sandbox lives", async () => {
+      const world = `${root}/host-${uuidV4Unsafe()}`;
+      const config = `${world}/config`;
+      const key = isLinux ? `${world}/new/key` : `${config}/key`;
+
+      await makeFolders(`${world}/old`, `${world}/new`);
+
+      await linkTo(`${world}/old`, config);
+
+      const box = await nativeSandbox({
+        filesystem: { allowWrite: [`${world}/old`, `${world}/new`] },
+        secrets: { deny: { files: [`${config}/key`] } },
+      }).create({});
+
+      try {
+        if (isLinux) {
+          await linkTo(`${world}/new`, config);
+        } else {
+          await onHost(
+            FileSystem.FileSystem.pipe(
+              Effect.flatMap((fs) => fs.remove(config))
+            )
+          );
+
+          await makeFolders(config);
+        }
+
+        await onHost(
+          FileSystem.FileSystem.pipe(
+            Effect.flatMap((fs) => fs.writeFileString(key, "secret"))
+          )
+        );
+
+        const { stdout } = await box.process.exec(`cat ${quote(key)}`);
+
+        expect(stdout).toBe("");
+      } finally {
+        await box.destroy();
+      }
+    });
+
+    it("lets a command make a missing folder that a secrets.deny.files entry enters and leaves again, but put no link there", async () => {
+      const dir = `${root}/missing-${uuidV4Unsafe()}`;
+
+      await makeFolders(dir);
+
+      const { stdout } = await inSandbox(
+        { dir, secrets: { deny: { files: [`${dir}/dist/../.env`] } } },
+        "ln -s /tmp dist 2>/dev/null; [ -L dist ] && echo link; mkdir dist && echo folder"
+      );
+
+      expect(stdout).toBe(isLinux ? "link\n" : "folder\n");
+    });
+
+    it("grants a folder that is listed next to a link to it, which another entry holds", async () => {
+      const world = `${root}/twice-${uuidV4Unsafe()}`;
+
+      await makeFolders(`${world}/area`, `${world}/target`);
+
+      if (!isLinux) {
+        await linkTo(`${world}/target`, `${world}/area/link`);
+      }
+
+      const { stdout } = await inSandbox(
+        {
+          filesystem: {
+            allowWrite: [
+              `${world}/area`,
+              `${world}/area/link`,
+              `${world}/target`,
+            ],
+          },
+        },
+        writeThenSay(`${world}/target/probe.txt`, "granted")
+      );
+
+      expect(stdout).toBe("granted\n");
+    });
+
+    it("refuses a dir that leads through more links than the provider follows", async () => {
+      const world = `${root}/chain-${uuidV4Unsafe()}`;
+
+      await makeFolders(`${world}/project`);
+
+      await onHost(chainOfLinks(`${world}/project`, `${world}/dir`));
+
+      await expect(
+        nativeSandbox({ dir: `${world}/dir` }).create({})
+      ).rejects.toThrow(
+        isLinux ? /through more than 32 symbolic links/u : /./u
+      );
+    });
 
     for (const part of Array.from({ length: parts }, (_, index) => index + 1)) {
       it.live.prop(

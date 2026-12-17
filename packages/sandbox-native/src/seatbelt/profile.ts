@@ -110,6 +110,18 @@ const noLinksAt = (paths: readonly string[]) =>
         "    )))",
       ];
 
+const keepWaypoints = (waypoints: ProfileInput["waypoints"]) => {
+  const passed = waypoints.map(({ at }) => at);
+
+  return [
+    ...rule(
+      denyUnlink,
+      literals(Arr.dedupe([...passed, ...passed.flatMap(foldersAbove)]))
+    ),
+    ...noLinksAt(passed),
+  ];
+};
+
 const nameCharacter = "[0-9A-Za-z]";
 
 const folderCount = (path: string) =>
@@ -272,8 +284,9 @@ export const seatbeltProfile = ({
     ...sandboxFoldersBelow(allowWrite, writable),
     ...writeDeniedRules(writeDenied),
     `(deny file-write-xattr (xattr ${sbplString(recordAttribute)}))`,
-    ...keepInPlace([...pinned, ...waypoints], allowWrite),
+    ...keepInPlace(pinned, allowWrite),
     ...noLinksAt(allowWrite),
+    ...keepWaypoints(waypoints),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(denyUnlink, literals(Arr.dedupe(unreadable.flatMap(foldersAbove)))),
@@ -308,7 +321,8 @@ export const fileProfile = ({
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read* file-write*", subpaths(folders)),
     ...(writeDenied === undefined ? [] : writeDeniedRules(writeDenied)),
-    ...keepInPlace([...pinned, ...waypoints]),
+    ...keepInPlace(pinned),
+    ...keepWaypoints(waypoints),
     ...rule("deny file-read* file-write*", subpaths(unreadable)),
     ...rule(denyUnlink, literals(Arr.dedupe(unreadable.flatMap(foldersAbove)))),
     "",
