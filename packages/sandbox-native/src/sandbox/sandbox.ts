@@ -5,7 +5,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import { pipe } from "effect/Function";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -26,7 +25,6 @@ import type { Network, ProfileInput } from "../platform/rules.ts";
 import { BaseFolderMoved } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../workspace/baseInDir.ts";
-import { canonicalPath } from "../workspace/disk.ts";
 import type { FileCommands } from "../workspace/files.ts";
 import {
   folderIdentity,
@@ -37,6 +35,7 @@ import {
 import type { SandboxAccess } from "../workspace/folders.ts";
 import {
   addedWriteFolders,
+  deniedPaths,
   isWithin,
   isWithinOnDisk,
   makeWorkspacePaths,
@@ -149,15 +148,17 @@ const hostVariables = (names: readonly string[]) =>
     ])
   ).pipe(Effect.map(Record.getSomes));
 
-const preparedConfig = Effect.fnUntraced(function* prepareConfig(
+const expanded = Effect.fnUntraced(function* expandConfig(
   config: SandboxConfig
 ) {
   const directories = yield* UserDirectories.UserDirectories;
-  const platform = yield* Platform;
+  const path = yield* Path.Path;
+  const inHome = expandHome(config, yield* directories.home);
 
-  yield* platform.check;
-
-  return expandHome(config, yield* directories.home);
+  return {
+    ...inHome,
+    dir: inHome.dir.pipe(Option.map((dir) => path.resolve(dir))),
+  } satisfies SandboxConfig;
 });
 
 const offline = { _tag: "Offline" } satisfies Network;
@@ -272,7 +273,9 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   return yield* Effect.gen(function* attachThenBuild() {
     const platform = yield* Platform;
 
-    const config = yield* preparedConfig(options);
+    yield* platform.check;
+
+    const config = yield* expanded(options);
 
     const access = place._tag === "New" ? place.access : place.record;
 
@@ -315,10 +318,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       ...config.passEnv,
     ]);
 
-    const unreadable = Arr.dedupe([
-      ...config.denyFiles,
-      ...(yield* pipe(config.denyFiles, Effect.forEach(canonicalPath))),
-    ]);
+    const unreadable = yield* deniedPaths(config.denyFiles);
 
     const own = [workspace, home, temp];
 
@@ -345,16 +345,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       ...listed,
     ];
 
-    const deniedPaths = config.denyWrite.filter(
-      (entry) => !isRelativePattern(entry)
-    );
-
     const writeDenied = {
       except: [home, temp],
-      paths: Arr.dedupe([
-        ...deniedPaths,
-        ...(yield* pipe(deniedPaths, Effect.forEach(canonicalPath))),
-      ]),
+      paths: yield* deniedPaths(
+        config.denyWrite.filter((entry) => !isRelativePattern(entry))
+      ),
       patterns: config.denyWrite.filter(isRelativePattern),
       roots: hostRoots,
     };
@@ -433,14 +428,6 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 });
 
 export type Sandbox = Effect.Success<ReturnType<typeof makeSandbox>>;
-
-const expanded = Effect.fnUntraced(function* expandConfig(
-  config: SandboxConfig
-) {
-  const directories = yield* UserDirectories.UserDirectories;
-
-  return expandHome(config, yield* directories.home);
-});
 
 export const resumeSandbox = Effect.fnUntraced(function* resume(
   options: SandboxConfig,

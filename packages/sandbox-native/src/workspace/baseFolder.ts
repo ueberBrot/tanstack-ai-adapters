@@ -23,10 +23,7 @@ export class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
 const systemTemp = Config.String("TMPDIR").pipe(
   Config.orElse(() => Config.String("TMP")),
   Config.orElse(() => Config.String("TEMP")),
-  Config.withDefault("/tmp"),
-  Config.map((folder) =>
-    folder.length > 1 && folder.endsWith("/") ? folder.slice(0, -1) : folder
-  )
+  Config.withDefault("/tmp")
 );
 
 const baseFolder = (config: SandboxConfig) =>
@@ -43,7 +40,10 @@ export const pinnedBaseFolder = (config: SandboxConfig) => {
     const path = yield* Path.Path;
     const platform = yield* Platform;
     const directories = yield* UserDirectories.UserDirectories;
-    const base = yield* baseFolder(expandHome(config, yield* directories.home));
+
+    const base = path.resolve(
+      yield* baseFolder(expandHome(config, yield* directories.home))
+    );
 
     yield* fs.makeDirectory(base, { recursive: true });
 

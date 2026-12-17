@@ -8,20 +8,29 @@ import { hostWithCommands } from "../sandbox.test-utils.ts";
 
 const Between = Schema.Literals(["/", "//", "/./", "/hop/../"]);
 
-const Spelling = Schema.Struct({
-  above: Schema.Literals(["area", "via/.."]),
-  after: Schema.Literals(["", "/", "//", "/."]),
-  first: Between,
-  second: Between,
-});
+const asWritten = ["area", "via/../area"] as const;
+
+const spellingOf = <const Above extends readonly string[]>(above: Above) =>
+  Schema.Struct({
+    above: Schema.Literals(above),
+    after: Schema.Literals(["", "/", "//", "/."]),
+    first: Between,
+    second: Between,
+  });
+
+const AsSystem = spellingOf(["area", "via/.."]);
+
+const Denied = spellingOf([...asWritten, "via/.."]);
+
+const AsWritten = spellingOf(asWritten);
 
 const PathCase = Schema.Struct({
-  allowWrite: Spelling,
-  denyFiles: Spelling,
-  denyWrite: Spelling,
-  dir: Spelling,
+  allowWrite: AsSystem,
+  denyFiles: Denied,
+  denyWrite: Denied,
+  dir: AsWritten,
   linked: Schema.Boolean,
-  workspaceRoot: Spelling,
+  workspaceRoot: AsWritten,
 });
 
 const clean = {
@@ -29,7 +38,7 @@ const clean = {
   after: "",
   first: "/",
   second: "/",
-} satisfies typeof Spelling.Type;
+} satisfies typeof AsWritten.Type;
 
 const cleanCase = {
   allowWrite: clean,
@@ -97,7 +106,7 @@ const outcomeOf = (input: typeof PathCase.Type) =>
       const { project, root } = yield* makeWorld(linked);
 
       const spell = (
-        { above, after, first, second }: typeof Spelling.Type,
+        { above, after, first, second }: typeof Denied.Type,
         name: string
       ) => `${root}${first}${above}${second}${name}${after}`;
 
@@ -159,7 +168,7 @@ describe.skipIf(!isSupported)("a path option", () => {
     },
     {
       name: "a .. after a link",
-      spelling: { ...clean, above: "via/.." as const },
+      spelling: { ...clean, above: "via/../area" as const },
     },
   ])(
     "lets no command point the link that dir names elsewhere when dir is spelled with $name",

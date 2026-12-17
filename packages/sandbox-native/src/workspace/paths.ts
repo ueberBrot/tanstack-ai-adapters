@@ -144,6 +144,35 @@ export const addedWriteFolders = Effect.fnUntraced(function* added(
     .map(({ end, entry }) => ({ resolved: end, written: entry }));
 });
 
+const withoutParentSteps = Effect.fnUntraced(function* followParentSteps(
+  entry: string
+) {
+  const path = yield* Path.Path;
+  const names = entry.split("/");
+  const after = names.lastIndexOf("..") + 1;
+  const above = yield* lookupOf(names.slice(0, after).join("/"));
+
+  return above.pipe(
+    Option.map(({ end }) => path.join(end, ...names.slice(after)))
+  );
+});
+
+export const deniedPaths = Effect.fnUntraced(function* denied(
+  entries: readonly string[]
+) {
+  const path = yield* Path.Path;
+
+  const named = [
+    ...entries.map((entry) => path.resolve(entry)),
+    ...Arr.getSomes(yield* pipe(entries, Effect.forEach(withoutParentSteps))),
+  ];
+
+  return Arr.dedupe([
+    ...named,
+    ...(yield* pipe(named, Effect.forEach(canonicalPath))),
+  ]);
+});
+
 export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
   virtualRoot: string,
   root: string,
@@ -153,6 +182,7 @@ export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
   const path = yield* Path.Path;
   const platform = yield* Platform;
   const { name: provider } = platform;
+  const virtualRoots = [virtualRoot, path.resolve("/", virtualRoot)];
 
   const inSandbox = (host: string) =>
     isWithin(path, root, host) || isWithin(path, home, host);
@@ -165,10 +195,11 @@ export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
       return Effect.succeed(path.resolve(input));
     }
 
-    const below =
-      input === virtualRoot || input.startsWith(`${virtualRoot}/`)
-        ? input.slice(virtualRoot.length)
-        : input;
+    const named = virtualRoots.find(
+      (at) => input === at || input.startsWith(`${at}/`)
+    );
+
+    const below = input.slice(named?.length ?? 0);
 
     return Effect.fromOption(
       path.resolveWithin(root, below.replace(/^\/+/u, "")),
