@@ -18,6 +18,9 @@ fs.watch(process.argv[1], { recursive: true }, (type, name) => {
   if (name !== null) say([type, name]);
 });
 say([]);
+process.on("uncaughtException", (error) => {
+  if (!["EACCES", "ELOOP", "ENOTDIR"].includes(error.code)) throw error;
+});
 `;
 
 const Line = Schema.fromJsonString(
