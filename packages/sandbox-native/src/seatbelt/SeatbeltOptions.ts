@@ -2,6 +2,7 @@ import type { BlockedRequest } from "../net/BlockedRequest.ts";
 
 /**
  * Options for `seatbeltSandbox()`. A path is absolute or starts with `~/`.
+ * A `/` at the end, `//` and `.` in it change nothing.
  */
 export interface SeatbeltSandboxOptions {
   /**
@@ -19,7 +20,8 @@ export interface SeatbeltSandboxOptions {
   /**
    * Whether `destroy()` removes the workspace folder, as in
    * `localProcessSandbox`. Defaults to `true` without `dir` and `false` with
-   * it.
+   * it. When `dir` is a symbolic link, `destroy()` removes the link and keeps
+   * the folder it leads to.
    */
   readonly removeOnDestroy?: boolean;
   /**

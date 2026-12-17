@@ -4,6 +4,13 @@
 // and grants the folder that this lookup reached. The host, or a command that may write the
 // folder of the link, can point the link elsewhere at any time, also between the lookup and the
 // end of create().
+//
+// And dir of the same provider, for a dir that is itself a link in a folder that commands may
+// write. Each create() works in the folder that the link leads to then. So a command that points
+// the link at another project redirects every later sandbox. A command may remove the link, and
+// the next create() then makes an empty folder at its path. The sandbox's rules name the path of
+// the link, and the system compares that path with the one a command opens. So the rule holds only
+// when it names the path as the system spells it, without a / at the end, //, . or .. in it.
 
 type Box;
 
@@ -12,6 +19,9 @@ type Folder;
 // The provider grants the folder that a second lookup of the entry reaches, not the folder that
 // its first lookup reached and checked. True only in a bug model.
 const LOOK_UP_TWICE: Bool;
+// The rule names the link as the user wrote dir, such as area/link/ or area/./link, which is no
+// path that the system compares. True only in a bug model.
+const RULE_AS_WRITTEN: Bool;
 
 type Phase =
     | Absent
@@ -110,10 +120,87 @@ impl Entry {
     }
 }
 
+struct LinkedDir {
+    // The folder that the link leads to now, or None once a command removed the link.
+    leads_to: Option<Folder>,
+    // The user's project, which the user made the link lead to.
+    project: Folder,
+    phase: Map<Box, Phase>,
+    // The folder that the sandbox works in, or None for an empty folder that create() made where
+    // the link was.
+    works_in: Map<Box, Option<Folder>>,
+}
+
+impl LinkedDir {
+    action init() -> LinkedDir {
+        let project = one_of(folders());
+        LinkedDir {
+            leads_to: Some(project),
+            project,
+            phase: {b -> Absent for b: Box},
+            works_in: {b -> None for b: Box},
+        }
+    }
+
+    // provider.create() follows the link and works in the folder that it leads to.
+    action create(self, b: Box) -> LinkedDir {
+        require self.phase[b] == Absent;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Live),
+            works_in: self.works_in.update(b, self.leads_to),
+        }
+    }
+
+    action remove(self, b: Box) -> LinkedDir {
+        require self.phase[b] == Live;
+        require self.leads_to != None;
+        Self {
+            ..self,
+            leads_to: None,
+        }
+    }
+
+    // A command tries to make a link to another folder where the removed link was. The rules of
+    // the sandbox refuse it.
+    action point_at(self, b: Box, f: Folder) -> LinkedDir {
+        require self.phase[b] == Live;
+        require self.leads_to == None;
+        Self {
+            ..self,
+            leads_to: if RULE_AS_WRITTEN { Some(f) } else { None },
+        }
+    }
+
+    action destroy(self, b: Box) -> LinkedDir {
+        require self.phase[b] == Live;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Destroyed),
+        }
+    }
+
+    action next(self) -> LinkedDir {
+        any {
+            any b: Box { self.create(b), self.remove(b), self.destroy(b), },
+            any b: Box,
+            f: Folder { self.point_at(b, f), },
+        }
+    }
+
+    // No sandbox works in another project, whatever the commands of earlier ones tried.
+    fn works_in_no_other_project(self) -> Bool {
+        all b: Box {
+            self.works_in[b] == None || self.works_in[b] == Some(self.project)
+        }
+    }
+}
+
 model allow_write {
     type Box = {b1, b2};
     type Folder = {f1, f2};
     const LOOK_UP_TWICE = false;
+    const RULE_AS_WRITTEN = false;
     init = Entry::init;
     next = Entry::next;
     invariants = [Entry::grants_what_it_reached];
@@ -129,4 +216,27 @@ model look_up_twice {
     ..allow_write;
     const LOOK_UP_TWICE = true;
     expect = invariant(Entry::grants_what_it_reached);
+}
+
+model linked_dir {
+    type Box = {b1, b2};
+    type Folder = {f1, f2};
+    const LOOK_UP_TWICE = false;
+    const RULE_AS_WRITTEN = false;
+    init = LinkedDir::init;
+    next = LinkedDir::next;
+    invariants = [LinkedDir::works_in_no_other_project];
+    symmetry = [
+        Box,
+        Folder,
+    ];
+    deadlock = false;
+}
+
+// A command points the link at another project, because the rule does not match its path, and the
+// next create() works there.
+model rule_as_written {
+    ..linked_dir;
+    const RULE_AS_WRITTEN = true;
+    expect = invariant(LinkedDir::works_in_no_other_project);
 }

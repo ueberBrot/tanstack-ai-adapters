@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -435,6 +437,8 @@ describe.skipIf(!isSupported)(
 
 const entryCoverage = createCoverageTracker();
 
+const linkCoverage = createCoverageTracker();
+
 const EntryPath = Schema.Array(
   Schema.Struct({
     step: Schema.Literals([
@@ -631,6 +635,14 @@ describe.skipIf(!isSupported)(
         ),
       });
 
+      if (!isLinux) {
+        linkCoverage.assertCoverage({
+          requireActions: linkCoverage
+            .snapshot()
+            .leafActions.filter((name) => name.startsWith("LinkedDir::")),
+        });
+      }
+
       await Effect.runPromise(Scope.close(volumeScope, Exit.void));
 
       await onHost(
@@ -762,6 +774,90 @@ describe.skipIf(!isSupported)(
         );
       }
     });
+
+    it.skipIf(isLinux).each([
+      { name: "a clean path", spelling: "area/link" },
+      { name: "a / at the end", spelling: "area/link/" },
+      { name: "a . in it", spelling: "area/./link" },
+    ])(
+      "never works in another project after a command tried to point the link that dir names at it, with $name, as spec/sandbox-native-allow-write.spock says",
+      async ({ spelling }) => {
+        const world = `${root}/linked-${uuidV4Unsafe()}`;
+        const folders = { f1: `${world}/project`, f2: `${world}/other` };
+        const link = `${world}/area/link`;
+
+        await makeFolders(...Record.values(folders), `${world}/area`);
+
+        await linkTo(folders.f1, link);
+
+        const trace = createTrace({
+          leads_to: { Some: "f1" },
+          project: "f1",
+        });
+
+        const nameOf = (folder: string) =>
+          Option.match(
+            Record.findFirst(folders, (at) => at === folder),
+            { onNone: () => null, onSome: ([name]) => ({ Some: name }) }
+          );
+
+        const linkNow = async () =>
+          await onHost(
+            FileSystem.FileSystem.pipe(
+              Effect.flatMap((fs) => fs.readLink(link)),
+              Effect.map(nameOf),
+              Effect.orElseSucceed(() => null)
+            )
+          );
+
+        const provider = nativeSandbox({
+          dir: `${world}/${spelling}`,
+          filesystem: { allowWrite: [`${world}/area`] },
+        });
+
+        const createIn = async (name: string) => {
+          const box = await provider.create({});
+
+          trace.step("create", [name], {
+            [`phase[${name}]`]: "Live",
+            [`works_in[${name}]`]: nameOf(box.workspaceRoot ?? ""),
+          });
+
+          return box;
+        };
+
+        const first = await createIn("b1");
+
+        await first.process.exec(`rm ${quote(link)}`);
+
+        trace.step("remove", ["b1"], { leads_to: await linkNow() });
+
+        await first.process.exec(`ln -s ${quote(folders.f2)} ${quote(link)}`);
+
+        trace.step("point_at", ["b1", "f2"], { leads_to: await linkNow() });
+
+        await first.destroy();
+
+        trace.step("destroy", ["b1"], { "phase[b1]": "Destroyed" });
+
+        const second = await createIn("b2");
+
+        await second.destroy();
+
+        const report = await runSpockTrace(
+          {
+            model: "linked_dir",
+            ndjson: trace.toNdjson(),
+            spec: "spec/sandbox-native-allow-write.spock",
+          },
+          { rootDir: repository }
+        );
+
+        linkCoverage.record(report, trace.lines());
+
+        expect(report.outcome).toStrictEqual({ kind: "matches" });
+      }
+    );
 
     for (const part of Array.from({ length: parts }, (_, index) => index + 1)) {
       it.live.prop(

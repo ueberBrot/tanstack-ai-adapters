@@ -133,6 +133,12 @@ const exists = async (path: string) =>
 const identityOf = async (path: string) =>
   Option.getOrUndefined(await onHost(folderIdentity(path)));
 
+const deviceAndInode = async (path: string) => {
+  const identity = await identityOf(path);
+
+  return identity?.split(":").slice(0, 2).join(":");
+};
+
 const recordedAt = async (id: string) =>
   await recordOf(id)
     .then((text) =>
@@ -1103,12 +1109,17 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           return;
         }
 
+        const before = await deviceAndInode(`${root}/d1`);
+
         await onWorld(
           'rm -rf "$1/d1" && mkdir "$1/d1" && echo theirs > "$1/d1/other"',
           [root]
         );
 
-        trace.step("recreate_dir", ["d1"]);
+        trace.step("recreate_dir", [
+          "d1",
+          (await deviceAndInode(`${root}/d1`)) === before,
+        ]);
       },
       resume: async ({ abort, b, p }) => {
         const id = ids.get(b);
