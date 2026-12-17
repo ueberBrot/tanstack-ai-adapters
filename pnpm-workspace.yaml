@@ -4,14 +4,14 @@ catalog:
   "@effect/platform-node": ^4.2.1
   "@effect/platform-node-shared": ^4.2.1
   "@effect/vitest": ^4.2.1
-  "@tanstack/ai": ^1.13.1
-  "@tanstack/ai-claude-code": ~1.2.0
+  "@tanstack/ai": ^1.15.0
+  "@tanstack/ai-claude-code": ^1.4.0
   "@tanstack/ai-code-mode": ^1.2.0
   "@tanstack/ai-codex": ^1.3.0
-  "@tanstack/ai-sandbox": ^1.7.2
+  "@tanstack/ai-sandbox": ^1.7.3
   effect: ^4.2.1
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
-  vite-plus: 1.10.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4000
+  vite-plus: 1.11.0
   vitest-spock: 0.18.0
 overrides:
   vite@*: "catalog:"
