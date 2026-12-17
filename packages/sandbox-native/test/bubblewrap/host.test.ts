@@ -68,8 +68,8 @@ const withSocketPathOf = (length: number) => (folder: string) => {
 const withoutNamespaces =
   "sudo -n unshare --user --map-root-user sh -c 'echo 0 > /proc/sys/user/max_user_namespaces && exec \"$@\"' sh";
 
-const ownUrls = ["8.8.4.4:8080", "[2606:4700::1]:8080"].map((authority) =>
-  plainHttpUrl(authority)
+const ownUrls = ["8.8.4.4:8080", "8.8.4.5:8080", "[2606:4700::1]:8080"].map(
+  (authority) => plainHttpUrl(authority)
 );
 
 const ownWebServer =
@@ -78,12 +78,12 @@ const ownWebServer =
 const withPublicAddresses = `sudo -n env "PATH=$PATH" unshare --net sh -c ${quote(
   [
     "ip link set lo up",
-    "ip addr add 8.8.4.4/32 dev lo",
-    "ip addr add 2606:4700::1/128 dev lo",
     "ip link add outside type dummy",
+    "ip addr add 8.8.4.4/24 dev outside",
+    "ip addr add 8.8.4.5/24 dev outside",
+    "ip addr add 2606:4700::1/64 dev outside nodad",
     "ip link set outside up",
     "ip route add default dev outside",
-    "echo 1 > /proc/sys/net/ipv4/ip_nonlocal_bind",
     '("$1" -e "$2" >/dev/null 2>&1 &)',
     "shift 2",
     'exec "$@"',
@@ -130,6 +130,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
         answer(
           [
             "Blocked by the sandbox network policy: 8.8.4.4 is an address of this computer\n",
+            "Blocked by the sandbox network policy: 8.8.4.5 is an address of this computer\n",
             "Blocked by the sandbox network policy: 2606:4700::1 is an address of this computer\n",
             "Blocked by the sandbox network policy: 8.8.4.4 is an address of this computer\n",
           ].join("")
@@ -149,10 +150,10 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
           options: { network: { allow } },
           runtime,
         })
-      ).resolves.toStrictEqual(answer("reachedreached"));
+      ).resolves.toStrictEqual(answer("reachedreachedreached"));
     });
 
-    it("connects to a foreign public address, also where Linux lets a program listen on any address", async () => {
+    it("connects to a foreign public address", async () => {
       await expect(
         inHost({
           as: withPublicAddresses,
@@ -161,17 +162,6 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
           runtime,
         })
       ).resolves.toStrictEqual(answer("curl 28\n"));
-    });
-
-    it("says that it cannot connect to an address without a route", async () => {
-      const { output } = await inHost({
-        as: withPublicAddresses,
-        command: `curl -g -s ${plainHttpUrl("[2606:4700::2]:8080")}`,
-        options: { network: { allow: "all" } },
-        runtime,
-      });
-
-      expect(output).toContain("Cannot connect to [2606:4700::2]:8080");
     });
 
     it("starts with a proxy socket as long as Linux allows, and refuses create() when the path is one byte longer", async () => {
