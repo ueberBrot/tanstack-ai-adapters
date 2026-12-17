@@ -204,6 +204,26 @@ export const onHost = async <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Platform>
 ) => await Effect.runPromise(effect.pipe(Effect.provide(hostWithPlatform)));
 
+const moreLinksThanFollowed = 33;
+
+export const chainOfLinks = Effect.fnUntraced(function* chain(
+  target: string,
+  link: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+
+  const links = [
+    ...Arr.makeBy(moreLinksThanFollowed - 1, (index) => `${link}${index}`),
+    link,
+  ];
+
+  yield* Effect.forEach(
+    Arr.zip([target, ...links], links),
+    ([to, at]) => fs.symlink(to, at),
+    { discard: true }
+  );
+});
+
 const hdiutil = (args: readonly string[]) =>
   ChildProcessSpawner.ChildProcessSpawner.pipe(
     Effect.flatMap((spawner) =>

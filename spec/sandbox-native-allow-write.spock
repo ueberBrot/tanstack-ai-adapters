@@ -11,6 +11,13 @@
 // the next create() then makes an empty folder at its path. The sandbox's rules name the path of
 // the link, and the system compares that path with the one a command opens. So the rule holds only
 // when it names the path as the system spells it, without a / at the end, //, . or .. in it.
+//
+// And an entry of secrets.deny.files or filesystem.denyWrite whose path passes through a link, also
+// when `..` follows the link. Each create() denies the file that the entry leads to then. So a
+// command that points the link elsewhere opens the file that the user named to every later
+// sandbox. On macOS the rules keep the link in place. Linux cannot do that, so create() refuses an
+// entry whose link a command may replace. On both, create() refuses an entry with more links than
+// the provider follows.
 
 type Box;
 
@@ -22,6 +29,12 @@ const LOOK_UP_TWICE: Bool;
 // The rule names the link as the user wrote dir, such as area/link/ or area/./link, which is no
 // path that the system compares. True only in a bug model.
 const RULE_AS_WRITTEN: Bool;
+// create() neither keeps the link of a deny entry in place nor refuses the entry. True only in a
+// bug model.
+const LINK_NOT_KEPT: Bool;
+// create() leaves out a deny entry that leads through more links than the provider follows. True
+// only in a bug model.
+const DROP_ENTRY: Bool;
 
 type Phase =
     | Absent
@@ -196,11 +209,87 @@ impl LinkedDir {
     }
 }
 
+struct DeniedPath {
+    // The folder that the entry's link leads to now. Each folder has a file that the entry names.
+    leads_to: Folder,
+    // The folder of the file that the user named.
+    named: Folder,
+    // The entry leads through more links than the provider follows.
+    too_long: Bool,
+    phase: Map<Box, Phase>,
+    // The folder whose file the sandbox denies.
+    denies: Map<Box, Option<Folder>>,
+}
+
+impl DeniedPath {
+    action init() -> DeniedPath {
+        let named = one_of(folders());
+        let too_long = one_of({true, false});
+        DeniedPath {
+            leads_to: named,
+            named,
+            too_long,
+            phase: {b -> Absent for b: Box},
+            denies: {b -> None for b: Box},
+        }
+    }
+
+    action create(self, b: Box) -> DeniedPath {
+        require self.phase[b] == Absent;
+        require !self.too_long || DROP_ENTRY;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Live),
+            denies: self.denies.update(b, if self.too_long { None } else { Some(self.leads_to) }),
+        }
+    }
+
+    // provider.create() rejects, because of the link or the number of links.
+    action refuse(self, b: Box) -> DeniedPath {
+        require self.phase[b] == Absent;
+        self
+    }
+
+    // A command tries to point the link at another folder. The rules of the sandbox refuse it.
+    action point_at(self, b: Box, f: Folder) -> DeniedPath {
+        require self.phase[b] == Live;
+        Self {
+            ..self,
+            leads_to: if LINK_NOT_KEPT { f } else { self.leads_to },
+        }
+    }
+
+    action destroy(self, b: Box) -> DeniedPath {
+        require self.phase[b] == Live;
+        Self {
+            ..self,
+            phase: self.phase.update(b, Destroyed),
+        }
+    }
+
+    action next(self) -> DeniedPath {
+        any {
+            any b: Box { self.create(b), self.refuse(b), self.destroy(b), },
+            any b: Box,
+            f: Folder { self.point_at(b, f), },
+        }
+    }
+
+    // Every sandbox that create() handed out denies the file that the user named.
+    fn denies_what_the_user_named(self) -> Bool {
+        all b: Box {
+            self.phase[b] == Live ==> self.denies[b] == Some(self.named)
+        }
+    }
+}
+
 model allow_write {
     type Box = {b1, b2};
     type Folder = {f1, f2};
     const LOOK_UP_TWICE = false;
     const RULE_AS_WRITTEN = false;
+    const LINK_NOT_KEPT = false;
+    const DROP_ENTRY = false;
     init = Entry::init;
     next = Entry::next;
     invariants = [Entry::grants_what_it_reached];
@@ -223,6 +312,8 @@ model linked_dir {
     type Folder = {f1, f2};
     const LOOK_UP_TWICE = false;
     const RULE_AS_WRITTEN = false;
+    const LINK_NOT_KEPT = false;
+    const DROP_ENTRY = false;
     init = LinkedDir::init;
     next = LinkedDir::next;
     invariants = [LinkedDir::works_in_no_other_project];
@@ -239,4 +330,26 @@ model rule_as_written {
     ..linked_dir;
     const RULE_AS_WRITTEN = true;
     expect = invariant(LinkedDir::works_in_no_other_project);
+}
+
+model denied_path {
+    ..linked_dir;
+    init = DeniedPath::init;
+    next = DeniedPath::next;
+    invariants = [DeniedPath::denies_what_the_user_named];
+}
+
+// A command points the link at another folder, and the next create() denies the file there, so the
+// file that the user named is open.
+model link_not_kept {
+    ..denied_path;
+    const LINK_NOT_KEPT = true;
+    expect = invariant(DeniedPath::denies_what_the_user_named);
+}
+
+// create() hands out a sandbox without the rule of an entry with too many links.
+model drop_entry {
+    ..denied_path;
+    const DROP_ENTRY = true;
+    expect = invariant(DeniedPath::denies_what_the_user_named);
 }

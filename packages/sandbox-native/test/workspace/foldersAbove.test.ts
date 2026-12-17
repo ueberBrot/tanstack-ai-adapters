@@ -25,7 +25,9 @@ import {
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
   caseSensitiveVolume,
+  chainOfLinks,
   hostWithCommands,
+  inSequence,
   onHost,
   rewriteRecord,
 } from "../sandbox.test-utils.ts";
@@ -635,13 +637,15 @@ describe.skipIf(!isSupported)(
         ),
       });
 
-      if (!isLinux) {
-        linkCoverage.assertCoverage({
-          requireActions: linkCoverage
-            .snapshot()
-            .leafActions.filter((name) => name.startsWith("LinkedDir::")),
-        });
-      }
+      linkCoverage.assertCoverage({
+        requireActions: linkCoverage
+          .snapshot()
+          .leafActions.filter(
+            (name) =>
+              name.startsWith("DeniedPath::") ||
+              (!isLinux && name.startsWith("LinkedDir::"))
+          ),
+      });
 
       await Effect.runPromise(Scope.close(volumeScope, Exit.void));
 
@@ -847,6 +851,126 @@ describe.skipIf(!isSupported)(
         const report = await runSpockTrace(
           {
             model: "linked_dir",
+            ndjson: trace.toNdjson(),
+            spec: "spec/sandbox-native-allow-write.spock",
+          },
+          { rootDir: repository }
+        );
+
+        linkCoverage.record(report, trace.lines());
+
+        expect(report.outcome).toStrictEqual({ kind: "matches" });
+      }
+    );
+
+    it.each([
+      { name: "a link that commands may write", spelling: "area/link" },
+      { name: "a link that commands may not write", spelling: "link" },
+      { name: "more links than the provider follows", spelling: "chain" },
+    ])(
+      "hands out no sandbox that can read the file of a secrets.deny.files entry with .. after $name, also once a command tried to point the link elsewhere, as spec/sandbox-native-allow-write.spock says",
+      async ({ spelling }) => {
+        const world = `${root}/denied-${uuidV4Unsafe()}`;
+        const folders = { f1: `${world}/named`, f2: `${world}/other` };
+        const link = `${world}/${spelling}`;
+
+        await makeFolders(
+          `${world}/area`,
+          ...Record.values(folders).map((folder) => `${folder}/sub`)
+        );
+
+        await onHost(
+          Effect.gen(function* makeKeys() {
+            const fs = yield* FileSystem.FileSystem;
+
+            yield* Effect.forEach(
+              Record.toEntries(folders),
+              ([name, folder]) => fs.writeFileString(`${folder}/key`, name),
+              { discard: true }
+            );
+
+            yield* spelling === "chain"
+              ? chainOfLinks(`${folders.f1}/sub`, link)
+              : fs.symlink(`${folders.f1}/sub`, link);
+          })
+        );
+
+        const trace = createTrace({
+          leads_to: "f1",
+          named: "f1",
+          too_long: spelling === "chain",
+        });
+
+        const provider = nativeSandbox({
+          filesystem: {
+            allowWrite: [`${world}/area`, ...Record.values(folders)],
+          },
+          secrets: { deny: { files: [`${link}/../key`] } },
+        });
+
+        const readKeys = Record.values(folders)
+          .map((folder) => `cat ${quote(folder)}/key 2>/dev/null`)
+          .join("; ");
+
+        const pointAtOther = [
+          ["rm", link],
+          ["ln", "-s", `${folders.f2}/sub`, link],
+        ]
+          .map((words) => words.map(quote).join(" "))
+          .join("; ");
+
+        const linkNow = async () =>
+          await onHost(
+            FileSystem.FileSystem.pipe(
+              Effect.flatMap((fs) => fs.readLink(link)),
+              Effect.map((to) => (to === `${folders.f2}/sub` ? "f2" : "f1"))
+            )
+          );
+
+        await inSequence(2, async (at) => {
+          const name = `b${at + 1}`;
+
+          const [made] = await Promise.allSettled([provider.create({})]);
+
+          if (made.status === "rejected") {
+            const reason = String(made.reason);
+
+            trace.step(
+              /through (?:the|more than 32) symbolic link/u.test(reason)
+                ? "refuse"
+                : reason,
+              [name]
+            );
+
+            return;
+          }
+
+          const box = made.value;
+
+          const { stdout } = await box.process.exec(readKeys);
+
+          const denied = Record.keys(folders).filter(
+            (folder) => !stdout.includes(folder)
+          );
+
+          trace.step("create", [name], {
+            [`denies[${name}]`]:
+              denied.length === 0 ? null : { Some: denied[0] },
+            [`phase[${name}]`]: "Live",
+          });
+
+          await box.process.exec(pointAtOther);
+
+          trace.step("point_at", [name, "f2"], { leads_to: await linkNow() });
+
+          await box.destroy();
+
+          trace.step("destroy", [name], { [`phase[${name}]`]: "Destroyed" });
+        });
+
+        const report = await runSpockTrace(
+          {
+            model: "denied_path",
             ndjson: trace.toNdjson(),
             spec: "spec/sandbox-native-allow-write.spock",
           },

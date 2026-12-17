@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { chainOfLinks, hostWithCommands } from "../sandbox.test-utils.ts";
 
 const Between = Schema.Literals(["/", "//", "/./", "/hop/../"]);
 
@@ -20,7 +20,11 @@ const spellingOf = <const Above extends readonly string[]>(above: Above) =>
 
 const AsSystem = spellingOf(["area", "via/.."]);
 
-const Denied = spellingOf([...asWritten, "via/.."]);
+const linkInArea = "area/turn/..";
+
+const tooManyLinks = "chain/..";
+
+const Denied = spellingOf([...asWritten, "via/..", linkInArea, tooManyLinks]);
 
 const AsWritten = spellingOf(asWritten);
 
@@ -51,7 +55,7 @@ const cleanCase = {
 
 const casesPerRun = 6;
 
-const parts = 3;
+const parts = 4;
 
 const makeWorld = Effect.fnUntraced(function* world(linked: boolean) {
   const fs = yield* FileSystem.FileSystem;
@@ -75,6 +79,10 @@ const makeWorld = Effect.fnUntraced(function* world(linked: boolean) {
 
   yield* fs.symlink(`${area}/hop`, `${root}/via`);
 
+  yield* fs.symlink(`${real}/project`, `${area}/turn`);
+
+  yield* chainOfLinks(`${real}/project`, `${root}/chain`);
+
   if (linked) {
     yield* Effect.forEach(
       ["project", "guard", "key"],
@@ -95,6 +103,7 @@ const script = [
   "echo x > guard && echo denyWrite",
   "rm key && echo denyFiles",
   "cat key && echo denyFiles",
+  "rm turn && ln -s ../other turn && echo link",
   "} 2>/dev/null",
 ].join("\n");
 
@@ -145,7 +154,9 @@ const outcomeOf = (input: typeof PathCase.Type) =>
         Effect.map((stdout) => ({ stdout })),
         Effect.catchTag("UnknownError", ({ cause }) =>
           Effect.succeed({
-            refused: String(cause).includes("through the symbolic link"),
+            refused: /through (?:the|more than 32) symbolic link/u.test(
+              String(cause)
+            ),
           })
         ),
         Effect.zip(fs.exists(`${project}/file`))
@@ -153,10 +164,16 @@ const outcomeOf = (input: typeof PathCase.Type) =>
     })
   );
 
-const expected = ({ linked }: typeof PathCase.Type) =>
-  isLinux && linked
+const expected = ({ denyFiles, denyWrite, linked }: typeof PathCase.Type) => {
+  const denied = new Set([denyFiles.above, denyWrite.above]);
+  const turns = denied.has(linkInArea);
+
+  const refused = denied.has(tooManyLinks) || (isLinux && (linked || turns));
+
+  return refused
     ? [{ refused: true }, false]
-    : [{ stdout: "allowWrite\n" }, true];
+    : [{ stdout: turns ? "allowWrite\n" : "allowWrite\nlink\n" }, true];
+};
 
 describe.skipIf(!isSupported)("a path option", () => {
   it.each([
