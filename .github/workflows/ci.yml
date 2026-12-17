@@ -28,7 +28,7 @@ jobs:
         with:
           cache: false
           require-lockfile: true
-          runtime: node@24
+          runtime: node@${{ matrix.node || 26 }}
       - run: pnpm exec vp check
       - run: pnpm exec vp run spec
       - run: pnpm exec vp run -r build
@@ -40,6 +40,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-latest, macos-latest]
+        # The older LTS of Node.js, which still gets fixes.
+        include:
+          - os: ubuntu-24.04
+            node: 24
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
@@ -57,7 +61,7 @@ jobs:
         env:
           HOST: packages/sandbox-native/test/fixtures/bubblewrapHost.ts
         run: |
-          docker run --rm -v "$PWD:/work:ro" -w /work node:24-trixie-slim sh -c \
+          docker run --rm -v "$PWD:/work:ro" -w /work node:26-trixie-slim sh -c \
             "(apt-get update && apt-get install -y bubblewrap) >&2 && node $HOST" > "$RUNNER_TEMP/docker.json"
           jq -e '.reason == "blocked-user-namespaces" and (.message | contains("--security-opt"))' "$RUNNER_TEMP/docker.json"
           node "$HOST" | tee "$RUNNER_TEMP/apparmor.json"

@@ -1,6 +1,6 @@
 FROM oven/bun:1.4.5 AS bun
 
-FROM node:24.23.0-bookworm
+FROM node:24.24.0-bookworm
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN npm install --global pnpm@12.26.0
 WORKDIR /app
