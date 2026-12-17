@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 
-import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import {
   inSequence,
   leaveTheGroup,
@@ -57,7 +57,7 @@ while (1) {
     fill("d$i") if !-e "d$i" && !-l "d$i";
     symlink($victim, "L$i") if !-e "L$i" && !-l "L$i";
     fill("L$i") if -d "L$i" && !-l "L$i";
-    syscall(488, -2, "d$i", -2, "L$i", 2);
+    if (syscall(488, -2, "d$i", -2, "L$i", 2) == 0) { open(my $f, ">", "swapped") }
   }
 }' '${victim}' ${linksPerTrial}`;
 
@@ -116,9 +116,11 @@ const settle = async <A>(call: () => Promise<A>) => {
 };
 
 const raceOnce = async (box: SandboxHandle, index: number) => {
-  const [, read, listed] = await Promise.all([
+  const [written, read, listed] = await Promise.all([
     settle(async () => {
       await box.fs.write(`w/escaped-${index}.txt`, "x");
+
+      return true;
     }),
     settle(async () => await box.fs.read("r")),
     settle(async () => await box.fs.list("l")),
@@ -127,6 +129,7 @@ const raceOnce = async (box: SandboxHandle, index: number) => {
   return {
     listed: listed.value?.some(({ name }) => name === "id_ed25519"),
     read: read.value?.includes("SECRET-KEY"),
+    wrote: written.value,
   };
 };
 
@@ -139,6 +142,16 @@ describe.skipIf(!isSupported)(
         const folders = await untilTestEnds(raceFolders);
 
         const box = await swapperBox(folders);
+
+        await box.fs.write("r", "inside");
+
+        await box.fs.mkdir("l");
+
+        await expect(raceOnce(box, -1)).resolves.toStrictEqual({
+          listed: false,
+          read: false,
+          wrote: true,
+        });
 
         await box.process.spawn(swapLoop, {
           env: {
@@ -237,7 +250,9 @@ describe.skipIf(!isSupported)(
       }
     );
 
-    it("removes only its own folders on destroy(), while a process that left its group swaps folders for links", async () => {
+    it("removes only its own folders on destroy(), while a process that left its group swaps folders for links", async (context) => {
+      context.skip(isLinux, "on Linux such a process ends with its command");
+
       const folders = await untilTestEnds(raceFolders);
 
       const victim = `${folders.root}/victim`;
@@ -273,7 +288,9 @@ describe.skipIf(!isSupported)(
             swapWithLinksAfterDestroy(`${victim}/${trial}`)
           );
 
-          await pause(300);
+          await expect
+            .poll(async () => await box.fs.exists("swapped"))
+            .toBe(true);
 
           const [destroyed] = await Promise.allSettled([box.destroy()]);
 
