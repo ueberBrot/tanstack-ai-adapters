@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import { patternRegex, RulesRefused } from "../platform/rules.ts";
 import type { FileProfileInput } from "../platform/rules.ts";
 import type { Placeholder } from "./placeholders.ts";
-import { hostSockets, outermostClosed } from "./sockets.ts";
+import { hostSockets, isReachable, outermostClosed } from "./sockets.ts";
 import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
 import type { TypeOf } from "./walk.ts";
 
@@ -66,14 +66,11 @@ const seal = (places: Places, at: string, except: readonly string[]) => {
   }
 };
 
-const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
-  places: Places,
+const programFolders = Effect.fnUntraced(function* foldersOfPath(
   hostPath: string
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-
-  const isPrivate = (at: string) => nearest(places, at)?._tag === "Private";
 
   const program = process.execPath;
   const programFolder = path.dirname(program);
@@ -86,9 +83,7 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
       )
       .map((folder) => path.resolve(folder)),
     privateFolders.includes(programFolder) ? program : programFolder,
-  ]
-    .filter(isPrivate)
-    .toSorted(byDepth);
+  ].toSorted(byDepth);
 
   const links = new Map<string, string>();
 
@@ -97,10 +92,25 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
 
     if (Option.isSome(real)) {
       links.set(at, real.value);
+    }
+  }
 
-      if (isPrivate(real.value)) {
-        places.set(real.value, { _tag: "Read" });
-      }
+  return links;
+});
+
+const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
+  places: Places,
+  hostPath: string
+) {
+  const isPrivate = (at: string) => nearest(places, at)?._tag === "Private";
+
+  const links = [...(yield* programFolders(hostPath))].filter(([at]) =>
+    isPrivate(at)
+  );
+
+  for (const [, real] of links) {
+    if (isPrivate(real)) {
+      places.set(real, { _tag: "Read" });
     }
   }
 
@@ -335,11 +345,36 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
   }
 });
 
-const hideSockets = Effect.fnUntraced(function* hideHostSockets({
-  input: { sockets },
-  places,
-  typeOf,
-}: Planner) {
+const placeThatHides = Effect.fnUntraced(function* placeOver(
+  { input: { hostPath }, places }: Planner,
+  at: string,
+  socket: string
+) {
+  const closed = yield* outermostClosed(at, [...places.keys()]);
+
+  if (Option.isNone(closed)) {
+    return at;
+  }
+
+  const used = [...(yield* programFolders(hostPath))].flat();
+
+  return places.has(closed.value) ||
+    used.some((folder) => isIn(closed.value, folder))
+    ? yield* new RulesRefused({
+        message: `bubblewrap: a command could connect to the unix socket ${JSON.stringify(socket)}, and bubblewrap cannot hide it without the folder ${JSON.stringify(closed.value)}, which the sandbox or PATH needs, because your user may not list that folder. Let your user list it, or move the socket`,
+      })
+    : closed.value;
+});
+
+const hideSockets = Effect.fnUntraced(function* hideHostSockets(
+  planner: Planner
+) {
+  const {
+    input: { sockets },
+    places,
+    typeOf,
+  } = planner;
+
   const typeIfSeen: TypeOf = (at) =>
     typeOf(at).pipe(Effect.orElseSucceed(() => Option.none()));
 
@@ -358,18 +393,18 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets({
       continue;
     }
 
-    const closed = yield* outermostClosed(at, [...places.keys()]);
-
-    const isSocket = yield* typeOf(at).pipe(
-      Effect.map((type) => Option.contains(type, "Socket")),
-      Effect.orElseSucceed(() => Option.isSome(closed))
+    const isReached = yield* isReachable(
+      at,
+      (step) => nearest(places, step)?._tag === "Write"
     );
 
-    if (isSocket) {
-      places.set(
-        Option.getOrElse(closed, () => at),
-        { _tag: "Hidden" }
-      );
+    const mayBeSocket = yield* typeOf(at).pipe(
+      Effect.map((type) => Option.contains(type, "Socket")),
+      Effect.orElseSucceed(() => true)
+    );
+
+    if (isReached && mayBeSocket) {
+      places.set(yield* placeThatHides(planner, at, named), { _tag: "Hidden" });
     }
   }
 });
