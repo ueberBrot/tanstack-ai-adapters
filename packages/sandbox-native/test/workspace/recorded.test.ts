@@ -333,18 +333,16 @@ describe.skipIf(!isSupported)(
 describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
   const scope = Effect.runSync(Scope.make());
 
-  const started = {
-    mount: "",
-    remount: async () => {
-      await Promise.resolve();
-    },
-  };
+  let mount = "";
+
+  const remount = async () =>
+    await sh(
+      `device="$(df "$1" | awk 'NR == 2 { print $1 }')" && /sbin/umount -f "$1" && /sbin/mount_exfat -o nobrowse "$device" "$1"`,
+      [mount]
+    );
 
   beforeAll(async () => {
-    Object.assign(
-      started,
-      await Effect.runPromise(exFatVolume.pipe(Scope.provide(scope)))
-    );
+    mount = await Effect.runPromise(exFatVolume.pipe(Scope.provide(scope)));
   });
 
   afterAll(async () => {
@@ -354,22 +352,30 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
   it("keeps the folder that the user made again at the path of dir, which got the device and inode of the old one", async () => {
     const world = await makeWorld();
 
-    const dir = `${started.mount}/project`;
+    const dir = `${mount}/project`;
 
     const options = { dir, baseDir: world.base, removeOnDestroy: true };
 
     const identity = async () => await sh('stat -f "%d:%i" "$1"', [dir]);
+
+    const secondOfBirth = async () =>
+      await sh('printf %s "$(stat -f %B "$1")"', [dir]);
 
     try {
       const box = await nativeSandbox(options).create({});
 
       const before = await identity();
 
+      const born = await secondOfBirth();
+
       await sh('rmdir "$1"', [dir]);
 
-      await started.remount();
+      await remount();
 
-      await sh('mkdir "$1" && echo mine > "$1/new-work"', [dir]);
+      await sh(
+        'while [ "$(date +%s)" -le "$2" ]; do sleep 0.05; done; mkdir "$1" && echo mine > "$1/new-work"',
+        [dir, born]
+      );
 
       await expect(identity()).resolves.toBe(before);
 
@@ -390,14 +396,14 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
   it("resumes and removes dir after a remount that changed nothing", async () => {
     const world = await makeWorld();
 
-    const dir = `${started.mount}/kept`;
+    const dir = `${mount}/kept`;
 
     const options = { dir, baseDir: world.base, removeOnDestroy: true };
 
     try {
       const box = await nativeSandbox(options).create({});
 
-      await started.remount();
+      await remount();
 
       const later = nativeSandbox(options);
 
@@ -413,7 +419,7 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
 
   it("is not resumed, because a command could write the ._ file that holds its record there", async () => {
     const options = {
-      baseDir: `${started.mount}/boxes`,
+      baseDir: `${mount}/boxes`,
       removeOnDestroy: false,
     };
 

@@ -226,15 +226,7 @@ const diskImage = (format: string) =>
     const image = `${folder}/volume.dmg`;
     const mount = `${folder}/mount`;
 
-    const attach = hdiutil([
-      "attach",
-      "-nobrowse",
-      "-mountpoint",
-      mount,
-      image,
-    ]);
-
-    const detach = hdiutil(["detach", "-force", mount]);
+    yield* fs.makeDirectory(mount);
 
     yield* hdiutil([
       "create",
@@ -248,16 +240,12 @@ const diskImage = (format: string) =>
       image,
     ]);
 
-    yield* Effect.acquireRelease(attach, () => Effect.ignore(detach));
+    yield* Effect.acquireRelease(
+      hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
+      () => Effect.ignore(hdiutil(["detach", "-force", mount]))
+    );
 
-    return {
-      mount,
-      remount: async () => {
-        await Effect.runPromise(
-          detach.pipe(Effect.andThen(attach), Effect.provide(hostWithCommands))
-        );
-      },
-    };
+    return mount;
   }).pipe(Effect.provide(hostWithCommands));
 
 export const exFatVolume = diskImage("ExFAT");
@@ -271,7 +259,7 @@ export const caseSensitiveVolume = isLinux
       ),
       Effect.provide(hostLayer)
     )
-  : diskImage("Case-sensitive APFS").pipe(Effect.map(({ mount }) => mount));
+  : diskImage("Case-sensitive APFS");
 
 export const fileOf = (url: URL) =>
   Effect.runSync(

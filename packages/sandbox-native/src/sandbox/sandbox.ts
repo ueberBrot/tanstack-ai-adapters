@@ -16,7 +16,7 @@ import { withModelHosts } from "../net/modelHosts.ts";
 import { relayPort } from "../net/reservedPorts.ts";
 import type { SharedProxy } from "../net/sharedProxy.ts";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
-import { expandHome, isRelativePattern } from "../platform/options.ts";
+import { expandPaths, isRelativePattern } from "../platform/options.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
 import type { SandboxRecord } from "../platform/record.ts";
@@ -148,19 +148,6 @@ const hostVariables = (names: readonly string[]) =>
     ])
   ).pipe(Effect.map(Record.getSomes));
 
-const expanded = Effect.fnUntraced(function* expandConfig(
-  config: SandboxConfig
-) {
-  const directories = yield* UserDirectories.UserDirectories;
-  const path = yield* Path.Path;
-  const inHome = expandHome(config, yield* directories.home);
-
-  return {
-    ...inHome,
-    dir: inHome.dir.pipe(Option.map((dir) => path.resolve(dir))),
-  } satisfies SandboxConfig;
-});
-
 const offline = { _tag: "Offline" } satisfies Network;
 
 const proxyNetwork = (
@@ -275,7 +262,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     yield* platform.check;
 
-    const config = yield* expanded(options);
+    const config = yield* expandPaths(options);
 
     const access = place._tag === "New" ? place.access : place.record;
 
@@ -435,7 +422,7 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
   proxy: SharedProxy["Service"],
   id: string
 ) {
-  const record = yield* resumableRecord(yield* expanded(options), base, id);
+  const record = yield* resumableRecord(yield* expandPaths(options), base, id);
 
   if (Option.isNone(record)) {
     return Option.none<Sandbox>();
@@ -455,7 +442,7 @@ export const isResumable = Effect.fnUntraced(function* recordStillOpens(
   id: string
 ) {
   return Option.isSome(
-    yield* resumableRecord(yield* expanded(options), base, id)
+    yield* resumableRecord(yield* expandPaths(options), base, id)
   );
 });
 
@@ -465,7 +452,7 @@ export const removeSandbox = Effect.fnUntraced(function* remove(
   known: Option.Option<SandboxRecord>,
   id: string
 ) {
-  const config = yield* expanded(options);
+  const config = yield* expandPaths(options);
 
   yield* removeRecorded(config, base, known, id);
 });
