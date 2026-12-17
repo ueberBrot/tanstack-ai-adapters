@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 import type * as SocketServer from "effect/socket/SocketServer";
 
@@ -125,17 +126,24 @@ interface ProxyState {
   readonly running: RcRef.RcRef<{ readonly dns: Dns.Dns["Service"] }>;
 }
 
+const onBlockedCalls = 100;
+
 const blockedList = Effect.fnUntraced(function* blockedList({
   onBlocked = () => Effect.void,
 }: Policy) {
   const channel = yield* Effect.scope;
   const list = yield* Ref.make<readonly Blocked[]>([]);
+  const calls = yield* Semaphore.make(onBlockedCalls);
 
   return {
     blocked: Ref.get(list),
     report: (blocked: Blocked) =>
       Ref.update(list, (before) => addBlocked(before, blocked)).pipe(
-        Effect.andThen(Effect.forkIn(onBlocked(blocked), channel)),
+        Effect.andThen(
+          Semaphore.withPermitsIfAvailable(calls, 1, onBlocked(blocked)).pipe(
+            Effect.forkIn(channel)
+          )
+        ),
         Effect.asVoid
       ),
   };

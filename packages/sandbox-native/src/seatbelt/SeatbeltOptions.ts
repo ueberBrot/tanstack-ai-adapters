@@ -33,8 +33,8 @@ export interface SeatbeltSandboxOptions {
      * as `api.github.com`, `*.example.com` for all subdomains (not
      * `example.com` itself), or IP addresses. Ports are not part of an entry.
      * `hosts` has lists for common tools. `"all"` allows every public host on
-     * every port, and never a loopback, private, link-local or cloud metadata
-     * address.
+     * every port, and never an address of this computer, or a private,
+     * link-local or cloud metadata address.
      *
      * @remarks
      * The model hosts of Claude Code, Codex and Grok Build are allowed without
@@ -50,7 +50,8 @@ export interface SeatbeltSandboxOptions {
      * Called for each request that the network rules refuse, for example to
      * show the user which host is missing from `allow`. The request gets its
      * answer without waiting for it. When it throws or rejects, the provider
-     * logs a warning.
+     * logs a warning. While 100 calls of a sandbox have not settled, the
+     * provider skips further calls for it.
      */
     readonly onBlocked?: (blocked: BlockedRequest) => void | Promise<void>;
     /**

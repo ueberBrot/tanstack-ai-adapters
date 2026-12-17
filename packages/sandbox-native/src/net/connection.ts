@@ -13,10 +13,11 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
-import { isPublicAddress } from "./address.ts";
+import { canonicalAddress, isPublicAddress } from "./address.ts";
 import { Blocked, blockedReport, reportHost, reportPath } from "./blocked.ts";
 import { advanceBody, startBody } from "./body.ts";
 import type { BodyFraming, BodyProgress } from "./body.ts";
+import { isOwnAddress } from "./ownAddress.ts";
 import { allowsAddress, allowsBridge, allowsHost } from "./policy.ts";
 import type { Policy } from "./policy.ts";
 import { Refusal, textResponse } from "./refusal.ts";
@@ -149,6 +150,16 @@ const lookup = Effect.fnUntraced(function* lookup(
   return addresses;
 });
 
+const findOwnAddress = (
+  policy: Policy,
+  addresses: readonly NetAddress.IpAddress[]
+) =>
+  Effect.findFirst(addresses.map(canonicalAddress), (address) =>
+    policy.allow !== "all" && allowsHost(policy, address)
+      ? Effect.succeed(false)
+      : isOwnAddress(address)
+  );
+
 const resolve = Effect.fnUntraced(function* resolve(
   context: ConnectionContext,
   destination: Host.HostPort
@@ -179,6 +190,15 @@ const resolve = Effect.fnUntraced(function* resolve(
   ) {
     return yield* new Blocked({
       reason: `${Host.formatHostPort(destination)} is a sandbox proxy channel or another sandbox's tool bridge`,
+      destination,
+    });
+  }
+
+  const own = yield* findOwnAddress(context.policy, addresses);
+
+  if (Option.isSome(own)) {
+    return yield* new Blocked({
+      reason: `${NetAddress.formatIp(own.value)} is an address of this computer`,
       destination,
     });
   }

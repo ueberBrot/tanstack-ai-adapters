@@ -245,4 +245,53 @@ describe("the list of blocked hosts", () => {
       statuses: [403, 502, 403],
     });
   });
+
+  it("stops calling onBlocked while 100 calls have not settled, and goes on when one has", async () => {
+    const result = await run(
+      Effect.gen(function* flood() {
+        const calls = yield* Queue.unbounded<string>();
+        const settle = yield* Queue.unbounded<string>();
+
+        const onBlocked: NonNullable<Policy["onBlocked"]> = ({ destination }) =>
+          Queue.offer(calls, Host.formatHostPort(destination)).pipe(
+            Effect.andThen(Queue.take(settle)),
+            Effect.asVoid
+          );
+
+        const proxy = yield* proxyWith();
+
+        const channel = yield* proxy.attach({ ...policyOf(), onBlocked }, tcp);
+
+        const block = (authority: string) =>
+          requestStatus(channel.address, connectRequest(authority));
+
+        const statuses = yield* Effect.forEach(
+          Array.from({ length: 120 }, () => "a.test:1"),
+          block,
+          { concurrency: 10 }
+        );
+
+        const during = yield* Queue.clear(calls);
+
+        yield* Queue.offer(settle, "one");
+
+        yield* block("b.test:1").pipe(
+          Effect.andThen(Queue.size(calls)),
+          Effect.repeat({ until: (size) => size > 0 })
+        );
+
+        return {
+          after: yield* Queue.clear(calls),
+          during: during.length,
+          refused: statuses.filter((status) => status === 403).length,
+        };
+      })
+    );
+
+    expect(result).toStrictEqual({
+      after: ["b.test:1"],
+      during: 100,
+      refused: 120,
+    });
+  });
 });

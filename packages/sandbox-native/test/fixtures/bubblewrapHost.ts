@@ -16,7 +16,12 @@ const Options = Schema.fromJsonString(
       Schema.Struct({ denyWrite: Schema.Array(Schema.String) })
     ),
     network: Schema.optionalKey(
-      Schema.Struct({ allow: Schema.Array(Schema.String) })
+      Schema.Struct({
+        allow: Schema.Union([
+          Schema.Literal("all"),
+          Schema.Array(Schema.String),
+        ]),
+      })
     ),
     secrets: Schema.optionalKey(
       Schema.Struct({

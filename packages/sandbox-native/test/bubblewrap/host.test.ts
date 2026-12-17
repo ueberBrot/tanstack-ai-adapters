@@ -68,6 +68,26 @@ const withSocketPathOf = (length: number) => (folder: string) => {
 const withoutNamespaces =
   "sudo -n unshare --user --map-root-user sh -c 'echo 0 > /proc/sys/user/max_user_namespaces && exec \"$@\"' sh";
 
+const ownUrls = ["8.8.4.4:8080", "[2606:4700::1]:8080"].map((authority) =>
+  plainHttpUrl(authority)
+);
+
+const ownWebServer =
+  'require("node:http").createServer((_, answer) => answer.end("reached")).listen(8080); setTimeout(process.exit, 4000)';
+
+const withPublicAddresses = (nonlocalBind: string) =>
+  `sudo -n unshare --net sh -c ${quote(
+    [
+      "ip link set lo up",
+      "ip addr add 8.8.4.4/32 dev lo",
+      "ip addr add 2606:4700::1/128 dev lo",
+      "echo $1 > /proc/sys/net/ipv4/ip_nonlocal_bind",
+      '("$2" -e "$3" >/dev/null 2>&1 &)',
+      "shift 3",
+      'exec "$@"',
+    ].join(" && ")
+  )} sh ${nonlocalBind} ${quote(process.execPath)} ${quote(ownWebServer)}`;
+
 const runtimes = [
   { name: "Node.js", runtime: process.execPath },
   { name: "Bun", runtime: "bun" },
@@ -92,6 +112,53 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
       } finally {
         await upstream.close();
       }
+    });
+
+    it("refuses every port on the public addresses of its own computer with allow all", async () => {
+      const urls = [...ownUrls, plainHttpUrl("8.8.4.4:81")];
+
+      await expect(
+        inHost({
+          as: withPublicAddresses("0"),
+          command: `curl -g -s ${urls.join(" ")}`,
+          options: { network: { allow: "all" } },
+          runtime,
+        })
+      ).resolves.toStrictEqual(
+        answer(
+          [
+            "Blocked by the sandbox network policy: 8.8.4.4 is an address of this computer\n",
+            "Blocked by the sandbox network policy: 2606:4700::1 is an address of this computer\n",
+            "Blocked by the sandbox network policy: 8.8.4.4 is an address of this computer\n",
+          ].join("")
+        )
+      );
+    });
+
+    it("reaches the public addresses of its own computer that the list names", async () => {
+      const allow = ownUrls.map((url) =>
+        new URL(url).hostname.replaceAll(/[[\]]/gu, "")
+      );
+
+      await expect(
+        inHost({
+          as: withPublicAddresses("0"),
+          command: `curl -g -s --retry 3 --retry-all-errors ${ownUrls.join(" ")}`,
+          options: { network: { allow } },
+          runtime,
+        })
+      ).resolves.toStrictEqual(answer("reachedreached"));
+    });
+
+    it("does not take a foreign address for its own where Linux lets a program listen on any address", async () => {
+      const { output } = await inHost({
+        as: withPublicAddresses("1"),
+        command: "curl -s http://1.1.1.1:8080",
+        options: { network: { allow: "all" } },
+        runtime,
+      });
+
+      expect(output).toContain("Cannot connect to 1.1.1.1:8080");
     });
 
     it("starts with a proxy socket as long as Linux allows, and refuses create() when the path is one byte longer", async () => {

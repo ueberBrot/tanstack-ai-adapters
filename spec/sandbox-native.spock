@@ -74,8 +74,8 @@
 //
 // A sandbox also allows the model hosts of the harness adapter that created it. Its record
 // names the adapter, so resume() allows the same hosts. With network.allow "all" a sandbox
-// allows every public host, but no private address: none of the host, its network or a cloud
-// metadata service. A command can ask the proxy which hosts it blocked. The list holds only the
+// allows every public host, but no private address: none of the host, also no public one, and
+// none of its network or a cloud metadata service. A command can ask the proxy which hosts it blocked. The list holds only the
 // requests of the command's own sandbox, because a host name can tell what another sandbox works
 // on. It ends with the proxy channel. The spec leaves out a blocked request to an address, which
 // names no host, and the limit of the list.
