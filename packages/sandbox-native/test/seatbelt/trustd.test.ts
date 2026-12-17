@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
+import type { SeatbeltSandboxOptions } from "../../src/Seatbelt.ts";
 import { plainHttpUrl, startUpstream } from "../sandbox.test-utils.ts";
 
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
@@ -19,7 +20,7 @@ const checkCertificateThatNames = (url: string) =>
     `printf 'subjectAltName=DNS:leaf.test\\nauthorityInfoAccess=caIssuers;URI:%s\\n' '${url}' > leaf.ext`,
     "openssl x509 -req -in leaf.csr -CA issuer.pem -CAkey issuer.key -CAcreateserial -extfile leaf.ext -days 2 -out leaf.pem",
     "echo made",
-    "/usr/bin/security verify-cert -c leaf.pem -r root.pem -n leaf.test -p ssl",
+    "/usr/bin/security verify-cert -c leaf.pem -r root.pem -n leaf.test -p ssl 2>&1",
   ].join(" && ");
 
 describe.skipIf(process.platform !== "darwin")(
@@ -35,43 +36,52 @@ describe.skipIf(process.platform !== "darwin")(
       await upstream.close();
     });
 
+    const verified = async (
+      options: SeatbeltSandboxOptions,
+      network: "allow" | "deny"
+    ) => {
+      const box = await seatbeltSandbox(options).create({
+        policy: { capabilities: { network } },
+      });
+
+      try {
+        const { stdout } = await box.process.exec(
+          checkCertificateThatNames(
+            plainHttpUrl(`127.0.0.1:${upstream.port}`, "/secret")
+          )
+        );
+
+        return stdout;
+      } finally {
+        await box.destroy();
+      }
+    };
+
     it.each([
-      { fetched: 0, name: "by default", network: "allow", options: {} },
+      { name: "by default", network: "allow", options: {} },
       {
-        fetched: 1,
-        name: "with trustd",
-        network: "allow",
-        options: { trustd: true },
-      },
-      {
-        fetched: 0,
         name: "with trustd in a sandbox without network",
         network: "deny",
         options: { trustd: true },
       },
     ] as const)(
-      "gets $fetched requests out of a command $name",
-      async ({ fetched, network, options }) => {
+      "neither checks a certificate for a command nor fetches for it $name",
+      async ({ network, options }) => {
         const before = upstream.seen();
 
-        const box = await seatbeltSandbox(options).create({
-          policy: { capabilities: { network } },
-        });
+        await expect(verified(options, network)).resolves.toContain(
+          "made\nCert Verify Result: No error."
+        );
 
-        try {
-          const { stdout } = await box.process.exec(
-            checkCertificateThatNames(
-              plainHttpUrl(`127.0.0.1:${upstream.port}`, "/secret")
-            )
-          );
-
-          expect(stdout).toMatch(/^made\n/u);
-          expect(upstream.seen() - before).toBe(fetched);
-        } finally {
-          await box.destroy();
-        }
+        expect(upstream.seen()).toBe(before);
       }
     );
+
+    it("checks a certificate for a command with the option trustd", async () => {
+      await expect(verified({ trustd: true }, "allow")).resolves.toContain(
+        "CSSMERR_TP_NOT_TRUSTED"
+      );
+    });
 
     it.each([
       { file: "/etc/ssl/cert.pem", name: "by default", network: "allow" },
