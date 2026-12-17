@@ -75,7 +75,7 @@ const ownUrls = ["8.8.4.4:8080", "[2606:4700::1]:8080"].map((authority) =>
 const ownWebServer =
   'require("node:http").createServer((_, answer) => answer.end("reached")).listen(8080); setTimeout(process.exit, 4000)';
 
-const withPublicAddresses = `sudo -n unshare --net sh -c ${quote(
+const withPublicAddresses = `sudo -n env "PATH=$PATH" unshare --net sh -c ${quote(
   [
     "ip link set lo up",
     "ip addr add 8.8.4.4/32 dev lo",
