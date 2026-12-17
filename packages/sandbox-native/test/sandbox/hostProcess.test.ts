@@ -86,6 +86,22 @@ describe.skipIf(!isSupported).each(runtimes)(
   }
 );
 
+describe.each(runtimes)(
+  "a proxy that nobody stops in a $name host process",
+  ({ command }) => {
+    it.each(["open", "closed"])(
+      "lets the process exit with one %s channel, also when every time limit runs out before the first event",
+      async (channel) => {
+        await expect(
+          outputOf(command, "lateHost.ts", "4 seconds", {
+            HOST_CHANNEL: channel,
+          })
+        ).resolves.toBe(`${channel} channel\n`);
+      }
+    );
+  }
+);
+
 describe.skipIf(!isSupported).each(runtimes)(
   "a native sandbox that nobody destroys in a $name host process",
   ({ command }) => {
