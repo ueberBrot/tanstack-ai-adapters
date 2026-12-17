@@ -14,7 +14,8 @@ import { Platform } from "../platform/platform.ts";
 import type { WorkspacePaths } from "./files.ts";
 
 const watchRecursively = Effect.fnUntraced(function* startWatching(
-  root: string
+  root: string,
+  forget: Effect.Effect<void>
 ) {
   const platform = yield* Platform;
   const events = yield* PubSub.unbounded<FileSystem.WatchEvent>();
@@ -27,6 +28,17 @@ const watchRecursively = Effect.fnUntraced(function* startWatching(
     .pipe(Stream.runIntoPubSub(events), Effect.forkScoped);
 
   yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watching)));
+
+  yield* Fiber.await(watching).pipe(
+    Effect.tap(forget),
+    Effect.flatMap((exit) =>
+      Effect.logWarning(
+        `fs.watch of ${JSON.stringify(root)} gets no more events, because its watcher ended. Call fs.watch again to get new ones`,
+        ...Option.toArray(Exit.getCause(exit))
+      )
+    ),
+    Effect.forkScoped
+  );
 
   return events;
 });
@@ -90,7 +102,10 @@ export const makeFolderWatch = Effect.fnUntraced(function* folderWatch(
   commands: Scope.Scope,
   paths: WorkspacePaths
 ) {
-  const roots = yield* RcMap.make({ lookup: watchRecursively });
+  const roots: Roots = yield* RcMap.make({
+    lookup: (root: string) =>
+      watchRecursively(root, RcMap.invalidate(roots, root)),
+  });
 
   return (folder: string, onChange: OnChange) =>
     watchFolder(commands, roots, paths, folder, onChange);
