@@ -7,7 +7,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { Platform } from "../platform/platform.ts";
 import type { Launch, Surroundings } from "../platform/platform.ts";
 import { missingSandboxExec, sandboxExec } from "./availability.ts";
-import { fileProfile, seatbeltProfile } from "./profile.ts";
+import {
+  certificateVariables,
+  fileProfile,
+  seatbeltProfile,
+} from "./profile.ts";
 import { readRecord, writeRecord } from "./record.ts";
 
 export const name = "seatbelt";
@@ -38,8 +42,11 @@ export const layer = Layer.effect(
       command: (rules) => {
         const launchOf = underProfile(seatbeltProfile(rules));
 
-        return (command, options) =>
-          launchOf(["/bin/sh", "-c", command], options);
+        return (command, { cwd, env }) =>
+          launchOf(["/bin/sh", "-c", command], {
+            env: { ...certificateVariables(rules), ...env },
+            cwd,
+          });
       },
       fileCommand: (rules) => underProfile(fileProfile(rules)),
       fileTools: {
