@@ -167,6 +167,37 @@ describe.skipIf(!isLinux)("sandbox.fs of bubblewrapSandbox()", () => {
     await expect(sh('ls -A "$1"', [dir])).resolves.toBe("file\n");
   });
 
+  it.each([
+    {
+      act: `perl -e 'open(F, ">", "folder/new"); unlink "folder/new"; rmdir "folder"; open(F, ">", "folder")'`,
+      name: "replaces a folder with a file",
+    },
+    { act: "ln -s loop loop", name: "makes a link to itself" },
+    {
+      act: "mkdir closed; chmod 000 closed",
+      name: "makes a folder that nobody can open",
+    },
+  ])(
+    "reports events through fs.watch also after a command $name",
+    async ({ act }) => {
+      const box = await sandboxOf({});
+
+      const events: string[] = [];
+
+      await box.fs.mkdir("folder");
+
+      await box.fs.watch?.(".", ({ path }) => {
+        events.push(path);
+      });
+
+      await box.process.exec(act);
+
+      await box.fs.write("later.txt", "");
+
+      await expect.poll(() => events).toContain("./later.txt");
+    }
+  );
+
   it("logs a warning when the process of fs.watch was killed, and reports events again after the next fs.watch", async () => {
     const dir = await visibleFolder();
 
