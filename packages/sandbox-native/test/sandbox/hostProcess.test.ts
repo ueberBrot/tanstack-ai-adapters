@@ -3,6 +3,7 @@ import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -11,6 +12,11 @@ import * as Stream from "effect/Stream";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { isLinux, isSupported } from "../platform.test-utils.ts";
+import {
+  plainHttpUrl,
+  startUpstream,
+  untilTestEnds,
+} from "../sandbox.test-utils.ts";
 
 const platform = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
@@ -39,11 +45,14 @@ const bunInstalled = await Effect.runPromise(
 const outputOf = async (
   command: string,
   name: string,
-  timeout: Duration.Input
+  timeout: Duration.Input,
+  env: Readonly<Record<string, string>> = {}
 ) =>
   await Effect.runPromise(
     Effect.gen(function* runHost() {
       const host = yield* ChildProcess.make(command, [fixture(name)], {
+        env,
+        extendEnv: true,
         stderr: "inherit",
       });
 
@@ -90,6 +99,33 @@ describe.skipIf(!isSupported).each(runtimes)(
 
     it("runs a sandboxed command, reads its file and exits on its own", () => {
       expect(output).toBe("42 42\n");
+    });
+  }
+);
+
+describe.skipIf(!isSupported).each(runtimes)(
+  "a native sandbox that nobody destroys in a $name host process",
+  ({ command }) => {
+    it("keeps the process while a command waits for an answer, and lets it exit after the command", async () => {
+      const folder = await untilTestEnds(
+        FileSystem.FileSystem.pipe(
+          Effect.flatMap((fs) => fs.makeTempDirectoryScoped())
+        )
+      );
+
+      const upstream = await startUpstream("127.0.0.1", "answered");
+
+      try {
+        await expect(
+          outputOf(command, "undestroyedHost.ts", "4 seconds", {
+            HOST_BASE_DIR: folder,
+            HOST_URL: plainHttpUrl(`127.0.0.1:${upstream.port}`),
+            XDG_STATE_HOME: folder,
+          })
+        ).resolves.toBe("answered\n");
+      } finally {
+        await upstream.close();
+      }
     });
   }
 );
