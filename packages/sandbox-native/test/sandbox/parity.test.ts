@@ -369,6 +369,38 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     }
   );
 
+  it("keeps a byte order mark at the start of a file in fs.read() and in the output of exec(), but not in the streams of spawn()", async () => {
+    const box = await nativeSandbox().create({});
+
+    const text = "\uFEFFfirst\uFEFFsecond\n";
+
+    try {
+      await box.fs.write("marked.txt", text);
+
+      const read = await box.fs.read("marked.txt");
+
+      const { stderr, stdout } = await box.process.exec(
+        "cat marked.txt; cat marked.txt >&2"
+      );
+
+      const child = await box.process.spawn("cat marked.txt");
+
+      expect({
+        spawned: await textUntil(child, "\n"),
+        read,
+        stderr,
+        stdout,
+      }).toStrictEqual({
+        read: text,
+        spawned: text.slice(1),
+        stderr: text,
+        stdout: text,
+      });
+    } finally {
+      await box.destroy();
+    }
+  });
+
   it("reports file events through fs.watch, which TanStack's watchWorkspace uses", async () => {
     const box = await nativeSandbox().create({});
 
