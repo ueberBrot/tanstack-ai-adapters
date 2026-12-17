@@ -1,26 +1,20 @@
-import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
-import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { isLinux, isSupported } from "../platform.test-utils.ts";
+import { runtimes } from "../runtimes.test-utils.ts";
 import {
+  hostWithCommands,
   plainHttpUrl,
   startUpstream,
   untilTestEnds,
 } from "../sandbox.test-utils.ts";
-
-const platform = NodeChildProcessSpawner.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
-);
 
 const fixture = (name: string) =>
   Effect.runSync(
@@ -31,16 +25,6 @@ const fixture = (name: string) =>
       Effect.provide(NodePath.layer)
     )
   );
-
-const bunInstalled = await Effect.runPromise(
-  ChildProcessSpawner.ChildProcessSpawner.pipe(
-    Effect.flatMap((spawner) =>
-      spawner.exitCode(ChildProcess.make("bun", ["--version"]))
-    ),
-    Effect.isSuccess,
-    Effect.provide(platform)
-  )
-);
 
 const outputOf = async (
   command: string,
@@ -68,13 +52,12 @@ const outputOf = async (
       }
 
       return output;
-    }).pipe(Effect.scoped, Effect.timeout(timeout), Effect.provide(platform))
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout(timeout),
+      Effect.provide(hostWithCommands)
+    )
   );
-
-const runtimes = [
-  { command: process.execPath, name: "Node.js" },
-  ...(bunInstalled ? [{ command: "bun", name: "Bun" }] : []),
-];
 
 describe.each(runtimes)("proxy in a $name host process", ({ command }) => {
   let output = "";
