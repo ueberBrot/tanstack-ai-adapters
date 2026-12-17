@@ -363,6 +363,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       keychain: config.keychain,
       pinned: own,
       sockets: Option.isSome(config.dir) ? [home, temp] : writable,
+      trustd: config.trustd,
       writeDenied,
       network,
       unreadable,
@@ -400,6 +401,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const watch = yield* makeFolderWatch(commands, paths);
 
     const runner: CommandRunner = {
+      defaults: platform.variables(rules),
       launchOf: platform.command(rules),
       commands,
       config,

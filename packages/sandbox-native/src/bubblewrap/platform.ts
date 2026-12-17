@@ -278,6 +278,7 @@ export const layer = Layer.effect(
         remove: (root) => onHost(removeRecord(root)),
         write: (record) => onHost(writeRecord(record)),
       },
+      variables: () => ({}),
       watch: (root, onReady) =>
         Stream.unwrap(
           onHost(

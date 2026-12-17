@@ -30,6 +30,7 @@ export interface SandboxConfig {
   readonly denyWrite: readonly string[];
   readonly keychain: boolean;
   readonly localBinding: boolean;
+  readonly trustd: boolean;
 }
 
 const defaultDenyFiles = [
@@ -193,6 +194,7 @@ const SharedOptions = Schema.Struct(optionFields(DenyWriteEntry));
 
 interface DecodedOptions extends Readonly<typeof SharedOptions.Type> {
   readonly keychain?: boolean;
+  readonly trustd?: boolean;
 }
 
 const withDefaults = ({
@@ -205,6 +207,7 @@ const withDefaults = ({
   removeOnDestroy = dir === undefined,
   scrubEnv = [],
   secrets = {},
+  trustd = false,
 }: DecodedOptions) => {
   const { deny = {} } = secrets;
 
@@ -225,12 +228,16 @@ const withDefaults = ({
     keychain: keychain === true,
     passEnv,
     removeOnDestroy,
+    trustd,
   } satisfies SandboxConfig;
 };
 
 export const decodeWith = (
   Options: Schema.Decoder<
-    Readonly<typeof SharedOptions.Type> & { readonly keychain?: boolean }
+    Readonly<typeof SharedOptions.Type> & {
+      readonly keychain?: boolean;
+      readonly trustd?: boolean;
+    }
   >,
   provider: string,
   input: Readonly<typeof SharedOptions.Encoded>

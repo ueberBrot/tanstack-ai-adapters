@@ -43,6 +43,7 @@ export const onMacos: NativePlatform = {
         network: { _tag: "Offline" },
         pinned: [],
         sockets: [],
+        trustd: false,
         unreadable: [],
         writable,
         writeDenied,

@@ -119,6 +119,19 @@ export interface SeatbeltSandboxOptions {
    * example `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
    */
   readonly keychain?: boolean;
+  /**
+   * Lets commands check certificates with `trustd`, the service of macOS.
+   * Defaults to `false`: commands get `SSL_CERT_FILE`, which names a file with
+   * the root certificates of macOS. Set it for a program that ignores the
+   * file and fails with `OSStatus -26276`. Has no effect when the policy
+   * denies network.
+   *
+   * @remarks
+   * `trustd` fetches the URLs in a certificate outside the sandbox and the
+   * proxy. With `true`, a command can put what it read into such a URL and so
+   * send it to any host, also to one that `network.allow` does not list.
+   */
+  readonly trustd?: boolean;
   readonly filesystem?: {
     /**
      * Folders and files that commands may write besides the workspace and

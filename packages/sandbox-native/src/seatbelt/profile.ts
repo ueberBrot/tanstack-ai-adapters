@@ -69,10 +69,11 @@ const machServices = [
   "com.apple.bsd.dirhelper",
   "com.apple.coreservices.launchservicesd",
   "com.apple.SecurityServer",
-  "com.apple.trustd.agent",
 ];
 
 const keychainServices = ["com.apple.securityd.xpc"];
+
+const certificateServices = ["com.apple.trustd.agent"];
 
 const globalNames = (names: readonly string[]) =>
   names.map((name) => `(global-name ${sbplString(name)})`);
@@ -233,12 +234,22 @@ const networkRules = (network: Network) => {
     : [outboundTo(network.port)];
 };
 
+const reachesTrustd = ({
+  network,
+  trustd,
+}: Pick<ProfileInput, "network" | "trustd">) =>
+  trustd && network._tag === "Proxy";
+
+export const certificateVariables = (rules: ProfileInput) =>
+  reachesTrustd(rules) ? {} : { SSL_CERT_FILE: "/etc/ssl/cert.pem" };
+
 export const seatbeltProfile = ({
   allowWrite,
   keychain,
   network,
   pinned,
   sockets,
+  trustd,
   unreadable,
   waypoints,
   writable,
@@ -250,7 +261,11 @@ export const seatbeltProfile = ({
     ...systemRulesFromAnthropicSandboxRuntime,
     ...rule(
       "allow mach-lookup",
-      globalNames([...machServices, ...(keychain ? keychainServices : [])])
+      globalNames([
+        ...machServices,
+        ...(keychain ? keychainServices : []),
+        ...(reachesTrustd({ network, trustd }) ? certificateServices : []),
+      ])
     ),
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
