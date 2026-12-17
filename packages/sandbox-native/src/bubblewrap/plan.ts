@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import { patternRegex, RulesRefused } from "../platform/rules.ts";
 import type { FileProfileInput } from "../platform/rules.ts";
 import type { Placeholder } from "./placeholders.ts";
-import { canReach, hostSockets } from "./sockets.ts";
+import { hostSockets, outermostClosed } from "./sockets.ts";
 import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
 import type { TypeOf } from "./walk.ts";
 
@@ -342,26 +342,36 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets({
   places,
   typeOf,
 }: Planner) {
-  const isOpenSocket = Effect.fnUntraced(function* isSocket(at: string) {
-    return (
-      (yield* canReach(at)) && Option.contains(yield* typeOf(at), "Socket")
-    );
-  });
+  const typeIfSeen: TypeOf = (at) =>
+    typeOf(at).pipe(Effect.orElseSucceed(() => Option.none()));
 
   for (const named of yield* hostSockets) {
-    const { at } = yield* walkTo(typeOf, [], named).pipe(
+    const { at } = yield* walkTo(typeIfSeen, [], named).pipe(
       Effect.orElseSucceed(() => ({ at: named }))
     );
 
     const place = nearest(places, at);
 
     if (
-      place?._tag !== "Private" &&
-      !isOpaque(place) &&
-      !sockets.some((own) => isIn(own, at)) &&
-      (yield* isOpenSocket(at))
+      place?._tag === "Private" ||
+      isOpaque(place) ||
+      sockets.some((own) => isIn(own, at))
     ) {
-      places.set(at, { _tag: "Hidden" });
+      continue;
+    }
+
+    const closed = yield* outermostClosed(at, [...places.keys()]);
+
+    const isSocket = yield* typeOf(at).pipe(
+      Effect.map((type) => Option.contains(type, "Socket")),
+      Effect.orElseSucceed(() => Option.isSome(closed))
+    );
+
+    if (isSocket) {
+      places.set(
+        Option.getOrElse(closed, () => at),
+        { _tag: "Hidden" }
+      );
     }
   }
 });
