@@ -7,7 +7,7 @@ import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
 import type { SandboxRecord } from "../platform/record.ts";
 import type { BaseFolder } from "./baseFolder.ts";
-import { typeIfThere } from "./disk.ts";
+import { typeIfThere, withCanonicalParent } from "./disk.ts";
 import {
   folderIdentity,
   foldersOf,
@@ -70,24 +70,33 @@ const assess = Effect.fnUntraced(function* matchRecord(
     isSameFolder(record.workspace, record.workspaceFolder),
   ]);
 
+  const dir = yield* Effect.fromOption(config.dir).pipe(
+    Effect.flatMap(withCanonicalParent),
+    Effect.option
+  );
+
+  const leadsTo = yield* Effect.fromOption(dir).pipe(
+    Effect.flatMap(fs.realPath),
+    Effect.option
+  );
+
   const sameMount = Option.isNone(config.dir)
     ? record.mount === "Clone"
-    : record.mount === "Direct" &&
-      Option.contains(
-        yield* Effect.option(fs.realPath(config.dir.value)),
-        record.workspace
-      );
+    : record.mount === "Direct" && Option.contains(leadsTo, record.workspace);
 
   const agrees = sameMount && record.removeOnDestroy === config.removeOnDestroy;
 
   const whole = agrees && sameWorkspace;
 
   return {
-    disposable:
-      whole &&
-      record.mount === "Direct" &&
-      record.removeOnDestroy &&
-      !record.workspaceFolder.endsWith(noBirthTime),
+    disposable: dir.pipe(
+      Option.filter(
+        () =>
+          whole &&
+          record.removeOnDestroy &&
+          !record.workspaceFolder.endsWith(noBirthTime)
+      )
+    ),
     own,
     whole,
   };
@@ -97,6 +106,11 @@ const isGone = (folder: string) =>
   typeIfThere(folder).pipe(
     Effect.map(Option.isNone),
     Effect.orElseSucceed(() => false)
+  );
+
+const isSymbolicLink = (path: string) =>
+  typeIfThere(path).pipe(
+    Effect.map(Option.exists((type) => type === "SymbolicLink"))
   );
 
 const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
@@ -177,8 +191,14 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     return;
   }
 
-  if (disposable) {
-    yield* removeFolders(Option.toArray(config.dir));
+  if (Option.isSome(disposable)) {
+    const dir = disposable.value;
+
+    yield* removeFolders([dir]).pipe(
+      Effect.tapError(() =>
+        removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)))
+      )
+    );
   }
 
   yield* removeRoot(record);

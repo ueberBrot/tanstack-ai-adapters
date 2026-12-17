@@ -21,7 +21,8 @@ export interface SeatbeltSandboxOptions {
    * Whether `destroy()` removes the workspace folder, as in
    * `localProcessSandbox`. Defaults to `true` without `dir` and `false` with
    * it. When `dir` is a symbolic link, `destroy()` removes the link and keeps
-   * the folder it leads to.
+   * the folder it leads to. When it cannot remove the link, it still removes
+   * the sandbox's own folders, and then rejects.
    */
   readonly removeOnDestroy?: boolean;
   /**
