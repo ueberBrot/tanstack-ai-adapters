@@ -2,7 +2,7 @@
 export interface BlockedRequest {
   /** The `id` of the sandbox whose command sent the request. */
   readonly sandboxId: string;
-  /** The host name or IP address that the command asked for. */
+  /** The host name or IP address that the command asked for, without brackets. */
   readonly host: string;
   /** The port that the command asked for. */
   readonly port: number;

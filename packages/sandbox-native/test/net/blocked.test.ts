@@ -166,11 +166,10 @@ describe("the list of blocked hosts", () => {
         const open = yield* proxy.attach({ allow: "all" }, tcp);
 
         return {
-          answer: yield* exchange(closed.address, pageOf(reserved)),
-          connect: yield* requestStatus(
-            closed.address,
-            connectRequest(`${reserved}:80`)
+          connects: yield* Effect.forEach([closed, open], ({ address }) =>
+            requestStatus(address, connectRequest(`${reserved}:80`))
           ),
+          answer: yield* exchange(closed.address, pageOf(reserved)),
           listed: yield* exchange(
             listed.address,
             pageOf(`${reserved}:${upstream.port}`)
@@ -198,7 +197,7 @@ describe("the list of blocked hosts", () => {
 
     expect(answers).toStrictEqual({
       answer: page,
-      connect: 403,
+      connects: [404, 404],
       listed: page,
       open: page,
       others: [404, 404, 404],

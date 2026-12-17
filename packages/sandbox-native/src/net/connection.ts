@@ -339,12 +339,12 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
   yield* untilIdle;
 });
 
-const reportPage = ({ blocked }: ConnectionContext, path: string) =>
-  path === reportPath
+const reportPage = ({ blocked }: ConnectionContext, request: ProxyRequest) =>
+  request._tag === "Forward" && request.path === reportPath
     ? blocked.pipe(Effect.map(blockedReport))
     : Effect.fail(
         new Refusal({
-          reason: `${reportHost} has only the page ${reportPath}`,
+          reason: `${reportHost} has only the page http://${reportHost}${reportPath}, for a GET request without a tunnel, as curl sends it`,
           status: "NotFound",
         })
       );
@@ -365,8 +365,8 @@ const handle = Effect.fnUntraced(function* handle(
   const { head, rest } = received.value;
   const request = yield* Effect.fromResult(parseRequestHead(head));
 
-  if (request._tag === "Forward" && request.destination.host === reportHost) {
-    const page = yield* reportPage(context, request.path);
+  if (request.destination.host === reportHost) {
+    const page = yield* reportPage(context, request);
 
     yield* writeText(yield* client.writer, "Ok", page);
 
