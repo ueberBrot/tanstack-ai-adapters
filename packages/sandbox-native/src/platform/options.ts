@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaIssue from "effect/SchemaIssue";
 
+import type { BlockedRequest } from "../net/BlockedRequest.ts";
 import { parseHostPattern } from "../net/policy.ts";
 import type { HostPattern, Policy } from "../net/policy.ts";
 
@@ -17,6 +18,9 @@ export interface SandboxConfig {
   readonly dir: Option.Option<string>;
   readonly removeOnDestroy: boolean;
   readonly policy: Policy;
+  readonly onBlocked:
+    | ((blocked: BlockedRequest) => void | Promise<void>)
+    | undefined;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
   readonly denyFiles: readonly string[];
@@ -144,6 +148,12 @@ const AllowEntry = Schema.String.pipe(
   })
 );
 
+const OnBlockedType = Schema.declare(
+  (input): input is NonNullable<SandboxConfig["onBlocked"]> =>
+    Predicate.isFunction(input),
+  { expected: "a function" }
+);
+
 const list = <S extends Schema.Top>(item: S) =>
   Schema.optionalKey(Schema.Array(item));
 
@@ -156,8 +166,11 @@ export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
   ),
   network: Schema.optionalKey(
     Schema.Struct({
-      allow: list(AllowEntry),
+      allow: Schema.optionalKey(
+        Schema.Union([Schema.Literal("all"), Schema.Array(AllowEntry)])
+      ),
       allowLocalBinding: Schema.optionalKey(Schema.Boolean),
+      onBlocked: Schema.optionalKey(OnBlockedType),
     })
   ),
   passEnv: list(EnvName),
@@ -204,6 +217,7 @@ const withDefaults = ({
       ...(deny.files ?? []),
     ],
     dir: Option.fromUndefinedOr(dir),
+    onBlocked: network.onBlocked,
     policy: { allow: network.allow ?? [] },
     localBinding: network.allowLocalBinding ?? false,
     keychain: keychain === true,

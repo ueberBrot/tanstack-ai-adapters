@@ -71,6 +71,14 @@
 // in requests to the hosts that the sandbox lists for that secret. The spec assumes a
 // command can guess a placeholder, so the swap must not rely on the placeholder staying
 // secret.
+//
+// A sandbox also allows the model hosts of the harness adapter that created it. Its record
+// names the adapter, so resume() allows the same hosts. With network.allow "all" a sandbox
+// allows every public host, but no private address: none of the host, also no public one, and
+// none of its network or a cloud metadata service. A command can ask the proxy which hosts it blocked. The list holds only the
+// requests of the command's own sandbox, because a host name can tell what another sandbox works
+// on. It ends with the proxy channel. The spec leaves out a blocked request to an address, which
+// names no host, and the limit of the list.
 
 type Box;
 
@@ -150,6 +158,18 @@ const BASE_MOVES: Bool;
 // The rules of a command cover only what exists when it starts, as Bubblewrap's mounts do. Not a
 // bug, but how Linux works; its model shows what that costs.
 const RULES_AT_START: Bool;
+// Sandboxes name an adapter or allow every public host, and the proxy keeps the blocked hosts. No
+// other action depends on these, so only the model network_access turns this on, without secrets
+// and with one provider, to keep every model small.
+const NETWORK_ACCESS: Bool;
+// Every live sandbox sees the blocked hosts of every other one. True only in a bug model.
+const SHARED_BLOCKED_LIST: Bool;
+// resume() forgets the adapter, so the sandbox loses its model hosts. True only in a bug model.
+const RESUME_LOSES_ADAPTER: Bool;
+// resume() allows the model hosts of every adapter. True only in a bug model.
+const RESUME_WIDENS_ADAPTER: Bool;
+// network.allow "all" lets a request reach a private address. True only in a bug model.
+const ALL_REACHES_PRIVATE: Bool;
 
 type Phase =
     | Absent
@@ -188,6 +208,12 @@ type Command =
     | Running
     // The command waits for the proxy to answer its request.
     | Waiting(Request)
+
+// A request that the proxy blocked, and the sandbox that sent it.
+struct Blocked {
+    from: Box,
+    host: Host,
+}
 
 // What the proxy last sent to a host, on behalf of a sandbox.
 struct Delivery {
@@ -234,6 +260,14 @@ struct State {
     #refused_own_base: Bool,
     // A command of the sandbox connected to a unix socket of a program of the host.
     #reached_host_program: Map<Box, Bool>,
+    // The model hosts of the adapter that the record in the sandbox's folder names.
+    adapter: Map<Box, Set<Host>>,
+    // The sandbox's network.allow is "all".
+    everything: Map<Box, Bool>,
+    // The blocked requests that the proxy names to a command of the sandbox.
+    blocked: Map<Box, Set<Blocked>>,
+    // A command of the sandbox reached a private address that its allow-list does not name.
+    #reached_private: Map<Box, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -269,6 +303,10 @@ impl State {
             pinned_moved: {p -> false for p: Prov},
             #refused_own_base: false,
             #reached_host_program: {b -> false for b: Box},
+            adapter: {b -> {} for b: Box},
+            everything: {b -> false for b: Box},
+            blocked: {b -> {} for b: Box},
+            #reached_private: {b -> false for b: Box},
         }
     }
 
@@ -305,13 +343,17 @@ impl State {
         }
     }
 
-    // provider.create() of one of the providers resolves with a sandbox, its own allow-list
-    // and its own secrets.
+    // provider.create() of one of the providers resolves with a sandbox, its own allow-list,
+    // the model hosts of its adapter and its own secrets.
     action create(self, b: Box) -> State {
         require self.phase[b] == Creating;
         let provider = one_of({p for p: Prov});
-        let allowed = one_of(hosts().subsets());
+        let listed = one_of(hosts().subsets());
+        let adapter = one_of({hs for hs in hosts().subsets() if NETWORK_ACCESS || hs == {}});
+        let everything = one_of({false, NETWORK_ACCESS});
+        let allowed = listed | adapter;
         let loopback = one_of({true, false});
+        require everything ==> listed == hosts() && !loopback;
         let secrets = one_of(maps({s for s: Secret}, rules()));
         require BASE_FOLLOWS_LINK
         || !(
@@ -328,7 +370,9 @@ impl State {
             phase: self.phase.update(b, Live),
             allowed: self.allowed.update(b, allowed),
             #granted: self.#granted.update(b, allowed),
-            record: self.record.update(b, allowed),
+            record: self.record.update(b, listed),
+            adapter: self.adapter.update(b, adapter),
+            everything: self.everything.update(b, everything),
             loopback: self.loopback.update(b, loopback),
             secrets: self.secrets.update(b, secrets),
             env: self.env.update(b, environment(secrets)),
@@ -475,7 +519,8 @@ impl State {
         }
     }
 
-    // The proxy refuses the request, and the command gets an error.
+    // The proxy refuses the request, and the command gets an error. The proxy remembers the
+    // host for the commands of this sandbox.
     action block(self, b: Box) -> State {
         require self.proxy == Up;
         require let Waiting(r) = self.command[b];
@@ -483,9 +528,34 @@ impl State {
             Some(sender) => !self.permits(sender, r.host),
             None => true,
         };
+        let blocked: Set<Blocked> = if NETWORK_ACCESS && r.through == None {
+            {Blocked { from: b, host: r.host }}
+        } else {
+            {}
+        };
         Self {
             ..self,
             command: self.command.update(b, Running),
+            blocked:
+                {
+                    c -> if c == b || (SHARED_BLOCKED_LIST && self.phase[c] == Live) {
+                        self.blocked[c] | blocked
+                    } else {
+                        self.blocked[c]
+                    } for c: Box
+                },
+        }
+    }
+
+    // A command whose sandbox has network.allow "all" reaches a private address. Possible only
+    // in a bug model.
+    action reach_private(self, b: Box) -> State {
+        require ALL_REACHES_PRIVATE;
+        require self.command[b] == Running;
+        require self.everything[b];
+        Self {
+            ..self,
+            #reached_private: self.#reached_private.update(b, true),
         }
     }
 
@@ -595,15 +665,22 @@ impl State {
         }
     }
 
-    // resume() opens a destroyed sandbox again with the rights from its record. It is a new
-    // handle, so destroy() counts from zero again.
+    // resume() opens a destroyed sandbox again with the rights from its record, the model hosts
+    // of its adapter included. It is a new handle, so destroy() counts from zero again.
     action resume(self, b: Box) -> State {
         require self.proxy == Up;
         require self.phase[b] == Destroyed;
+        let adapter = if RESUME_LOSES_ADAPTER {
+            {}
+        } else if RESUME_WIDENS_ADAPTER {
+            hosts()
+        } else {
+            self.adapter[b]
+        };
         Self {
             ..self,
             phase: self.phase.update(b, Live),
-            allowed: self.allowed.update(b, self.record[b]),
+            allowed: self.allowed.update(b, self.record[b] | adapter),
             destroys: self.destroys.update(b, 0),
         }
     }
@@ -633,6 +710,7 @@ impl State {
                 phase: self.phase.update(b, Destroyed),
                 command: self.command.update(b, Idle),
                 made_since_start: self.made_since_start.update(b, {}),
+                blocked: self.blocked.update(b, {}),
                 destroys,
             }
         } else {
@@ -662,6 +740,7 @@ impl State {
                 self.move_denied_out(b),
                 self.fs_write_denied(b),
                 self.connect_host_socket(b),
+                self.reach_private(b),
             },
             any b: Box,
             t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
@@ -826,6 +905,29 @@ impl State {
         }
     }
 
+    // A live sandbox allows every host that its creator allowed, also after resume().
+    fn keeps_what_its_creator_allowed(self) -> Bool {
+        all b: Box {
+            self.phase[b] == Live ==> self.#granted[b] <= self.allowed[b]
+        }
+    }
+
+    // A command learns only which hosts of its own sandbox were blocked.
+    fn blocked_list_only_of_its_own(self) -> Bool {
+        all b: Box {
+            all request in self.blocked[b] {
+                request.from == b
+            }
+        }
+    }
+
+    // network.allow "all" opens no private address.
+    fn no_private_address_reached(self) -> Bool {
+        all b: Box {
+            !self.#reached_private[b]
+        }
+    }
+
     // Only a live sandbox gets a request to a host.
     fn only_live_sandboxes_reach_hosts(self, next: State) -> Bool {
         next.wire != self.wire
@@ -888,6 +990,11 @@ model provider {
     const PIN_REFUSED_BASE = false;
     const BASE_MOVES = false;
     const RULES_AT_START = false;
+    const NETWORK_ACCESS = false;
+    const SHARED_BLOCKED_LIST = false;
+    const RESUME_LOSES_ADAPTER = false;
+    const RESUME_WIDENS_ADAPTER = false;
+    const ALL_REACHES_PRIVATE = false;
     type Prov = {p1, p2};
     init = State::init;
     next = State::next;
@@ -903,6 +1010,9 @@ model provider {
         State::sandboxes_written_only_by_their_own_commands,
         State::refuses_only_a_moved_base,
         State::no_host_program_reached,
+        State::keeps_what_its_creator_allowed,
+        State::blocked_list_only_of_its_own,
+        State::no_private_address_reached,
     ];
     step_properties = [
         State::second_destroy_changes_nothing,
@@ -1099,6 +1209,9 @@ model rules_at_start_otherwise {
         State::denied_paths_unchanged,
         State::refuses_only_a_moved_base,
         State::no_host_program_reached,
+        State::keeps_what_its_creator_allowed,
+        State::blocked_list_only_of_its_own,
+        State::no_private_address_reached,
     ];
     symmetry = [
         Box,
@@ -1145,4 +1258,52 @@ model pin_refused_base {
     invariants = [State::refuses_only_a_moved_base];
     step_properties = [];
     expect = invariant(State::refuses_only_a_moved_base);
+}
+
+// Sandboxes have the model hosts of an adapter or every public host, and a list of blocked hosts.
+model network_access {
+    ..provider;
+    type Secret = {};
+    type Prov = {p1};
+    const NETWORK_ACCESS = true;
+    symmetry = [
+        Box,
+        Host,
+    ];
+}
+
+// A command reads which host a command of another sandbox could not reach.
+model shared_blocked_list {
+    ..network_access;
+    const SHARED_BLOCKED_LIST = true;
+    invariants = [State::blocked_list_only_of_its_own];
+    step_properties = [];
+    expect = invariant(State::blocked_list_only_of_its_own);
+}
+
+// A resumed sandbox no longer reaches the model host of its own adapter.
+model resume_loses_adapter {
+    ..network_access;
+    const RESUME_LOSES_ADAPTER = true;
+    invariants = [State::keeps_what_its_creator_allowed];
+    step_properties = [];
+    expect = invariant(State::keeps_what_its_creator_allowed);
+}
+
+// A resumed sandbox reaches the model host of an adapter that did not create it.
+model resume_widens_adapter {
+    ..network_access;
+    const RESUME_WIDENS_ADAPTER = true;
+    invariants = [State::rights_only_from_its_creator];
+    step_properties = [];
+    expect = invariant(State::rights_only_from_its_creator);
+}
+
+// With network.allow "all", a command reaches a service of the host or of its network.
+model all_reaches_private {
+    ..network_access;
+    const ALL_REACHES_PRIVATE = true;
+    invariants = [State::no_private_address_reached];
+    step_properties = [];
+    expect = invariant(State::no_private_address_reached);
 }

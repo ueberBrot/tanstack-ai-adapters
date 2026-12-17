@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
+import type { SandboxRecord } from "../platform/record.ts";
 import { withCanonicalParent } from "./disk.ts";
 
 export const sandboxFolderName = {
@@ -15,6 +16,7 @@ export const sandboxFolderName = {
 };
 
 export interface SandboxAccess {
+  readonly adapter: SandboxRecord["adapter"];
   readonly network: boolean;
   readonly writeWorkspace: boolean;
   readonly workspaceRoot: string;

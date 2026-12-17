@@ -11,9 +11,12 @@ import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 import type * as SocketServer from "effect/socket/SocketServer";
 
+import { addBlocked } from "./blocked.ts";
+import type { Blocked } from "./blocked.ts";
 import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
 import type { Policy } from "./policy.ts";
@@ -123,6 +126,29 @@ interface ProxyState {
   readonly running: RcRef.RcRef<{ readonly dns: Dns.Dns["Service"] }>;
 }
 
+const onBlockedCalls = 100;
+
+const blockedList = Effect.fnUntraced(function* blockedList({
+  onBlocked = () => Effect.void,
+}: Policy) {
+  const channel = yield* Effect.scope;
+  const list = yield* Ref.make<readonly Blocked[]>([]);
+  const calls = yield* Semaphore.make(onBlockedCalls);
+
+  return {
+    blocked: Ref.get(list),
+    report: (blocked: Blocked) =>
+      Ref.update(list, (before) => addBlocked(before, blocked)).pipe(
+        Effect.andThen(
+          Semaphore.withPermitsIfAvailable(calls, 1, onBlocked(blocked)).pipe(
+            Effect.forkIn(channel)
+          )
+        ),
+        Effect.asVoid
+      ),
+  };
+});
+
 const attachChannel = Effect.fnUntraced(function* attach(
   { keptOpen, limits, listen, proxyScope, running }: ProxyState,
   policy: Policy,
@@ -149,8 +175,10 @@ const attachChannel = Effect.fnUntraced(function* attach(
     );
   }
 
+  const { blocked, report } = yield* blockedList(policy);
+
   yield* Effect.forkScoped(
-    server.run(serveConnection({ dns, limits, policy }))
+    server.run(serveConnection({ blocked, dns, limits, policy, report }))
   );
 
   return { address };

@@ -1,3 +1,5 @@
+import type { BlockedRequest } from "../net/BlockedRequest.ts";
+
 /**
  * Options for `seatbeltSandbox()`. A path is absolute or starts with `~/`.
  */
@@ -30,9 +32,28 @@ export interface SeatbeltSandboxOptions {
      * The hosts that commands may reach through the proxy: exact names such
      * as `api.github.com`, `*.example.com` for all subdomains (not
      * `example.com` itself), or IP addresses. Ports are not part of an entry.
-     * Nothing is allowed by default.
+     * `hosts` has lists for common tools. `"all"` allows every public host on
+     * every port, and never an address of this computer, or a private,
+     * link-local or cloud metadata address.
+     *
+     * @remarks
+     * The model hosts of Claude Code, Codex and Grok Build are allowed without
+     * an entry in the sandboxes that these adapters create. Nothing else is
+     * allowed by default. A sandbox keeps the model hosts of the adapter that
+     * created it, so list those of the second adapter when a thread changes
+     * its adapter. A command can send what it can read to every allowed host.
+     * To close the network, the model hosts included, set
+     * `capabilities: { network: "deny" }` in the sandbox's policy.
      */
-    readonly allow?: readonly string[];
+    readonly allow?: "all" | readonly string[];
+    /**
+     * Called for each request that the network rules refuse, for example to
+     * show the user which host is missing from `allow`. The request gets its
+     * answer without waiting for it. When it throws or rejects, the provider
+     * logs a warning. While 100 calls of a sandbox have not settled, the
+     * provider skips further calls for it.
+     */
+    readonly onBlocked?: (blocked: BlockedRequest) => void | Promise<void>;
     /**
      * Lets commands listen on TCP ports and connect straight to any port of
      * this Mac, so a test suite can start its own server and call it.

@@ -222,6 +222,15 @@ describe("nativeSandbox() options", () => {
     );
   });
 
+  it.each(["all", "All"])(
+    "says how to allow every public host when the list has the entry %j",
+    (entry) => {
+      expect(() =>
+        nativeSandbox({ network: { allow: ["example.com", entry] } })
+      ).toThrow(/allow: "all"`, without a list/u);
+    }
+  );
+
   it.each(["project", "/a\0b", "/a\uD800"])("refuses the dir %j", (dir) => {
     expect(() => nativeSandbox({ dir })).toThrow(TypeError);
   });

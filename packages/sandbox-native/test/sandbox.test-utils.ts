@@ -11,6 +11,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Dns from "effect/net/Dns";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
@@ -18,15 +19,19 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 
+import { makeSharedProxy, SharedProxy } from "../src/net/sharedProxy.ts";
 import { discardAll, readHead, untilClosed } from "../src/net/stream.ts";
 import type { Platform } from "../src/platform/platform.ts";
+import { makeProvider } from "../src/sandbox/provider.ts";
 import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
+import type { NativeSandboxOptions } from "./platform.test-utils.ts";
 
 type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }
@@ -157,6 +162,26 @@ export const hostWithPlatform = native.layer.pipe(
   Layer.provide(UserDirectories.layer),
   Layer.provideMerge(hostWithCommands)
 );
+
+export const sandboxResolving = (
+  hosts: Readonly<Record<string, readonly string[]>>,
+  options: NativeSandboxOptions
+) =>
+  makeProvider(
+    native.name,
+    Layer.mergeAll(
+      native.layer,
+      Layer.effect(
+        SharedProxy,
+        makeSharedProxy({
+          resolver: Effect.fromResult(Dns.makeStatic({ hosts })).pipe(
+            Effect.orDie
+          ),
+        })
+      )
+    ),
+    Result.getOrThrow(native.decodeOptions(options))
+  );
 
 export const recordOf = async (root: string) =>
   await Effect.runPromise(

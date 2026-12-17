@@ -11,9 +11,9 @@ export class Refusal extends Data.TaggedError("Refusal")<{
   readonly reason: string;
 }> {}
 
-export const refusalResponse = ({ reason, status }: Refusal) => {
+export const textResponse = (status: HttpStatus.Literal, answer: string) => {
   const { contentLength, contentType, text } = HttpBody.text(
-    `${reason}\n`,
+    `${answer}\n`,
     "text/plain; charset=utf-8"
   );
 

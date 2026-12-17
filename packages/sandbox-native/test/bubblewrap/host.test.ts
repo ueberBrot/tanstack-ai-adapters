@@ -68,6 +68,28 @@ const withSocketPathOf = (length: number) => (folder: string) => {
 const withoutNamespaces =
   "sudo -n unshare --user --map-root-user sh -c 'echo 0 > /proc/sys/user/max_user_namespaces && exec \"$@\"' sh";
 
+const ownUrls = ["8.8.4.4:8080", "8.8.4.5:8080", "[2606:4700::1]:8080"].map(
+  (authority) => plainHttpUrl(authority)
+);
+
+const ownWebServer =
+  'require("node:http").createServer((_, answer) => answer.end("reached")).listen(8080); setTimeout(process.exit, 4000)';
+
+const withPublicAddresses = `sudo -n env "PATH=$PATH" unshare --net sh -c ${quote(
+  [
+    "ip link set lo up",
+    "ip link add outside type dummy",
+    "ip addr add 8.8.4.4/24 dev outside",
+    "ip addr add 8.8.4.5/24 dev outside",
+    "ip addr add 2606:4700::1/64 dev outside nodad",
+    "ip link set outside up",
+    "ip route add default dev outside",
+    '("$1" -e "$2" >/dev/null 2>&1 &)',
+    "shift 2",
+    'exec "$@"',
+  ].join(" && ")
+)} sh ${quote(process.execPath)} ${quote(ownWebServer)}`;
+
 const runtimes = [
   { name: "Node.js", runtime: process.execPath },
   { name: "Bun", runtime: "bun" },
@@ -92,6 +114,54 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
       } finally {
         await upstream.close();
       }
+    });
+
+    it("refuses every port on the public addresses of its own computer with allow all", async () => {
+      const urls = [...ownUrls, plainHttpUrl("8.8.4.4:81")];
+
+      await expect(
+        inHost({
+          as: withPublicAddresses,
+          command: `curl -g -s ${urls.join(" ")}`,
+          options: { network: { allow: "all" } },
+          runtime,
+        })
+      ).resolves.toStrictEqual(
+        answer(
+          [
+            "Blocked by the sandbox network policy: 8.8.4.4 is an address of this computer\n",
+            "Blocked by the sandbox network policy: 8.8.4.5 is an address of this computer\n",
+            "Blocked by the sandbox network policy: 2606:4700::1 is an address of this computer\n",
+            "Blocked by the sandbox network policy: 8.8.4.4 is an address of this computer\n",
+          ].join("")
+        )
+      );
+    });
+
+    it("reaches the public addresses of its own computer that the list names", async () => {
+      const allow = ownUrls.map((url) =>
+        new URL(url).hostname.replaceAll(/[[\]]/gu, "")
+      );
+
+      await expect(
+        inHost({
+          as: withPublicAddresses,
+          command: `curl -g -s --retry 3 --retry-all-errors ${ownUrls.join(" ")}`,
+          options: { network: { allow } },
+          runtime,
+        })
+      ).resolves.toStrictEqual(answer("reachedreachedreached"));
+    });
+
+    it("connects to a foreign public address", async () => {
+      await expect(
+        inHost({
+          as: withPublicAddresses,
+          command: `curl -s -m 1 ${plainHttpUrl("1.1.1.1:8080")} || echo "curl $?"`,
+          options: { network: { allow: "all" } },
+          runtime,
+        })
+      ).resolves.toStrictEqual(answer("curl 28\n"));
     });
 
     it("starts with a proxy socket as long as Linux allows, and refuses create() when the path is one byte longer", async () => {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
@@ -52,6 +53,7 @@ describe("the host check", () => {
           {
             _tag: "New",
             access: {
+              adapter: Option.none(),
               network: false,
               workspaceRoot: "/workspace",
               writeWorkspace: true,

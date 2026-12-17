@@ -3,6 +3,7 @@ import * as Bytes from "effect/Bytes";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import type * as HttpStatus from "effect/http/HttpStatus";
 import type * as Dns from "effect/net/Dns";
 import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
@@ -13,11 +14,13 @@ import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
 import { isPublicAddress } from "./address.ts";
+import { Blocked, blockedReport, reportHost, reportPath } from "./blocked.ts";
 import { advanceBody, startBody } from "./body.ts";
 import type { BodyFraming, BodyProgress } from "./body.ts";
+import { withoutOwnAddresses } from "./ownAddress.ts";
 import { allowsAddress, allowsBridge, allowsHost } from "./policy.ts";
 import type { Policy } from "./policy.ts";
-import { Refusal, refusalResponse } from "./refusal.ts";
+import { Refusal, textResponse } from "./refusal.ts";
 import {
   clientResponseHead,
   forwardHead,
@@ -42,9 +45,11 @@ export interface Limits {
 }
 
 export interface ConnectionContext {
+  readonly blocked: Effect.Effect<readonly Blocked[]>;
   readonly dns: Dns.Dns["Service"];
   readonly limits: Limits;
   readonly policy: Policy;
+  readonly report: (blocked: Blocked) => Effect.Effect<void>;
 }
 
 type ForwardRequest = Extract<ProxyRequest, { readonly _tag: "Forward" }>;
@@ -120,7 +125,8 @@ const relayResponse: (
 
 const lookup = Effect.fnUntraced(function* lookup(
   { dns, policy }: ConnectionContext,
-  name: string
+  name: string,
+  destination: Host.HostPort
 ) {
   const addresses = yield* dns.lookup(name).pipe(
     Effect.mapError(
@@ -135,9 +141,9 @@ const lookup = Effect.fnUntraced(function* lookup(
   const refused = addresses.find((address) => !allowsAddress(policy, address));
 
   if (refused !== undefined) {
-    return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${name} resolves to ${NetAddress.formatIp(refused)}, which is not a public address`,
-      status: "Forbidden",
+    return yield* new Blocked({
+      reason: `${name} resolves to ${NetAddress.formatIp(refused)}, which is not a public address`,
+      destination,
     });
   }
 
@@ -158,27 +164,27 @@ const resolve = Effect.fnUntraced(function* resolve(
   }
 
   if (!allowsHost(context.policy, host)) {
-    return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${Host.formatHost(host)} is not on the allow-list`,
-      status: "Forbidden",
+    return yield* new Blocked({
+      reason: `${Host.formatHost(host)} is not ${context.policy.allow === "all" ? "a public address" : "on the allow-list"}`,
+      destination,
     });
   }
 
   const addresses = NetAddress.isIpAddress(host)
     ? [host]
-    : yield* lookup(context, host);
+    : yield* lookup(context, host, destination);
 
   if (
     reservedPorts.has(port) &&
     addresses.some((address) => !isPublicAddress(address))
   ) {
-    return yield* new Refusal({
-      reason: `Blocked by the sandbox network policy: ${Host.formatHostPort(destination)} is a sandbox proxy channel or another sandbox's tool bridge`,
-      status: "Forbidden",
+    return yield* new Blocked({
+      reason: `${Host.formatHostPort(destination)} is a sandbox proxy channel or another sandbox's tool bridge`,
+      destination,
     });
   }
 
-  return addresses;
+  return yield* withoutOwnAddresses(context.policy, destination, addresses);
 });
 
 const writerClosedOnInterrupt = (socket: Socket.Socket) =>
@@ -220,7 +226,19 @@ const connect = Effect.fnUntraced(function* connect(
   context: ConnectionContext,
   destination: Host.HostPort
 ) {
-  const addresses = yield* resolve(context, destination);
+  const addresses = yield* resolve(context, destination).pipe(
+    Effect.catchTag("Blocked", (blocked) =>
+      Effect.andThen(
+        context.report(blocked),
+        Effect.fail(
+          new Refusal({
+            reason: `Blocked by the sandbox network policy: ${blocked.reason}`,
+            status: "Forbidden",
+          })
+        )
+      )
+    )
+  );
 
   return yield* Effect.firstSuccessOf(
     addresses.map((address) =>
@@ -291,7 +309,17 @@ const sendBody = Effect.fnUntraced(function* sendBody(
 
 const unreadBytesDiscardedFor = "1 second";
 
-const refusalWrittenWithin = "1 second";
+const answerWrittenWithin = "1 second";
+
+const writeText = (
+  writer: Socket.Writer,
+  status: HttpStatus.Literal,
+  text: string
+) =>
+  Effect.timeoutOption(
+    writer.write(textResponse(status, text)),
+    answerWrittenWithin
+  );
 
 const sendRequest = Effect.fnUntraced(function* sendRequest(
   pull: BytePull,
@@ -311,6 +339,16 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
   yield* untilIdle;
 });
 
+const reportPage = ({ blocked }: ConnectionContext, request: ProxyRequest) =>
+  request._tag === "Forward" && request.path === reportPath
+    ? blocked.pipe(Effect.map(blockedReport))
+    : Effect.fail(
+        new Refusal({
+          reason: `${reportHost} has only the page http://${reportHost}${reportPath}, for a GET request without a tunnel, as curl sends it`,
+          status: "NotFound",
+        })
+      );
+
 const handle = Effect.fnUntraced(function* handle(
   context: ConnectionContext,
   client: Socket.Socket,
@@ -326,6 +364,15 @@ const handle = Effect.fnUntraced(function* handle(
 
   const { head, rest } = received.value;
   const request = yield* Effect.fromResult(parseRequestHead(head));
+
+  if (request.destination.host === reportHost) {
+    const page = yield* reportPage(context, request);
+
+    yield* writeText(yield* client.writer, "Ok", page);
+
+    return;
+  }
+
   const upstream = yield* connect(context, request.destination);
 
   if (request._tag === "Connect") {
@@ -396,11 +443,8 @@ const answer = Effect.fnUntraced(function* answer(
   const writer = yield* writerClosedOnInterrupt(client);
 
   yield* handle(context, client, pull).pipe(
-    Effect.catchTag("Refusal", (refusal) =>
-      Effect.timeoutOption(
-        writer.write(refusalResponse(refusal)),
-        refusalWrittenWithin
-      )
+    Effect.catchTag("Refusal", ({ reason, status }) =>
+      writeText(writer, status, reason)
     )
   );
 });

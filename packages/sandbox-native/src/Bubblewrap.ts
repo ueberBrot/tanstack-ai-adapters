@@ -1,9 +1,3 @@
-import { defineChatMiddleware } from "@tanstack/ai";
-import {
-  provideToolBridgeProvisioner,
-  SandboxCapability,
-  ToolBridgeProvisionerCapability,
-} from "@tanstack/ai-sandbox";
 import type { SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Result from "effect/Result";
 
@@ -11,8 +5,12 @@ import { unsupportedPlatform } from "./bubblewrap/availability.ts";
 import type { BubblewrapSandboxOptions } from "./bubblewrap/BubblewrapOptions.ts";
 import { decodeOptions } from "./bubblewrap/options.ts";
 import * as BubblewrapPlatform from "./bubblewrap/platform.ts";
-import { runBridgeProvisioner } from "./sandbox/bridges.ts";
+import { bridgeMiddleware } from "./sandbox/bridges.ts";
 import { makeProvider } from "./sandbox/provider.ts";
+
+export type { BlockedRequest } from "./net/BlockedRequest.ts";
+
+export { hosts } from "./net/Hosts.ts";
 
 export { NativeSandboxUnavailableError } from "./platform/UnavailableError.ts";
 
@@ -23,8 +21,10 @@ export type { BubblewrapSandboxOptions } from "./bubblewrap/BubblewrapOptions.ts
  * Linux namespaces with `bwrap`. Commands can write only to the workspace and
  * their own temp folder, cannot read the denied secret files, and reach the
  * network only through a proxy in this process that forwards requests to the
- * allowed hosts. All sandboxes of one provider share that proxy, and each
- * sandbox has its own channel into it, so each keeps its own allow-list.
+ * allowed hosts: those of `network.allow`, and the model hosts of the harness
+ * adapter that creates the sandbox. All sandboxes of one provider share that
+ * proxy, and each sandbox has its own channel into it, so each keeps its own
+ * allow-list.
  *
  * @remarks
  * The rules cover what exists when a command starts. While a command runs, it
@@ -66,13 +66,10 @@ export const bubblewrapSandbox: (
  * `withSandbox()` gives that run, on the bridge's port alone and until the
  * bridge closes. Other sandboxes and other loopback ports of the host stay
  * closed. With `network.allowLocalBinding`, a command also connects to the
- * bridge without the proxy. Add it after `withSandbox()`.
+ * bridge without the proxy. In a sandbox with network, it also adds a short
+ * system prompt that tells the agent how to find out which host was blocked and
+ * why. Claude Code with `systemPromptMode: "replace"` gets it in place of its
+ * own prompt when the run has no system prompt, so give such a run one. Add it
+ * after `withSandbox()`.
  */
-export const withBubblewrapBridge = defineChatMiddleware({
-  name: "bubblewrap-bridge",
-  provides: [ToolBridgeProvisionerCapability],
-  requires: [SandboxCapability],
-  setup: (run) => {
-    provideToolBridgeProvisioner(run, runBridgeProvisioner(run));
-  },
-});
+export const withBubblewrapBridge = bridgeMiddleware("bubblewrap-bridge");

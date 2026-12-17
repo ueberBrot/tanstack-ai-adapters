@@ -28,7 +28,10 @@ describe("the tool bridge of a run", () => {
 
         provideSandbox(run, sandbox);
 
-        acceptBridges(sandbox, ports);
+        acceptBridges(sandbox, {
+          bridgePorts: ports,
+          network: { _tag: "Offline" },
+        });
 
         const bridge = await runBridgeProvisioner(run).provision([], options);
 
