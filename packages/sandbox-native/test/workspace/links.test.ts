@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import { identity } from "effect/Function";
 import type * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 
 import { typeLookup, walkTo } from "../../src/bubblewrap/walk.ts";
 import { pathOnDisk } from "../../src/workspace/links.ts";
@@ -24,11 +25,11 @@ const outcome = (
 const walked = Effect.fnUntraced(function* walkedTo(link: string) {
   const found = yield* walkTo(yield* typeLookup, [], link);
 
-  if (found._tag === "There") {
+  if (Predicate.isTagged(found, "There")) {
     return found.at;
   }
 
-  return found._tag === "Blocked" ? "BadResource" : "NotFound";
+  return Predicate.isTagged(found, "Blocked") ? "BadResource" : "NotFound";
 });
 
 describe("a symbolic link whose target names something below a file, or goes up from one", () => {

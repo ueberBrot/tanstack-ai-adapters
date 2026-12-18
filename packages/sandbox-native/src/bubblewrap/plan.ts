@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Filter from "effect/Filter";
@@ -6,6 +7,7 @@ import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 
 import { patternRegex, RulesRefused } from "../platform/rules.ts";
 import type { FileProfileInput } from "../platform/rules.ts";
@@ -23,6 +25,13 @@ type Place =
   | { readonly _tag: "Private" }
   | { readonly _tag: "Read" }
   | { readonly _tag: "Write" };
+
+const { $is, Absent, Hidden, Link, Other, Private, Read, Write } =
+  Data.taggedEnum<Place>();
+
+const isWrite = $is("Write");
+
+const isPrivate = $is("Private");
 
 type Places = Map<string, Place>;
 
@@ -51,18 +60,13 @@ const nearest = (places: Places, at: string) =>
     .map((above) => places.get(above))
     .at(0);
 
-const opaque = new Set<string | undefined>(["Absent", "Hidden", "Other"]);
-
-const isOpaque = (place: Place | undefined) => opaque.has(place?._tag);
+const isOpaque = (place: Place | undefined) =>
+  $is("Absent")(place) || $is("Hidden")(place) || $is("Other")(place);
 
 const seal = (places: Places, at: string, except: readonly string[]) => {
   for (const [below, place] of places) {
-    if (
-      isBelow(at, below) &&
-      place._tag === "Write" &&
-      !except.includes(below)
-    ) {
-      places.set(below, { _tag: "Read" });
+    if (isBelow(at, below) && isWrite(place) && !except.includes(below)) {
+      places.set(below, Read());
     }
   }
 };
@@ -99,19 +103,19 @@ const programFolders = Effect.fnUntraced(function* foldersOfPath(
 });
 
 const addHostPath = (places: Places, programs: ReadonlyMap<string, string>) => {
-  const isPrivate = (at: string) => nearest(places, at)?._tag === "Private";
+  const isPrivateAt = (at: string) => isPrivate(nearest(places, at));
 
-  const links = [...programs].filter(([at]) => isPrivate(at));
+  const links = [...programs].filter(([at]) => isPrivateAt(at));
 
   for (const [, real] of links) {
-    if (isPrivate(real)) {
-      places.set(real, { _tag: "Read" });
+    if (isPrivateAt(real)) {
+      places.set(real, Read());
     }
   }
 
   for (const [at, to] of links) {
-    if (to !== at && isPrivate(at)) {
-      places.set(at, { _tag: "Link", to });
+    if (to !== at && isPrivateAt(at)) {
+      places.set(at, Link({ to }));
     }
   }
 };
@@ -155,15 +159,15 @@ const addOwnFolders = Effect.fnUntraced(function* addOwn(
   );
 
   const tagged = [
-    ["Write", allowWrite],
-    ["Other", yield* existing(others)],
-    ["Read", readable],
-    [readOnly === true ? "Read" : "Write", writable],
+    [Write, allowWrite],
+    [Other, yield* existing(others)],
+    [Read, readable],
+    [readOnly === true ? Read : Write, writable],
   ] as const;
 
-  for (const [_tag, folders] of tagged) {
+  for (const [placeOf, folders] of tagged) {
     for (const folder of folders) {
-      places.set(folder, { _tag });
+      places.set(folder, placeOf());
     }
   }
 });
@@ -177,8 +181,8 @@ interface Planner {
 }
 
 const protect = (places: Places, at: string) => {
-  if (nearest(places, at)?._tag === "Write") {
-    places.set(at, { _tag: "Read" });
+  if (isWrite(nearest(places, at))) {
+    places.set(at, Read());
   }
 };
 
@@ -186,11 +190,11 @@ const hide = ({ input, places, roots }: Planner, at: string) => {
   const isSeen = input.everything || roots.some((root) => isIn(root, at));
 
   const isShown =
-    nearest(places, at)?._tag !== "Private" ||
+    !isPrivate(nearest(places, at)) ||
     [...places.keys()].some((below) => isBelow(at, below));
 
   if (isSeen && isShown) {
-    places.set(at, { _tag: "Hidden" });
+    places.set(at, Hidden());
   }
 };
 
@@ -202,19 +206,21 @@ const deny = Effect.fnUntraced(function* denyPath(
   const { input, places, roots, typeOf } = planner;
   const found = yield* walkTo(typeOf, roots, target);
 
-  if (found._tag === "Missing") {
-    if (nearest(places, found.at)?._tag === "Write") {
-      places.set(found.at, { _tag: "Absent", keep: found.keep });
+  if (Predicate.isTagged(found, "Missing")) {
+    if (isWrite(nearest(places, found.at))) {
+      places.set(found.at, Absent({ keep: found.keep }));
     }
 
     return;
   }
 
-  if (found._tag === "There") {
+  const isThere = Predicate.isTagged(found, "There");
+
+  if (isThere) {
     seal(places, found.at, input.writeDenied.except);
   }
 
-  if (found._tag === "There" && as === "Hidden") {
+  if (isThere && as === "Hidden") {
     hide(planner, found.at);
   } else {
     protect(places, found.at);
@@ -233,7 +239,7 @@ const openOthers = Effect.fnUntraced(function* openOthersIn(
       Option.isSome(type) &&
       type.value !== "SymbolicLink"
     ) {
-      places.set(child, { _tag: "Write" });
+      places.set(child, Write());
     }
   }
 });
@@ -249,7 +255,7 @@ const denyNames = Effect.fnUntraced(function* denyNamesIn(
   const found = yield* walkTo(typeOf, roots, folder);
 
   if (
-    found._tag !== "There" ||
+    !Predicate.isTagged(found, "There") ||
     !Option.contains(yield* typeOf(found.at), "Directory")
   ) {
     yield* deny(planner, folder, "Read");
@@ -272,13 +278,13 @@ const denyNames = Effect.fnUntraced(function* denyNamesIn(
     }
   }
 
-  if (nearest(places, found.at)?._tag === "Write") {
+  if (isWrite(nearest(places, found.at))) {
     yield* openOthers(
       planner,
       others.map((name) => path.join(found.at, name))
     );
 
-    places.set(found.at, { _tag: "Read" });
+    places.set(found.at, Read());
   }
 });
 
@@ -332,11 +338,11 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
       folder = path.dirname(folder)
     ) {
       if (
-        nearest(places, folder)?._tag === "Write" &&
+        isWrite(nearest(places, folder)) &&
         !places.has(folder) &&
         (yield* isDirectory(folder))
       ) {
-        places.set(folder, { _tag: "Write" });
+        places.set(folder, Write());
       }
     }
   }
@@ -381,16 +387,15 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets(
     const place = nearest(places, at);
 
     if (
-      place?._tag === "Private" ||
+      isPrivate(place) ||
       isOpaque(place) ||
       sockets.some((own) => isIn(own, at))
     ) {
       continue;
     }
 
-    const isReached = yield* isReachable(
-      at,
-      (step) => nearest(places, step)?._tag === "Write"
+    const isReached = yield* isReachable(at, (step) =>
+      isWrite(nearest(places, step))
     );
 
     const mayBeSocket = yield* typeOf(at).pipe(
@@ -399,7 +404,7 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets(
     );
 
     if (isReached && mayBeSocket) {
-      places.set(yield* placeThatHides(planner, at, named), { _tag: "Hidden" });
+      places.set(yield* placeThatHides(planner, at, named), Hidden());
     }
   }
 });
@@ -428,7 +433,7 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   if (input.everything) {
     for (const folder of privateFolders) {
-      places.set(folder, { _tag: "Private" });
+      places.set(folder, Private());
     }
   }
 
@@ -469,7 +474,5 @@ export const placeholdersOf = (
   places: Effect.Success<ReturnType<typeof placesOf>>
 ) =>
   places.flatMap(([at, place]) =>
-    place._tag === "Absent"
-      ? [{ at, keep: place.keep } satisfies Placeholder]
-      : []
+    $is("Absent")(place) ? [{ at, keep: place.keep } satisfies Placeholder] : []
   );

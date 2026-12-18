@@ -1,6 +1,8 @@
 import * as Cache from "effect/Cache";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 
 import { RulesRefused } from "../platform/rules.ts";
 import { typeIfThere } from "../workspace/disk.ts";
@@ -8,9 +10,13 @@ import { stepFrom } from "../workspace/linkStep.ts";
 import type { Walker } from "../workspace/linkStep.ts";
 import { placeholderAt } from "./placeholders.ts";
 
-type Found =
-  | { readonly _tag: "Blocked" | "There"; readonly at: string }
-  | { readonly _tag: "Missing"; readonly at: string; readonly keep: boolean };
+type Found = Data.TaggedEnum<{
+  Blocked: { readonly at: string };
+  Missing: { readonly at: string; readonly keep: boolean };
+  There: { readonly at: string };
+}>;
+
+const { Blocked, Missing, There } = Data.taggedEnum<Found>();
 
 export const isBelow = (folder: string, path: string) =>
   path !== folder && path.startsWith(folder === "/" ? "/" : `${folder}/`);
@@ -38,11 +44,11 @@ const missingAt = Effect.fnUntraced(function* firstMissing(
     const { isHeld, keep } = yield* placeholderAt(folder);
 
     if (isHeld) {
-      return { _tag: "Missing", at: folder, keep } satisfies Found;
+      return Missing({ at: folder, keep });
     }
   }
 
-  return { _tag: "Missing", at: missing, keep: false } satisfies Found;
+  return Missing({ at: missing, keep: false });
 });
 
 const lastFolder = Effect.fnUntraced(function* placeholderOrFolder(
@@ -50,16 +56,12 @@ const lastFolder = Effect.fnUntraced(function* placeholderOrFolder(
   folder: string
 ) {
   if (!roots.some((root) => isBelow(root, folder))) {
-    return { _tag: "There", at: folder } satisfies Found;
+    return There({ at: folder });
   }
 
   const { isUsed, keep } = yield* placeholderAt(folder);
 
-  return (
-    isUsed
-      ? { _tag: "There", at: folder }
-      : { _tag: "Missing", at: folder, keep }
-  ) satisfies Found;
+  return isUsed ? There({ at: folder }) : Missing({ at: folder, keep });
 });
 
 const refusedLink = (target: string, link: string) =>
@@ -78,20 +80,20 @@ export const walkTo = Effect.fnUntraced(function* walk(
   while (here.names.length > 0) {
     const step = yield* stepFrom(typeOf, here);
 
-    if (step._tag === "Missing") {
+    if (Predicate.isTagged(step, "Missing")) {
       return yield* missingAt(roots, here.at, step.next.at);
     }
 
-    if (step._tag === "NotFolder") {
-      return { _tag: "Blocked", at: step.at } satisfies Found;
+    if (Predicate.isTagged(step, "NotFolder")) {
+      return Blocked({ at: step.at });
     }
 
-    if (step._tag === "TooManyLinks") {
+    if (Predicate.isTagged(step, "TooManyLinks")) {
       return yield* refusedLink(written, step.at);
     }
 
     if (
-      step._tag === "Followed" &&
+      Predicate.isTagged(step, "Followed") &&
       roots.some((root) => isBelow(root, step.link))
     ) {
       return yield* refusedLink(written, step.link);
@@ -102,5 +104,5 @@ export const walkTo = Effect.fnUntraced(function* walk(
 
   return Option.contains(yield* typeOf(here.at), "Directory")
     ? yield* lastFolder(roots, here.at)
-    : ({ _tag: "There", at: here.at } satisfies Found);
+    : There({ at: here.at });
 });

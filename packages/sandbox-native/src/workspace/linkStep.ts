@@ -1,3 +1,4 @@
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -12,14 +13,18 @@ export interface Walker {
   readonly names: readonly string[];
 }
 
-export type Step =
-  | { readonly _tag: "Entered"; readonly next: Walker }
-  | { readonly _tag: "Missing"; readonly next: Walker }
-  | { readonly _tag: "Stayed"; readonly next: Walker }
-  | { readonly _tag: "Up"; readonly next: Walker }
-  | { readonly _tag: "Followed"; readonly link: string; readonly next: Walker }
-  | { readonly _tag: "NotFolder"; readonly at: string }
-  | { readonly _tag: "TooManyLinks"; readonly at: string };
+export type Step = Data.TaggedEnum<{
+  Entered: { readonly next: Walker };
+  Missing: { readonly next: Walker };
+  Stayed: { readonly next: Walker };
+  Up: { readonly next: Walker };
+  Followed: { readonly link: string; readonly next: Walker };
+  NotFolder: { readonly at: string };
+  TooManyLinks: { readonly at: string };
+}>;
+
+const { Entered, Followed, Missing, NotFolder, Stayed, TooManyLinks, Up } =
+  Data.taggedEnum<Step>();
 
 export type TypeAt = (
   at: string
@@ -36,30 +41,25 @@ const moved = (paths: Path.Path, { at, links, names }: Walker) => {
   const [name = "", ...rest] = names;
 
   if (name === "" || name === ".") {
-    return Option.some<Step>({
-      _tag: "Stayed",
-      next: { at, links, names: rest },
-    });
+    return Option.some<Step>(Stayed({ next: { at, links, names: rest } }));
   }
 
   return name === ".."
-    ? Option.some<Step>({
-        _tag: "Up",
-        next: { links, at: paths.dirname(at), names: rest },
-      })
+    ? Option.some<Step>(
+        Up({ next: { links, at: paths.dirname(at), names: rest } })
+      )
     : Option.none<Step>();
 };
 
 const followed = (link: string, target: string, { at, links, names }: Walker) =>
-  ({
+  Followed({
     link,
-    _tag: "Followed",
     next: {
       at: target.startsWith("/") ? "/" : at,
       links: links + 1,
       names: [...target.split("/"), ...names.slice(1)],
     },
-  }) satisfies Step;
+  });
 
 export const stepFrom: (
   typeOf: TypeAt,
@@ -82,12 +82,12 @@ export const stepFrom: (
   const entered = { at: next, links: here.links, names: rest };
 
   if (Option.isNone(type)) {
-    return { _tag: "Missing", next: entered } satisfies Step;
+    return Missing({ next: entered });
   }
 
   if (type.value === "SymbolicLink") {
     if (here.links >= linkLimit) {
-      return { _tag: "TooManyLinks", at: next } satisfies Step;
+      return TooManyLinks({ at: next });
     }
 
     const fs = yield* FileSystem.FileSystem;
@@ -96,6 +96,6 @@ export const stepFrom: (
   }
 
   return type.value === "Directory" || rest.length === 0
-    ? ({ _tag: "Entered", next: entered } satisfies Step)
-    : ({ _tag: "NotFolder", at: next } satisfies Step);
+    ? Entered({ next: entered })
+    : NotFolder({ at: next });
 });
