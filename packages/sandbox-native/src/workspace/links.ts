@@ -70,7 +70,11 @@ export const followLinks = Effect.fnUntraced(function* lookup(written: string) {
     waypoints: [],
   };
 
-  let here: Walker = { at: "/", links: 0, names: written.split("/") };
+  let here: Walker = {
+    at: "/",
+    links: 0,
+    names: written.split("/").filter((name) => name !== "" && name !== "."),
+  };
 
   while (here.names.length > 0) {
     const step = yield* stepFrom(typeIfThere, here);
