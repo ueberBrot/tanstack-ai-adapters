@@ -5,6 +5,7 @@
 % `semguard check --format full` names the entry and its list.
 named(Symbol, reader) :- reader(Symbol).
 named(Symbol, changer) :- changer(Symbol).
+named(Symbol, requirement) :- requirement(Symbol).
 named(Symbol, starter) :- starter(Symbol).
 named(Symbol, runner) :- runner(Symbol).
 named(Symbol, opens) :- opens(Symbol).

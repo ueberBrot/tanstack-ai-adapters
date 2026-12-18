@@ -20,6 +20,10 @@ changer("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
 changer("packages/sandbox-native/src/workspace/baseFolder.ts#pinnedBaseFolder").
 changer("packages/sandbox-native/src/workspace/folders.ts#makeRoot").
 
+% host-file-changes: the type aliases that may name `FileSystem` because they list services an
+% effect requires, never a value a function gets.
+requirement("packages/sandbox-native/src/workspace/files.ts#FileServices").
+
 % process-start-chokepoint: the functions that start a process.
 starter("packages/sandbox-native/src/sandbox/command.ts#startCommand").
 starter("packages/sandbox-native/src/platform/fileCommand.ts#startFileCommand").
