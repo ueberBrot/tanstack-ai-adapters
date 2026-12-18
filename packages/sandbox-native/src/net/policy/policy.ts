@@ -7,9 +7,9 @@ import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
+import { canonicalAddress, isPublicAddress } from "../address.ts";
 import type { Blocked } from "../blocked.ts";
-import { canonicalAddress, isPublicAddress } from "./address.ts";
-import { InvalidHost, parseHost } from "./host.ts";
+import { InvalidHost, parseHost } from "../host.ts";
 
 export type HostPattern =
   | { readonly _tag: "Exact"; readonly host: Host.Host }

@@ -7,20 +7,20 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as Stream from "effect/Stream";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { isLinux, isSupported } from "../../platform.test-utils.ts";
-import { runtimes } from "../../runtimes.test-utils.ts";
+import { isLinux, isSupported } from "../platform.test-utils.ts";
+import { runtimes } from "../runtimes.test-utils.ts";
 import {
   hostWithCommands,
   plainHttpUrl,
   startUpstream,
   untilTestEnds,
-} from "../../sandbox.test-utils.ts";
+} from "../sandbox.test-utils.ts";
 
 const fixture = (name: string) =>
   Effect.runSync(
     Path.Path.pipe(
       Effect.flatMap((path) =>
-        path.fromFileUrl(new URL(`../../fixtures/${name}`, import.meta.url))
+        path.fromFileUrl(new URL(`../fixtures/${name}`, import.meta.url))
       ),
       Effect.provide(NodePath.layer)
     )

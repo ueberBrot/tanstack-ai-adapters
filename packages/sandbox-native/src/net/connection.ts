@@ -14,6 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
+import { isPublicAddress } from "./address.ts";
 import { Blocked, blockedReport, reportHost, reportPath } from "./blocked.ts";
 import { advanceBody, startBody } from "./http/body.ts";
 import type { BodyFraming, BodyProgress } from "./http/body.ts";
@@ -33,7 +34,6 @@ import {
 } from "./http/stream.ts";
 import type { BytePull } from "./http/stream.ts";
 import { withoutOwnAddresses } from "./ownAddress.ts";
-import { isPublicAddress } from "./policy/address.ts";
 import { allowsAddress, allowsBridge, allowsHost } from "./policy/policy.ts";
 import type { Policy } from "./policy/policy.ts";
 import { reservedPorts } from "./reservedPorts.ts";

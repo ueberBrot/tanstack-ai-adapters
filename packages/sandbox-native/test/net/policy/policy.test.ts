@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { parseHost } from "../../../src/net/policy/host.ts";
+import { parseHost } from "../../../src/net/host.ts";
 import { hosts } from "../../../src/net/policy/Hosts.ts";
 import { withModelHosts } from "../../../src/net/policy/modelHosts.ts";
 import {
@@ -12,7 +12,7 @@ import {
   allowsHost,
   parseHostPattern,
 } from "../../../src/net/policy/policy.ts";
-import { between, specialPurpose } from "./address.test-utils.ts";
+import { between, specialPurpose } from "../address.test-utils.ts";
 
 const Label = Schema.String.check(
   Schema.isPattern(/^[a-z](?:[a-z0-9-]{0,14}[a-z0-9])?$/u)

@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Schema from "effect/Schema";
 
-import { isPublicAddress } from "../../../src/net/policy/address.ts";
+import { isPublicAddress } from "../../src/net/address.ts";
 import { between, specialPurpose } from "./address.test-utils.ts";
 
 const Octet = Schema.Int.check(Schema.isBetween({ maximum: 255, minimum: 0 }));

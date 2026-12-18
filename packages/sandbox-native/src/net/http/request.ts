@@ -3,7 +3,7 @@ import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
-import { parseHostPort } from "../policy/host.ts";
+import { parseHostPort } from "../host.ts";
 import { Framings } from "./body.ts";
 import type { BodyFraming } from "./body.ts";
 import { Refusal } from "./refusal.ts";
