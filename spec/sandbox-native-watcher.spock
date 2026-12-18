@@ -25,6 +25,17 @@
 // to tell an event of the folder about itself from one about an entry of the folder's own name, so
 // the program reports such an event as an entry.
 //
+// The model has no entry named like the root, and it does not model what the program reports. On
+// Bun the program cannot tell an event of the root about itself from one about an entry of the
+// root's own name. When it cannot look into the root, it reports such an event as an entry at once
+// and does not check the root. When a "rename" of that name finds no such entry, without birth
+// times, the root's device and inode cannot tell a namesake made and removed from the root made
+// again with the same inode. The program reads the kernel's list of its inotify watches: removing a
+// folder removes its watch. It ends when the watch of its root is gone, or when it cannot read that
+// list, and otherwise reports the namesake and goes on. One case stays: on Bun, an entry named like
+// a folder below the root that is made and removed before the program looks is not reported. The
+// Bun tests on a file system without birth times check the rest.
+//
 // The program keeps 32 descriptors open, or as many as its second argument says. The model keeps
 // one, as the trace tests tell the program to, so that the tree of folders below the root already
 // needs the program to close one.
@@ -104,6 +115,10 @@ const KEEPS_UNREADABLE: Bool;
 // birth times, a folder made again with the same inode while the program could not read it keeps
 // the watch of the old folder, since the event of the chmod that gives the right back is a "change".
 const NOTED_RENAME_COUNTS: Bool;
+// An entry the program opens is no longer noted. False: a "rename" noted for it stays after the
+// program followed the folder anew, and without birth times each later "change" of the folder
+// makes the program follow it anew again and report all that is in it again.
+const NOTE_CLEARED: Bool;
 
 type Entry =
     | Missing
@@ -147,6 +162,11 @@ struct Watcher {
     // and whether a folder outside the root is.
     followed: Set<Place>,
     outside: Bool,
+    // The folders whose entry the program followed at a "change" because of the "rename" it noted
+    // there, since the last "rename" it noted there.
+    spent: Set<Place>,
+    // The last step did that a second time for one noted "rename".
+    renewed: Bool,
 }
 
 fn parent(p: Place) -> Place {
@@ -353,6 +373,7 @@ impl Watcher {
         Watcher {
             ..self,
             skipped: self.skipped.update(p, Some(noted)),
+            spent: if kind == Rename { self.spent - {p} } else { self.spent },
         }
     }
 
@@ -436,7 +457,27 @@ impl Watcher {
                     } else {
                         kind
                     };
-                    s.settle(p, s.open_in(f, p), noted, rechecks, depth)
+                    let now = s.open_in(f, p);
+                    let by_note = kind == Change && noted == Rename;
+                    let opened = if NOTE_CLEARED && now != None {
+                        Watcher {
+                            ..s,
+                            skipped: s.skipped.update(up, None),
+                        }
+                    } else {
+                        s
+                    };
+                    let (t, found) = opened.settle(p, now, noted, rechecks, depth);
+                    if by_note && found {
+                        (Watcher {
+                            ..t,
+                            spent: t.spent | {up},
+                            renewed: t.renewed || up in t.spent,
+                        },
+                        found)
+                    } else {
+                        (t, found)
+                    }
                 },
             }
         }
@@ -553,6 +594,8 @@ impl Watcher {
             changes: 0,
             followed: {},
             outside: false,
+            spent: {},
+            renewed: false,
         };
         start.scan(Top, 0).seen()
     }
@@ -563,6 +606,7 @@ impl Watcher {
             fs,
             pending: self.events(p, kind),
             changes: self.changes + 1,
+            renewed: false,
         }.seen()
     }
 
@@ -658,6 +702,7 @@ impl Watcher {
         let s = Watcher {
             ..self,
             pending: self.pending.tail(),
+            renewed: false,
         };
         match e {
             Itself(kind) => s.check_top(kind).seen(),
@@ -717,6 +762,13 @@ impl Watcher {
         }
     }
 
+    // A "rename" the program noted for an entry makes it follow the folder there at one "change"
+    // at most. Without birth times it cannot tell whether that "rename" was about the folder it
+    // follows, so it may follow that folder anew once.
+    fn renews_once_per_rename(self) -> Bool {
+        !self.renewed
+    }
+
     // When the root is gone, the program ends once it handled the events.
     fn ends_with_its_root(self) -> Bool {
         (self.pending.len() == 0 && self.fs[Top] == Missing) ==> self.ended
@@ -767,6 +819,7 @@ model watcher {
     const KEEPS_BARRED = true;
     const KEEPS_UNREADABLE = true;
     const NOTED_RENAME_COUNTS = true;
+    const NOTE_CLEARED = true;
     init = Watcher::init;
     next = Watcher::next;
     invariants = [
@@ -774,6 +827,7 @@ model watcher {
         Watcher::follows_what_it_can_reach,
         Watcher::ends_with_its_root,
         Watcher::ends_only_without_its_root,
+        Watcher::renews_once_per_rename,
     ];
     step_properties = [Watcher::keeps_what_it_cannot_reach];
     hidden = [Watcher::handle];
@@ -977,5 +1031,15 @@ model unlock_keeps_old_folder {
     const NOTED_RENAME_COUNTS = false;
     expect = invariant(Watcher::follows_what_it_can_reach);
     invariants = [Watcher::follows_what_it_can_reach];
+    step_properties = [];
+}
+
+// Without birth times, a "rename" noted for a folder stays after the program followed the folder
+// anew, so the next "change" of the folder makes it follow the folder anew again.
+model stale_rename_note {
+    ..without_birth_times;
+    const NOTE_CLEARED = false;
+    expect = invariant(Watcher::renews_once_per_rename);
+    invariants = [Watcher::renews_once_per_rename];
     step_properties = [];
 }
