@@ -469,8 +469,45 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     }
   });
 
-  it.each([0, 40, 65])(
-    "rejects kill() with the number %i, which names no signal on this system, and sends no signal",
+  it("sends nothing on kill(0), which only checks that the command runs, as in localProcessSandbox", async () => {
+    const box = await nativeSandbox().create({});
+
+    try {
+      const child = await box.process.spawn("echo started; exec sleep 300");
+
+      await textUntil(child, "started\n");
+
+      await child.kill(0);
+
+      await child.kill("SIGKILL");
+
+      await expect(child.wait()).resolves.toBe(137);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it.skipIf(!isLinux)(
+    "ends a command on kill() with the number 40, a real-time signal of Linux without a name, with the exit code 0 as in localProcessSandbox",
+    async () => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await child.kill(40);
+
+        await expect(child.wait()).resolves.toBe(0);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
+  it.each([-1, 1.5, isLinux ? 65 : 32])(
+    "rejects kill() with the number %d, which the system takes as no signal, and sends no signal",
     async (number) => {
       const box = await nativeSandbox().create({});
 
