@@ -446,6 +446,70 @@ describe.skipIf(!isLinux).each(runtimes)(
       expect(seen).toContain("a/b/file");
     });
 
+    it("follows a folder that it could not watch while it could not be passed through, once it can be", async () => {
+      const seen = await runTest(
+        Effect.gen(function* watchAfterUnbar() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          const { pid, until } = yield* watchWith([command], folder);
+
+          yield* until(ready);
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run('mkdir "$1/a" && chmod 644 "$1/a"', folder);
+
+          process.kill(pid, "SIGCONT");
+
+          yield* until("a");
+
+          yield* run('touch "$1/between"', folder);
+
+          yield* until("between");
+
+          yield* run('chmod 755 "$1/a" && touch "$1/a/file"', folder);
+
+          return yield* until("a/file");
+        })
+      );
+
+      expect(seen).toContain("a/file");
+    });
+
+    it("keeps following the folders below a folder while it cannot read that folder", async () => {
+      const seen = await runTest(
+        Effect.gen(function* lockMiddle() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/a/b/c`, { recursive: true });
+
+          const { until } = yield* watchWith([command], folder);
+
+          yield* until(ready);
+
+          yield* run('chmod 311 "$1/a"', folder);
+
+          yield* until("a");
+
+          yield* run('touch "$1/a/b/c/file"', folder);
+
+          return yield* until("a/b/c/file");
+        })
+      );
+
+      expect(seen).toContain("a/b/c/file");
+    });
+
     it("follows the folders in a new folder that it could not reach again before it looked into them", async () => {
       const seen = await runTest(
         Effect.gen(function* evictBeforeScan() {
@@ -579,10 +643,12 @@ describe.skipIf(!isLinux).each(runtimes)(
         })
       );
 
-      const renamed = new Set(files.map((file) => `rename ${file}`));
+      const renamed = new Set(
+        [...files, "a/late"].map((path) => `rename ${path}`)
+      );
 
       expect(events.filter((event) => renamed.has(event))).toHaveLength(
-        files.length
+        files.length + 1
       );
     });
 
@@ -715,6 +781,50 @@ describe.skipIf(!isLinux).each(runtimes)(
         expect(events.filter((event) => event.endsWith(" a/a"))).toStrictEqual(
           []
         );
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "reports no entry named like a folder whose folder above it cannot read, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* lockAbove() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/x/y`, { recursive: true });
+
+            const watching = yield* watchWith([command], folder, 1);
+
+            yield* watching.until(ready);
+
+            yield* run('mkdir "$1/c"', folder);
+
+            yield* watching.until("c");
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run('touch "$1/x/y" && chmod 311 "$1/x"', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("x/y");
+
+            yield* run('chmod 755 "$1/x" && touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          })
+        );
+
+        expect(
+          events.filter((event) => event.endsWith(" x/y/y"))
+        ).toStrictEqual([]);
       }
     );
 
@@ -1160,6 +1270,134 @@ describe.skipIf(!isLinux).each(runtimes)(
         );
 
         expect(seen).toContain("end");
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "goes on when an entry named like its folder is made while it cannot read its folder, on a file system without birth times, on Bun",
+      async () => {
+        const seen = await runTest(
+          Effect.gen(function* makeNamesakeWithoutBirthTimes() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            const { until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            yield* run('chmod 311 "$1" && mkdir "$1/watched"', folder);
+
+            yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+            return yield* until("end");
+          })
+        );
+
+        expect(seen).toContain("end");
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "reports no folder it follows again after more events than it notes one by one, on a file system without birth times, on Bun",
+      async () => {
+        const files = Array.from({ length: 300 }, (_, at) => `a/f${at}`);
+
+        const events = await runTest(
+          Effect.gen(function* manyNotedWithoutBirthTimes() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/a/k" && touch "$1/a/k/old"', folder);
+
+            const watching = yield* watchWith([command], folder, 1);
+
+            yield* watching.until(ready);
+
+            yield* run('mkdir "$1/b"', folder);
+
+            yield* watching.until("b");
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              `cd "$1" && perl -e 'for (0..299) { open my $f, ">", "a/f$_" or die $!; close $f; unlink "a/f$_" or die $! }' && chmod 311 .`,
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until(...files);
+
+            yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          })
+        );
+
+        expect(
+          events.filter((event) => / a\/k(?:\/|$)/u.test(event))
+        ).toStrictEqual([]);
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "follows a folder made again with the same inode among more events than it notes one by one, on a file system without birth times, on Bun",
+      async () => {
+        const files = Array.from({ length: 300 }, (_, at) => `a/f${at}`);
+
+        const { inodes, seen } = await runTest(
+          Effect.gen(function* reuseInodeAmongMany() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/a/k"', folder);
+
+            const { pid, until } = yield* watchWith([command], folder, 1);
+
+            yield* until(ready);
+
+            yield* run('mkdir "$1/b"', folder);
+
+            yield* until("b");
+
+            yield* run(fillInodes, folder);
+
+            process.kill(pid, "SIGSTOP");
+
+            const reused = yield* run(
+              [
+                'cd "$1" && stat -c %i a/k && rm -rf a/k && mkdir a/k && stat -c %i a/k &&',
+                `rm ../fill/0 && perl -e 'for (0..299) { open my $f, ">", "a/f$_" or die $!; close $f; unlink "a/f$_" or die $! }' &&`,
+                "chmod 311 .",
+              ].join(" "),
+              folder
+            );
+
+            process.kill(pid, "SIGCONT");
+
+            yield* until(...files);
+
+            yield* run('chmod 755 "$1" && touch "$1/a/k/file"', folder);
+
+            return { inodes: new Set(reused), seen: yield* until("a/k/file") };
+          })
+        );
+
+        expect({ inodes: inodes.size, last: seen.at(-1) }).toStrictEqual({
+          inodes: 1,
+          last: "a/k/file",
+        });
       }
     );
 

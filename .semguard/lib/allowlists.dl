@@ -122,6 +122,8 @@ quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packag
 quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test.ts#scriptOf", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "reports a new file in every folder, whatever happened to the folders before and after it started").
 % Fills the small file system, whose last `touch` must fail; the test reads the watcher's reports.
 quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "follows a folder made again with the same inode on a file system without birth times").
+% Fills the small file system, whose last `touch` must fail; the test reads the watcher's reports.
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "follows a folder made again with the same inode among more events than it notes one by one, on a file system without birth times, on Bun").
 % Fills the small file system, whose last `touch` must fail; the test reads how the watcher ends.
 quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "ends when its folder is made again with the same inode on a file system without birth times").
 % Lists processes that may end during the listing; the caller reads the ids it finds.
