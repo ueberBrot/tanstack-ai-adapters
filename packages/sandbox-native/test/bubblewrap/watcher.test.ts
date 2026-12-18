@@ -1925,6 +1925,65 @@ describe.skipIf(!isLinux).each(runtimes)(
       }
     );
 
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "follows a folder made again with the same inode after a change of it and lost events while it could not read the folder above, on a file system without birth times, on Bun",
+      async () => {
+        const { inodes, seen } = await runTest(
+          Effect.gen(function* reuseInodeAfterChangeAndOverflow() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/a/k"', folder);
+
+            const { pid, until } = yield* watchWith([command], folder, 1);
+
+            yield* until(ready);
+
+            yield* run('mkdir "$1/b"', folder);
+
+            yield* until("b");
+
+            yield* run(fillInodes, folder);
+
+            yield* run('rm "$1/../fill/0"', folder);
+
+            process.kill(pid, "SIGSTOP");
+
+            const reused = yield* run(
+              [
+                'cd "$1" && chmod 311 a && chmod 700 a/k &&',
+                `perl -e 'for (0..19999) { open my $f, ">", "a/f" or die $!; close $f; unlink "a/f" or die $! }' &&`,
+                "touch ../fill/0 && stat -c %i a/k && rm -rf a/k && mkdir a/k && stat -c %i a/k &&",
+                "rm ../fill/1 ../fill/2",
+              ].join(" "),
+              folder
+            );
+
+            process.kill(pid, "SIGCONT");
+
+            yield* run('touch "$1/mark"', folder);
+
+            yield* until("mark");
+
+            yield* run('chmod 755 "$1/a" && touch "$1/a/k/file"', folder);
+
+            return {
+              inodes: new Set(reused),
+              seen: yield* until("a/k/file"),
+            };
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect({ inodes: inodes.size, last: seen.at(-1) }).toStrictEqual({
+          inodes: 1,
+          last: "a/k/file",
+        });
+      }
+    );
+
     it.skipIf(!canMountExt4)(
       "ends when its folder is made again with the same inode on a file system without birth times",
       async () => {
