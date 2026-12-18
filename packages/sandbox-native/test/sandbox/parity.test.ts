@@ -424,6 +424,29 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     }
   );
 
+  it.each([0, 40, 65])(
+    "rejects kill() with the number %i, which names no signal on this system, and sends no signal",
+    async (number) => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await expect(child.kill(number)).rejects.toThrow(
+          `no signal with the number ${number}`
+        );
+
+        await child.kill("SIGKILL");
+
+        await expect(child.wait()).resolves.toBe(137);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
   it("keeps a byte order mark at the start of a file in fs.read() and in the output of exec(), but not in the streams of spawn()", async () => {
     const box = await nativeSandbox().create({});
 
