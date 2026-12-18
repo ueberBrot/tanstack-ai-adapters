@@ -249,6 +249,40 @@ describe.skipIf(!isLinux).each(runtimes)(
       expect(seen).toContain("parent/new/file");
     });
 
+    it("reports no path outside the folder when a command swaps the folder of a new folder for a link to /", async () => {
+      const seen = await runTest(
+        Effect.gen(function* swapForLink() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* fs.makeDirectory(`${folder}/a`);
+
+          const { pid, until } = yield* watchWith([command], folder);
+
+          yield* until(ready);
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run(
+            'cd "$1" && mkdir a/usr && mv -T a a.old && ln -sT / a',
+            folder
+          );
+
+          process.kill(pid, "SIGCONT");
+
+          yield* run('touch "$1/end"', folder);
+
+          return yield* until("end");
+        })
+      );
+
+      expect(
+        seen
+          .flatMap((path) => path.split("/"))
+          .filter((part) => !["a", "a.old", "end", "usr"].includes(part))
+      ).toStrictEqual([]);
+    });
+
     it.each([
       { limit: "max_inotify_instances", text: "EMFILE", value: 0 },
       { limit: "max_inotify_watches", text: "ENOSPC", value: 1 },
