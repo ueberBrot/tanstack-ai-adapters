@@ -538,6 +538,50 @@ describe.skipIf(!isLinux).each(runtimes)(
       );
     });
 
+    it("reports each of many files made in a folder it cannot reach only once", async () => {
+      const files = Array.from({ length: 300 }, (_, at) => `a/f${at}`);
+
+      const seen = await runTest(
+        Effect.gen(function* manyNotedOnce() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/a`);
+
+          const { pid, until } = yield* watchWith([command], folder, 1);
+
+          yield* until(ready);
+
+          yield* run('mkdir "$1/b"', folder);
+
+          yield* until("b");
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run(
+            `cd "$1" && touch ${files.join(" ")} && mkdir a/late && chmod 311 .`,
+            folder
+          );
+
+          process.kill(pid, "SIGCONT");
+
+          const before = yield* until(...files, "a/late");
+
+          yield* run('cd "$1" && chmod 755 . && touch a/late/file', folder);
+
+          return [...before, ...(yield* until("a/late/file"))];
+        })
+      );
+
+      expect(seen.filter((path) => files.includes(path))).toHaveLength(
+        files.length
+      );
+    });
+
     it.each([0, 1.5, Number.NaN])(
       "ends before it is ready when it may keep %s descriptors open",
       async (kept) => {
@@ -593,6 +637,160 @@ describe.skipIf(!isLinux).each(runtimes)(
       );
 
       expect(events).toContain("rename root");
+    });
+
+    it.skipIf(name !== "Bun")(
+      "looks again at what it noted below its folder when its folder, which has an entry of its own name, can be read again, on Bun",
+      async () => {
+        const seen = await runTest(
+          Effect.gen(function* unlockWithNamesake() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/root/root" "$1/root/a"', folder);
+
+            const { until } = yield* watchWith([command], `${folder}/root`, 1);
+
+            yield* until(ready);
+
+            yield* run('mkdir "$1/root/c"', folder);
+
+            yield* until("c");
+
+            yield* run('cd "$1" && chmod 311 root && mkdir root/a/x', folder);
+
+            yield* until("a/x");
+
+            yield* run(
+              'cd "$1" && chmod 755 root && touch root/a/x/file',
+              folder
+            );
+
+            return yield* until("a/x/file");
+          })
+        );
+
+        expect(seen).toContain("a/x/file");
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "reports no entry named like a folder it follows when that folder can only be passed through, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* lockFollowed() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/a`);
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            yield* run('chmod 311 "$1/a"', folder);
+
+            yield* watching.until("a");
+
+            yield* run('touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          })
+        );
+
+        expect(events.filter((event) => event.endsWith(" a/a"))).toStrictEqual(
+          []
+        );
+      }
+    );
+
+    it("looks again at what it noted while a folder above its folder could not be passed through, at the next event after it can be", async () => {
+      const seen = await runTest(
+        Effect.gen(function* barAboveRoot() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/root`);
+
+          const { pid, until } = yield* watchWith([command], `${folder}/root`);
+
+          yield* until(ready);
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run('mkdir "$1/root/new" && chmod 644 "$1"', folder);
+
+          process.kill(pid, "SIGCONT");
+
+          yield* until("new");
+
+          yield* run('chmod 755 "$1" && touch "$1/root/other"', folder);
+
+          yield* until("other");
+
+          yield* run('touch "$1/root/new/file"', folder);
+
+          return yield* until("new/file");
+        })
+      );
+
+      expect(seen).toContain("new/file");
+    });
+
+    it("reports what is in a folder that it could not look into, once it can", async () => {
+      const files = ["b/c/x/f", "b/c/x/z/f", "b/c/y/f", "b/c/y/z/f"];
+
+      const seen = await runTest(
+        Effect.gen(function* failedScan() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/root/b`, { recursive: true });
+
+          const { pid, until } = yield* watchWith(
+            [command],
+            `${folder}/root`,
+            2
+          );
+
+          yield* until(ready);
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run(
+            `cd "$1/root" && mkdir -p b/c/x/z b/c/y/z && touch ${files.join(" ")} && chmod 644 "$1"`,
+            folder
+          );
+
+          process.kill(pid, "SIGCONT");
+
+          const before = yield* until("b/c");
+
+          yield* run('chmod 755 "$1" && touch "$1/root/other"', folder);
+
+          return [...before, ...(yield* until(...files, "other"))];
+        })
+      );
+
+      expect(seen).toStrictEqual(expect.arrayContaining(files));
     });
 
     it("follows a folder named like its folder, made while it could not read the folders above", async () => {
@@ -904,6 +1102,37 @@ describe.skipIf(!isLinux).each(runtimes)(
           again: seen.filter((path) => path === "a" || path.startsWith("a/")),
           last: seen.at(-1),
         }).toStrictEqual({ again: [], last: "end" });
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "reports the removal of an entry named like its folder while it cannot read its folder, on a file system without birth times, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* removeNamesakeWithoutBirthTimes() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir "$1/watched"', folder);
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            yield* run('chmod 311 "$1" && rmdir "$1/watched"', folder);
+
+            yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          })
+        );
+
+        expect(events).toContain("rename watched");
       }
     );
 
