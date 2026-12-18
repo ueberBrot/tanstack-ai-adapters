@@ -709,6 +709,40 @@ describe.skipIf(!isLinux).each(runtimes)(
       expect(events).toContain("rename root");
     });
 
+    it("reports the removal of an entry named like its folder that is gone before it looks at an event of its folder", async () => {
+      const events = await runTest(
+        Effect.gen(function* removeNamesakeUnseen() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/root/root`, { recursive: true });
+
+          const watching = yield* watchWith([command], `${folder}/root`);
+
+          yield* watching.until(ready);
+
+          process.kill(watching.pid, "SIGSTOP");
+
+          yield* run(
+            'cd "$1" && chmod 311 root && rmdir root/root && chmod 755 root && touch root/end',
+            folder
+          );
+
+          process.kill(watching.pid, "SIGCONT");
+
+          yield* watching.until("end");
+
+          return watching.events;
+        })
+      );
+
+      expect(events).toContain("rename root");
+    });
+
     it.skipIf(name !== "Bun")(
       "looks again at what it noted below its folder when its folder, which has an entry of its own name, can be read again, on Bun",
       async () => {
