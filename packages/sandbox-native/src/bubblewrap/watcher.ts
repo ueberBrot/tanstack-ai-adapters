@@ -1,9 +1,10 @@
 export const watcher = String.raw`
 const fs = require("node:fs");
-const { basename, join } = require("node:path");
+const { basename } = require("node:path");
 const root = process.argv[1];
 const { O_DIRECTORY, O_NOFOLLOW, O_RDONLY } = fs.constants;
 const skipped = ["EACCES", "ELOOP", "ENAMETOOLONG", "ENOENT", "ENOTDIR"];
+const keptOpen = 32;
 let isReady = false;
 const say = (...line) => {
   if (isReady) fs.writeSync(1, JSON.stringify(line) + "\n");
@@ -20,64 +21,149 @@ const unlessSkipped = (act) => {
   }
 };
 const identityOf = (stats) => [stats.dev, stats.ino, stats.birthtimeNs].join();
-const open = (at) => {
-  const fd = fs.openSync(at, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-  return { fd, identity: identityOf(fs.fstatSync(fd, { bigint: true })) };
+const identityAt = (fd) => identityOf(fs.fstatSync(fd, { bigint: true }));
+const openFolder = (at) => fs.openSync(at, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+const inFd = (fd, name = ".") => "/proc/self/fd/" + fd + "/" + name;
+const below = (path, name) => (path === "" ? name : path + "/" + name);
+const top = { folders: new Map(), hasNamesake: false, ownName: basename(root), path: "" };
+const open = new Map();
+const forget = (folder) => {
+  const fd = open.get(folder);
+  if (fd === undefined) return;
+  open.delete(folder);
+  fs.closeSync(fd);
 };
-const follow = (path, at, identity, release) => {
-  const folders = new Map();
-  let hasNamesake = false;
-  const refresh = (name) => {
-    const found = unlessSkipped(() => open(join(at, name)));
-    const known = folders.get(name);
-    if (known?.identity === found?.identity) {
-      if (found) fs.closeSync(found.fd);
+const keep = (folder, fd) => {
+  open.set(folder, fd);
+  if (open.size > keptOpen) forget(open.keys().next().value);
+};
+const touch = (folder) => {
+  const fd = open.get(folder);
+  open.delete(folder);
+  open.set(folder, fd);
+  return fd;
+};
+const isGone = () => {
+  const now = unlessSkipped(() => fs.statSync(root, { bigint: true }));
+  return !now || now.birthtimeNs === 0n || identityOf(now) !== top.identity;
+};
+const openTop = () => {
+  const fd = unlessSkipped(() => openFolder(root));
+  if (fd === undefined || identityAt(fd) !== top.identity) end("the folder is gone");
+  return fd;
+};
+const reach = (folder) => {
+  const chain = [];
+  let at = folder;
+  while (at !== top && !open.has(at)) {
+    chain.push(at);
+    at = at.parent;
+  }
+  let fd = at === top ? openTop() : touch(at);
+  for (const step of chain.reverse()) {
+    const from = fd;
+    fd = unlessSkipped(() => openFolder(inFd(from, step.name)));
+    if (step.parent === top) fs.closeSync(from);
+    if (fd === undefined) return;
+    if (identityAt(fd) !== step.identity) {
+      fs.closeSync(fd);
       return;
     }
-    known?.close();
-    folders.delete(name);
-    if (!found) return;
-    const folder = unlessSkipped(() =>
-      follow(join(path, name), "/proc/self/fd/" + found.fd, found.identity, () =>
-        fs.closeSync(found.fd)
-      )
-    );
-    if (!folder) return fs.closeSync(found.fd);
-    folders.set(name, folder);
-    folder.scan(true);
+    keep(step, fd);
+  }
+  return fd;
+};
+const within = (folder, act) => {
+  const fd = reach(folder);
+  if (fd === undefined) return;
+  try {
+    return act(fd);
+  } finally {
+    if (folder === top) fs.closeSync(fd);
+  }
+};
+const unfollow = (folder) => {
+  const left = [folder];
+  while (left.length > 0) {
+    const next = left.pop();
+    next.isClosed = true;
+    next.watcher.close();
+    forget(next);
+    for (const below of next.folders.values()) left.push(below);
+  }
+};
+const watch = (folder, fd) => {
+  folder.watcher = fs.watch(inFd(fd), (type, name) => changed(folder, type, name));
+  folder.watcher.on("error", end);
+  return folder.watcher;
+};
+const refresh = (parent, name) => {
+  const fd = within(parent, (at) => unlessSkipped(() => openFolder(inFd(at, name))));
+  const identity = fd === undefined ? undefined : identityAt(fd);
+  const known = parent.folders.get(name);
+  if (known?.identity === identity) {
+    if (fd !== undefined) fs.closeSync(fd);
+    return;
+  }
+  if (known) unfollow(known);
+  parent.folders.delete(name);
+  if (fd === undefined) return;
+  const folder = {
+    folders: new Map(),
+    hasNamesake: false,
+    identity,
+    name,
+    ownName: name,
+    parent,
+    path: below(parent.path, name),
   };
-  const scan = (isNew) => {
-    const entries = unlessSkipped(() => fs.readdirSync(at, { withFileTypes: true })) ?? [];
-    hasNamesake = entries.some(({ name }) => name === basename(at));
+  keep(folder, fd);
+  if (!unlessSkipped(() => watch(folder, fd))) return forget(folder);
+  parent.folders.set(name, folder);
+  return folder;
+};
+const scan = (start, reportsAll) => {
+  const left = [[start, reportsAll]];
+  while (left.length > 0) {
+    const [folder, isNew] = left.pop();
+    if (folder.isClosed) continue;
+    const entries =
+      within(folder, (at) =>
+        unlessSkipped(() => fs.readdirSync(inFd(at), { withFileTypes: true }))
+      ) ?? [];
+    folder.hasNamesake = entries.some(({ name }) => name === folder.ownName);
     for (const entry of entries) {
-      const isNewFolder = entry.isDirectory() && !folders.has(entry.name);
-      if (isNew || isNewFolder) say("rename", join(path, entry.name));
-      if (isNewFolder) refresh(entry.name);
+      const isNewFolder = entry.isDirectory() && !folder.folders.has(entry.name);
+      if (isNew || isNewFolder) say("rename", below(folder.path, entry.name));
+      const found = isNewFolder && refresh(folder, entry.name);
+      if (found) left.push([found, true]);
     }
-  };
-  const isGone = () =>
-    unlessSkipped(() => identityOf(fs.statSync(root, { bigint: true }))) !== identity;
-  const watcher = fs.watch(at, (type, name) => {
-    if (name === null) return scan(false);
-    if (name === basename(at)) {
-      if (path === "" && isGone()) end("the folder is gone");
-      const hadNamesake = hasNamesake;
-      scan(false);
-      if (!hadNamesake && !hasNamesake) return;
-    }
-    say(type, join(path, name));
-    refresh(name);
-  });
-  watcher.on("error", end);
-  const close = () => {
-    watcher.close();
-    release();
-    for (const folder of folders.values()) folder.close();
-  };
-  return { close, identity, scan };
+  }
+};
+const isItself = (folder, name) => {
+  if (name === ".") return true;
+  if (name !== folder.ownName) return false;
+  const hadNamesake = folder.hasNamesake;
+  scan(folder, false);
+  return !hadNamesake && !folder.hasNamesake;
+};
+const changed = (folder, type, name) => {
+  if (folder.isClosed) return;
+  if (name === null) return scan(folder, false);
+  if (isItself(folder, name)) {
+    if (folder === top && isGone()) end("the folder is gone");
+    return;
+  }
+  say(type, below(folder.path, name));
+  const found = refresh(folder, name);
+  if (found) scan(found, true);
 };
 try {
-  follow("", root, identityOf(fs.statSync(root, { bigint: true })), () => {}).scan(true);
+  const fd = openFolder(root);
+  top.identity = identityAt(fd);
+  watch(top, fd);
+  fs.closeSync(fd);
+  scan(top, true);
 } catch (error) {
   end(error);
 }
