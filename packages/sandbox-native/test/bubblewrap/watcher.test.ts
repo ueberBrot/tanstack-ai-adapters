@@ -1,13 +1,17 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterAll, describe, expect, it } from "@effect/vitest";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { createCoverageTracker, createTrace } from "vitest-spock";
+import { runSpockTrace } from "vitest-spock/node";
 
 import { watcher } from "../../src/bubblewrap/watcher.ts";
 import { isLinux } from "../platform.test-utils.ts";
@@ -661,5 +665,313 @@ describe.skipIf(!isLinux).each(runtimes)(
         expect(error).toContain("ENOSPC");
       }
     );
+  }
+);
+
+const repository = new URL("../../../..", import.meta.url).pathname;
+
+const coverage = createCoverageTracker();
+
+const places = ["Top", "Mid", "Low"] as const;
+
+type SpecPlace = (typeof places)[number];
+
+const changeKinds = [
+  "link",
+  "lock",
+  "make",
+  "remove",
+  "touch",
+  "unlock",
+] as const;
+
+type SpecChange = readonly [(typeof changeKinds)[number], SpecPlace];
+
+type Entry = "Link" | "Missing" | { readonly Dir: number };
+
+const pathOf = { Low: "root/out/out", Mid: "root/out", Top: "root" };
+
+const isFolder = (entry: Entry | undefined) =>
+  entry !== undefined && entry !== "Link" && entry !== "Missing";
+
+const below: Record<SpecPlace, readonly SpecPlace[]> = {
+  Low: [],
+  Mid: ["Low"],
+  Top: ["Mid", "Low"],
+};
+
+const changeScriptOf = ([kind, place]: SpecChange) => {
+  const path = pathOf[place];
+
+  const scripts = {
+    link: `rm -rf ${path} && ln -sT "$1/outside" ${path}`,
+    lock: `chmod 311 ${path}`,
+    make: `mkdir ${path}`,
+    remove: `rm -rf ${path}`,
+    touch: `touch ${path}`,
+    unlock: `chmod 755 ${path}`,
+  };
+
+  return `cd "$1" && ${scripts[kind]}`;
+};
+
+const watchedInodes = Effect.fnUntraced(function* inotifyWatchesOf(
+  pid: number
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const fds = yield* fs.readDirectory(`/proc/${pid}/fdinfo`);
+
+  const texts = yield* Effect.all(
+    fds.map((fd) =>
+      fs
+        .readFileString(`/proc/${pid}/fdinfo/${fd}`)
+        .pipe(Effect.orElseSucceed(() => ""))
+    )
+  );
+
+  return new Set(
+    texts.flatMap((text) =>
+      [...text.matchAll(/^inotify .* ino:(?<ino>[0-9a-f]+) /gmu)].map(
+        ({ groups }) => Number.parseInt(groups?.["ino"] ?? "", 16)
+      )
+    )
+  );
+});
+
+const inodeOf = Effect.fnUntraced(function* inodeAt(path: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const { ino } = yield* fs.stat(path);
+
+  return Number(Option.getOrThrow(ino));
+});
+
+const againstWatcherSpec = Effect.fnUntraced(function* replay(
+  command: string,
+  start: readonly ("Low" | "Mid")[],
+  changes: readonly SpecChange[]
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const folder = yield* fs.makeTempDirectoryScoped();
+
+  yield* Effect.addFinalizer(() =>
+    Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+  );
+
+  yield* run(
+    `cd "$1" && mkdir outside root ${start.map((place) => pathOf[place]).join(" ")}`,
+    folder
+  );
+
+  const entries = new Map<SpecPlace, Entry>(
+    places.map((place) => [
+      place,
+      place === "Top" || start.includes(place) ? { Dir: 0 } : "Missing",
+    ])
+  );
+
+  const made = new Map<SpecPlace, number>(places.map((place) => [place, 0]));
+
+  const readable = new Map<SpecPlace, boolean>(
+    places.map((place) => [place, true])
+  );
+
+  const watching = yield* watchWith([command], `${folder}/root`);
+
+  const outside = yield* inodeOf(`${folder}/outside`);
+
+  let syncs = 0;
+
+  const observe = Effect.fnUntraced(function* observeWatcher() {
+    syncs += 1;
+
+    const synced = yield* run(`touch "$1/root/.sync-${syncs}"`, folder).pipe(
+      Effect.andThen(watching.until(`.sync-${syncs}`)),
+      Effect.timeout("2 seconds"),
+      Effect.exit
+    );
+
+    const ended = Exit.isFailure(synced);
+
+    const watched = ended
+      ? new Set<number>()
+      : yield* watchedInodes(watching.pid);
+
+    const followed: SpecPlace[] = [];
+
+    for (const place of ["Mid", "Low"] as const) {
+      if (!ended && isFolder(entries.get(place))) {
+        const inode = yield* inodeOf(`${folder}/${pathOf[place]}`);
+
+        if (watched.has(inode)) {
+          followed.push(place);
+        }
+      }
+    }
+
+    return {
+      ended,
+      followed,
+      outside: watched.has(outside),
+      pending: [],
+    };
+  });
+
+  const files = () => ({
+    fs: places.map((place) => [place, entries.get(place)]),
+    readable: places.map((place) => [place, readable.get(place)]),
+  });
+
+  yield* watching.until(ready);
+
+  const trace = createTrace({ ...files(), ...(yield* observe()) });
+
+  for (const change of changes) {
+    const [kind, place] = change;
+
+    if (kind === "remove" || kind === "link") {
+      for (const under of below[place]) {
+        entries.set(under, "Missing");
+      }
+    }
+
+    if (kind === "make") {
+      made.set(place, (made.get(place) ?? 0) + 1);
+
+      readable.set(place, true);
+    }
+
+    const entry: Entry | undefined = {
+      link: "Link" as const,
+      lock: entries.get(place),
+      make: { Dir: made.get(place) ?? 0 },
+      remove: "Missing" as const,
+      touch: entries.get(place),
+      unlock: entries.get(place),
+    }[kind];
+
+    entries.set(place, entry ?? "Missing");
+
+    if (kind === "lock" || kind === "unlock") {
+      readable.set(place, kind === "unlock");
+    }
+
+    yield* run(changeScriptOf(change), folder);
+
+    trace.step(kind, [place], files());
+
+    trace.saw(yield* observe());
+  }
+
+  return trace;
+});
+
+const checkAgainstWatcherSpec = async (
+  model: string,
+  trace: Effect.Success<ReturnType<typeof againstWatcherSpec>>
+) => {
+  const { outcome, ...report } = await runSpockTrace(
+    {
+      model,
+      ndjson: trace.toNdjson(),
+      spec: "spec/sandbox-native-watcher.spock",
+    },
+    { rootDir: repository }
+  );
+
+  coverage.record({ ...report, outcome }, trace.lines());
+
+  return outcome;
+};
+
+describe.skipIf(!isLinux)(
+  "the watcher program against spec/sandbox-native-watcher.spock",
+  () => {
+    afterAll(() => {
+      coverage.assertCoverage({
+        requireActions: ["make", "remove", "link", "lock", "unlock", "touch"],
+      });
+    });
+
+    describe.each(
+      runtimes.map((runtime) => ({
+        ...runtime,
+        model: runtime.name === "Bun" ? "on_bun" : "watcher",
+      }))
+    )("run by $name", ({ command, model }) => {
+      it.each<{
+        readonly changes: readonly SpecChange[];
+        readonly name: string;
+        readonly start: readonly ("Low" | "Mid")[];
+      }>([
+        {
+          changes: [
+            ["lock", "Top"],
+            ["make", "Mid"],
+            ["unlock", "Top"],
+            ["touch", "Mid"],
+          ],
+          name: "follows a folder made while it could not read its root",
+          start: [],
+        },
+        {
+          changes: [
+            ["link", "Mid"],
+            ["remove", "Mid"],
+            ["make", "Mid"],
+            ["make", "Low"],
+          ],
+          name: "drops a folder swapped for a link and follows the next one",
+          start: ["Mid", "Low"],
+        },
+        {
+          changes: [
+            ["lock", "Mid"],
+            ["touch", "Low"],
+            ["unlock", "Mid"],
+            ["touch", "Top"],
+          ],
+          name: "drops a folder it cannot read with the folder in it, and follows both again",
+          start: ["Mid", "Low"],
+        },
+        {
+          changes: [
+            ["lock", "Top"],
+            ["touch", "Mid"],
+            ["unlock", "Top"],
+            ["touch", "Low"],
+          ],
+          name: "keeps a folder while it cannot reach the folder above it",
+          start: ["Mid", "Low"],
+        },
+        {
+          changes: [
+            ["make", "Low"],
+            ["remove", "Low"],
+            ["make", "Low"],
+            ["remove", "Top"],
+          ],
+          name: "follows an entry named like its folder, and ends with its root",
+          start: ["Mid"],
+        },
+        {
+          changes: [
+            ["lock", "Mid"],
+            ["make", "Low"],
+            ["unlock", "Mid"],
+            ["lock", "Low"],
+          ],
+          name: "follows a folder made in a folder it could not read",
+          start: ["Mid"],
+        },
+      ])("$name", async ({ changes, start }) => {
+        const trace = await runTest(
+          againstWatcherSpec(command, start, changes)
+        );
+
+        await expect(
+          checkAgainstWatcherSpec(model, trace)
+        ).resolves.toStrictEqual({ kind: "matches" });
+      });
+    });
   }
 );
