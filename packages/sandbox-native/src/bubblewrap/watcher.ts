@@ -83,10 +83,10 @@ const note = (folder, name, type = "rename", saying) => {
     for (const each of names.keys()) {
       if (!folder.folders.has(each)) names.delete(each);
     }
-    names.set(null, "rename");
+    names.set(null, "change");
   }
-  const key = isWhole ? null : name;
-  if (names.get(key) !== "rename") names.set(key, type);
+  if (name === null) names.set(null, "rename");
+  else if (!isWhole && names.get(name) !== "rename") names.set(name, type);
   if (saying === "all" || (saying === "folders" && says.get(folder) !== "all")) {
     says.set(folder, saying);
   }
@@ -115,17 +115,24 @@ const touch = (folder) => {
   open.set(folder, fd);
   return fd;
 };
+const orElse = (act, otherwise) => {
+  try {
+    return act();
+  } catch {
+    return otherwise;
+  }
+};
 const watches = () =>
-  (unlessSkipped(() => fs.readdirSync("/proc/self/fd")) ?? []).flatMap((fd) =>
-    unlessSkipped(() => fs.readlinkSync("/proc/self/fd/" + fd)) === "anon_inode:inotify"
-      ? (unlessSkipped(() => fs.readFileSync("/proc/self/fdinfo/" + fd, "latin1")) ?? "")
+  orElse(() => fs.readdirSync("/proc/self/fd"), []).flatMap((fd) =>
+    orElse(() => fs.readlinkSync("/proc/self/fd/" + fd)) === "anon_inode:inotify"
+      ? orElse(() => fs.readFileSync("/proc/self/fdinfo/" + fd, "latin1"), "")
           .split("\n")
           .filter((line) => line.startsWith("inotify wd:"))
           .map((line) => line.split(" mask:")[0])
       : []
   );
 const isWatched = () => top.watch !== undefined && watches().includes(top.watch);
-const checkTop = (type) => {
+const checkTop = (type, isMaybeEntry = false) => {
   const now = unlessGone(() => fs.statSync(root, { bigint: true }));
   if (now === undefined) {
     if (top.watch !== undefined && !isWatched()) end("the folder is gone");
@@ -133,7 +140,8 @@ const checkTop = (type) => {
   }
   const identity = identityOf(now);
   if (isSame(top.identity, identity, type)) return;
-  if (identity.key !== top.identity.key || !isWatched()) end("the folder is gone");
+  if (identity.key !== top.identity.key) end("the folder is gone");
+  if (top.watch === undefined ? !isMaybeEntry : !isWatched()) end("the folder is gone");
 };
 const openTop = () => {
   const fd = unlessGone(() => openFolder(root));
@@ -268,10 +276,11 @@ const recheck = (folder) => {
   if (folder.notedBelow === 0) return;
   const saying = says.get(folder);
   const names = unnote(folder) ?? new Map();
-  if (names.has(null)) {
+  const whole = names.get(null);
+  if (whole !== undefined) {
     names.delete(null);
     for (const name of folder.folders.keys()) {
-      if (!names.has(name)) names.set(name, "change");
+      if (!names.has(name)) names.set(name, whole);
     }
     const followed = new Set(folder.folders.values());
     if (!scan(folder, saying)) note(folder, null, "rename", saying);
@@ -349,7 +358,7 @@ const changed = (folder, type, name) => {
     if (kept) left.push(["recheck", kept]);
     if (folder === top && name === top.ownName) left.push(["recheck", top]);
   } else if (folder === top) {
-    checkTop(type);
+    checkTop(type, true);
   }
   drain();
 };
@@ -358,12 +367,13 @@ const retry = () => {
   const each = later.splice(0);
   setTimeout(() => {
     for (const [parent, name] of each) {
-      if (parent.isClosed) continue;
+      if (parent.isClosed || parent.folders.has(name)) continue;
       const found = refresh(parent, name, "rename")?.found;
       if (found) left.push(["scan", found, "all"]);
     }
-    drain();
     later.length = 0;
+    drain();
+    retry();
   }, afterRepeats);
 };
 try {
