@@ -55,6 +55,10 @@ writes("packages/sandbox-native/src/seatbelt/profile.ts", "sbpl", "").
 writes("packages/sandbox-native/src/bubblewrap/launch.ts", "bwrap", "").
 writes("packages/sandbox-native/src/bubblewrap/platform.ts", "bwrap", "--ro-bind").
 
+% no-kernel-link-chains: the functions that read a symbolic link, one link per system call.
+follower("packages/sandbox-native/src/workspace/links.ts#lookupFrom").
+follower("packages/sandbox-native/src/bubblewrap/walk.ts#followLink").
+
 % layers: each folder or file of src, and its layer.
 layer("packages/sandbox-native/src/net", 0).
 layer("packages/sandbox-native/src/platform", 1).
