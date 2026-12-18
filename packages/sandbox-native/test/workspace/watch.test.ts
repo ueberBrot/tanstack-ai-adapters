@@ -30,6 +30,21 @@ const repository = new URL("../../../..", import.meta.url).pathname;
 
 const coverage = createCoverageTracker();
 
+const matchedRuns: (readonly string[])[] = [];
+
+const watchesBetweenDeathAndExplain = (actions: readonly string[]) =>
+  actions.some((died, at) => {
+    const explained = actions.indexOf("explain", at);
+
+    return (
+      died === "die" &&
+      explained !== -1 &&
+      actions
+        .slice(at, explained)
+        .some((action) => action === "start" || action === "share")
+    );
+  });
+
 const folders = { c1: ".", c2: "sub", c3: "/workspace" };
 
 type Call = keyof typeof folders;
@@ -302,8 +317,12 @@ const againstSpec = async (steps: readonly Step[]) => {
 
     const trace = createTrace(await observe());
 
+    const actions: string[] = [];
+
     await inSequence(steps.length, async (at) => {
       const [action, args] = await take(steps[at] ?? "ready");
+
+      actions.push(action);
 
       trace.step(action, [...args], await observe());
     });
@@ -319,11 +338,66 @@ const againstSpec = async (steps: readonly Step[]) => {
 
     coverage.record({ ...report, outcome }, trace.lines());
 
+    if (outcome.kind === "matches") {
+      matchedRuns.push(actions);
+    }
+
     return outcome;
   } finally {
     await box.destroy();
   }
 };
+
+describe("the gate on a watch call between die and explain", () => {
+  it.each<{
+    readonly actions: readonly string[];
+    readonly counts: boolean;
+    readonly name: string;
+  }>([
+    {
+      actions: ["start", "ready", "die", "share", "explain"],
+      counts: true,
+      name: "counts a share between die and explain",
+    },
+    {
+      actions: ["start", "ready", "die", "start", "explain"],
+      counts: true,
+      name: "counts a start between die and explain",
+    },
+    {
+      actions: ["start", "ready", "die", "explain", "start"],
+      counts: false,
+      name: "does not count a start after explain",
+    },
+    {
+      actions: ["start", "ready", "die", "start", "ready"],
+      counts: false,
+      name: "does not count a start after die when no explain follows",
+    },
+    {
+      actions: ["start", "ready", "share", "explain"],
+      counts: false,
+      name: "does not count a share when no watcher died",
+    },
+    {
+      actions: [
+        "start",
+        "ready",
+        "die",
+        "explain",
+        "start",
+        "ready",
+        "die",
+        "share",
+        "explain",
+      ],
+      counts: true,
+      name: "counts a share between a later die and its explain",
+    },
+  ])("$name", ({ actions, counts }) => {
+    expect(watchesBetweenDeathAndExplain(actions)).toBe(counts);
+  });
+});
 
 describe.skipIf(!isSupported)(
   "the fs.watch calls of one sandbox against spec/sandbox-native-watch.spock",
@@ -332,6 +406,12 @@ describe.skipIf(!isSupported)(
       coverage.assertCoverage({
         requireActions: coverage.snapshot().leafActions,
       });
+
+      if (!matchedRuns.some(watchesBetweenDeathAndExplain)) {
+        throw new Error(
+          "no matched trace has a watch call between die and explain"
+        );
+      }
     });
 
     it.each<{ readonly name: string; readonly steps: readonly Step[] }>([

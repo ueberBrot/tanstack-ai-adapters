@@ -1,0 +1,232 @@
+// The attach of a channel to the shared proxy (packages/sandbox-native/src/net/sharedProxy.ts).
+//
+// `attach` opens a server for one sandbox. For a TCP server it reserves the server's port, so that
+// no channel can tunnel to the proxy itself. Then it probes the server: a handler waits for a
+// connection, and the probe connects. The handler unrefs the server, so the server does not keep
+// the user's process alive, and tells whether that worked. The probe ends when the server ends its
+// connection, or fails when it cannot connect. Then `attach` serves the channel. When the server
+// could not be unreffed, the proxy keeps the process alive, and `attach` logs a warning and serves
+// the channel anyway. The caller may interrupt `attach` at any time; an interrupt is no reason to
+// warn.
+
+// The port is reserved before the probe. False in a bug model, which reserves it once the probe
+// is done.
+const RESERVES_FIRST: Bool;
+// Every end of the probe settles what the proxy waits for. False in a bug model, which waits only
+// for the handler.
+const SETTLES_ON_EVERY_END: Bool;
+// A server that was not unreffed gives a warning. False in a bug model: the attach fails.
+const WARNS_WHEN_KEPT: Bool;
+// An interrupt during the probe logs nothing. False in a bug model.
+const SILENT_ON_INTERRUPT: Bool;
+// The caller may interrupt `attach`. False in the models that check that `attach` ends by itself.
+const INTERRUPTS: Bool;
+
+type Status =
+    | Idle
+    | Listening
+    | Probing
+    | Serving
+    | Served
+    | Failed
+    | Interrupted
+
+type Probe =
+    | Waiting
+    // The probe is connected and no handler ran yet.
+    | Connected
+    | Ended
+
+struct Attach {
+    status: Status,
+    reserved: Bool,
+    probe: Probe,
+    // What the proxy waits for: whether the server was unreffed, once something says.
+    unreffed: Option<Bool>,
+    handled: Bool,
+    warnings: 0..=1,
+}
+
+impl Attach {
+    action init() -> Attach {
+        Attach {
+            status: Idle,
+            reserved: false,
+            probe: Waiting,
+            unreffed: None,
+            handled: false,
+            warnings: 0,
+        }
+    }
+
+    fn settled(self, unreffed: Bool) -> Option<Bool> {
+        if self.unreffed == None { Some(unreffed) } else { self.unreffed }
+    }
+
+    action listen(self) -> Attach {
+        require self.status == Idle;
+        Self { ..self, status: Listening }
+    }
+
+    action reserve(self) -> Attach {
+        require !self.reserved;
+        require if RESERVES_FIRST { self.status == Listening } else { self.status == Serving };
+        Self { ..self, reserved: true }
+    }
+
+    // The handler of the probe starts to wait, and the probe connects.
+    action probe(self) -> Attach {
+        require self.status == Listening;
+        require !RESERVES_FIRST || self.reserved;
+        Self { ..self, status: Probing }
+    }
+
+    action connect(self) -> Attach {
+        require self.status == Probing && self.probe == Waiting;
+        Self { ..self, probe: Connected }
+    }
+
+    // The probe cannot connect.
+    action refused(self) -> Attach {
+        require self.status == Probing && self.probe == Waiting;
+        Self { ..self, probe: Ended, unreffed: self.settled(false) }
+    }
+
+    // The handler runs for the probe's connection and unrefs the server, or finds no server to
+    // unref.
+    action handle(self, unreffed: Bool) -> Attach {
+        require self.status == Probing && self.probe == Connected && !self.handled;
+        Self { ..self, handled: true, unreffed: self.settled(unreffed) }
+    }
+
+    // The server ends the probe's connection, after the handler or without it.
+    action end_probe(self) -> Attach {
+        require self.status == Probing && self.probe == Connected;
+        Self {
+            ..self,
+            probe: Ended,
+            unreffed: if SETTLES_ON_EVERY_END { self.settled(false) } else { self.unreffed },
+        }
+    }
+
+    action serve(self) -> Attach {
+        require self.status == Probing;
+        require let Some(unreffed) = self.unreffed;
+        if unreffed {
+            Self { ..self, status: Serving }
+        } else if WARNS_WHEN_KEPT {
+            Self { ..self, status: Serving, warnings: 1 }
+        } else {
+            Self { ..self, status: Failed }
+        }
+    }
+
+    action attached(self) -> Attach {
+        require self.status == Serving && self.reserved;
+        Self { ..self, status: Served }
+    }
+
+    action interrupt(self) -> Attach {
+        require INTERRUPTS;
+        require self.status in {Listening, Probing, Serving};
+        Self {
+            ..self,
+            status: Interrupted,
+            warnings: if self.status == Probing && !SILENT_ON_INTERRUPT { 1 } else { self.warnings },
+        }
+    }
+
+    action next(self) -> Attach {
+        any {
+            self.listen(),
+            self.reserve(),
+            self.probe(),
+            self.connect(),
+            self.refused(),
+            any unreffed in {true, false} { self.handle(unreffed) },
+            self.end_probe(),
+            self.serve(),
+            self.attached(),
+            self.interrupt(),
+        }
+    }
+
+    fn is_done(self) -> Bool {
+        self.status in {Served, Failed, Interrupted}
+    }
+
+    // The port is reserved before the probe connects to it.
+    fn reserved_before_probe(self) -> Bool {
+        self.status in {Probing, Serving, Served} ==> self.reserved
+    }
+
+    // `attach` serves the channel: with no warning when the server was unreffed, and with one when
+    // it was not.
+    fn serves_or_warns(self) -> Bool {
+        self.status != Failed
+        && (self.status == Served ==> ((self.warnings == 0) == (self.unreffed == Some(true))))
+    }
+
+    // An interrupt logs no warning of its own.
+    fn silent_on_interrupt(self, next: Attach) -> Bool {
+        (self.status != Interrupted && next.status == Interrupted) ==> next.warnings == self.warnings
+    }
+}
+
+model attach {
+    const RESERVES_FIRST = true;
+    const SETTLES_ON_EVERY_END = true;
+    const WARNS_WHEN_KEPT = true;
+    const SILENT_ON_INTERRUPT = true;
+    const INTERRUPTS = true;
+    init = Attach::init;
+    next = Attach::next;
+    invariants = [
+        Attach::reserved_before_probe,
+        Attach::serves_or_warns,
+    ];
+    step_properties = [Attach::silent_on_interrupt];
+    // Each state but a done one has a next step.
+    terminal = Attach::is_done;
+    hidden = [Attach::reserve, Attach::connect, Attach::refused, Attach::end_probe];
+}
+
+// No caller interrupts `attach`, and each state but a done one still has a next step: `attach`
+// ends by itself.
+model ends_by_itself {
+    ..attach;
+    const INTERRUPTS = false;
+}
+
+// Before "hold the port of a channel before its probe" in #39: the port is reserved only after the
+// probe, so for that moment another channel could tunnel to the new channel's server.
+model reserves_late {
+    ..attach;
+    const RESERVES_FIRST = false;
+    expect = invariant(Attach::reserved_before_probe);
+}
+
+// Before "end the probe's wait on every exit of the probe" in #39: a server that ends the probe's
+// connection before a handler runs leaves the proxy waiting, and `attach` never ends.
+model waits_for_the_handler {
+    ..attach;
+    const SETTLES_ON_EVERY_END = false;
+    const INTERRUPTS = false;
+    expect = deadlock;
+}
+
+// Before "attach a channel also when the proxy cannot unref its server" in #39: `attach` fails, and
+// so `create()` rejects, when the server was not unreffed.
+model fails_when_kept {
+    ..attach;
+    const WARNS_WHEN_KEPT = false;
+    expect = invariant(Attach::serves_or_warns);
+}
+
+// Before "let an interrupt of the probe through" in #39: an interrupt that reaches the probe is
+// logged as a warning that the probe failed.
+model warns_on_interrupt {
+    ..attach;
+    const SILENT_ON_INTERRUPT = false;
+    expect = step_property(Attach::silent_on_interrupt);
+}

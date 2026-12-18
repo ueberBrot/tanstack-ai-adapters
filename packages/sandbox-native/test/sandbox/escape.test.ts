@@ -31,12 +31,15 @@ import {
   startUpstream,
   stopWhenTestEnds,
 } from "../sandbox.test-utils.ts";
+import { mayFail } from "../shell.test-utils.ts";
 
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
 
 const privateNetwork = [10, 0, 0, 1].join(".");
 
 const cloudMetadata = [169, 254, 169, 254].join(".");
+
+const inBackground = (step: string) => `${step} > /dev/null 2>&1 &`;
 
 const curlStatus = (url: string, flags = "") =>
   `curl -s -o /dev/null -w '%{http_code}' --max-time 5 ${flags} ${quote(url)}`;
@@ -215,7 +218,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
 
     const replace = [
       'cd /; for folder in "$1" "$HOME" "$TMPDIR"; do',
-      '  rm -rf "$folder" 2>/dev/null; mv "$folder" "$folder.moved" 2>/dev/null; ln -s / "$folder" 2>/dev/null',
+      `  ${mayFail('rm -rf "$folder"')}; ${mayFail('mv "$folder" "$folder.moved"')}; ${mayFail('ln -s / "$folder"')}`,
       '  if [ -d "$folder" ] && [ ! -L "$folder" ]; then echo kept; else echo replaced; fi',
       "done",
     ].join("\n");
@@ -668,7 +671,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
 
     const execChild = await stopWhenTestEnds(
       box.process
-        .exec("sleep 300 > /dev/null 2>&1 & echo $!")
+        .exec(`${inBackground("sleep 300")} echo $!`)
         .then(async ({ stdout }) => await hostPidsOf(box, stdout))
     );
 

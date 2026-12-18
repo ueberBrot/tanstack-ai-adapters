@@ -1,0 +1,91 @@
+% A test's shell string sends stderr to /dev/null, or closes it, only in a function of the `quiet` list, and only a caller of the `quiet_caller` list uses one.
+%
+% The swapper of the destroy race in test/workspace/fileRace.test.ts died at its first line on the
+% macOS runner, and its error went to /dev/null. CI stayed green three times while the race never
+% ran. An error a test hides is an error nobody reads. A shell string of packages/*/test hides
+% stderr with `2>/dev/null`, `2>>/dev/null`, `2>|/dev/null`, `2</dev/null`, `&>/dev/null`,
+% `>&/dev/null`, `>/dev/null 2>&1`, `2>&-` or `2<&-`, also with space after the `>` or with
+% `/dev/null` in quotes, with `/dev/zero` for `/dev/null`, and with the path spelled another way:
+% `//dev/null`, `/dev/./null`, `/dev//null`, `/dev/../dev/null`. It hides it with `2>&1 | cat
+% >/dev/null` or `|& cat >/dev/null`, where a later step of the pipe sends what it reads there, and
+% with `2>&N` for a descriptor N from 3 to 9 that the same string opens on /dev/null, as in
+% `exec 3>/dev/null; cat x 2>&3`. A template may split the redirect
+% with a `${}`: a part that ends in `2>`, `&>` or `>&` before a `${}`, a part that ends in `>`
+% before a `${}` with ` 2>&1` right after it, and `>/dev/null ${x} 2>&1` count as hiding it too,
+% since the rule cannot read what the `${}` holds. Perl hides it with
+% `open STDERR, ">", "/dev/null"` or `close STDERR`. The `quiet` list in
+% .semguard/lib/allowlists.dl names each function that may, and why. A function counts by its own
+% name, the innermost one that holds the string. The list names no file: a string outside such a
+% function is checked wherever it is. Send a helper's errors to a file or a FIFO the test reads
+% instead, as the swapper now does.
+%
+% A `quiet` function hides the errors of whatever its caller hands it, so `mayFail(step)` in a
+% new test would hide that test's errors with no entry of its own. So every use of a name of the
+% `quiet` list outside its own function, called or handed on, needs a `quiet_caller` entry for its
+% caller: the innermost named function or value that holds the use, or else the test or `describe`
+% whose title the innermost function with a title is handed with. A use at the top of a file,
+% outside any of these, has the file as its caller and needs an entry for the file. An entry whose
+% title is no longer a title in its file fails at the file's first line, and
+% allowlist-entries-exist checks an entry's file and the function or value it names.
+%
+% Gaps: the rule reads one string at a time. `exec 3>/dev/null` in one string and `2>&3` in
+% another that the test joins to it pass, and so does a pipe into a program that drops what it
+% reads, such as `2>&1 | true` or `2>&1 | head -c 0`. A descriptor opened on /dev/null through a
+% `${}` passes.
+text(E, T, File, Line) :- ts:expr(E, _, string, T, File, Line).
+text(E, T, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, _, T, _).
+part(E, I, T, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, I, T, _),
+  startsWith(File, "packages/"), contains(File, "/test/").
+gap(E, I, J) :- part(E, I, _, _, _), part(E, K, _, _, _), part(E, J, _, _, _), I < K, K < J.
+next(E, I, J) :- part(E, I, _, _, _), part(E, J, _, _, _), I < J, !gap(E, I, J).
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  matchesRegex(T, "(^|[^0-9<>&])(2|&)(>[>|]?|<)\s*([\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)|&-)").
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  matchesRegex(T, ">&\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)").
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  matchesRegex(T, ">[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)[\x22']?\s+2>&1").
+hides(E, File, Line) :- part(E, I, T, File, Line), next(E, I, _),
+  matchesRegex(T, "((^|[^0-9<>&])(2|&)>[>|]?|>&)\s*[\x22']?$").
+hides(E, File, Line) :- part(E, I, T, File, Line), next(E, I, J), part(E, J, After, _, _),
+  matchesRegex(T, "(^|[^0-9<>&])1?>[>|]?\s*[\x22']?$"), matchesRegex(After, "^[\x22']?\s+2>&1").
+hides(E, File, Line) :- part(E, I, T, File, Line), part(E, J, After, _, _), I < J,
+  matchesRegex(T, ">[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)[\x22']?\s*$"), matchesRegex(After, "^\s*2>&1").
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  matchesRegex(T, "open\s*\(?\s*STDERR\b[^;]*/dev/null").
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  matchesRegex(T, "close\s*\(?\s*STDERR\b").
+null_fd("(^|[^0-9])3>[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)", "2>&3([^0-9]|$)").
+null_fd("(^|[^0-9])4>[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)", "2>&4([^0-9]|$)").
+null_fd("(^|[^0-9])5>[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)", "2>&5([^0-9]|$)").
+null_fd("(^|[^0-9])6>[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)", "2>&6([^0-9]|$)").
+null_fd("(^|[^0-9])7>[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)", "2>&7([^0-9]|$)").
+null_fd("(^|[^0-9])8>[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)", "2>&8([^0-9]|$)").
+null_fd("(^|[^0-9])9>[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)", "2>&9([^0-9]|$)").
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  null_fd(Opens, Sends), matchesRegex(T, Opens), matchesRegex(T, Sends).
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  matchesRegex(T, "(2>&1\s*\||\|&)[^;&|\n]*>[>|]?\s*[\x22']?/[/.]*dev/(\.\./dev/|[/.])*(null|zero)").
+holder(E, Symbol) :- hides(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
+inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+may_hide(E) :- holder(E, Symbol), !inner(E, Symbol), quiet(Symbol).
+use(Name, Helper, Within, File, Line) :- ts:expr(Name, Within, name, _, File, Line), ts:names(Name, Helper), quiet(Helper),
+  notStartsWith(Name, Helper).
+titled(F, Title) :- ts:expr(F, _, function, _, _, _), ts:argument(Call, I, F), I > 0, ts:argument(Call, 0, T),
+  ts:expr(T, _, string, Title, _, _).
+keyed(F, F) :- symbol(F, _, _).
+keyed(F, Title) :- titled(F, Title).
+has_key(F) :- keyed(F, _).
+scope_key(F, Key) :- keyed(F, Key).
+scope_key(F, Key) :- ts:expr(F, Up, function, _, _, _), !has_key(F), scope_key(Up, Key).
+named_in(Name, S) :- use(Name, _, _, _, _), symbol(S, Kind, _), Kind != "module", startsWith(Name, S).
+inner_named(Name, S) :- named_in(Name, S), named_in(Name, T), T != S, startsWith(T, S).
+has_named(Name) :- named_in(Name, _).
+caller(Name, Key) :- use(Name, _, Within, File, _), scope_key(Within, Key), Key != File.
+caller(Name, S) :- use(Name, _, Within, File, _), scope_key(Within, File), named_in(Name, S), !inner_named(Name, S).
+caller(Name, File) :- use(Name, _, Within, File, _), scope_key(Within, File), !has_named(Name).
+allowed(Name) :- use(Name, Helper, _, File, _), caller(Name, Key), quiet_caller(Helper, File, Key).
+title_in(File, Title) :- titled(F, Title), ts:expr(F, _, _, _, File, _).
+first_line(File, Line) :- ts:file(File), ts:node(_, "Program", Line, _, _).
+hides(E, File, Line), !may_hide(E);
+use(Name, Helper, _, File, Line), !allowed(Name);
+quiet_caller(_, File, Key), first_line(File, Line), notStartsWith(Key, "packages/"), !title_in(File, Key)

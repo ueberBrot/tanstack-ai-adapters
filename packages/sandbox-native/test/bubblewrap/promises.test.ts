@@ -3,6 +3,7 @@ import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 
 import { isLinux } from "../platform.test-utils.ts";
 import { startUpstream } from "../sandbox.test-utils.ts";
+import { mayFail } from "../shell.test-utils.ts";
 import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
 
 const names = (text: string) => text.split("\n").filter(Boolean);
@@ -26,7 +27,7 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
       [
         "for path in .envrc .github/workflows secrets; do",
         '  echo evil > $path; echo evil > $path/x; rm -rf $path; mv $path "$TMPDIR"',
-        "done 2>/dev/null",
+        mayFail("done"),
         "git status --porcelain --untracked-files=all",
         "git add -A && git diff --cached --name-only",
       ].join("\n")

@@ -11,7 +11,7 @@ import type { Launch, WatchHooks } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import { launch } from "./launch.ts";
 import { awaitStart, canStartAgain } from "./start.ts";
-import { watcher } from "./watcher.ts";
+import { keptOpen, watcher } from "./watcher.ts";
 
 const Line = Schema.fromJsonString(
   Schema.Union([Schema.Tuple([]), Schema.Tuple([Schema.String, Schema.String])])
@@ -44,6 +44,7 @@ const startWatcher = Effect.fnUntraced(function* startInBubblewrap(
       "-e",
       watcher,
       root,
+      String(keptOpen),
     ],
     surroundings: {
       cwd: "/",

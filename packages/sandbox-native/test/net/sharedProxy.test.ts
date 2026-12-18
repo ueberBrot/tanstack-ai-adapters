@@ -2,7 +2,7 @@ import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
-import { describe, expect, it } from "@effect/vitest";
+import { afterAll, describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -25,6 +25,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import type * as SocketServer from "effect/socket/SocketServer";
+import { createCoverageTracker, createTrace } from "vitest-spock";
+import type { TraceLine } from "vitest-spock";
+import { runSpockTrace } from "vitest-spock/node";
 
 import { serveConnection } from "../../src/net/connection.ts";
 import { reservedPorts } from "../../src/net/reservedPorts.ts";
@@ -941,6 +944,274 @@ describe("the probe of a channel", () => {
     expect({ interrupted: result, warnings }).toStrictEqual({
       interrupted: true,
       warnings: "",
+    });
+  });
+});
+
+const repository = new URL("../../../..", import.meta.url).pathname;
+
+const probeCoverage = createCoverageTracker();
+
+const matchedProbes: (readonly TraceLine[])[] = [];
+
+const logsWarning = (lines: readonly TraceLine[]) =>
+  lines.some(({ state }) => state?.["warnings"] === 1);
+
+const endsProbeBeforeHandler = (lines: readonly TraceLine[]) => {
+  const actions = lines.map(({ action }) => action);
+
+  const connected = actions.indexOf("connect");
+
+  const served = actions.indexOf("serve", connected);
+
+  return (
+    connected !== -1 &&
+    served !== -1 &&
+    !actions.slice(connected, served).includes("handle")
+  );
+};
+
+type Server = SocketServer.SocketServer["Service"];
+
+const traceAttach = Effect.fnUntraced(function* traceAttach(
+  changeServer: (server: Server, probing: Deferred.Deferred<boolean>) => Server,
+  interrupts: boolean
+) {
+  const probing = yield* Deferred.make<boolean>();
+
+  const seen = {
+    accepts: 0,
+    interrupting: false,
+    port: 0,
+    runs: 0,
+    warnings: 0,
+  };
+
+  const observe = (status: string) => ({
+    status,
+    reserved: reservedPorts.has(seen.port),
+    warnings: seen.warnings,
+  });
+
+  const trace = createTrace(observe("Idle"));
+
+  const logger = Logger.make(({ logLevel }) => {
+    if (logLevel === "Warn") {
+      seen.warnings += 1;
+    }
+  });
+
+  const handle = Effect.serviceOption(NodeSocket.NetSocket).pipe(
+    Effect.flatMap((netSocket) =>
+      Effect.sync(() => {
+        trace.step("handle", [Option.isSome(netSocket)], observe("Probing"));
+      })
+    )
+  );
+
+  const connect = Effect.sync(() => {
+    trace.step("connect", [], observe("Probing"));
+  });
+
+  const accepting = (server: Server) =>
+    ({
+      ...server,
+      run: <R, E, A>(
+        handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+      ) => {
+        seen.accepts += 1;
+
+        const call = seen.accepts;
+
+        return server.run((socket) =>
+          call === 1
+            ? Effect.andThen(connect, handler(socket))
+            : handler(socket)
+        );
+      },
+    }) satisfies Server;
+
+  const traced = (server: Server) =>
+    ({
+      ...server,
+      run: <R, E, A>(
+        handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+      ) => {
+        seen.runs += 1;
+
+        const call = seen.runs;
+
+        if (call === 1) {
+          trace.step("probe", [], observe("Probing"));
+        }
+
+        if (call === 2 && !seen.interrupting) {
+          trace.step("serve", [], observe("Serving"));
+        }
+
+        return server.run((socket) =>
+          call === 1 ? Effect.andThen(handle, handler(socket)) : handler(socket)
+        );
+      },
+    }) satisfies Server;
+
+  const listen: Listen = () =>
+    onLoopback.pipe(
+      Effect.map((server) => {
+        const changed = traced(changeServer(accepting(server), probing));
+
+        seen.port = portOf(changed.address);
+
+        trace.step("listen", [], observe("Listening"));
+
+        return changed;
+      })
+    );
+
+  const proxy = yield* makeSharedProxy({ listen });
+
+  const attach = proxy.attach(policyOf("127.0.0.1"), tcp);
+
+  const interruptDuringProbe = Effect.forkChild(Effect.scoped(attach)).pipe(
+    Effect.tap(() => Deferred.await(probing)),
+    Effect.tap(() =>
+      Effect.sync(() => {
+        seen.interrupting = true;
+      })
+    ),
+    Effect.tap(Fiber.interrupt),
+    Effect.tap(() =>
+      Effect.sync(() => {
+        trace.step("interrupt", [], observe("Interrupted"));
+      })
+    ),
+    Effect.asVoid
+  );
+
+  const attachToEnd = attach.pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        trace.step("attached", [], observe("Served"));
+      })
+    ),
+    Effect.asVoid
+  );
+
+  yield* (interrupts ? interruptDuringProbe : attachToEnd).pipe(
+    Effect.provide(Logger.layer([logger]))
+  );
+
+  return trace;
+});
+
+const checkAgainstProbeSpec = async (
+  trace: Effect.Success<ReturnType<typeof traceAttach>>
+) => {
+  const { outcome, ...report } = await runSpockTrace(
+    {
+      model: "attach",
+      ndjson: trace.toNdjson(),
+      spec: "spec/sandbox-native-proxy-probe.spock",
+    },
+    { rootDir: repository }
+  );
+
+  probeCoverage.record({ ...report, outcome }, trace.lines());
+
+  if (outcome.kind === "matches") {
+    matchedProbes.push(trace.lines());
+  }
+
+  return outcome;
+};
+
+describe("the attach of a channel against spec/sandbox-native-proxy-probe.spock", () => {
+  afterAll(() => {
+    probeCoverage.assertCoverage({
+      requireActions: [
+        "listen",
+        "probe",
+        "handle",
+        "serve",
+        "attached",
+        "interrupt",
+      ],
+    });
+
+    if (!matchedProbes.some(logsWarning)) {
+      throw new Error("no matched trace of an attach logs a warning");
+    }
+
+    if (!matchedProbes.some(endsProbeBeforeHandler)) {
+      throw new Error(
+        "no matched trace has a probe that the server ends before a handler runs"
+      );
+    }
+  });
+
+  it.each<{
+    readonly change: (
+      server: Server,
+      around: {
+        readonly closed: number;
+        readonly probing: Deferred.Deferred<boolean>;
+      }
+    ) => Server;
+    readonly interrupts: boolean;
+    readonly name: string;
+  }>([
+    {
+      change: Fn.identity,
+      interrupts: false,
+      name: "unrefs its server and serves it without a warning",
+    },
+    {
+      change: (server) => ({
+        ...server,
+        run: <R, E, A>(
+          handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+        ) => server.run((socket) => withoutNetSocket(handler(socket))),
+      }),
+      interrupts: false,
+      name: "serves with a warning a server it cannot unref",
+    },
+    {
+      change: (server) => ({
+        ...server,
+        run: () => server.run(answerAndEnd),
+      }),
+      interrupts: false,
+      name: "serves with a warning a server that ends the probe before a handler runs",
+    },
+    {
+      change: (server, { closed }) => ({
+        ...server,
+        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", closed),
+      }),
+      interrupts: false,
+      name: "serves with a warning a server its probe cannot connect to",
+    },
+    {
+      change: (server, { probing }) =>
+        runFirst(
+          server,
+          Deferred.succeed(probing, true).pipe(Effect.andThen(Effect.never))
+        ),
+      interrupts: true,
+      name: "warns of nothing when it is interrupted during the probe",
+    },
+  ])("$name", async ({ change, interrupts }) => {
+    const closed = await run(closedPort);
+
+    const trace = await run(
+      traceAttach(
+        (server, probing) => change(server, { closed, probing }),
+        interrupts
+      )
+    );
+
+    await expect(checkAgainstProbeSpec(trace)).resolves.toStrictEqual({
+      kind: "matches",
     });
   });
 });

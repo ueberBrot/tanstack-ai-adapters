@@ -69,3 +69,86 @@ layer("packages/sandbox-native/src/Bubblewrap.ts", 5).
 entry("packages/sandbox-native/src/Bubblewrap.ts").
 entry("packages/sandbox-native/src/Seatbelt.ts").
 entry("packages/sandbox-native/package.json").
+
+% no-hidden-stderr: the functions of packages/*/test whose shell strings may hide stderr.
+% Each one expects a step to fail, or starts a helper in the background that must not hold the
+% test's pipes. None of them is the reason a test passes.
+% Reads /proc of processes that may end between the listing and the read.
+quiet("packages/sandbox-native/test/sandbox.test-utils.ts#processesWithIdInNamespace").
+% Starts a helper outside the command's group, which must let go of the pipes of exec().
+quiet("packages/sandbox-native/test/sandbox.test-utils.ts#leaveTheGroupCommand").
+% Starts the host's listener in the background, which must let go of the pipes of exec().
+quiet("packages/sandbox-native/test/bubblewrap/linux.test-utils.ts#listener").
+% A step that the sandbox must refuse. Each caller has a `quiet_caller` entry below.
+quiet("packages/sandbox-native/test/shell.test-utils.ts#mayFail").
+% Writes that the sandbox must refuse. Each test reads the word a step echoes when it worked.
+quiet("packages/sandbox-native/test/workspace/spelling.test.ts#script").
+% A child in the background that the test stops, which must let go of the pipes of exec().
+quiet("packages/sandbox-native/test/sandbox/escape.test.ts#inBackground").
+% Builds a tree in which some paths already exist, then attacks it: most steps must fail. The test
+% compares the tree after the attack.
+quiet("packages/sandbox-native/test/bubblewrap/denied.test.ts#build").
+quiet("packages/sandbox-native/test/bubblewrap/denied.test.ts#attack").
+% The host's server in the background.
+quiet("packages/sandbox-native/test/bubblewrap/host.test.ts#inBackground").
+% Random changes to folder trees: a change to a path that an earlier one removed fails by design.
+quiet("packages/sandbox-native/test/bubblewrap/watcher.test.ts#scriptOf").
+% Fills the file system until no inode is left, so the last `touch` must fail.
+quiet("packages/sandbox-native/test/bubblewrap/watcher.test.ts#fillInodes").
+% Tells the host through a FIFO whose reader may already be gone.
+quiet("packages/sandbox-native/test/bubblewrap/bound.test.ts#hostThatHears").
+% A loop in the background that outlives the command, which must let go of the pipes of exec().
+quiet("packages/sandbox-native/test/sandbox/commandEnd.test.ts#leftover").
+
+% no-hidden-stderr: each caller that may use a function of the `quiet` list, with the file of the use
+% and the caller: a function or value by its symbol, or a test or `describe` by its title.
+% The hosts that tell the test through a FIFO; the test reads what reached the FIFO.
+quiet_caller("packages/sandbox-native/test/bubblewrap/bound.test.ts#hostThatHears", "packages/sandbox-native/test/bubblewrap/bound.test.ts", "packages/sandbox-native/test/bubblewrap/bound.test.ts#hosts").
+% Builds the tree before the attack; the test compares the tree after it.
+quiet_caller("packages/sandbox-native/test/bubblewrap/denied.test.ts#build", "packages/sandbox-native/test/bubblewrap/denied.test.ts", "packages/sandbox-native/test/bubblewrap/denied.test.ts#attackWith").
+% Starts the host's server in the background; the test reads what the server answers.
+quiet_caller("packages/sandbox-native/test/bubblewrap/host.test.ts#inBackground", "packages/sandbox-native/test/bubblewrap/host.test.ts", "packages/sandbox-native/test/bubblewrap/host.test.ts#withPublicAddresses").
+% The rows of `it.each` whose first step reads a denied path, which must fail; each row reads the stdout of the step after it.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/bubblewrap/host.test.ts", "a host process of bubblewrapSandbox()").
+% A read of the denied key, which must fail; the test reads the stdout of the steps before it.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/bubblewrap/host.test.ts", "hides a denied file from a command of root").
+% Reads of the denied key, which must fail; the test reads the stdout of `echo ran`.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/bubblewrap/host.test.ts", "shows nothing of /tmp for a folder of PATH in dir that is a link to it, as a command can make one").
+% Starts the listener in the background; the tests read what a client gets from it.
+quiet_caller("packages/sandbox-native/test/bubblewrap/linux.test-utils.ts#listener", "packages/sandbox-native/test/bubblewrap/linux.test-utils.ts", "packages/sandbox-native/test/bubblewrap/linux.test-utils.ts#listenOn").
+% Writes to denied paths, which must fail; the test reads git's output alone.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/bubblewrap/promises.test.ts", "keeps a denied path that does not exist away from the folder and from git, and leaves nothing when the command ends").
+% Random changes, some of which fail by design; the test reads the watcher's reports.
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test.ts#scriptOf", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "reports a new file in every folder, whatever happened to the folders before and after it started").
+% Fills the small file system, whose last `touch` must fail; the test reads the watcher's reports.
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "follows a folder made again with the same inode on a file system without birth times").
+% Fills the small file system, whose last `touch` must fail; the test reads how the watcher ends.
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "ends when its folder is made again with the same inode on a file system without birth times").
+% Lists processes that may end during the listing; the caller reads the ids it finds.
+quiet_caller("packages/sandbox-native/test/sandbox.test-utils.ts#processesWithIdInNamespace", "packages/sandbox-native/test/sandbox.test-utils.ts", "packages/sandbox-native/test/sandbox.test-utils.ts#hostPidsOf").
+% Starts a helper outside the command's group; the caller reads its process id.
+quiet_caller("packages/sandbox-native/test/sandbox.test-utils.ts#leaveTheGroupCommand", "packages/sandbox-native/test/sandbox.test-utils.ts", "packages/sandbox-native/test/sandbox.test-utils.ts#leaveTheGroup").
+% A loop in the background that the test watches through the file it writes.
+quiet_caller("packages/sandbox-native/test/sandbox/commandEnd.test.ts#leftover", "packages/sandbox-native/test/sandbox/commandEnd.test.ts", "packages/sandbox-native/test/sandbox/commandEnd.test.ts#beatsAfter").
+% A loop in the background that the test watches through the file it writes.
+quiet_caller("packages/sandbox-native/test/sandbox/commandEnd.test.ts#leftover", "packages/sandbox-native/test/sandbox/commandEnd.test.ts", "comes only after its processes stopped when destroy() follows spawn() at once").
+% A child in the background whose process id the test reads and then stops.
+quiet_caller("packages/sandbox-native/test/sandbox/escape.test.ts#inBackground", "packages/sandbox-native/test/sandbox/escape.test.ts", "stops a backgrounded child when the command ends, and one of spawn() on destroy").
+% Removes and replaces its own folders, which must fail; the test reads `kept` or `replaced`.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/sandbox/escape.test.ts", "cannot remove or replace its own workspace, home or temp folder, also through sandbox.fs").
+% A write that the sandbox may refuse; the caller reads `writable` or `read-only`.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "packages/sandbox-native/test/workspace/foldersAbove.test.ts#access").
+% A write that the sandbox may refuse; the tests read the word it echoes when it worked.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "packages/sandbox-native/test/workspace/foldersAbove.test.ts#writeThenSay").
+% A write to another sandbox's record, which must fail; the test reads the word it echoes when it worked.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "writes a filesystem.allowWrite folder named like a sandbox folder, but not another sandbox's folder in baseDir").
+% A folder that the sandbox may refuse to make; the test reads the word it echoes when it worked.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "denies a filesystem.denyWrite pattern in any case on a case-sensitive volume, as Seatbelt compares paths, and only in its own case on Linux").
+% Reads of denied keys, which must fail; the test reads the keys that reached stdout.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "hands out no sandbox that can read the file of a secrets.deny.files entry that leads through $name, also once a command tried to lead it elsewhere, as spec/sandbox-native-allow-write.spock says").
+% A link and a folder that the sandbox may refuse; the test reads the words that the checks after them echo.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "lets no command put a link at a missing folder that a secrets.deny.files entry enters and leaves again: macOS lets it make the folder, Linux holds the folder empty").
+% Writes that the sandbox must refuse; the caller reads the word each step echoes when it worked.
+quiet_caller("packages/sandbox-native/test/workspace/spelling.test.ts#script", "packages/sandbox-native/test/workspace/spelling.test.ts", "packages/sandbox-native/test/workspace/spelling.test.ts#outcomeOf").
+% A write to another sandbox's folder, which must fail; the test reads the words it echoes when it worked.
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/writeDeny.test.ts", "keeps the home and temp folder writable when $name of filesystem.denyWrite covers the folder of the sandboxes").
