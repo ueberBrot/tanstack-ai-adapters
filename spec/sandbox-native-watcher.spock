@@ -4,8 +4,9 @@
 // It reaches a folder step by step from the root, opening each step without following a link and
 // checking that it is still the folder it followed. It keeps a few of these descriptors open and
 // closes the oldest one beyond that. An event about an entry of a folder makes it look at that entry
-// again: it follows a new folder and the folders below it, and stops following one that is gone,
-// that it cannot read, or that is another folder now. A folder is the same folder when its device,
+// again: it follows a new folder and the folders below it, and stops following one that is gone or
+// that is another folder now. It keeps following one that it may not read or pass through, since its
+// watch still works, and notes the entry to look at it again. A folder is the same folder when its device,
 // inode and birth time are. Some file systems give no birth time; there an inode that comes back for
 // a new folder looks the same, so only a "change" event may keep the folder it had.
 //
@@ -94,6 +95,15 @@ const NOTES_BARRED: Bool;
 // A folder the program follows stays followed while it cannot be passed through. False: an event
 // about it drops it and the folders below it as soon as it is barred.
 const KEEPS_BARRED: Bool;
+// A folder the program follows stays followed while it cannot be read, and the entry is noted. False:
+// an event about it drops it and the folders below it, and only the event of the chmod that gives
+// the right back follows them again. Bun drops that event when it repeats the last event of the same
+// watch within a few milliseconds, so the folders below were never followed again.
+const KEEPS_UNREADABLE: Bool;
+// An event about an entry counts as a "rename" when the program noted one for it. False: without
+// birth times, a folder made again with the same inode while the program could not read it keeps
+// the watch of the old folder, since the event of the chmod that gives the right back is a "change".
+const NOTED_RENAME_COUNTS: Bool;
 
 type Entry =
     | Missing
@@ -191,7 +201,9 @@ impl Watcher {
     // and pass through. Nothing changes in a folder that cannot be passed through, and the program
     // cannot watch it until it can.
     fn reachable(self, p: Place) -> Bool {
-        self.current(p) != None && self.readable[p] && self.passable[p]
+        self.current(p) != None
+        && self.readable[p]
+        && self.passable[p]
         && (p == Top || self.reachable(parent(p)))
     }
 
@@ -202,7 +214,8 @@ impl Watcher {
 
     // A command can remove the place with what is in it: it may pass through each of those folders.
     fn removable(self, p: Place) -> Bool {
-        self.walkable(p) && all q in ({p} | under(p)) {
+        self.walkable(p)
+        && all q in ({p} | under(p)) {
             self.current(q) == None || self.passable[q]
         }
     }
@@ -343,6 +356,13 @@ impl Watcher {
         }
     }
 
+    // The program opens the entry p from the folder above it, and the system refuses: it may not pass
+    // through the folder above (chmod 644), or it may not read the folder at p (chmod 311 or 000).
+    fn refuses(self, up: Place, p: Place) -> Bool {
+        (NOTES_BARRED && !self.passable[up])
+        || (KEEPS_UNREADABLE && self.passable[up] && self.current(p) != None && !self.readable[p])
+    }
+
     fn noted_below(self, p: Place) -> Bool {
         exists q in ({p} | under(p)) {
             self.skipped[q] != None
@@ -408,10 +428,15 @@ impl Watcher {
                 } else {
                     s.settle(p, None, kind, rechecks, depth)
                 },
-                Some(f) => if NOTES_BARRED && Some(f) == s.current(up) && !s.passable[up] {
+                Some(f) => if Some(f) == s.current(up) && s.refuses(up, p) {
                     (s.note(up, kind), false)
                 } else {
-                    s.settle(p, s.open_in(f, p), kind, rechecks, depth)
+                    let noted = if NOTED_RENAME_COUNTS && s.skipped[up] == Some(Rename) {
+                        Rename
+                    } else {
+                        kind
+                    };
+                    s.settle(p, s.open_in(f, p), noted, rechecks, depth)
                 },
             }
         }
@@ -701,18 +726,16 @@ impl Watcher {
         self.ended ==> self.fs[Top] == Missing
     }
 
-    // A folder is never dropped only because its parent could not be reached: it is dropped when
-    // it is gone or another folder, when it cannot be read, or with the folder above it. One that
-    // cannot be passed through may be dropped only without birth times, where an event of the
-    // wrong kind cannot prove it is the same folder.
+    // A folder is never dropped only because its parent could not be reached, or because it
+    // cannot be read: it is dropped when it is gone or another folder, or with the folder above it.
+    // One that cannot be passed through may be dropped only without birth times, where an event of
+    // the wrong kind cannot prove it is the same folder.
     fn keeps_what_it_cannot_reach(self, next: Watcher) -> Bool {
         next.ended
         || all p in {Mid, Low, Bot} {
             (self.watched[p] != None && next.watched[p] == None)
             ==> (
-                self.watched[p] != next.current(p)
-                || !next.readable[p]
-                || (!next.passable[p] && !BIRTH)
+                self.watched[p] != next.current(p) || (!next.passable[p] && !BIRTH)
                 || next.watched[parent(p)] == None
             )
         }
@@ -742,6 +765,8 @@ model watcher {
     const NOTES_UNREAD = true;
     const NOTES_BARRED = true;
     const KEEPS_BARRED = true;
+    const KEEPS_UNREADABLE = true;
+    const NOTED_RENAME_COUNTS = true;
     init = Watcher::init;
     next = Watcher::next;
     invariants = [
@@ -931,4 +956,26 @@ model drops_barred {
     expect = step_property(Watcher::keeps_what_it_cannot_reach);
     invariants = [];
     step_properties = [Watcher::keeps_what_it_cannot_reach];
+}
+
+// An event about a folder that cannot be read drops the folder and the folders below it. The
+// program follows them again at the event of the chmod that gives the right back, which Bun may
+// drop, so only the step property sees it here. The Bun flake of "keeps following a folder when a
+// folder above cannot be read for a moment" came from it.
+model drops_unreadable {
+    ..watcher;
+    const KEEPS_UNREADABLE = false;
+    expect = step_property(Watcher::keeps_what_it_cannot_reach);
+    invariants = [];
+    step_properties = [Watcher::keeps_what_it_cannot_reach];
+}
+
+// Without birth times, a folder made again with the same inode and locked before the program looks
+// keeps the dead watch of the old folder: the "change" of the unlock cannot tell them apart.
+model unlock_keeps_old_folder {
+    ..without_birth_times;
+    const NOTED_RENAME_COUNTS = false;
+    expect = invariant(Watcher::follows_what_it_can_reach);
+    invariants = [Watcher::follows_what_it_can_reach];
+    step_properties = [];
 }

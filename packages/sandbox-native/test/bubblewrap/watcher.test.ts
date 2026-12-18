@@ -1865,7 +1865,7 @@ describe.skipIf(!isLinux)(
             ["unlock", "Mid"],
             ["touch", "Top"],
           ],
-          name: "drops a folder it cannot read with the folder in it, and follows both again",
+          name: "keeps a folder it cannot read with the folder in it, and goes on once it can be read",
           start: ["Mid", "Low"],
         },
         {
