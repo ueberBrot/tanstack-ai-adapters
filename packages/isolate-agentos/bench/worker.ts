@@ -190,7 +190,11 @@ const benchmark = Effect.gen(function* measureDriver() {
 
   const memoryBefore = yield* readMemory;
 
-  const [loaded, driver] = yield* Effect.timed(Effect.promise(drivers[name]));
+  const [loaded, { driver }] = yield* Effect.timed(
+    Effect.acquireRelease(Effect.promise(drivers[name]), ({ release }) =>
+      Effect.promise(release)
+    )
+  );
 
   const run = runIn(driver);
   const first = yield* millisecondsOf(run(small));
@@ -231,6 +235,6 @@ const benchmark = Effect.gen(function* measureDriver() {
   );
 });
 
-await Effect.runPromise(benchmark.pipe(Effect.provide(NodeStdio.layer)));
-
-process.exit();
+await Effect.runPromise(
+  benchmark.pipe(Effect.scoped, Effect.provide(NodeStdio.layer))
+);

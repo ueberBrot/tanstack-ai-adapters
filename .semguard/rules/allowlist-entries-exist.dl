@@ -19,6 +19,5 @@ named(Symbol, needs) :- needs(_, Symbol).
 named(Symbol, writes) :- writes(Symbol, _, _).
 named(Symbol, layer) :- layer(Symbol, _).
 named(Symbol, entry) :- entry(Symbol), endsWith(Symbol, ".ts").
-named(Symbol, script) :- script(Symbol).
 exists(Symbol) :- symbol(Symbol, _, _).
 named(Symbol, List), !exists(Symbol)

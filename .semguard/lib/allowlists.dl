@@ -70,11 +70,6 @@ entry("packages/sandbox-native/src/Bubblewrap.ts").
 entry("packages/sandbox-native/src/Seatbelt.ts").
 entry("packages/sandbox-native/package.json").
 
-% no-process-exit-in-library: the files that are programs of their own and may end their process.
-% bench/run.ts starts the benchmark's worker and waits for it to end. The worker ends its process
-% once it has written its results, whatever a driver still holds open.
-script("packages/isolate-agentos/bench/worker.ts").
-
 % no-hidden-stderr: the functions of packages/*/test whose shell strings may hide stderr.
 % Each one expects a step to fail, or starts a helper in the background that must not hold the
 % test's pipes. None of them is the reason a test passes.
