@@ -1,3 +1,4 @@
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -18,6 +19,8 @@ const Line = Schema.fromJsonString(
 );
 
 const decodeLine = Schema.decodeUnknownResult(Line);
+
+const Events = Data.taggedEnum<FileSystem.WatchEvent>();
 
 const startWatcher = Effect.fnUntraced(function* startInBubblewrap(
   root: string,
@@ -97,10 +100,9 @@ export const watchFolder = Effect.fnUntraced(function* watchInBubblewrap(
           return Result.failVoid;
         }
 
-        return Result.succeed<FileSystem.WatchEvent>({
-          _tag: type === "change" ? "Update" : "Create",
-          path,
-        });
+        return Result.succeed(
+          type === "change" ? Events.Update({ path }) : Events.Create({ path })
+        );
       })
     ),
     Stream.concat(Stream.fromEffect(Effect.andThen(onEnd, ended)))

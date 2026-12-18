@@ -3,6 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as CommandLine from "effect/process/CommandLine";
 import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
@@ -20,6 +21,11 @@ export const bwrap = "/usr/bin/bwrap";
 const systemFolders = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64"];
 
 type Places = Effect.Success<ReturnType<typeof placesOf>>;
+
+const isBound = Predicate.or(
+  Predicate.isTagged("Read"),
+  Predicate.isTagged("Write")
+);
 
 const permsOf = ({ keep }: { readonly keep: boolean }) =>
   keep ? [] : ["--perms", coverMode];
@@ -94,9 +100,7 @@ const wordsOf = (words: readonly string[]) =>
   );
 
 const guardOf = Effect.fnUntraced(function* guardMounts(places: Places) {
-  const bound = places
-    .filter(([, { _tag }]) => _tag === "Read" || _tag === "Write")
-    .map(([at]) => at);
+  const bound = places.filter(([, place]) => isBound(place)).map(([at]) => at);
 
   if (bound.length === 0) {
     return "";
