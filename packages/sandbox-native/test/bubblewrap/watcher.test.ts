@@ -448,6 +448,29 @@ describe.skipIf(!isLinux).each(runtimes)(
       expect(seen).toContain("end");
     });
 
+    it("follows a folder made while it could not read its own folder", async () => {
+      const seen = await runTest(
+        Effect.gen(function* makeInClosedRoot() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          const { until } = yield* watchWith([command], folder);
+
+          yield* until(ready);
+
+          yield* run('chmod 311 "$1" && mkdir "$1/new"', folder);
+
+          yield* until("new");
+
+          yield* run('chmod 755 "$1" && touch "$1/new/file"', folder);
+
+          return yield* until("new/file");
+        })
+      );
+
+      expect(seen).toContain("new/file");
+    });
+
     it.each([
       { blocked: '"$1"', name: "its own folder" },
       { blocked: '"$1/a"', name: "a folder above" },
