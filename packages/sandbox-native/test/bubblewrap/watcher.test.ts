@@ -238,6 +238,65 @@ describe.skipIf(!isLinux).each(runtimes)(
       );
     });
 
+    it("follows more folders than it may open files at once", async () => {
+      const seen = await runTest(
+        Effect.gen(function* manyFolders() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* run(
+            'cd "$1" && for i in $(seq 256); do mkdir "f$i"; done',
+            folder
+          );
+
+          const { until } = yield* watchWith(
+            ["/bin/sh", "-c", 'ulimit -n 128 && exec "$0" "$@"', command],
+            folder
+          );
+
+          yield* until(ready);
+
+          yield* run('touch "$1/f1/file" "$1/f256/file"', folder);
+
+          return yield* until("f1/file", "f256/file");
+        })
+      );
+
+      expect(seen).toContain("f256/file");
+    });
+
+    it("follows a new folder 5000 levels deep", async () => {
+      const depth = 5000;
+
+      const seen = await runTest(
+        Effect.gen(function* deepFolders() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('rm -rf "$1/d"', folder))
+          );
+
+          const { until } = yield* watchWith([command], folder);
+
+          yield* until(ready);
+
+          yield* run(
+            `cd "$1" && perl -e 'for (1..${depth}) { mkdir "d" or die $!; chdir "d" or die $! } open my $file, ">", "file" or die $!'`,
+            folder
+          );
+
+          yield* until(`${"d/".repeat(depth)}file`);
+
+          yield* run('touch "$1/end"', folder);
+
+          return yield* until("end");
+        })
+      );
+
+      expect(seen).toContain("end");
+    });
+
     it("reports a file in a folder that it could not look at when the folder appeared", async () => {
       const seen = await runTest(
         Effect.gen(function* appearInClosedFolder() {
