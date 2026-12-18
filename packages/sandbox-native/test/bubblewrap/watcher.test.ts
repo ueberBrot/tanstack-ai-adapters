@@ -1710,24 +1710,38 @@ describe.skipIf(!isLinux).each(runtimes)(
 
         const seen = await runTest(
           Effect.gen(function* lockBelowRetried() {
+            const fs = yield* FileSystem.FileSystem;
             const folder = yield* withoutBirthTimes;
 
             yield* Effect.addFinalizer(() =>
               Effect.ignore(run('chmod -R u+rwx "$1"', folder))
             );
 
-            const { until } = yield* watchWith([command], folder);
+            const { pid, until } = yield* watchWith([command], folder);
 
             yield* until(ready);
 
-            yield* run(
-              [
-                'cd "$1" && perl -MTime::HiRes=time,usleep -e',
-                `'my $at = 0; for my $x (@ARGV) { mkdir $x, 0 or die $!; my $until = time + 0.0002 * ($at++ % 6 + 1); 1 while time < $until; chmod 0755, $x or die $!; mkdir "$x/y" or die $!; $until = time + 0.002; 1 while time < $until; chmod 0311, "$x/y" or die $!; usleep 20000 }'`,
-                folders.join(" "),
-              ].join(" "),
-              folder
-            );
+            for (const at of folders) {
+              yield* fs.makeDirectory(`${folder}/${at}`, { mode: 0 });
+
+              yield* until(at);
+
+              yield* fs.chmod(`${folder}/${at}`, 0o700);
+
+              yield* fs.makeDirectory(`${folder}/${at}/y`);
+
+              yield* until(`${at}/y`);
+
+              yield* fs.writeFileString(`${folder}/${at}/y/mark`, "");
+
+              yield* until(`${at}/y/mark`);
+
+              process.kill(pid, "SIGSTOP");
+
+              yield* fs.chmod(`${folder}/${at}/y`, 0o300);
+
+              process.kill(pid, "SIGCONT");
+            }
 
             yield* run(
               ['cd "$1" && touch', ...folders.map((at) => `${at}/y/file`)].join(
