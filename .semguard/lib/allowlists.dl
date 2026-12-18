@@ -134,6 +134,10 @@ quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fill
 quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "follows a folder made again with the same inode while it lost the events of the folder above and could not read it, on a file system without birth times, on Bun").
 % Fills the small file system, whose last `touch` must fail; the test reads how the watcher ends.
 quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "ends when its folder is made again with the same inode on a file system without birth times").
+% Fills the small file system, whose last `touch` must fail; the test reads how the watcher ends.
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "ends when its folder is made again with the same inode and cannot be read, without its list of watches, on a file system without birth times, on Bun").
+% Fills the small file system, whose last `touch` must fail; the test reads how the watcher ends.
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "ends when its folder with an entry of its own name is made again with the same inode, on a file system without birth times, on Bun").
 % Lists processes that may end during the listing; the caller reads the ids it finds.
 quiet_caller("packages/sandbox-native/test/sandbox.test-utils.ts#processesWithIdInNamespace", "packages/sandbox-native/test/sandbox.test-utils.ts", "packages/sandbox-native/test/sandbox.test-utils.ts#hostPidsOf").
 % Starts a helper outside the command's group; the caller reads its process id.

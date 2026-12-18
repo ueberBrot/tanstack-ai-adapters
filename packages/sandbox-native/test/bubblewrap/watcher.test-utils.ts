@@ -154,12 +154,13 @@ export const runTest = async <A, E>(
     program.pipe(Effect.scoped, Effect.provide(hostWithCommands))
   );
 
-const hideWatchList = (code: string, log: string) =>
+const hideWatchList = (code: string, log: string, passing: number) =>
   [
     'const fs = require("node:fs");',
     "const read = fs.readFileSync;",
+    `let passing = ${passing};`,
     "fs.readFileSync = (path, ...rest) => {",
-    '  if (String(path).startsWith("/proc/self/fdinfo/")) {',
+    '  if (String(path).startsWith("/proc/self/fdinfo/") && passing-- <= 0) {',
     `    fs.appendFileSync(${JSON.stringify(log)}, "refused\\n");`,
     `    throw Object.assign(new Error("refused"), { code: ${JSON.stringify(code)} });`,
     "  }",
@@ -171,14 +172,15 @@ export const watchWithoutWatchList = Effect.fnUntraced(
   function* startWithoutWatchList(
     command: string,
     folder: string,
-    code: string
+    code: string,
+    passing: number
   ) {
     const fs = yield* FileSystem.FileSystem;
     const aside = yield* fs.makeTempDirectoryScoped();
 
     yield* fs.writeFileString(
       `${aside}/hide.cjs`,
-      hideWatchList(code, `${aside}/refused`)
+      hideWatchList(code, `${aside}/refused`, passing)
     );
 
     const watching = yield* watchWith(
