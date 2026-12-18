@@ -15,11 +15,13 @@ const isOwnAddress = (address: NetAddress.IpAddress) =>
     Effect.flatMap(({ reader }) => reader),
     Effect.scoped,
     Effect.as(true),
-    Effect.catchIf(
-      ({ reason }) =>
-        reason._tag === "DatagramSocketOpenError" &&
-        reason.kind === "AddressNotAvailable",
-      () => Effect.succeed(false)
+    Effect.catchReason(
+      "DatagramSocketError",
+      "DatagramSocketOpenError",
+      (reason, error) =>
+        reason.kind === "AddressNotAvailable"
+          ? Effect.succeed(false)
+          : Effect.fail(error)
     ),
     Effect.mapError(({ reason }) =>
       "cause" in reason ? String(reason.cause) : reason._tag

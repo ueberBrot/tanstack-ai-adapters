@@ -11,6 +11,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Record from "effect/Record";
 import * as Scope from "effect/Scope";
 
+import type { Blocked } from "../net/blocked.ts";
 import { withModelHosts } from "../net/modelHosts.ts";
 import { relayPort } from "../net/reservedPorts.ts";
 import type { SharedProxy } from "../net/sharedProxy.ts";
@@ -265,6 +266,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
   const placed = yield* Deferred.make<string>();
 
+  const onBlocked = (blocked: Blocked) =>
+    Deferred.await(placed).pipe(
+      Effect.flatMap((id) => callOnBlocked(options.onBlocked, id, blocked))
+    );
+
   return yield* Effect.gen(function* attachThenBuild() {
     const platform = yield* Platform;
 
@@ -285,12 +291,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
             {
               allow: withModelHosts(options.policy.allow, access.adapter),
               bridgePorts: openBridgePorts,
-              onBlocked: (blocked) =>
-                Deferred.await(placed).pipe(
-                  Effect.flatMap((id) =>
-                    callOnBlocked(options.onBlocked, id, blocked)
-                  )
-                ),
+              onBlocked,
             },
             yield* platform.listener
           )

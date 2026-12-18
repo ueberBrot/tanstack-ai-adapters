@@ -958,7 +958,6 @@ impl State {
         }
     }
 
-    // A second destroy() changes nothing.
     fn second_destroy_changes_nothing(self, next: State) -> Bool {
         all b: Box {
             (self.destroys[b] == 1 && next.destroys[b] == 2)
