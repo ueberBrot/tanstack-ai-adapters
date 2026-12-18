@@ -16,12 +16,16 @@ import * as Stream from "effect/Stream";
 
 import { parseHostPattern } from "../../src/net/policy.ts";
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
+import type { SharedProxyOptions } from "../../src/net/sharedProxy.ts";
 import { copyAll, untilClosed } from "../../src/net/stream.ts";
 import type { BytePull } from "../../src/net/stream.ts";
 
-export const proxyInScope = Layer.build(SharedProxy.layer).pipe(
-  Effect.map((services) => Context.get(services, SharedProxy))
-);
+export const proxyOf = (options: SharedProxyOptions) =>
+  Layer.build(SharedProxy.layerWith(options)).pipe(
+    Effect.map((services) => Context.get(services, SharedProxy))
+  );
+
+export const proxyInScope = proxyOf({});
 
 export const policyOf = (...entries: string[]) => ({
   allow: entries.map((entry) => Result.getOrThrow(parseHostPattern(entry))),

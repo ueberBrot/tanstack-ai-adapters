@@ -7,12 +7,13 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 
-import { Listeners, makeSharedProxy } from "../../src/net/sharedProxy.ts";
+import { Listeners } from "../../src/net/sharedProxy.ts";
 import {
   connectRequest,
   echoServer,
   openClient,
   policyOf,
+  proxyOf,
 } from "./sharedProxy.test-utils.ts";
 
 const openSockets = () =>
@@ -33,7 +34,7 @@ describe("connection attempts, alone in this file because it counts every socket
       Effect.gen(function* retryAfterTimeout() {
         const echo = yield* echoServer;
 
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           limits: { connectTimeout: "200 millis" },
           resolver: Effect.succeed(
             Result.getOrThrow(

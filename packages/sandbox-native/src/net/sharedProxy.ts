@@ -242,8 +242,8 @@ const attachChannel = Effect.fnUntraced(function* attach(
   return { address };
 });
 
-export const makeSharedProxy = Effect.fnUntraced(function* startProxy(
-  options: SharedProxyOptions = {}
+const makeSharedProxy = Effect.fnUntraced(function* startProxy(
+  options: SharedProxyOptions
 ) {
   const state: ProxyState = {
     keptOpen: yield* Ref.make<readonly Scope.Closeable[]>([]),
