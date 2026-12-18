@@ -54,14 +54,16 @@ const below = (path, name) => (path === "" ? name : path + "/" + name);
 const top = {
   folders: new Map(),
   hasNamesake: false,
+  isUnreached: false,
   notedBelow: 0,
   ownName: basename(root),
   path: "",
 };
 const open = new Map();
 const noted = new Map();
+const unread = new Set();
 const left = [];
-const note = (folder, name, type = "rename") => {
+const note = (folder, name, type = "rename", isUnread = false) => {
   let names = noted.get(folder);
   if (names === undefined) {
     names = new Map();
@@ -77,11 +79,13 @@ const note = (folder, name, type = "rename") => {
   }
   const key = isWhole ? null : name;
   if (names.get(key) !== "rename") names.set(key, type);
+  if (isUnread) unread.add(folder);
 };
 const unnote = (folder) => {
   const names = noted.get(folder);
   if (names === undefined) return;
   noted.delete(folder);
+  unread.delete(folder);
   for (let at = folder; at !== undefined; at = at.parent) at.notedBelow -= 1;
   return names;
 };
@@ -107,8 +111,16 @@ const checkTop = (type) => {
 };
 const openTop = () => {
   const fd = unlessGone(() => openFolder(root));
-  if (fd === undefined || identityAt(fd).key === top.identity.key) return fd;
-  end("the folder is gone");
+  if (fd === undefined) {
+    top.isUnreached = true;
+    return;
+  }
+  if (identityAt(fd).key !== top.identity.key) end("the folder is gone");
+  if (top.isUnreached) {
+    top.isUnreached = false;
+    left.push(["recheck", top]);
+  }
+  return fd;
 };
 const reach = (folder) => {
   const chain = [];
@@ -194,7 +206,11 @@ const refresh = (parent, name, type) => {
     path: below(parent.path, name),
   };
   keep(folder, fd);
-  if (!unlessSkipped(() => watch(folder, fd))) return forget(folder);
+  if (!unlessSkipped(() => watch(folder, fd))) {
+    forget(folder);
+    top.isUnreached = true;
+    return note(parent, name, type);
+  }
   parent.folders.set(name, folder);
   return { found: folder };
 };
@@ -214,12 +230,13 @@ const scan = (folder, isNew) => {
 };
 const recheck = (folder) => {
   if (folder.notedBelow === 0) return;
+  const isUnread = unread.has(folder);
   const names = unnote(folder) ?? new Map();
   const whole = names.get(null);
   if (whole !== undefined) {
     names.delete(null);
     for (const name of folder.folders.keys()) names.set(name, whole);
-    if (!scan(folder, true)) note(folder, null, whole);
+    if (!scan(folder, isUnread)) note(folder, null, whole, isUnread);
   }
   for (const [name, type] of names) {
     const found = refresh(folder, name, type)?.found;
@@ -234,34 +251,53 @@ const drain = () => {
     const [task, folder, isNew] = left.pop();
     if (folder.isClosed) continue;
     if (task === "recheck") recheck(folder);
-    else if (!scan(folder, isNew)) note(folder, null);
+    else if (!scan(folder, isNew)) note(folder, null, "rename", true);
   }
 };
-const isItself = (folder, name, type) => {
-  if (name === ".") return true;
-  if (!isBun || name !== folder.ownName) return false;
+const hasOwnEntry = (folder) => {
+  try {
+    if (folder === top) {
+      fs.lstatSync(below(root, top.ownName));
+      return true;
+    }
+    const path = below(folder.name, folder.ownName);
+    return within(folder.parent, (at) => fs.lstatSync(inFd(at, path)) !== undefined);
+  } catch (error) {
+    if (gone.includes(error.code)) return false;
+    skip(error);
+  }
+};
+const kindOf = (folder, name, type) => {
+  if (name === null) return "unnamed";
+  if (name === ".") return "itself";
+  if (!isBun || name !== folder.ownName) return "entry";
   const hadNamesake = folder.hasNamesake;
   isRefused = false;
-  if (!scan(folder, false)) {
-    if (isRefused) say(type, below(folder.path, name));
-    note(folder, name, type);
-    return true;
+  if (scan(folder, false)) {
+    return hadNamesake || folder.hasNamesake ? "entry" : "itself";
   }
-  return !hadNamesake && !folder.hasNamesake;
+  if (hadNamesake || (isRefused && hasOwnEntry(folder) !== false)) {
+    say(type, below(folder.path, name));
+  }
+  note(folder, name, type);
+  return hadNamesake ? "noted" : "itself";
 };
 const changed = (folder, type, name) => {
   if (folder.isClosed) return;
-  if (name === null) {
+  if (top.isUnreached) within(top, () => undefined);
+  const kind = kindOf(folder, name, type);
+  if (kind === "unnamed") {
     left.push(["scan", folder, false]);
-  } else if (isItself(folder, name, type)) {
+  } else if (kind === "itself") {
     if (folder !== top) return drain();
     checkTop(type);
     left.push(["recheck", top]);
-  } else {
+  } else if (kind === "entry") {
     say(type, below(folder.path, name));
     const { found, kept } = refresh(folder, name, type) ?? {};
     if (found) left.push(["scan", found, true]);
     if (kept) left.push(["recheck", kept]);
+    if (folder === top && name === top.ownName) left.push(["recheck", top]);
   }
   drain();
 };
