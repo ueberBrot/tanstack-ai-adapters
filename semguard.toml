@@ -30,13 +30,17 @@ packs = [
 # service from its Layer. `make*` names only a service's constructor that its own module hands to
 # `Layer.effect`; a function that builds a value or a folder for its caller is `create*`.
 # No library ends its process, and a test skips only through `skipIf` on what the machine has.
-# A Spock function or action nests at most four branches or quantifiers deep.
+# A Spock function or action nests at most four branches or quantifiers deep, and a folder or a
+# spec file holds at most 15 entries or models. structure/large-types stays a warning: it counts a
+# Spock state machine's actions as members, and splitting a machine drops the interleavings the
+# model checker proves.
 deny = [
   "anti-slop/no-manual-effect-error-tag",
   "anti-slop/no-manual-tag-comparison",
   "anti-slop/no-manual-tagged-construction",
   "anti-slop/no-service-constructor-imports",
   "spock/deep-nesting",
+  "structure/wide-modules",
   "typescript/comment-ai-vocabulary",
   "typescript/comment-banner",
   "typescript/comment-change-narration",
