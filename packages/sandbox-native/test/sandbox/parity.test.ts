@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Record from "effect/Record";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import { signalNumbers } from "../../src/platform/exitStatus.ts";
@@ -131,9 +132,17 @@ const registryReachable =
     )
   ));
 
-const pnpmOnPath = registryReachable && (await isOnPathInSandbox("pnpm"));
+const onPathInSandbox = async (tool: string) =>
+  registryReachable
+    ? await isOnPathInSandbox(tool).then(Result.succeed).catch(Result.fail)
+    : Result.succeed(false);
 
-const bunOnPath = registryReachable && (await isOnPathInSandbox("bun"));
+const isMissing = <E>(onPath: Result.Result<boolean, E>) =>
+  Result.isSuccess(onPath) && !onPath.success;
+
+const pnpmOnPath = await onPathInSandbox("pnpm");
+
+const bunOnPath = await onPathInSandbox("bun");
 
 const probeManifest = JSON.stringify({
   dependencies: { "is-number": "7.0.0" },
@@ -196,18 +205,22 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     })
   );
 
-  it.live.skipIf(!registryReachable || !pnpmOnPath)(
+  it.live.skipIf(!registryReachable || isMissing(pnpmOnPath))(
     "installs a dependency with pnpm install when the allow-list has the registry",
     Effect.fnUntraced(function* installsWithPnpm() {
+      yield* Effect.fromResult(pnpmOnPath);
+
       expect(yield* Effect.promise(async () => await installWith("pnpm"))).toBe(
         "7.0.0\n"
       );
     })
   );
 
-  it.live.skipIf(!registryReachable || !bunOnPath)(
+  it.live.skipIf(!registryReachable || isMissing(bunOnPath))(
     "installs a dependency with bun install when the allow-list has the registry",
     Effect.fnUntraced(function* installsWithBun() {
+      yield* Effect.fromResult(bunOnPath);
+
       expect(yield* Effect.promise(async () => await installWith("bun"))).toBe(
         "7.0.0\n"
       );
