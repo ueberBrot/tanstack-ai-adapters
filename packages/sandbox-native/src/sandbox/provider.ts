@@ -23,8 +23,7 @@ import { startRuntime } from "./runtime.ts";
 import type { PlatformLayer, Runtime } from "./runtime.ts";
 import {
   isResumable,
-  openSandbox,
-  Places,
+  newSandbox,
   removeSandbox,
   resumeSandbox,
 } from "./sandbox.ts";
@@ -51,17 +50,15 @@ const createSandbox = (
   base: BaseFolder,
   input: SandboxCreateInput
 ) =>
-  openSandbox(
+  newSandbox(
     config,
-    Places.New({
-      access: {
-        adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
-        network: !isDenied(provider, input.policy, "network"),
-        workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
-        writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
-      },
-      base,
-    })
+    {
+      adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
+      network: !isDenied(provider, input.policy, "network"),
+      workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
+      writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
+    },
+    base
   );
 
 interface Live {

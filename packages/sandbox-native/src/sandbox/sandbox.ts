@@ -183,7 +183,7 @@ type Place =
       readonly record: SandboxRecord;
     };
 
-export const Places = Data.taggedEnum<Place>();
+const Places = Data.taggedEnum<Place>();
 
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit)
@@ -256,7 +256,7 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
   return { ...prepared, record, root };
 });
 
-export const openSandbox = Effect.fnUntraced(function* openSandbox(
+const openSandbox = Effect.fnUntraced(function* openSandbox(
   options: SandboxConfig,
   place: Place
 ) {
@@ -437,6 +437,12 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
 });
 
 export type Sandbox = Effect.Success<ReturnType<typeof openSandbox>>;
+
+export const newSandbox = (
+  options: SandboxConfig,
+  access: SandboxAccess,
+  base: BaseFolder
+) => openSandbox(options, Places.New({ access, base }));
 
 export const resumeSandbox = Effect.fnUntraced(function* resume(
   options: SandboxConfig,

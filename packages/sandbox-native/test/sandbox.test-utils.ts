@@ -36,7 +36,7 @@ import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
 import type { NativeSandboxOptions } from "./platform.test-utils.ts";
 
-type UpstreamEvent =
+export type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }
   | { readonly _tag: "Received"; readonly head: string; readonly path: string };
 

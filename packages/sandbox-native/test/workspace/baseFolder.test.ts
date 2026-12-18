@@ -8,7 +8,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Result from "effect/Result";
 
 import { startRuntime } from "../../src/sandbox/runtime.ts";
-import { openSandbox, Places } from "../../src/sandbox/sandbox.ts";
+import { newSandbox } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../../src/workspace/baseInDir.ts";
 import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
@@ -222,17 +222,15 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
     const config = Result.getOrThrow(native.decodeOptions({}));
 
     const outcome = await run(
-      openSandbox(
+      newSandbox(
         config,
-        Places.New({
-          access: {
-            adapter: Option.none(),
-            network: false,
-            workspaceRoot: "/workspace",
-            writeWorkspace: true,
-          },
-          base: () => Effect.succeed(linked),
-        })
+        {
+          adapter: Option.none(),
+          network: false,
+          workspaceRoot: "/workspace",
+          writeWorkspace: true,
+        },
+        () => Effect.succeed(linked)
       ).pipe(Effect.as("made"), Effect.catchTag("BaseFolderMoved", refused))
     );
 

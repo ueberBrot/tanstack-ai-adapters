@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import { startRuntime } from "../../src/sandbox/runtime.ts";
-import { openSandbox, Places } from "../../src/sandbox/sandbox.ts";
+import { newSandbox } from "../../src/sandbox/sandbox.ts";
 import {
   NativeSandboxUnavailableError,
   seatbeltSandbox,
@@ -46,17 +46,15 @@ describe("the host check", () => {
       Effect.gen(function* createWithoutSandboxExec() {
         const fs = yield* FileSystem.FileSystem;
 
-        return yield* openSandbox(
+        return yield* newSandbox(
           Result.getOrThrow(decodeOptions({})),
-          Places.New({
-            access: {
-              adapter: Option.none(),
-              network: false,
-              workspaceRoot: "/workspace",
-              writeWorkspace: true,
-            },
-            base: () => Effect.die("made a folder"),
-          })
+          {
+            adapter: Option.none(),
+            network: false,
+            workspaceRoot: "/workspace",
+            writeWorkspace: true,
+          },
+          () => Effect.die("made a folder")
         ).pipe(
           Effect.provide(
             SeatbeltPlatform.layer.pipe(
