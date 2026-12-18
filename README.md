@@ -16,4 +16,6 @@ vp test
 vp run verify
 ```
 
+`.node-version` sets Node.js 26.15.1, the version CI uses; fnm and other version managers read it.
+
 [`AGENTS.md`](AGENTS.md) lists the project rules.
