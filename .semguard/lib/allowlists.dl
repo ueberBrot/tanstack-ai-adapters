@@ -106,6 +106,9 @@ quiet("packages/sandbox-native/test/sandbox/commandEnd.test.ts#leftover").
 quiet_caller("packages/sandbox-native/test/bubblewrap/bound.test.ts#hostThatHears", "packages/sandbox-native/test/bubblewrap/bound.test.ts", "packages/sandbox-native/test/bubblewrap/bound.test.ts#hosts").
 % Builds the tree before the attack; the test compares the tree after it.
 quiet_caller("packages/sandbox-native/test/bubblewrap/denied.test.ts#build", "packages/sandbox-native/test/bubblewrap/denied.test.ts", "packages/sandbox-native/test/bubblewrap/denied.test.ts#attackWith").
+% Runs the attack, whose steps the sandbox must refuse; the test compares the tree after it and reads
+% whether the last step echoed.
+quiet_caller("packages/sandbox-native/test/bubblewrap/denied.test.ts#attack", "packages/sandbox-native/test/bubblewrap/denied.test.ts", "packages/sandbox-native/test/bubblewrap/denied.test.ts#attackWith").
 % Starts the host's server in the background; the test reads what the server answers.
 quiet_caller("packages/sandbox-native/test/bubblewrap/host.test.ts#inBackground", "packages/sandbox-native/test/bubblewrap/host.test.ts", "packages/sandbox-native/test/bubblewrap/host.test.ts#withPublicAddresses").
 % The rows of `it.each` whose first step reads a denied path, which must fail; each row reads the stdout of the step after it.

@@ -14,7 +14,9 @@
 % outside it reads `os.constants.signals` or `constants.signals`, also not by taking `signals`
 % out of `constants`, and not through a name whose value is `constants`, as in
 % `const c = os.constants; c.signals`: that is Node's table. `process.kill` gets a second argument that is a number:
-% a number written in place, a name declared as `number`, or a value exitStatus.ts exports. With
+% a number written in place, a name declared as `number`, or an export of exitStatus.ts that the
+% `number_export` list names, each declared as `number` there. Another export, such as
+% `signalNumbers` or `exitCodeOf`, is not a number. With
 % none, Node sends `"SIGTERM"` by name. A `killSignal` option gets a name written in place, never a
 % value handed in. no-namespace-aliases keeps `process.kill` under its own name. The rule reads
 % TypeScript only: a program in a string, such as the `String.raw` text that a test or a helper
@@ -35,7 +37,10 @@ kill(Call, File, Line) :- ts:expr(Call, _, call, _, File, Line), ts:operand(Call
 number(E) :- ts:expr(E, _, number, _, _, _).
 number(E) :- ts:expr(E, _, unary, "-", _, _), ts:operand(E, 0, Operand), number(Operand).
 number(E) :- ts:expr(E, _, name, _, _, _), ts:names(E, Binding), ts:binding_type(Binding, Type), ts:type(Type, number, _, _, _).
-number(E) :- ts:expr(E, _, name, _, _, _), ts:names(E, Target), startsWith(Target, "packages/sandbox-native/src/platform/exitStatus.ts#").
+number_export("packages/sandbox-native/src/platform/exitStatus.ts#sigterm").
+number_export("packages/sandbox-native/src/platform/exitStatus.ts#sigkill").
+number(E) :- ts:expr(E, _, name, _, _, _), ts:names(E, Target), number_export(Target).
+declared_number(B) :- ts:binding_type(B, Type), ts:type(Type, number, _, _, _).
 numbered(Call) :- ts:argument(Call, 1, Signal), number(Signal).
 by_name(File, Line) :- ts:property(_, "killSignal", Value), !signal_name(Value), ts:expr(Value, _, _, _, File, Line).
 signal_text(E, File, Line) :- ts:expr(E, _, string, Name, File, Line), matchesRegex(Name, "^SIG[A-Z0-9]+$").
@@ -78,4 +83,5 @@ pairs(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_statu
 kill(Call, File, Line), startsWith(File, "packages/sandbox-native/src/"), !numbered(Call);
 by_name(File, Line), startsWith(File, "packages/sandbox-native/src/");
 tests(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_status(File);
-node_table(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_status(File)
+node_table(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_status(File);
+number_export(B), ts:binding(B, _, _, _, File, Line), !declared_number(B)

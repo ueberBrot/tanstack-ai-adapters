@@ -24,7 +24,12 @@
 % `quiet` list outside its own function, called or handed on, needs a `quiet_caller` entry for its
 % caller: the innermost named function or value that holds the use, or else the test or `describe`
 % whose title the innermost function with a title is handed with. A use at the top of a file,
-% outside any of these, has the file as its caller and needs an entry for the file. An entry whose
+% outside any of these, has the file as its caller and needs an entry for the file. A use counts
+% as the helper's own only inside the helper's function, not inside another function whose name
+% starts with the helper's, such as `mayFailAll`. A file that defines a `quiet` function is never
+% imported as a namespace (`import * as shell`, which also hides a destructuring out of it), with a
+% dynamic `import()`, or re-exported (`export { mayFail as quietStep } from`, `export *`), since
+% the rule follows a use only through its own name or a named import. An entry whose
 % title is no longer a title in its file fails at the file's first line, and
 % allowlist-entries-exist checks an entry's file and the function or value it names.
 %
@@ -68,8 +73,11 @@ hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), c
 holder(E, Symbol) :- hides(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
 inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
 may_hide(E) :- holder(E, Symbol), !inner(E, Symbol), quiet(Symbol).
+own_scope(Within, Helper) :- ts:expr(_, Within, _, _, _, _), quiet(Helper), Within = Helper.
+own_scope(F, Helper) :- ts:expr(F, Up, function, _, _, _), own_scope(Up, Helper).
 use(Name, Helper, Within, File, Line) :- ts:expr(Name, Within, name, _, File, Line), ts:names(Name, Helper), quiet(Helper),
-  notStartsWith(Name, Helper).
+  !own_scope(Within, Helper).
+quiet_file(Target) :- ts:import_kind(_, _, Target, _), quiet(Helper), startsWith(Helper, Target).
 titled(F, Title) :- ts:expr(F, _, function, _, _, _), ts:argument(Call, I, F), I > 0, ts:argument(Call, 0, T),
   ts:expr(T, _, string, Title, _, _).
 keyed(F, F) :- symbol(F, _, _).
@@ -88,4 +96,6 @@ title_in(File, Title) :- titled(F, Title), ts:expr(F, _, _, _, File, _).
 first_line(File, Line) :- ts:file(File), ts:node(_, "Program", Line, _, _).
 hides(E, File, Line), !may_hide(E);
 use(Name, Helper, _, File, Line), !allowed(Name);
+ts:import(File, _, Target, "*", Line), quiet_file(Target);
+ts:reexport(File, _, Target, _), quiet_file(Target), first_line(File, Line);
 quiet_caller(_, File, Key), first_line(File, Line), notStartsWith(Key, "packages/"), !title_in(File, Key)
