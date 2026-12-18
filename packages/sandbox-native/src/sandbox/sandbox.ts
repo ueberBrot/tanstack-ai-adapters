@@ -28,9 +28,9 @@ import type { BaseFolder } from "../workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../workspace/baseInDir.ts";
 import type { FileCommands } from "../workspace/files.ts";
 import {
+  createRoot,
   folderIdentity,
   foldersOf,
-  makeRoot,
   removeFolders,
 } from "../workspace/folders.ts";
 import type { SandboxAccess } from "../workspace/folders.ts";
@@ -41,14 +41,14 @@ import {
   isWithin,
   isWithinOnDisk,
   lookupOf,
-  makeWorkspacePaths,
 } from "../workspace/paths.ts";
 import {
   pathOfDir,
   removeRecorded,
   resumableRecord,
 } from "../workspace/recorded.ts";
-import { makeFolderWatch } from "../workspace/watch.ts";
+import { createFolderWatch } from "../workspace/watch.ts";
+import { createWorkspacePaths } from "../workspace/workspacePaths.ts";
 import { startCommand } from "./command.ts";
 import type { CommandRunner, CommandSettings } from "./command.ts";
 import { keptHostVariables } from "./environment.ts";
@@ -193,14 +193,14 @@ const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
       )
     : Effect.void;
 
-const newRoot = Effect.fnUntraced(function* makeRootInBase(
+const newRoot = Effect.fnUntraced(function* createRootInBase(
   config: SandboxConfig,
   base: BaseFolder
 ) {
   const path = yield* Path.Path;
   const pinned = yield* outsideRemovedDir(config, yield* base());
 
-  const root = yield* Effect.acquireRelease(makeRoot(pinned), rollBack);
+  const root = yield* Effect.acquireRelease(createRoot(pinned), rollBack);
 
   if (path.dirname(root) !== pinned) {
     return yield* new BaseFolderMoved({
@@ -392,7 +392,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
       write: fileCommandRunner(platform.fileCommand(fileRules), temp),
     } satisfies FileCommands;
 
-    const paths = yield* makeWorkspacePaths(
+    const paths = yield* createWorkspacePaths(
       access.workspaceRoot,
       workspace,
       home,
@@ -401,7 +401,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
     const commands = yield* Scope.fork(scope, "parallel");
 
-    const watch = yield* makeFolderWatch(commands, paths);
+    const watch = yield* createFolderWatch(commands, paths);
 
     const runner: CommandRunner = {
       defaults: platform.variables(rules),

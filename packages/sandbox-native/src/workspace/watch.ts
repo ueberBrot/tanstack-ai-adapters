@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 
 import { Platform } from "../platform/platform.ts";
 import type { RulesRefused } from "../platform/rules.ts";
-import type { WorkspacePaths } from "./files.ts";
+import type { WorkspacePaths } from "./workspacePaths.ts";
 
 class WatcherEnded extends Data.TaggedError("WatcherEnded")<{
   readonly root: string;
@@ -124,7 +124,7 @@ const watchFolder = Effect.fnUntraced(function* watch(
   return { stop: Scope.close(watchScope, Exit.void) };
 });
 
-export const makeFolderWatch = Effect.fnUntraced(function* folderWatch(
+export const createFolderWatch = Effect.fnUntraced(function* folderWatch(
   commands: Scope.Scope,
   paths: WorkspacePaths
 ) {

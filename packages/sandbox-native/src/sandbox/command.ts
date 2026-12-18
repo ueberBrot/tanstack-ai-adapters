@@ -11,7 +11,7 @@ import type { Network } from "../platform/network.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
 import type { Launch, LaunchOf } from "../platform/platform.ts";
-import type { WorkspacePaths } from "../workspace/files.ts";
+import type { WorkspacePaths } from "../workspace/workspacePaths.ts";
 import { commandEnvironment } from "./environment.ts";
 
 const sigtermToSigkillGrace = "1 second";

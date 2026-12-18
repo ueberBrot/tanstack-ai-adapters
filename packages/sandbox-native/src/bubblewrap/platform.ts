@@ -141,7 +141,7 @@ const groupOf = Effect.fnUntraced(function* groupOnceStarted(
   );
 });
 
-const makeAllowedFolders = Effect.fnUntraced(function* makeMissing(
+const createAllowedFolders = Effect.fnUntraced(function* createMissing(
   folders: readonly string[]
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -265,7 +265,7 @@ export const layer = Layer.effect(
       ),
       prepare: (rules) =>
         onHost(
-          makeAllowedFolders(rules.allowWrite).pipe(
+          createAllowedFolders(rules.allowWrite).pipe(
             Effect.andThen(
               Effect.retry(tryRules(rules), {
                 times: startRetries,

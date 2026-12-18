@@ -12,13 +12,13 @@ reader("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
 changer("packages/sandbox-native/src/bubblewrap/covers.ts#removeRemade").
 changer("packages/sandbox-native/src/bubblewrap/placeholders.ts#hold").
 changer("packages/sandbox-native/src/bubblewrap/platform.ts#layer").
-changer("packages/sandbox-native/src/bubblewrap/platform.ts#makeAllowedFolders").
+changer("packages/sandbox-native/src/bubblewrap/platform.ts#createAllowedFolders").
 changer("packages/sandbox-native/src/bubblewrap/record.ts#removeRecord").
 changer("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
 changer("packages/sandbox-native/src/bubblewrap/record.ts#writeRecord").
 changer("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
 changer("packages/sandbox-native/src/workspace/baseFolder.ts#pinnedBaseFolder").
-changer("packages/sandbox-native/src/workspace/folders.ts#makeRoot").
+changer("packages/sandbox-native/src/workspace/folders.ts#createRoot").
 
 % host-file-changes: the type aliases that may name `FileSystem` because they list services an
 % effect requires, never a value a function gets.

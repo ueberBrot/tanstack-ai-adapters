@@ -27,9 +27,8 @@ packs = [
 # The lint allows no comment but TSDoc on the public API and `// SAFETY:`, and no `as`.
 # Effect's AGENTS.md handles errors with `catchTag`, `catchTags` and `catchReason`, builds a tagged
 # value with its constructor, branches on one with `Match` or `Predicate.isTagged`, and yields a
-# service from its Layer. .semguard/baseline.json accepts six findings of these rules that have no
-# honest fix: `PlatformError.systemError` takes the tag as data, and `makeRoot`,
-# `makeWorkspacePaths` and `makeFolderWatch` build one sandbox's values, not services.
+# service from its Layer. `make*` names only a service's constructor that its own module hands to
+# `Layer.effect`; a function that builds a value or a folder for its caller is `create*`.
 # No library ends its process, and a test skips only through `skipIf` on what the machine has.
 deny = [
   "anti-slop/no-manual-effect-error-tag",

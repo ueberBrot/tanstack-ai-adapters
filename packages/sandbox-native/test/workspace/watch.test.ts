@@ -22,8 +22,8 @@ import { Platform } from "../../src/platform/platform.ts";
 import type { WatchHooks } from "../../src/platform/platform.ts";
 import { RulesRefused } from "../../src/platform/rules.ts";
 import { createProvider } from "../../src/sandbox/provider.ts";
-import { makeWorkspacePaths } from "../../src/workspace/paths.ts";
-import { makeFolderWatch } from "../../src/workspace/watch.ts";
+import { createFolderWatch } from "../../src/workspace/watch.ts";
+import { createWorkspacePaths } from "../../src/workspace/workspacePaths.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
 import { hostWithPlatform, inSequence } from "../sandbox.test-utils.ts";
 
@@ -478,9 +478,14 @@ const watchingRoot = "/sandbox/workspace";
 
 const folderWatchOf = Effect.fnUntraced(
   function* folderWatch(watchers: Watchers) {
-    const watch = yield* makeFolderWatch(
+    const watch = yield* createFolderWatch(
       yield* Effect.scope,
-      yield* makeWorkspacePaths("/workspace", watchingRoot, "/sandbox/home", [])
+      yield* createWorkspacePaths(
+        "/workspace",
+        watchingRoot,
+        "/sandbox/home",
+        []
+      )
     );
 
     return watch(watchingRoot, () => {}).pipe(

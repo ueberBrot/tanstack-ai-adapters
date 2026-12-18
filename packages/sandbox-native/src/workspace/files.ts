@@ -11,11 +11,7 @@ import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import { shell } from "../platform/fileCommand.ts";
 import type { FileCommand } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
-import type { makeWorkspacePaths } from "./paths.ts";
-
-export type WorkspacePaths = Effect.Success<
-  ReturnType<typeof makeWorkspacePaths>
->;
+import type { WorkspacePaths } from "./workspacePaths.ts";
 
 export type FileServices =
   | ChildProcessSpawner
