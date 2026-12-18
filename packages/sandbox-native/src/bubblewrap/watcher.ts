@@ -20,16 +20,15 @@ const unlessSkipped = (act) => {
   }
 };
 const identityOf = (stats) => [stats.dev, stats.ino, stats.birthtimeNs].join();
-const open = (at, flags) => {
-  const fd = fs.openSync(at, O_RDONLY | O_DIRECTORY | flags);
+const open = (at) => {
+  const fd = fs.openSync(at, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   return { fd, identity: identityOf(fs.fstatSync(fd, { bigint: true })) };
 };
-const follow = (path, { fd, identity }) => {
-  const at = "/proc/self/fd/" + fd;
+const follow = (path, at, identity, release) => {
   const folders = new Map();
   let hasNamesake = false;
   const refresh = (name) => {
-    const found = unlessSkipped(() => open(join(at, name), O_NOFOLLOW));
+    const found = unlessSkipped(() => open(join(at, name)));
     const known = folders.get(name);
     if (known?.identity === found?.identity) {
       if (found) fs.closeSync(found.fd);
@@ -38,7 +37,11 @@ const follow = (path, { fd, identity }) => {
     known?.close();
     folders.delete(name);
     if (!found) return;
-    const folder = unlessSkipped(() => follow(join(path, name), found));
+    const folder = unlessSkipped(() =>
+      follow(join(path, name), "/proc/self/fd/" + found.fd, found.identity, () =>
+        fs.closeSync(found.fd)
+      )
+    );
     if (!folder) return fs.closeSync(found.fd);
     folders.set(name, folder);
     folder.scan(true);
@@ -68,13 +71,13 @@ const follow = (path, { fd, identity }) => {
   watcher.on("error", end);
   const close = () => {
     watcher.close();
-    fs.closeSync(fd);
+    release();
     for (const folder of folders.values()) folder.close();
   };
   return { close, identity, scan };
 };
 try {
-  follow("", open(root, 0)).scan(true);
+  follow("", root, identityOf(fs.statSync(root, { bigint: true })), () => {}).scan(true);
 } catch (error) {
   end(error);
 }
