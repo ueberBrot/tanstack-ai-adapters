@@ -1057,17 +1057,17 @@ describe.skipIf(!isSupported)(
       }
     });
 
-    it("lets a command make a missing folder that a secrets.deny.files entry enters and leaves again, but put no link there", async () => {
+    it("lets no command put a link at a missing folder that a secrets.deny.files entry enters and leaves again: macOS lets it make the folder, Linux holds the folder empty", async () => {
       const dir = `${root}/missing-${uuidV4Unsafe()}`;
 
       await makeFolders(dir);
 
       const { stdout } = await inSandbox(
         { dir, secrets: { deny: { files: [`${dir}/dist/../.env`] } } },
-        "ln -s /tmp dist 2>/dev/null; [ -L dist ] && echo link; mkdir dist && echo folder"
+        "ln -s /tmp dist 2>/dev/null; [ -L dist ] && echo link; mkdir dist 2>/dev/null && echo made; [ -d dist ] && echo folder"
       );
 
-      expect(stdout).toBe(isLinux ? "link\n" : "folder\n");
+      expect(stdout).toBe(isLinux ? "folder\n" : "made\nfolder\n");
     });
 
     it("grants a folder that is listed next to a link to it, which another entry holds", async () => {
