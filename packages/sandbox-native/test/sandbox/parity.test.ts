@@ -9,8 +9,10 @@ import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
+import { signalNumbers } from "../../src/platform/exitStatus.ts";
 import {
   isLinux,
   isSupported,
@@ -423,6 +425,30 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
       }
     }
   );
+
+  it("numbers every signal of its table as the shell on this system does", async () => {
+    const box = await nativeSandbox().create({});
+
+    const numbers = Arr.dedupe(Record.values(signalNumbers));
+
+    try {
+      const names = await output(
+        box,
+        `for n in ${numbers.join(" ")}; do kill -l "$n"; done`
+      );
+
+      const differing = Arr.zip(numbers, names.trim().split("\n")).filter(
+        ([number, name]) =>
+          Record.get(signalNumbers, `SIG${name.toUpperCase()}`).pipe(
+            Option.getOrUndefined
+          ) !== number
+      );
+
+      expect(differing).toStrictEqual([]);
+    } finally {
+      await box.destroy();
+    }
+  });
 
   it.each([0, 40, 65])(
     "rejects kill() with the number %i, which names no signal on this system, and sends no signal",

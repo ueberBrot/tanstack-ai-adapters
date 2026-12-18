@@ -15,6 +15,7 @@ const macosSignals = {
   SIGTRAP: 5,
   SIGABRT: 6,
   SIGIOT: 6,
+  SIGEMT: 7,
   SIGBUS: 10,
   SIGFPE: 8,
   SIGKILL: 9,
@@ -77,13 +78,12 @@ const linuxSignals = {
   SIGSYS: 31,
 } as const satisfies Signals;
 
-const numberOfSignal: Record.ReadonlyRecord<string, number> =
+export const signalNumbers: Record.ReadonlyRecord<string, number> =
   process.platform === "darwin" ? macosSignals : linuxSignals;
 
 export const signalWithNumber = (number: number) =>
-  Record.findFirst(numberOfSignal, (known) => known === number).pipe(
-    Option.map(([signal]) => signal),
-    Option.getOrUndefined
+  Record.findFirst(signalNumbers, (known) => known === number).pipe(
+    Option.map(([signal]) => signal)
   );
 
 export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
@@ -92,7 +92,7 @@ export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
   }
 
   return (
-    128 + Option.getOrElse(Record.get(numberOfSignal, status.signal), () => 0)
+    128 + Option.getOrElse(Record.get(signalNumbers, status.signal), () => 0)
   );
 };
 

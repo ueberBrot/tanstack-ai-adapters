@@ -13,6 +13,7 @@ import type {
 import type * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import * as Queue from "effect/Queue";
@@ -34,8 +35,19 @@ import type { Sandbox } from "./sandbox.ts";
 const isSignal = (name: string | undefined): name is ChildProcess.Signal =>
   name?.startsWith("SIG") === true;
 
-const toSignal = (signal: NodeJS.Signals | number | undefined) => {
-  const name = Predicate.isNumber(signal) ? signalWithNumber(signal) : signal;
+const toSignal = (
+  provider: string,
+  signal: NodeJS.Signals | number | undefined
+) => {
+  const name = Predicate.isNumber(signal)
+    ? Option.getOrThrowWith(
+        signalWithNumber(signal),
+        () =>
+          new TypeError(
+            `${provider}: kill() knows no signal with the number ${signal} on ${process.platform}. Pass a signal name such as "SIGTERM"`
+          )
+      )
+    : signal;
 
   return isSignal(name) ? name : undefined;
 };
@@ -153,7 +165,7 @@ export const makeHandle = ({
 
     return {
       kill: async (signal) => {
-        runtime.runFork(kill(toSignal(signal)));
+        runtime.runFork(kill(toSignal(provider, signal)));
 
         await Promise.resolve();
       },
