@@ -45,6 +45,7 @@ const inFd = (fd, name = ".") => "/proc/self/fd/" + fd + "/" + name;
 const below = (path, name) => (path === "" ? name : path + "/" + name);
 const top = { folders: new Map(), hasNamesake: false, ownName: basename(root), path: "" };
 const open = new Map();
+const skippedIn = new Set();
 const forget = (folder) => {
   const fd = open.get(folder);
   if (fd === undefined) return;
@@ -108,6 +109,7 @@ const unfollow = (folder) => {
     next.isClosed = true;
     next.watcher.close();
     forget(next);
+    skippedIn.delete(next);
     for (const below of next.folders.values()) left.push(below);
   }
 };
@@ -120,13 +122,17 @@ const refresh = (parent, name, type) => {
   const opened = within(parent, (at) => ({
     fd: unlessSkipped(() => openFolder(inFd(at, name))),
   }));
-  if (opened === undefined) return;
+  if (opened === undefined) {
+    skippedIn.add(parent);
+    return;
+  }
   const { fd } = opened;
   const identity = fd === undefined ? undefined : identityAt(fd);
   const known = parent.folders.get(name);
   if (known === undefined && fd === undefined) return;
   if (known && identity && isSame(known.identity, identity, type)) {
     fs.closeSync(fd);
+    recheck(known);
     return;
   }
   if (known) unfollow(known);
@@ -164,6 +170,18 @@ const scan = (start, reportsAll) => {
     }
   }
 };
+const recheck = (folder) => {
+  if (!skippedIn.delete(folder) || folder.isClosed) return;
+  const names = within(folder, (at) => unlessSkipped(() => fs.readdirSync(inFd(at))));
+  if (names === undefined) {
+    skippedIn.add(folder);
+    return;
+  }
+  for (const name of new Set([...folder.folders.keys(), ...names])) {
+    const found = refresh(folder, name, "rename");
+    if (found) scan(found, true);
+  }
+};
 const isItself = (folder, name) => {
   if (name === ".") return true;
   if (!isBun || name !== folder.ownName) return false;
@@ -175,7 +193,10 @@ const changed = (folder, type, name) => {
   if (folder.isClosed) return;
   if (name === null) return scan(folder, false);
   if (isItself(folder, name)) {
-    if (folder === top) checkTop(type);
+    if (folder !== top) return;
+    checkTop(type);
+    const skipped = [...skippedIn].sort((a, b) => a.path.length - b.path.length);
+    for (const each of skipped) recheck(each);
     return;
   }
   say(type, below(folder.path, name));
