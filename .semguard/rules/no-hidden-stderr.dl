@@ -30,8 +30,12 @@
 % imported as a namespace (`import * as shell`, which also hides a destructuring out of it), with a
 % dynamic `import()` of its path, or re-exported (`export { mayFail as quietStep } from`,
 % `export *`, or `export { mayFail as quietStep }` of a name imported from it), since the rule
-% follows a use only through its own name or a named import. A test calls `import()` only with a
-% string, since the rule cannot tell which file a template or a variable names. An entry whose
+% follows a use only through its own name or a named import. A file defines a `quiet` function
+% when the entry starts with its path and the part before `#` ends in the same extension, so
+% `x.ts` is not taken for `x.tsx`. The rule language cannot join strings, so `x.ts` also counts
+% when an entry names `x.ts.ts`, a path that starts with it and ends in the same extension. A test
+% calls `import()` only with a string, since the rule cannot tell which file a template or a
+% variable names. An entry whose
 % title is no longer a title in its file fails at the file's first line, and
 % allowlist-entries-exist checks an entry's file and the function or value it names.
 %
@@ -79,7 +83,19 @@ own_scope(Within, Helper) :- ts:expr(_, Within, _, _, _, _), quiet(Helper), With
 own_scope(F, Helper) :- ts:expr(F, Up, function, _, _, _), own_scope(Up, Helper).
 use(Name, Helper, Within, File, Line) :- ts:expr(Name, Within, name, _, File, Line), ts:names(Name, Helper), quiet(Helper),
   !own_scope(Within, Helper).
-quiet_file(Target) :- ts:import_kind(_, _, Target, _), quiet(Helper), startsWith(Helper, Target).
+named_file(Target) :- ts:import_kind(_, _, Target, _).
+named_file(Target) :- ts:resolved(_, _, Target).
+named_file(Target) :- ts:reexport(_, _, Target, _).
+extension(".ts", "^[^#]*\.ts#").
+extension(".tsx", "^[^#]*\.tsx#").
+extension(".mts", "^[^#]*\.mts#").
+extension(".cts", "^[^#]*\.cts#").
+extension(".js", "^[^#]*\.js#").
+extension(".jsx", "^[^#]*\.jsx#").
+extension(".mjs", "^[^#]*\.mjs#").
+extension(".cjs", "^[^#]*\.cjs#").
+quiet_file(Target) :- named_file(Target), quiet(Helper), startsWith(Helper, Target), extension(Ext, Ends),
+  endsWith(Target, Ext), matchesRegex(Helper, Ends).
 titled(F, Title) :- ts:expr(F, _, function, _, _, _), ts:argument(Call, I, F), I > 0, ts:argument(Call, 0, T),
   ts:expr(T, _, string, Title, _, _).
 keyed(F, F) :- symbol(F, _, _).
