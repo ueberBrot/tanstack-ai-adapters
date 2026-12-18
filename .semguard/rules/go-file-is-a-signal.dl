@@ -1,0 +1,29 @@
+% A test's `go` file is only a signal: a test writes it empty, and no script reads it.
+%
+% `fs.write` runs `exec cat > "$1"`, so the file exists before its content does. A command that waits
+% for `go` to exist and then reads it can read an empty file on a slow runner, as `$(cat go)` did in
+% limits.test.ts. Write the data to a file of its own first, and write `go` empty after it: the
+% write returns only once `cat` has exited. A path counts as a `go` file when its last name is `go`
+% or ends in `-go`, as a string or as the last part of a template; `main.go` and `go.started` do
+% not. In the tests of every package, a write counts unless its second argument is the literal `""`,
+% and a `cat`, `head`, `tail`, `grep`, `dd` or `<` of such a path in a string or a template counts.
+% A function that makes `go` a FIFO with `mkfifo` passes the read check: reading a FIFO blocks
+% until its writer opens it. Gaps: a path held in a variable, such as `path.join(kept, "steal-go")`,
+% passes the write check, and other readers, such as `.` or `source`, pass the read check.
+test(File) :- ts:expr(_, _, _, _, File, _), matchesRegex(File, "^packages/[^/]+/test/").
+signal(E) :- ts:expr(E, _, string, Path, _, _), matchesRegex(Path, "(^|[/-])go$").
+signal(E) :- ts:expr(E, _, template, _, _, _), ts:template_part(E, I, Path, _), !later(E, I),
+  matchesRegex(Path, "(^|[/-])go$").
+later(E, I) :- ts:template_part(E, I, _, _), ts:template_part(E, J, _, _), J > I.
+empty(D) :- ts:expr(D, _, string, "", _, _).
+written(File, Line) :- ts:expr(Call, _, call, Callee, File, Line), test(File),
+  matchesRegex(Callee, "(^|[.])(write|writeFile|writeFileString|writeHostFile)$"),
+  ts:argument(Call, 0, P), signal(P), ts:argument(Call, 1, D), !empty(D).
+script(Within, Text, File, Line) :- ts:expr(_, Within, string, Text, File, Line), test(File).
+script(Within, Text, File, Line) :- ts:expr(E, Within, template, _, File, Line), test(File),
+  ts:template_part(E, _, Text, _).
+fifo(Within) :- script(Within, Text, _, _), matchesRegex(Text, "mkfifo .*([ \"'/-])go([\"' )]|$)").
+read(Within, File, Line) :- script(Within, Text, File, Line),
+  matchesRegex(Text, "((^|[^a-zA-Z0-9_])(cat|head|tail|grep|dd)[ ]+([^|;&<>]* )?|<[ ]*)[\"']?([^ |;&<>\"']*[/-])?go([\"' )]|$)").
+written(File, Line);
+read(Within, File, Line), !fifo(Within)
