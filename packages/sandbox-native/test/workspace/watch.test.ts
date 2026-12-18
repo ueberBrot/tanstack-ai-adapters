@@ -32,19 +32,18 @@ const coverage = createCoverageTracker();
 
 const matchedRuns: (readonly string[])[] = [];
 
-const watchesBetweenDeathAndExplain = (actions: readonly string[]) => {
-  const died = actions.indexOf("die");
+const watchesBetweenDeathAndExplain = (actions: readonly string[]) =>
+  actions.some((died, at) => {
+    const explained = actions.indexOf("explain", at);
 
-  const explained = actions.indexOf("explain", died);
-
-  return (
-    died !== -1 &&
-    explained !== -1 &&
-    actions
-      .slice(died, explained)
-      .some((action) => action === "start" || action === "share")
-  );
-};
+    return (
+      died === "die" &&
+      explained !== -1 &&
+      actions
+        .slice(at, explained)
+        .some((action) => action === "start" || action === "share")
+    );
+  });
 
 const folders = { c1: ".", c2: "sub", c3: "/workspace" };
 
