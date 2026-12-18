@@ -1,0 +1,155 @@
+import type * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import { keptOpen, watcher } from "../../src/bubblewrap/watcher.ts";
+import { isLinux } from "../platform.test-utils.ts";
+import { hostWithCommands } from "../sandbox.test-utils.ts";
+
+const decodeLine = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(Schema.String))
+);
+
+export const ready = "ready";
+
+export const watchWith = Effect.fnUntraced(function* startWatcher(
+  [program, ...args]: readonly [string, ...string[]],
+  folder: string,
+  kept = keptOpen
+) {
+  const lines = yield* Queue.unbounded<readonly string[], Cause.Done>();
+
+  const handle = yield* ChildProcess.make(
+    program,
+    [...args, "-e", watcher, folder, String(kept)],
+    { stdin: "ignore" }
+  );
+
+  yield* handle.stdout.pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.map((line) => decodeLine(line)),
+    Stream.orDie,
+    Stream.runIntoQueue(lines),
+    Effect.forkScoped
+  );
+
+  const events: string[] = [];
+
+  const until = Effect.fnUntraced(function* untilReported(
+    ...expected: readonly string[]
+  ) {
+    const missing = new Set(expected);
+    const seen: string[] = [];
+
+    while (missing.size > 0) {
+      const [type, path = ready] = yield* Queue.take(lines);
+
+      events.push([type, path].join(" "));
+
+      seen.push(path);
+
+      missing.delete(path);
+    }
+
+    return seen;
+  });
+
+  return {
+    error: Stream.mkString(Stream.decodeText(handle.stderr)),
+    exitCode: handle.exitCode,
+    pid: handle.pid,
+    events,
+    until,
+  };
+});
+
+export const run = (script: string, folder: string) =>
+  ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+    spawner.lines(
+      ChildProcess.make("/bin/sh", ["-c", script, "sh", folder], {
+        stdin: "ignore",
+      })
+    )
+  );
+
+export const inotifyLimits = (limit: string, value: number, command: string) =>
+  [
+    "sudo",
+    "-n",
+    "unshare",
+    "--user",
+    "--map-root-user",
+    "/bin/sh",
+    "-c",
+    `echo ${value} > /proc/sys/user/${limit} && exec timeout 4 "$0" "$@"`,
+    command,
+  ] as const;
+
+const succeeds = async (
+  ...[program, ...args]: readonly [string, ...string[]]
+) =>
+  isLinux &&
+  (await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.exitCode(ChildProcess.make(program, args))
+      ),
+      Effect.map((code) => code === 0),
+      Effect.orElseSucceed(() => false),
+      Effect.provide(hostWithCommands)
+    )
+  ));
+
+export const canLimitInotify = await succeeds(
+  "sudo",
+  "-n",
+  "unshare",
+  "--user",
+  "--map-root-user",
+  "true"
+);
+
+export const canMountExt4 = await succeeds("sudo", "-n", "mkfs.ext4", "-V");
+
+export const withoutBirthTimes = Effect.gen(function* mountExt4() {
+  const fs = yield* FileSystem.FileSystem;
+  const folder = yield* fs.makeTempDirectoryScoped();
+
+  yield* Effect.acquireRelease(
+    run(
+      [
+        'cd "$1" && truncate -s 4M image &&',
+        "sudo -n mkfs.ext4 -F -q -I 128 -N 128 image &&",
+        "mkdir mounted && sudo -n mount -o loop image mounted &&",
+        'sudo -n chown "$(id -u)" mounted && mkdir mounted/watched',
+      ].join(" "),
+      folder
+    ),
+    () => Effect.ignore(run('sudo -n umount "$1/mounted"', folder))
+  );
+
+  return `${folder}/mounted/watched`;
+});
+
+export const fillInodes =
+  'mkdir "$1/../fill" && i=0 && while touch "$1/../fill/$i" 2>/dev/null; do i=$((i + 1)); done';
+
+export const runTest = async <A, E>(
+  program: Effect.Effect<
+    A,
+    E,
+    | ChildProcessSpawner.ChildProcessSpawner
+    | FileSystem.FileSystem
+    | Scope.Scope
+  >
+) =>
+  await Effect.runPromise(
+    program.pipe(Effect.scoped, Effect.provide(hostWithCommands))
+  );
