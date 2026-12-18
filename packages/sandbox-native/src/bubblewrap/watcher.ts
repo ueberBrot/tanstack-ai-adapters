@@ -391,6 +391,7 @@ try {
   fs.closeSync(fd);
   left.push(["scan", top, "all"]);
   drain();
+  later.length = 0;
 } catch (error) {
   end(error);
 }
