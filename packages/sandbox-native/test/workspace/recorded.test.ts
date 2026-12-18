@@ -107,53 +107,54 @@ const afterRestart = Effect.fnUntraced(function* afterRestart(
       }).create({})
   );
 
-  try {
-    yield* Effect.promise(async () => {
-      await box.fs.write("kept", "the user's files");
-    });
-
-    if (scenario.destroyFirst === true) {
-      yield* Effect.promise(async () => {
-        await box.destroy();
-      });
-    }
-
-    if (scenario.change !== undefined) {
-      yield* sh(scenario.change, [box.id, world.d1]);
-    }
-
-    const restarted = nativeSandbox({
-      baseDir: world.base,
-      ...scenario.restart(world, box),
-    });
-
-    const id = scenario.id?.(world) ?? box.id;
-
-    const resumed = yield* Effect.promise(
-      async () => await restarted.resume({ id })
-    );
-
-    yield* Effect.promise(async () => {
-      await restarted.destroy({ id });
-    });
-
-    const kept = scenario.kept(world, box);
-    const gone = scenario.gone(world, box);
-
-    return {
-      gone: yield* existing(gone),
-      kept: yield* existing(kept),
-      resumed: resumed !== null,
-      wanted: kept,
-    };
-  } finally {
-    yield* Effect.promise(async () => {
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(async () => {
       await box.destroy().catch(() => null);
-    });
+    }).pipe(
+      Effect.andThen(sh('chmod -R u+rwx "$1"; rm -rf "$1"', [world.root])),
+      Effect.orDie
+    )
+  );
 
-    yield* sh('chmod -R u+rwx "$1"; rm -rf "$1"', [world.root]);
+  yield* Effect.promise(async () => {
+    await box.fs.write("kept", "the user's files");
+  });
+
+  if (scenario.destroyFirst === true) {
+    yield* Effect.promise(async () => {
+      await box.destroy();
+    });
   }
-});
+
+  if (scenario.change !== undefined) {
+    yield* sh(scenario.change, [box.id, world.d1]);
+  }
+
+  const restarted = nativeSandbox({
+    baseDir: world.base,
+    ...scenario.restart(world, box),
+  });
+
+  const id = scenario.id?.(world) ?? box.id;
+
+  const resumed = yield* Effect.promise(
+    async () => await restarted.resume({ id })
+  );
+
+  yield* Effect.promise(async () => {
+    await restarted.destroy({ id });
+  });
+
+  const kept = scenario.kept(world, box);
+  const gone = scenario.gone(world, box);
+
+  return {
+    gone: yield* existing(gone),
+    kept: yield* existing(kept),
+    resumed: resumed !== null,
+    wanted: kept,
+  };
+}, Effect.scoped);
 
 const named = (name: string) => (world: World) => ({
   dir: `${world.root}/${name}`,
@@ -341,37 +342,35 @@ describe.skipIf(!isSupported)(
           removeOnDestroy: true,
         });
 
-        try {
-          const box = yield* Effect.promise(
-            async () => await provider.create({})
-          );
+        yield* Effect.addFinalizer(() =>
+          sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+        );
 
-          yield* Effect.promise(async () => {
-            await provider.destroy({ id: box.id });
-          });
+        const box = yield* Effect.promise(
+          async () => await provider.create({})
+        );
 
-          expect(
-            yield* existing([link, box.id, ...keepFile(world)])
-          ).toStrictEqual(keepFile(world));
+        yield* Effect.promise(async () => {
+          await provider.destroy({ id: box.id });
+        });
 
-          const next = yield* Effect.promise(
-            async () => await provider.create({})
-          );
+        expect(
+          yield* existing([link, box.id, ...keepFile(world)])
+        ).toStrictEqual(keepFile(world));
 
-          yield* Effect.promise(async () => {
-            await next.fs.write("new", "x");
-          });
+        const next = yield* Effect.promise(
+          async () => await provider.create({})
+        );
 
-          expect(yield* existing([`${link}/new`])).toStrictEqual([
-            `${link}/new`,
-          ]);
+        yield* Effect.promise(async () => {
+          await next.fs.write("new", "x");
+        });
 
-          yield* Effect.promise(async () => {
-            await next.destroy();
-          });
-        } finally {
-          yield* sh('rm -rf "$1"', [world.root]);
-        }
+        expect(yield* existing([`${link}/new`])).toStrictEqual([`${link}/new`]);
+
+        yield* Effect.promise(async () => {
+          await next.destroy();
+        });
       })
     );
 
@@ -380,25 +379,25 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* removesDirAndThe() {
         const world = yield* makeWorld();
 
-        try {
-          const box = yield* Effect.promise(
-            async () =>
-              await nativeSandbox({
-                baseDir: world.base,
-                ...direct(world),
-              }).create({})
-          );
+        yield* Effect.addFinalizer(() =>
+          sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+        );
 
-          yield* sh(native.removeRecord('"$1"'), [box.id]);
+        const box = yield* Effect.promise(
+          async () =>
+            await nativeSandbox({
+              baseDir: world.base,
+              ...direct(world),
+            }).create({})
+        );
 
-          yield* Effect.promise(async () => {
-            await box.destroy();
-          });
+        yield* sh(native.removeRecord('"$1"'), [box.id]);
 
-          expect(yield* existing([box.id, world.d1])).toStrictEqual([]);
-        } finally {
-          yield* sh('rm -rf "$1"', [world.root]);
-        }
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+
+        expect(yield* existing([box.id, world.d1])).toStrictEqual([]);
       })
     );
   }
@@ -692,42 +691,42 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
         return yield* sh('printf %s "$(stat -f %B "$1")"', [dir]);
       });
 
-      try {
-        const box = yield* Effect.promise(
-          async () => await nativeSandbox(options).create({})
-        );
+      yield* Effect.addFinalizer(() =>
+        sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+      );
 
-        const before = yield* identity();
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
 
-        const born = yield* secondOfBirth();
+      const before = yield* identity();
 
-        yield* sh('rmdir "$1"', [dir]);
+      const born = yield* secondOfBirth();
 
-        yield* remount();
+      yield* sh('rmdir "$1"', [dir]);
 
-        yield* sh(
-          'while [ "$(date +%s)" -le "$2" ]; do sleep 0.05; done; mkdir "$1" && echo mine > "$1/new-work"',
-          [dir, born]
-        );
+      yield* remount();
 
-        expect(yield* identity()).toBe(before);
+      yield* sh(
+        'while [ "$(date +%s)" -le "$2" ]; do sleep 0.05; done; mkdir "$1" && echo mine > "$1/new-work"',
+        [dir, born]
+      );
 
-        const later = nativeSandbox(options);
+      expect(yield* identity()).toBe(before);
 
-        expect(
-          yield* Effect.promise(async () => await later.resume({ id: box.id }))
-        ).toBeNull();
+      const later = nativeSandbox(options);
 
-        yield* Effect.promise(async () => {
-          await later.destroy({ id: box.id });
-        });
+      expect(
+        yield* Effect.promise(async () => await later.resume({ id: box.id }))
+      ).toBeNull();
 
-        expect(yield* existing([box.id, `${dir}/new-work`])).toStrictEqual([
-          `${dir}/new-work`,
-        ]);
-      } finally {
-        yield* sh('rm -rf "$1"', [world.root]);
-      }
+      yield* Effect.promise(async () => {
+        await later.destroy({ id: box.id });
+      });
+
+      expect(yield* existing([box.id, `${dir}/new-work`])).toStrictEqual([
+        `${dir}/new-work`,
+      ]);
     })
   );
 
@@ -740,27 +739,27 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
 
       const options = { dir, baseDir: world.base, removeOnDestroy: true };
 
-      try {
-        const box = yield* Effect.promise(
-          async () => await nativeSandbox(options).create({})
-        );
+      yield* Effect.addFinalizer(() =>
+        sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+      );
 
-        yield* remount();
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
 
-        const later = nativeSandbox(options);
+      yield* remount();
 
-        expect(
-          yield* Effect.promise(async () => await later.resume({ id: box.id }))
-        ).not.toBeNull();
+      const later = nativeSandbox(options);
 
-        yield* Effect.promise(async () => {
-          await later.destroy({ id: box.id });
-        });
+      expect(
+        yield* Effect.promise(async () => await later.resume({ id: box.id }))
+      ).not.toBeNull();
 
-        expect(yield* existing([box.id, dir])).toStrictEqual([]);
-      } finally {
-        yield* sh('rm -rf "$1"', [world.root]);
-      }
+      yield* Effect.promise(async () => {
+        await later.destroy({ id: box.id });
+      });
+
+      expect(yield* existing([box.id, dir])).toStrictEqual([]);
     })
   );
 

@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxCreateInput, SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,10 +16,12 @@ import {
 } from "../../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../../platform.test-utils.ts";
 import {
+  destroyAll,
   hostWithCommands,
   plainHttpUrl,
   recordOf,
   sandboxResolving,
+  spyOnConsoleLog,
   startUpstream,
   untilTestEnds,
 } from "../../sandbox.test-utils.ts";
@@ -271,82 +273,73 @@ describe.skipIf(!isSupported)("the network of a sandbox", () => {
         },
       });
 
-      const log = vi.spyOn(console, "log");
+      const log = yield* spyOnConsoleLog;
 
-      const boxes = yield* Effect.promise(
-        async () =>
-          await Promise.all([
-            throwing.create({}),
-            throwing.create({}),
-            rejecting.create({}),
-            hanging.create({}),
-          ])
+      const boxes = yield* Effect.acquireRelease(
+        Effect.promise(
+          async () =>
+            await Promise.all([
+              throwing.create({}),
+              throwing.create({}),
+              rejecting.create({}),
+              hanging.create({}),
+            ])
+        ),
+        destroyAll
       );
 
       const [first, second, third, fourth] = boxes;
 
-      try {
-        const { exitCode } = yield* Effect.promise(
-          async () =>
-            await first.process.exec(
-              "curl -s https://one.test/; curl -s http://two.test/; curl -s https://one.test/"
-            )
-        );
+      const { exitCode } = yield* Effect.promise(
+        async () =>
+          await first.process.exec(
+            "curl -s https://one.test/; curl -s http://two.test/; curl -s https://one.test/"
+          )
+      );
 
-        const ownList = yield* Effect.promise(
-          async () => await first.process.exec(readBlocked)
-        );
+      const ownList = yield* Effect.promise(
+        async () => await first.process.exec(readBlocked)
+      );
 
-        const otherList = yield* Effect.promise(
-          async () => await second.process.exec(readBlocked)
-        );
+      const otherList = yield* Effect.promise(
+        async () => await second.process.exec(readBlocked)
+      );
 
-        yield* Effect.promise(async () => {
-          await third.process.exec("curl -s https://three.test:8443/");
-        });
+      yield* Effect.promise(async () => {
+        await third.process.exec("curl -s https://three.test:8443/");
+      });
 
-        const answer = yield* Effect.promise(
-          async () => await fourth.process.exec("curl -s http://four.test/")
-        );
+      const answer = yield* Effect.promise(
+        async () => await fourth.process.exec("curl -s http://four.test/")
+      );
 
-        expect(exitCode).not.toBe(0);
+      expect(exitCode).not.toBe(0);
 
-        expect(ownList.stdout).toBe(
-          `${blockedLine("two.test", 80)}${blockedLine("one.test", 443)}`
-        );
+      expect(ownList.stdout).toBe(
+        `${blockedLine("two.test", 80)}${blockedLine("one.test", 443)}`
+      );
 
-        expect(otherList.stdout).toBe(nothingBlocked);
+      expect(otherList.stdout).toBe(nothingBlocked);
 
-        expect(calls).toStrictEqual([
-          call(first, "one.test", 443),
-          call(first, "two.test", 80),
-          call(first, "one.test", 443),
-          call(third, "three.test", 8443),
-          call(fourth, "four.test", 80),
-        ]);
+      expect(calls).toStrictEqual([
+        call(first, "one.test", 443),
+        call(first, "two.test", 80),
+        call(first, "one.test", 443),
+        call(third, "three.test", 8443),
+        call(fourth, "four.test", 80),
+      ]);
 
-        expect(answer.stdout).toContain(
-          "Blocked by the sandbox network policy: four.test"
-        );
+      expect(answer.stdout).toContain(
+        "Blocked by the sandbox network policy: four.test"
+      );
 
-        yield* Effect.promise(async () => {
-          await expect
-            .poll(() => log.mock.calls.flat().map(String).join("\n"))
-            .toMatch(
-              /onBlocked failed[\s\S]*thrown by the app[\s\S]*onBlocked failed[\s\S]*rejected by the app/u
-            );
-        });
-      } finally {
-        log.mockRestore();
-
-        yield* Effect.promise(async () => {
-          await Promise.all(
-            boxes.map(async (box) => {
-              await box.destroy();
-            })
+      yield* Effect.promise(async () => {
+        await expect
+          .poll(() => log.mock.calls.flat().map(String).join("\n"))
+          .toMatch(
+            /onBlocked failed[\s\S]*thrown by the app[\s\S]*onBlocked failed[\s\S]*rejected by the app/u
           );
-        });
-      }
+      });
     })
   );
 });

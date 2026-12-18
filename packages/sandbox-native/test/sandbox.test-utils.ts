@@ -2,6 +2,7 @@ import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChild
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
+import { vi } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
@@ -378,6 +379,40 @@ export const stopWhenTestEnds = <E, R>(
       { discard: true }
     )
   );
+
+export const destroyWhenTestEnds = <
+  A extends { readonly destroy: () => Promise<void> } | null | undefined,
+>(
+  made: () => Promise<A>
+) =>
+  Effect.acquireRelease(Effect.promise(made), (box) =>
+    Effect.promise(async () => {
+      await box?.destroy();
+    })
+  );
+
+export const destroyAll = (
+  boxes: readonly (
+    | { readonly destroy: () => Promise<void> }
+    | null
+    | undefined
+  )[]
+) =>
+  Effect.promise(async () => {
+    await Promise.all(
+      boxes.map(async (box) => {
+        await box?.destroy();
+      })
+    );
+  });
+
+export const spyOnConsoleLog = Effect.acquireRelease(
+  Effect.sync(() => vi.spyOn(console, "log")),
+  (spy) =>
+    Effect.sync(() => {
+      spy.mockRestore();
+    })
+);
 
 const leaveTheGroupCommand = (script: string) =>
   `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); my $g = fork; if ($g) { print $g; exit } open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null`;

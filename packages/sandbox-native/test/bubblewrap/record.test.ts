@@ -109,13 +109,11 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
 
       yield* sh(native.lock('"$1"'), [record]);
 
-      try {
-        yield* Effect.promise(async () => {
-          await expect(box.destroy()).rejects.toThrow(record);
-        });
-      } finally {
-        yield* sh(native.unlock('"$1"'), [record]);
-      }
+      yield* Effect.promise(async () => {
+        await expect(box.destroy()).rejects.toThrow(record);
+      }).pipe(
+        Effect.ensuring(sh(native.unlock('"$1"'), [record]).pipe(Effect.orDie))
+      );
 
       const before = {
         record: yield* exists(record),

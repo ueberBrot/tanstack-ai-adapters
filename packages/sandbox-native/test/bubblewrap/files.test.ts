@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import * as BubblewrapPlatform from "../../src/bubblewrap/platform.ts";
 import { fileCommandRunner } from "../../src/platform/fileCommand.ts";
 import { Platform } from "../../src/platform/platform.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { hostWithCommands, spyOnConsoleLog } from "../sandbox.test-utils.ts";
 import {
   makeVisibleFolder,
   sandboxOf,
@@ -255,23 +255,19 @@ describe.skipIf(!isLinux)("sandbox.fs of bubblewrapSandbox()", () => {
 
       const box = yield* sandboxOf({ dir });
 
-      const log = vi.spyOn(console, "log");
+      const log = yield* spyOnConsoleLog;
 
-      try {
-        yield* Effect.promise(async () => {
-          await box.fs.watch?.(".", () => {});
-        });
+      yield* Effect.promise(async () => {
+        await box.fs.watch?.(".", () => {});
+      });
 
-        yield* sh('rm -r "$1"; mkdir "$1"', [dir]);
+      yield* sh('rm -r "$1"; mkdir "$1"', [dir]);
 
-        yield* Effect.promise(async () => {
-          await expect
-            .poll(() => log.mock.calls.flat().map(String).join("\n"))
-            .toContain(`fs.watch of ${JSON.stringify(dir)}`);
-        });
-      } finally {
-        log.mockRestore();
-      }
+      yield* Effect.promise(async () => {
+        await expect
+          .poll(() => log.mock.calls.flat().map(String).join("\n"))
+          .toContain(`fs.watch of ${JSON.stringify(dir)}`);
+      });
     })
   );
 
@@ -282,38 +278,34 @@ describe.skipIf(!isLinux)("sandbox.fs of bubblewrapSandbox()", () => {
 
       const box = yield* sandboxOf({ dir });
 
-      const log = vi.spyOn(console, "log");
+      const log = yield* spyOnConsoleLog;
       const events: string[] = [];
 
-      try {
-        yield* Effect.promise(async () => {
-          await box.fs.watch?.(".", () => {});
-        });
+      yield* Effect.promise(async () => {
+        await box.fs.watch?.(".", () => {});
+      });
 
-        yield* sh('pkill -KILL -f "[s]ay.*$1"', [dir]);
+      yield* sh('pkill -KILL -f "[s]ay.*$1"', [dir]);
 
-        yield* Effect.promise(async () => {
-          await expect
-            .poll(() => log.mock.calls.flat().map(String).join("\n"))
-            .toContain(`fs.watch of ${JSON.stringify(dir)}`);
-        });
+      yield* Effect.promise(async () => {
+        await expect
+          .poll(() => log.mock.calls.flat().map(String).join("\n"))
+          .toContain(`fs.watch of ${JSON.stringify(dir)}`);
+      });
 
-        yield* Effect.promise(async () => {
-          await box.fs.watch?.(".", ({ path }) => {
-            events.push(path);
-          });
+      yield* Effect.promise(async () => {
+        await box.fs.watch?.(".", ({ path }) => {
+          events.push(path);
         });
+      });
 
-        yield* Effect.promise(async () => {
-          await box.fs.write("seen.txt", "");
-        });
+      yield* Effect.promise(async () => {
+        await box.fs.write("seen.txt", "");
+      });
 
-        yield* Effect.promise(async () => {
-          await expect.poll(() => events).toContain("./seen.txt");
-        });
-      } finally {
-        log.mockRestore();
-      }
+      yield* Effect.promise(async () => {
+        await expect.poll(() => events).toContain("./seen.txt");
+      });
     })
   );
 

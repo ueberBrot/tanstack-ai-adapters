@@ -147,7 +147,7 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
 
       const abstract = String.raw`\0bubblewrap-${uuidV4Unsafe()}`;
 
-      const upstreams = yield* Effect.forEach(
+      yield* Effect.forEach(
         [`${root}/host.sock`, `${root}/dir/host.sock`],
         (path) => startUpstream(path, "host"),
         { concurrency: "unbounded" }
@@ -155,29 +155,22 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
 
       const box = yield* sandboxOf({ dir: `${root}/dir` });
 
-      try {
-        const { stdout } = yield* Effect.promise(
-          async () =>
-            await box.process.exec(
-              [
-                connectTo(`"${root}/host.sock"`),
-                connectTo('"host.sock"'),
-                connectTo(`"${abstract}"`),
-              ].join("; ")
-            )
-        );
+      const { stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            [
+              connectTo(`"${root}/host.sock"`),
+              connectTo('"host.sock"'),
+              connectTo(`"${abstract}"`),
+            ].join("; ")
+          )
+      );
 
-        expect(names(stdout)).toStrictEqual([
-          "ECONNREFUSED",
-          "ECONNREFUSED",
-          "ECONNREFUSED",
-        ]);
-      } finally {
-        yield* Effect.forEach(upstreams, (upstream) => upstream.close, {
-          concurrency: "unbounded",
-          discard: true,
-        });
-      }
+      expect(names(stdout)).toStrictEqual([
+        "ECONNREFUSED",
+        "ECONNREFUSED",
+        "ECONNREFUSED",
+      ]);
     })
   );
 
@@ -190,21 +183,19 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
 
       yield* sh('ln -s "$1" "$2"', [dir, link]);
 
-      const upstream = yield* startUpstream(`${link}/host.sock`, "host");
+      yield* startUpstream(`${link}/host.sock`, "host");
 
       const box = yield* sandboxOf({ dir });
 
-      try {
-        const { stdout } = yield* Effect.promise(
-          async () => await box.process.exec(connectTo('"host.sock"'))
-        );
+      yield* Effect.addFinalizer(() =>
+        sh('rm "$1"', [link]).pipe(Effect.orDie)
+      );
 
-        expect(names(stdout)).toStrictEqual(["ECONNREFUSED"]);
-      } finally {
-        yield* upstream.close;
+      const { stdout } = yield* Effect.promise(
+        async () => await box.process.exec(connectTo('"host.sock"'))
+      );
 
-        yield* sh('rm "$1"', [link]);
-      }
+      expect(names(stdout)).toStrictEqual(["ECONNREFUSED"]);
     })
   );
 
@@ -215,32 +206,24 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
 
       yield* sh('mkdir -p "$1/run/deep"', [dir]);
 
-      const upstream = yield* startUpstream(`${dir}/run/deep/app.sock`, "host");
+      yield* startUpstream(`${dir}/run/deep/app.sock`, "host");
 
       const box = yield* sandboxOf({ dir });
 
-      try {
-        yield* Effect.promise(async () => {
-          await box.process.exec("mv run run2; mv run/deep run/deep2");
-        });
+      yield* Effect.promise(async () => {
+        await box.process.exec("mv run run2; mv run/deep run/deep2");
+      });
 
-        const { stdout } = yield* Effect.promise(
-          async () =>
-            await box.process.exec(
-              ["run/deep", "run2/deep", "run/deep2"]
-                .map((folder) => connectTo(`"${folder}/app.sock"`))
-                .join("; ")
-            )
-        );
+      const { stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            ["run/deep", "run2/deep", "run/deep2"]
+              .map((folder) => connectTo(`"${folder}/app.sock"`))
+              .join("; ")
+          )
+      );
 
-        expect(names(stdout)).toStrictEqual([
-          "ECONNREFUSED",
-          "ENOENT",
-          "ENOENT",
-        ]);
-      } finally {
-        yield* upstream.close;
-      }
+      expect(names(stdout)).toStrictEqual(["ECONNREFUSED", "ENOENT", "ENOENT"]);
     })
   );
 

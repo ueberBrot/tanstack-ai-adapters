@@ -260,15 +260,23 @@ const onWorld = Effect.fnUntraced(function* onWorld(
   }).pipe(Effect.provide(hostWithCommands));
 });
 
-const makeWorld = Effect.fnUntraced(function* makeWorld() {
-  const root = yield* onHost(
-    Effect.gen(function* makeFolders() {
-      const fs = yield* FileSystem.FileSystem;
+const removeWorld = (root: string) =>
+  onWorld(`${native.unlock('"$1"')}; chmod -R u+rwx "$1"; rm -rf "$1"`, [
+    root,
+  ]).pipe(Effect.orDie);
 
-      return yield* fs.realPath(
-        yield* fs.makeTempDirectory({ prefix: "seatbelt-folders-" })
-      );
-    })
+const makeWorld = Effect.fnUntraced(function* makeWorld() {
+  const root = yield* Effect.acquireRelease(
+    onHost(
+      Effect.gen(function* makeFolders() {
+        const fs = yield* FileSystem.FileSystem;
+
+        return yield* fs.realPath(
+          yield* fs.makeTempDirectory({ prefix: "seatbelt-folders-" })
+        );
+      })
+    ),
+    removeWorld
   );
 
   yield* onWorld(
@@ -277,12 +285,6 @@ const makeWorld = Effect.fnUntraced(function* makeWorld() {
   );
 
   return root;
-});
-
-const removeWorld = Effect.fnUntraced(function* removeWorld(root: string) {
-  yield* onWorld(`${native.unlock('"$1"')}; chmod -R u+rwx "$1"; rm -rf "$1"`, [
-    root,
-  ]);
 });
 
 const optionsIn = (root: string, mount: MountName) => {
@@ -1442,16 +1444,12 @@ const runAgainstSpec = Effect.fnUntraced(function* runAgainstSpec({
 
   const world = observe(root, options);
 
-  try {
-    yield* Effect.forEach(ops, world.run, { discard: true });
+  yield* Effect.addFinalizer(() => world.close().pipe(Effect.orDie));
 
-    return yield* traceOutcome(world.trace);
-  } finally {
-    yield* world.close();
+  yield* Effect.forEach(ops, world.run, { discard: true });
 
-    yield* removeWorld(root);
-  }
-});
+  return yield* traceOutcome(world.trace);
+}, Effect.scoped);
 
 const matches = { kind: "matches" };
 

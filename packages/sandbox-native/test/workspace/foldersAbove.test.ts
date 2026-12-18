@@ -25,6 +25,8 @@ import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
   caseSensitiveVolume,
   chainOfLinks,
+  destroyAll,
+  destroyWhenTestEnds,
   hostWithCommands,
   onHost,
   rewriteRecord,
@@ -280,41 +282,40 @@ describe.skipIf(!isSupported)(
           await boxes[0]?.process.exec(swaps.join("; "));
         });
 
-        const resumed = yield* Effect.promise(
-          async () =>
-            await Promise.all(
-              boxes.map(async (box, at) => {
-                await box.destroy();
+        const resumed = yield* Effect.acquireRelease(
+          Effect.promise(
+            async () =>
+              await Promise.all(
+                boxes.map(async (box, at) => {
+                  await box.destroy();
 
-                return await nativeSandbox(at === 2 ? others : options).resume({
-                  id: box.id,
-                });
-              })
-            )
+                  return await nativeSandbox(
+                    at === 2 ? others : options
+                  ).resume({
+                    id: box.id,
+                  });
+                })
+              )
+          ),
+          destroyAll
         );
 
-        try {
-          expect(
-            yield* Effect.promise(
-              async () =>
-                await Promise.all(
-                  resumed.map(async (box) =>
-                    box === null
-                      ? "not resumed"
-                      : `${await box.fs.read("kept.txt")} ${await access(box)}`
-                  )
+        expect(
+          yield* Effect.promise(
+            async () =>
+              await Promise.all(
+                resumed.map(async (box) =>
+                  box === null
+                    ? "not resumed"
+                    : `${await box.fs.read("kept.txt")} ${await access(box)}`
                 )
-            )
-          ).toStrictEqual([
-            expect.stringMatching(/^kept proxy=\S+ writable$/u),
-            "kept proxy= read-only",
-            "kept proxy= read-only",
-          ]);
-        } finally {
-          yield* Effect.promise(async () => {
-            await Promise.all(resumed.map(async (box) => await box?.destroy()));
-          });
-        }
+              )
+          )
+        ).toStrictEqual([
+          expect.stringMatching(/^kept proxy=\S+ writable$/u),
+          "kept proxy= read-only",
+          "kept proxy= read-only",
+        ]);
 
         expect(yield* exists(`${target}/written.txt`)).toBeFalsy();
       })
@@ -389,21 +390,15 @@ describe.skipIf(!isSupported)(
 
         const later = nativeSandbox(options);
 
-        const resumed = yield* Effect.promise(
+        const resumed = yield* destroyWhenTestEnds(
           async () => await later.resume({ id: kept.id })
         );
 
-        try {
-          expect(
-            resumed === null
-              ? "not resumed"
-              : yield* Effect.promise(async () => await access(resumed))
-          ).toBe(before);
-        } finally {
-          yield* Effect.promise(async () => {
-            await resumed?.destroy();
-          });
-        }
+        expect(
+          resumed === null
+            ? "not resumed"
+            : yield* Effect.promise(async () => await access(resumed))
+        ).toBe(before);
 
         expect(
           yield* Effect.promise(
@@ -435,39 +430,29 @@ describe.skipIf(!isSupported)(
           filesystem: { allowWrite: [writable, plugin] },
         });
 
-        const own = yield* Effect.promise(
+        const own = yield* destroyWhenTestEnds(
           async () => await provider.create({})
         );
 
-        const other = yield* Effect.promise(
+        const other = yield* destroyWhenTestEnds(
           async () => await provider.create({})
         );
 
-        try {
-          const result = yield* Effect.promise(
-            async () =>
-              await own.process.exec(
-                [
-                  writeThenSay(`${plugin}/written.txt`, "plugin-written"),
-                  writeThenSay(
-                    `${other.id}/workspace/written.txt`,
-                    "other-written"
-                  ),
-                  `${mayFail(rewriteRecord(other.id))} && echo record-written`,
-                ].join("; ")
-              )
-          );
+        const result = yield* Effect.promise(
+          async () =>
+            await own.process.exec(
+              [
+                writeThenSay(`${plugin}/written.txt`, "plugin-written"),
+                writeThenSay(
+                  `${other.id}/workspace/written.txt`,
+                  "other-written"
+                ),
+                `${mayFail(rewriteRecord(other.id))} && echo record-written`,
+              ].join("; ")
+            )
+        );
 
-          expect(result.stdout).toBe("plugin-written\n");
-        } finally {
-          yield* Effect.promise(async () => {
-            await own.destroy();
-          });
-
-          yield* Effect.promise(async () => {
-            await other.destroy();
-          });
-        }
+        expect(result.stdout).toBe("plugin-written\n");
       })
     );
 
@@ -852,61 +837,53 @@ describe.skipIf(!isSupported)(
           return box;
         };
 
-        try {
-          const first = yield* Effect.promise(async () => await create("b1"));
+        yield* Effect.addFinalizer(() => destroyAll(boxes));
 
-          yield* linkTo(`${root}/relink/two/deep`, via);
+        const first = yield* Effect.promise(async () => await create("b1"));
 
-          trace.step("relink", ["f2"], { leads_to: "f2" });
+        yield* linkTo(`${root}/relink/two/deep`, via);
 
-          trace.saw({
-            "granted[b1]": yield* Effect.promise(
-              async () => await grantedTo(first)
-            ),
-          });
+        trace.step("relink", ["f2"], { leads_to: "f2" });
 
-          yield* Effect.promise(async () => {
-            await create("b2");
-          });
+        trace.saw({
+          "granted[b1]": yield* Effect.promise(
+            async () => await grantedTo(first)
+          ),
+        });
 
-          yield* Effect.promise(async () => {
-            await Promise.all(
-              boxes.map(async (box) => {
-                await box.destroy();
-              })
-            );
-          });
+        yield* Effect.promise(async () => {
+          await create("b2");
+        });
 
-          for (const name of ["b1", "b2"]) {
-            trace.step("destroy", [name], { [`phase[${name}]`]: "Destroyed" });
-          }
-
-          const rootDir = yield* repository;
-
-          const report = yield* Effect.promise(
-            async () =>
-              await runSpockTrace(
-                {
-                  model: "allow_write",
-                  ndjson: trace.toNdjson(),
-                  spec: "spec/sandbox_native/allow_write.spock",
-                },
-                { rootDir }
-              )
+        yield* Effect.promise(async () => {
+          await Promise.all(
+            boxes.map(async (box) => {
+              await box.destroy();
+            })
           );
+        });
 
-          entryCoverage.record(report, trace.lines());
-
-          expect(report.outcome).toStrictEqual({ kind: "matches" });
-        } finally {
-          yield* Effect.promise(async () => {
-            await Promise.all(
-              boxes.map(async (box) => {
-                await box.destroy();
-              })
-            );
-          });
+        for (const name of ["b1", "b2"]) {
+          trace.step("destroy", [name], { [`phase[${name}]`]: "Destroyed" });
         }
+
+        const rootDir = yield* repository;
+
+        const report = yield* Effect.promise(
+          async () =>
+            await runSpockTrace(
+              {
+                model: "allow_write",
+                ndjson: trace.toNdjson(),
+                spec: "spec/sandbox_native/allow_write.spock",
+              },
+              { rootDir }
+            )
+        );
+
+        entryCoverage.record(report, trace.lines());
+
+        expect(report.outcome).toStrictEqual({ kind: "matches" });
       })
     );
 
@@ -1195,7 +1172,7 @@ describe.skipIf(!isSupported)(
 
         yield* linkTo(`${world}/old`, config);
 
-        const box = yield* Effect.promise(
+        const box = yield* destroyWhenTestEnds(
           async () =>
             await nativeSandbox({
               filesystem: { allowWrite: [`${world}/old`, `${world}/new`] },
@@ -1203,35 +1180,29 @@ describe.skipIf(!isSupported)(
             }).create({})
         );
 
-        try {
-          if (isLinux) {
-            yield* linkTo(`${world}/new`, config);
-          } else {
-            yield* onHost(
-              FileSystem.FileSystem.pipe(
-                Effect.flatMap((fs) => fs.remove(config))
-              )
-            );
-
-            yield* makeFolders(config);
-          }
-
+        if (isLinux) {
+          yield* linkTo(`${world}/new`, config);
+        } else {
           yield* onHost(
             FileSystem.FileSystem.pipe(
-              Effect.flatMap((fs) => fs.writeFileString(key, "secret"))
+              Effect.flatMap((fs) => fs.remove(config))
             )
           );
 
-          const { stdout } = yield* Effect.promise(
-            async () => await box.process.exec(`cat ${quote(key)}`)
-          );
-
-          expect(stdout).toBe("");
-        } finally {
-          yield* Effect.promise(async () => {
-            await box.destroy();
-          });
+          yield* makeFolders(config);
         }
+
+        yield* onHost(
+          FileSystem.FileSystem.pipe(
+            Effect.flatMap((fs) => fs.writeFileString(key, "secret"))
+          )
+        );
+
+        const { stdout } = yield* Effect.promise(
+          async () => await box.process.exec(`cat ${quote(key)}`)
+        );
+
+        expect(stdout).toBe("");
       })
     );
 
@@ -1348,7 +1319,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* keepsDirReadOnly() {
         yield* makeFolders(`${volume}/Work`, `${volume}/work`);
 
-        const box = yield* Effect.promise(
+        const box = yield* destroyWhenTestEnds(
           async () =>
             await nativeSandbox({
               dir: `${volume}/Work`,
@@ -1356,23 +1327,17 @@ describe.skipIf(!isSupported)(
             }).create({ policy: { capabilities: { fileWrite: "deny" } } })
         );
 
-        try {
-          const result = yield* Effect.promise(
-            async () =>
-              await box.process.exec(
-                [
-                  writeThenSay(`${volume}/Work/dir.txt`, "dir-written"),
-                  writeThenSay(`${volume}/work/entry.txt`, "entry-written"),
-                ].join("; ")
-              )
-          );
+        const result = yield* Effect.promise(
+          async () =>
+            await box.process.exec(
+              [
+                writeThenSay(`${volume}/Work/dir.txt`, "dir-written"),
+                writeThenSay(`${volume}/work/entry.txt`, "entry-written"),
+              ].join("; ")
+            )
+        );
 
-          expect(result.stdout).toBe(isLinux ? "entry-written\n" : "");
-        } finally {
-          yield* Effect.promise(async () => {
-            await box.destroy();
-          });
-        }
+        expect(result.stdout).toBe(isLinux ? "entry-written\n" : "");
       })
     );
 

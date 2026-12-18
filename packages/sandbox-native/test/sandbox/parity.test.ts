@@ -20,6 +20,7 @@ import {
   nativeSandbox,
 } from "../platform.test-utils.ts";
 import {
+  destroyWhenTestEnds,
   hostPidsOf,
   hostWithCommands,
   isRunning,
@@ -225,31 +226,25 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     Effect.fnUntraced(function* putsANewWorkspace() {
       const temp = "/tmp";
 
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox({ baseDir: temp }).create({})
       );
 
-      try {
-        const workspace = yield* Effect.promise(
-          async () => await output(box, 'printf %s "$(pwd -P)"')
-        );
+      const workspace = yield* Effect.promise(
+        async () => await output(box, 'printf %s "$(pwd -P)"')
+      );
 
-        const realTemp = yield* onHost(
-          Effect.gen(function* resolveTemp() {
-            const fs = yield* FileSystem.FileSystem;
+      const realTemp = yield* onHost(
+        Effect.gen(function* resolveTemp() {
+          const fs = yield* FileSystem.FileSystem;
 
-            return yield* fs.realPath(temp);
-          })
-        );
+          return yield* fs.realPath(temp);
+        })
+      );
 
-        expect(
-          workspace.startsWith(`${realTemp}/tanstack-sandbox-`)
-        ).toBeTruthy();
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(
+        workspace.startsWith(`${realTemp}/tanstack-sandbox-`)
+      ).toBeTruthy();
     })
   );
 
@@ -282,21 +277,15 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
 
       expect(yield* exists(temp)).toBeFalsy();
 
-      const resumed = yield* Effect.promise(
+      const resumed = yield* destroyWhenTestEnds(
         async () => await nativeSandbox(options).resume({ id: box.id })
       );
 
-      try {
-        expect(
-          yield* Effect.promise(
-            async () => await resumed?.process.exec("cat kept.txt")
-          )
-        ).toMatchObject({ stdout: "kept\n" });
-      } finally {
-        yield* Effect.promise(async () => {
-          await resumed?.destroy();
-        });
-      }
+      expect(
+        yield* Effect.promise(
+          async () => await resumed?.process.exec("cat kept.txt")
+        )
+      ).toMatchObject({ stdout: "kept\n" });
     })
   );
 
@@ -325,65 +314,59 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live(
     "gives a command its folder, its input and the variables of create(), env.set() and the call",
     Effect.fnUntraced(function* givesACommandIts() {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({ env: { MADE: "made" } })
       );
 
       const print = 'echo "$MADE $LATER $CALLED $(basename $PWD)"; cat';
 
-      try {
-        yield* Effect.promise(async () => {
-          await box.fs.mkdir("sub");
-        });
+      yield* Effect.promise(async () => {
+        await box.fs.mkdir("sub");
+      });
 
-        yield* Effect.promise(async () => {
-          await box.env.set({ LATER: "later" });
-        });
+      yield* Effect.promise(async () => {
+        await box.env.set({ LATER: "later" });
+      });
 
-        const options = { cwd: "/workspace/sub", env: { CALLED: "called" } };
+      const options = { cwd: "/workspace/sub", env: { CALLED: "called" } };
 
-        const child = yield* Effect.promise(
-          async () => await box.process.spawn(`${print}; cat >&2`, options)
-        );
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn(`${print}; cat >&2`, options)
+      );
 
-        yield* Effect.promise(async () => {
-          await child.stdin.write("typed ");
-        });
+      yield* Effect.promise(async () => {
+        await child.stdin.write("typed ");
+      });
 
-        yield* Effect.promise(async () => {
-          await child.stdin.write("twice");
-        });
+      yield* Effect.promise(async () => {
+        await child.stdin.write("twice");
+      });
 
-        yield* Effect.promise(async () => {
-          await child.stdin.end();
-        });
+      yield* Effect.promise(async () => {
+        await child.stdin.end();
+      });
 
-        const [ran, stdout, exitCode] = yield* Effect.all(
-          [
-            Effect.promise(async () => await box.process.exec(print, options)),
-            textUntil(child, "twice"),
-            Effect.promise(async () => await child.wait()),
-          ],
-          { concurrency: "unbounded" }
-        );
+      const [ran, stdout, exitCode] = yield* Effect.all(
+        [
+          Effect.promise(async () => await box.process.exec(print, options)),
+          textUntil(child, "twice"),
+          Effect.promise(async () => await child.wait()),
+        ],
+        { concurrency: "unbounded" }
+      );
 
-        expect([ran.stdout, stdout, exitCode]).toStrictEqual([
-          "made later called sub\n",
-          "made later called sub\ntyped twice",
-          0,
-        ]);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect([ran.stdout, stdout, exitCode]).toStrictEqual([
+        "made later called sub\n",
+        "made later called sub\ntyped twice",
+        0,
+      ]);
     })
   );
 
   it.live(
     "ends a command on kill() with its signal, on abort, and on destroy() also when it ignores SIGTERM, and runs none after it",
     Effect.fnUntraced(function* endsACommandOn() {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
@@ -391,103 +374,95 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
       const controller = new AbortController();
       const { signal } = controller;
 
-      try {
-        const children = yield* Effect.promise(
-          async () =>
-            await Promise.all(
-              [{}, {}, {}, { signal }].map(
-                async (options) => await box.process.spawn(wait, options)
-              )
+      const children = yield* Effect.promise(
+        async () =>
+          await Promise.all(
+            [{}, {}, {}, { signal }].map(
+              async (options) => await box.process.spawn(wait, options)
             )
-        );
+          )
+      );
 
-        const printed = yield* Effect.forEach(
-          children,
-          (child) => textUntil(child, "\n"),
+      const printed = yield* Effect.forEach(
+        children,
+        (child) => textUntil(child, "\n"),
+        { concurrency: "unbounded" }
+      );
+
+      const pidsOf = Effect.fnUntraced(function* pidsOf(
+        texts: readonly string[]
+      ) {
+        const found = yield* Effect.forEach(
+          texts,
+          (text) => hostPidsOf(box, text),
           { concurrency: "unbounded" }
         );
 
-        const pidsOf = Effect.fnUntraced(function* pidsOf(
-          texts: readonly string[]
-        ) {
-          const found = yield* Effect.forEach(
-            texts,
-            (text) => hostPidsOf(box, text),
-            { concurrency: "unbounded" }
-          );
+        return Arr.dedupe(found.flat());
+      });
 
-          return Arr.dedupe(found.flat());
-        });
+      const pids = yield* pidsOf(printed);
 
-        const pids = yield* pidsOf(printed);
+      const stubborn = yield* Effect.promise(
+        async () => await box.process.spawn(`trap "" TERM; ${wait}`)
+      );
 
-        const stubborn = yield* Effect.promise(
-          async () => await box.process.spawn(`trap "" TERM; ${wait}`)
-        );
+      const others = yield* pidsOf([yield* textUntil(stubborn, "\n")]);
 
-        const others = yield* pidsOf([yield* textUntil(stubborn, "\n")]);
+      const aborted = box.process.exec(`(${wait}) > pid`, { signal });
 
-        const aborted = box.process.exec(`(${wait}) > pid`, { signal });
+      yield* Effect.promise(async () => {
+        await expect
+          .poll(async () => await output(box, "cat pid"))
+          .toMatch(/\d\n/u);
+      });
 
-        yield* Effect.promise(async () => {
-          await expect
-            .poll(async () => await output(box, "cat pid"))
-            .toMatch(/\d\n/u);
-        });
+      const abortedPids = yield* pidsOf([
+        yield* Effect.promise(async () => await box.fs.read("pid")),
+      ]);
 
-        const abortedPids = yield* pidsOf([
-          yield* Effect.promise(async () => await box.fs.read("pid")),
-        ]);
+      pids.push(
+        ...abortedPids.filter((pid) => ![...pids, ...others].includes(pid))
+      );
 
-        pids.push(
-          ...abortedPids.filter((pid) => ![...pids, ...others].includes(pid))
-        );
+      expect(pids.filter(isRunning)).toHaveLength(children.length + 1);
 
-        expect(pids.filter(isRunning)).toHaveLength(children.length + 1);
+      yield* Effect.promise(async () => {
+        await children[0]?.kill();
+      });
 
-        yield* Effect.promise(async () => {
-          await children[0]?.kill();
-        });
+      yield* Effect.promise(async () => {
+        await children[1]?.kill("SIGINT");
+      });
 
-        yield* Effect.promise(async () => {
-          await children[1]?.kill("SIGINT");
-        });
+      yield* Effect.promise(async () => {
+        await children[2]?.kill(9);
+      });
 
-        yield* Effect.promise(async () => {
-          await children[2]?.kill(9);
-        });
+      controller.abort();
 
-        controller.abort();
+      yield* Effect.promise(async () => {
+        await expect(aborted).rejects.toThrow(/abort/iu);
+      });
 
-        yield* Effect.promise(async () => {
-          await expect(aborted).rejects.toThrow(/abort/iu);
-        });
+      expect(
+        yield* Effect.promise(
+          async () =>
+            await Promise.all(children.map(async (child) => await child.wait()))
+        )
+      ).toStrictEqual([143, 130, 137, 143]);
 
-        expect(
-          yield* Effect.promise(
-            async () =>
-              await Promise.all(
-                children.map(async (child) => await child.wait())
-              )
-          )
-        ).toStrictEqual([143, 130, 137, 143]);
+      yield* Effect.promise(async () => {
+        await expect.poll(() => pids.filter(isRunning)).toStrictEqual([]);
+      });
 
-        yield* Effect.promise(async () => {
-          await expect.poll(() => pids.filter(isRunning)).toStrictEqual([]);
-        });
+      yield* Effect.promise(async () => {
+        await box.destroy();
+      });
 
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-
-        expect(yield* Effect.promise(async () => await stubborn.wait())).toBe(
-          137
-        );
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(yield* Effect.promise(async () => await stubborn.wait())).toBe(
+        137
+      );
 
       yield* Effect.promise(async () => {
         await allRefused([
@@ -515,22 +490,20 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
 
       expect(yield* exitOnHost(native.lock('"$1"'), stuck)).toBe(0);
 
-      try {
-        yield* Effect.promise(async () => {
-          await expect(box.destroy()).rejects.toThrow(box.id);
-        });
+      yield* Effect.promise(async () => {
+        await expect(box.destroy()).rejects.toThrow(box.id);
 
-        yield* Effect.promise(async () => {
-          await allRefused([
-            box.process.exec("true"),
-            box.process.spawn("true"),
-            box.fs.exists("."),
-            box.fs.watch?.(".", () => {}),
-          ]);
-        });
-      } finally {
-        yield* exitOnHost(native.unlock('"$1"'), stuck);
-      }
+        await allRefused([
+          box.process.exec("true"),
+          box.process.spawn("true"),
+          box.fs.exists("."),
+          box.fs.watch?.(".", () => {}),
+        ]);
+      }).pipe(
+        Effect.ensuring(
+          exitOnHost(native.unlock('"$1"'), stuck).pipe(Effect.orDie)
+        )
+      );
 
       yield* Effect.promise(async () => {
         await box.destroy();
@@ -543,40 +516,34 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live.each(endingSignals)(
     "gives a command that SIG%s ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
     Effect.fnUntraced(function* givesACommandThat(signal) {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
-      try {
-        const inShell = Number(
-          yield* Effect.promise(
-            async () => await output(box, `sh -c 'kill -${signal} $$'; echo $?`)
-          )
-        );
+      const inShell = Number(
+        yield* Effect.promise(
+          async () => await output(box, `sh -c 'kill -${signal} $$'; echo $?`)
+        )
+      );
 
-        const { exitCode } = yield* Effect.promise(
-          async () => await box.process.exec(`kill -${signal} $$`)
-        );
+      const { exitCode } = yield* Effect.promise(
+        async () => await box.process.exec(`kill -${signal} $$`)
+      );
 
-        const child = yield* Effect.promise(
-          async () => await box.process.spawn("echo started; exec sleep 300")
-        );
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn("echo started; exec sleep 300")
+      );
 
-        yield* textUntil(child, "started\n");
+      yield* textUntil(child, "started\n");
 
-        yield* Effect.promise(async () => {
-          await child.kill(inShell - 128);
-        });
+      yield* Effect.promise(async () => {
+        await child.kill(inShell - 128);
+      });
 
-        expect([
-          exitCode,
-          yield* Effect.promise(async () => await child.wait()),
-        ]).toStrictEqual([inShell, inShell]);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect([
+        exitCode,
+        yield* Effect.promise(async () => await child.wait()),
+      ]).toStrictEqual([inShell, inShell]);
     })
   );
 
@@ -626,197 +593,160 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live(
     "sends nothing on kill(0), which only checks that the command runs, as in localProcessSandbox",
     Effect.fnUntraced(function* sendsNothingOnKill() {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
-      try {
-        const child = yield* Effect.promise(
-          async () => await box.process.spawn("echo started; exec sleep 300")
-        );
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn("echo started; exec sleep 300")
+      );
 
-        yield* textUntil(child, "started\n");
+      yield* textUntil(child, "started\n");
 
-        yield* Effect.promise(async () => {
-          await child.kill(0);
-        });
+      yield* Effect.promise(async () => {
+        await child.kill(0);
+      });
 
-        yield* Effect.promise(async () => {
-          await child.kill("SIGKILL");
-        });
+      yield* Effect.promise(async () => {
+        await child.kill("SIGKILL");
+      });
 
-        expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
     })
   );
 
   it.live.skipIf(!isLinux)(
     "ends a command on kill() with the number 40, a real-time signal of Linux without a name, with the exit code 168 that bubblewrap gives as a shell does",
     Effect.fnUntraced(function* endsACommandOn() {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
-      try {
-        const child = yield* Effect.promise(
-          async () => await box.process.spawn("echo started; exec sleep 300")
-        );
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn("echo started; exec sleep 300")
+      );
 
-        yield* textUntil(child, "started\n");
+      yield* textUntil(child, "started\n");
 
-        yield* Effect.promise(async () => {
-          await child.kill(40);
-        });
+      yield* Effect.promise(async () => {
+        await child.kill(40);
+      });
 
-        expect(yield* Effect.promise(async () => await child.wait())).toBe(168);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(yield* Effect.promise(async () => await child.wait())).toBe(168);
     })
   );
 
   it.live.each([-1, 1.5, isLinux ? 65 : 32])(
     "rejects kill() with the number %d, which the system takes as no signal, and sends no signal",
     Effect.fnUntraced(function* rejectsKillWithThe(number) {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
-      try {
-        const child = yield* Effect.promise(
-          async () => await box.process.spawn("echo started; exec sleep 300")
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn("echo started; exec sleep 300")
+      );
+
+      yield* textUntil(child, "started\n");
+
+      yield* Effect.promise(async () => {
+        await expect(child.kill(number)).rejects.toThrow(
+          `no signal with the number ${number}`
         );
+      });
 
-        yield* textUntil(child, "started\n");
+      yield* Effect.promise(async () => {
+        await child.kill("SIGKILL");
+      });
 
-        yield* Effect.promise(async () => {
-          await expect(child.kill(number)).rejects.toThrow(
-            `no signal with the number ${number}`
-          );
-        });
-
-        yield* Effect.promise(async () => {
-          await child.kill("SIGKILL");
-        });
-
-        expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
     })
   );
 
   it.live.skipIf(isLinux)(
     "ends a command on kill() with the number 7 of SIGEMT on macOS, which Node.js does not name, with the exit code 0 as in localProcessSandbox",
     Effect.fnUntraced(function* endsACommandOn() {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
-      try {
-        const child = yield* Effect.promise(
-          async () => await box.process.spawn("echo started; exec sleep 300")
-        );
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn("echo started; exec sleep 300")
+      );
 
-        yield* textUntil(child, "started\n");
+      yield* textUntil(child, "started\n");
 
-        yield* Effect.promise(async () => {
-          await child.kill(7);
-        });
+      yield* Effect.promise(async () => {
+        await child.kill(7);
+      });
 
-        expect(yield* Effect.promise(async () => await child.wait())).toBe(0);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(yield* Effect.promise(async () => await child.wait())).toBe(0);
     })
   );
 
   it.live.each(["SIGBREAK", isLinux ? "SIGINFO" : "SIGPWR"] as const)(
     "rejects kill() with the name %s, which names no signal on this system, and sends no signal",
     Effect.fnUntraced(function* rejectsKillWithThe(name) {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
-      try {
-        const child = yield* Effect.promise(
-          async () => await box.process.spawn("echo started; exec sleep 300")
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn("echo started; exec sleep 300")
+      );
+
+      yield* textUntil(child, "started\n");
+
+      yield* Effect.promise(async () => {
+        await expect(child.kill(name)).rejects.toThrow(
+          `no signal with the name ${name}`
         );
+      });
 
-        yield* textUntil(child, "started\n");
+      yield* Effect.promise(async () => {
+        await child.kill("SIGKILL");
+      });
 
-        yield* Effect.promise(async () => {
-          await expect(child.kill(name)).rejects.toThrow(
-            `no signal with the name ${name}`
-          );
-        });
-
-        yield* Effect.promise(async () => {
-          await child.kill("SIGKILL");
-        });
-
-        expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
     })
   );
 
   it.live(
     "keeps a byte order mark at the start of a file in fs.read() and in the output of exec(), but not in the streams of spawn()",
     Effect.fnUntraced(function* keepsAByteOrder() {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
       const text = "\uFEFFfirst\uFEFFsecond\n";
 
-      try {
-        yield* Effect.promise(async () => {
-          await box.fs.write("marked.txt", text);
-        });
+      yield* Effect.promise(async () => {
+        await box.fs.write("marked.txt", text);
+      });
 
-        const read = yield* Effect.promise(
-          async () => await box.fs.read("marked.txt")
-        );
+      const read = yield* Effect.promise(
+        async () => await box.fs.read("marked.txt")
+      );
 
-        const { stderr, stdout } = yield* Effect.promise(
-          async () =>
-            await box.process.exec("cat marked.txt; cat marked.txt >&2")
-        );
+      const { stderr, stdout } = yield* Effect.promise(
+        async () => await box.process.exec("cat marked.txt; cat marked.txt >&2")
+      );
 
-        const child = yield* Effect.promise(
-          async () => await box.process.spawn("cat marked.txt")
-        );
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn("cat marked.txt")
+      );
 
-        expect({
-          spawned: yield* textUntil(child, "\n"),
-          read,
-          stderr,
-          stdout,
-        }).toStrictEqual({
-          read: text,
-          spawned: text.slice(1),
-          stderr: text,
-          stdout: text,
-        });
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect({
+        spawned: yield* textUntil(child, "\n"),
+        read,
+        stderr,
+        stdout,
+      }).toStrictEqual({
+        read: text,
+        spawned: text.slice(1),
+        stderr: text,
+        stdout: text,
+      });
     })
   );
 

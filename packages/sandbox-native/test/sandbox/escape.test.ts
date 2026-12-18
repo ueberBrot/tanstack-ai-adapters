@@ -286,31 +286,31 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
         async () => await nativeSandbox(options).create({})
       );
 
-      try {
-        yield* Effect.promise(async () => {
-          await first.process.exec(
-            `rm -rf ${quote(listed)} && ln -s ${quote(folders.outside)} ${quote(listed)}`
-          );
-        });
-      } finally {
-        yield* Effect.promise(async () => {
-          await first.destroy();
-        });
-      }
+      yield* Effect.promise(async () => {
+        await first.process.exec(
+          `rm -rf ${quote(listed)} && ln -s ${quote(folders.outside)} ${quote(listed)}`
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.promise(async () => {
+            await first.destroy();
+          })
+        )
+      );
 
       const later = yield* Effect.promise(
         async () => await nativeSandbox(options).create({})
       );
 
-      try {
-        yield* Effect.promise(async () => {
-          await later.process.exec(`echo x > ${quote(throughListed)}`);
-        });
-      } finally {
-        yield* Effect.promise(async () => {
-          await later.destroy();
-        });
-      }
+      yield* Effect.promise(async () => {
+        await later.process.exec(`echo x > ${quote(throughListed)}`);
+      }).pipe(
+        Effect.ensuring(
+          Effect.promise(async () => {
+            await later.destroy();
+          })
+        )
+      );
 
       const written = yield* onHost(
         Effect.gen(function* writtenOutside() {

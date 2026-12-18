@@ -16,7 +16,12 @@ import {
   nativeSandbox,
 } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
-import { hostWithPlatform, inSequence, onHost } from "../sandbox.test-utils.ts";
+import {
+  destroyWhenTestEnds,
+  hostWithPlatform,
+  inSequence,
+  onHost,
+} from "../sandbox.test-utils.ts";
 import { mayFail } from "../shell.test-utils.ts";
 
 const writeHost = Effect.fnUntraced(function* writeHost(
@@ -350,7 +355,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
         )
       );
 
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () =>
           await nativeSandbox({
             dir,
@@ -369,54 +374,45 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
           return made.status;
         });
 
-      try {
-        const listed = yield* Effect.promise(
-          async () => await box.fs.list(".")
-        );
+      const listed = yield* Effect.promise(async () => await box.fs.list("."));
 
-        expect(
-          yield* Effect.promise(async () => await box.fs.lstat?.(".envrc"))
-        ).toBeUndefined();
+      expect(
+        yield* Effect.promise(async () => await box.fs.lstat?.(".envrc"))
+      ).toBeUndefined();
 
-        expect({
-          exists: [
-            yield* Effect.promise(async () => await box.fs.exists(".envrc")),
-            yield* Effect.promise(async () => await box.fs.exists(".github")),
-            yield* Effect.promise(async () => await box.fs.exists(".vscode")),
-          ],
-          listed: Arr.sort(
-            listed.map(({ name }) => name),
-            Order.String
-          ),
-          made: yield* Effect.promise(
-            async () =>
-              await settle([".github", ".github/workflows", ".husky/_"])
-          ),
-          read: yield* Effect.promise(async () => await box.fs.read("file")),
-          there: yield* Effect.promise(
-            async () => await settle([".husky", ".vscode", "new/deep", "new"])
-          ),
-        }).toStrictEqual({
-          exists: [false, false, true],
-          listed: [".husky", ".vscode", "file"],
-          made: ["rejected", "rejected", "rejected"],
-          read: "text",
-          there: ["fulfilled", "fulfilled", "fulfilled", "fulfilled"],
-        });
+      expect({
+        exists: [
+          yield* Effect.promise(async () => await box.fs.exists(".envrc")),
+          yield* Effect.promise(async () => await box.fs.exists(".github")),
+          yield* Effect.promise(async () => await box.fs.exists(".vscode")),
+        ],
+        listed: Arr.sort(
+          listed.map(({ name }) => name),
+          Order.String
+        ),
+        made: yield* Effect.promise(
+          async () => await settle([".github", ".github/workflows", ".husky/_"])
+        ),
+        read: yield* Effect.promise(async () => await box.fs.read("file")),
+        there: yield* Effect.promise(
+          async () => await settle([".husky", ".vscode", "new/deep", "new"])
+        ),
+      }).toStrictEqual({
+        exists: [false, false, true],
+        listed: [".husky", ".vscode", "file"],
+        made: ["rejected", "rejected", "rejected"],
+        read: "text",
+        there: ["fulfilled", "fulfilled", "fulfilled", "fulfilled"],
+      });
 
-        expect(yield* snapshot([dir])).toStrictEqual([
-          `${dir}/.husky`,
-          `${dir}/.husky/pre-commit=keep`,
-          `${dir}/.vscode`,
-          `${dir}/file=text`,
-          `${dir}/new`,
-          `${dir}/new/deep`,
-        ]);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(yield* snapshot([dir])).toStrictEqual([
+        `${dir}/.husky`,
+        `${dir}/.husky/pre-commit=keep`,
+        `${dir}/.vscode`,
+        `${dir}/file=text`,
+        `${dir}/new`,
+        `${dir}/new/deep`,
+      ]);
     })
   );
 
@@ -430,7 +426,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
 
       yield* writeHost({ [`${dir}/.sandboxes/other/file`]: "keep" });
 
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () =>
           await nativeSandbox({
             baseDir: `${dir}/.sandboxes`,
@@ -439,30 +435,24 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
           }).create({})
       );
 
-      try {
-        const { stdout } = yield* Effect.promise(
-          async () =>
-            await box.process.exec(
-              `${mayFail('for at in "$HOME" "$TMPDIR" .sandboxes/other; do echo x > "$at/file" && echo written; done')}; cat .sandboxes/other/file`
-            )
-        );
-
-        expect(stdout).toBe("written\nwritten\nkeep");
-
-        yield* Effect.promise(async () => {
-          await box.fs.write(`${box.id}/home/note`, "from fs");
-        });
-
-        expect(
-          yield* Effect.promise(
-            async () => await box.fs.read(`${box.id}/home/note`)
+      const { stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            `${mayFail('for at in "$HOME" "$TMPDIR" .sandboxes/other; do echo x > "$at/file" && echo written; done')}; cat .sandboxes/other/file`
           )
-        ).toBe("from fs");
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      );
+
+      expect(stdout).toBe("written\nwritten\nkeep");
+
+      yield* Effect.promise(async () => {
+        await box.fs.write(`${box.id}/home/note`, "from fs");
+      });
+
+      expect(
+        yield* Effect.promise(
+          async () => await box.fs.read(`${box.id}/home/note`)
+        )
+      ).toBe("from fs");
     })
   );
 

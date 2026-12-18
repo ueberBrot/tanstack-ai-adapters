@@ -182,27 +182,28 @@ const connectTo = (channel: string, url: string, live: number) =>
       .join("; ");
   });
 
-const makeKept = Effect.fnUntraced(function* makeKept() {
-  return yield* onHost(
-    Effect.gen(function* makeFolder() {
-      const fs = yield* FileSystem.FileSystem;
-
-      return yield* fs.realPath(
-        yield* fs.makeTempDirectory({ prefix: "seatbelt-lifecycle-" })
-      );
-    })
-  );
-});
-
-const removeKept = Effect.fnUntraced(function* removeKept(kept: string) {
-  yield* onHost(
+const removeKept = (kept: string) =>
+  onHost(
     Effect.gen(function* removeFolder() {
       const fs = yield* FileSystem.FileSystem;
 
       yield* fs.remove(kept, { force: true, recursive: true });
     })
+  ).pipe(Effect.orDie);
+
+const makeKept = () =>
+  Effect.acquireRelease(
+    onHost(
+      Effect.gen(function* makeFolder() {
+        const fs = yield* FileSystem.FileSystem;
+
+        return yield* fs.realPath(
+          yield* fs.makeTempDirectory({ prefix: "seatbelt-lifecycle-" })
+        );
+      })
+    ),
+    removeKept
   );
-});
 
 const viaProxyIn = (file: string) => `-x "$(cat ${quote(file)})"`;
 
@@ -1033,14 +1034,6 @@ const bothUpstreams = Effect.fnUntraced(function* bothUpstreams() {
   };
 });
 
-const closeUpstreams = Effect.fnUntraced(function* closeUpstreams(
-  upstreams: Readonly<Record<Host, Upstream>>
-) {
-  yield* upstreams.h1.close;
-
-  yield* upstreams.h2.close;
-});
-
 const matches = { kind: "matches" };
 
 describe.skipIf(!isSupported)(
@@ -1067,51 +1060,45 @@ describe.skipIf(!isSupported)(
 
         const kept = yield* makeKept();
 
-        try {
-          const run = observe(upstreams, kept);
+        const run = observe(upstreams, kept);
 
-          yield* run.create("b1");
+        yield* run.create("b1");
 
-          yield* run.create("b2");
+        yield* run.create("b2");
 
-          yield* run.request("b1", "h1", "b1");
+        yield* run.request("b1", "h1", "b1");
 
-          yield* run.request("b2", "h2", "b1");
+        yield* run.request("b2", "h2", "b1");
 
-          yield* run.request("b1", "h2", "b2");
+        yield* run.request("b1", "h2", "b2");
 
-          yield* upstreams.h1.next;
+        yield* upstreams.h1.next;
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          yield* run.request("b2", "h1", "b2");
+        yield* run.request("b2", "h1", "b2");
 
-          yield* upstreams.h1.next;
+        yield* upstreams.h1.next;
 
-          const pending = yield* run.requestInFlight("b2", "h1");
+        const pending = yield* run.requestInFlight("b2", "h1");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          expect(
-            yield* Effect.promise(async () => await pending.wait())
-          ).not.toBe(0);
+        expect(
+          yield* Effect.promise(async () => await pending.wait())
+        ).not.toBe(0);
 
-          expect(yield* upstreams.h1.next).toMatchObject(
-            UpstreamEvents.Closed({ path: "/hold" })
-          );
+        expect(yield* upstreams.h1.next).toMatchObject(
+          UpstreamEvents.Closed({ path: "/hold" })
+        );
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          expect(yield* run.stopped()).toStrictEqual([true, true]);
+        expect(yield* run.stopped()).toStrictEqual([true, true]);
 
-          expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
-        } finally {
-          yield* closeUpstreams(upstreams);
-
-          yield* removeKept(kept);
-        }
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
       })
     );
 
@@ -1124,62 +1111,54 @@ describe.skipIf(!isSupported)(
 
         const run = observe(upstreams, kept);
 
-        try {
-          yield* run.create("b1");
+        yield* run.create("b1");
 
-          yield* run.create("b2", false, "p2");
+        yield* run.create("b2", false, "p2");
 
-          yield* run.tunnel("b1", "h1", "b2");
+        yield* run.tunnel("b1", "h1", "b2");
 
-          yield* run.tunnel("b1", "h1", "b1");
+        yield* run.tunnel("b1", "h1", "b1");
 
-          const directFile = run.fileIn("direct.txt");
-          const ownFile = run.fileIn("own.txt");
-          const throughFile = run.fileIn("through.txt");
-          const otherProxyFile = run.fileIn("other-proxy.txt");
+        const directFile = run.fileIn("direct.txt");
+        const ownFile = run.fileIn("own.txt");
+        const throughFile = run.fileIn("through.txt");
+        const otherProxyFile = run.fileIn("other-proxy.txt");
 
-          const orphan = yield* run.leaveGroup("b1", "net", [
-            `${run.statusOf("h1", "orphan-own")} > ${quote(ownFile)}`,
-            `${run.statusOf("h1", "orphan-direct", "--noproxy '*'")} > ${quote(directFile)}`,
-            `${run.statusOf("h1", "orphan-through", viaProxyIn(otherProxyFile))} > ${quote(throughFile)}`,
-          ]);
+        const orphan = yield* run.leaveGroup("b1", "net", [
+          `${run.statusOf("h1", "orphan-own")} > ${quote(ownFile)}`,
+          `${run.statusOf("h1", "orphan-direct", "--noproxy '*'")} > ${quote(directFile)}`,
+          `${run.statusOf("h1", "orphan-through", viaProxyIn(otherProxyFile))} > ${quote(throughFile)}`,
+        ]);
 
-          const oldProxy = run.proxyOf("b1");
+        const oldProxy = run.proxyOf("b1");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          expect(orphan.pids.filter(isRunning)).toHaveLength(isLinux ? 0 : 1);
+        expect(orphan.pids.filter(isRunning)).toHaveLength(isLinux ? 0 : 1);
 
-          expect(run.proxyOf("b2") === oldProxy).toBe(isLinux);
+        expect(run.proxyOf("b2") === oldProxy).toBe(isLinux);
 
-          yield* writeHostFile(otherProxyFile, run.proxyOf("b2"));
+        yield* writeHostFile(otherProxyFile, run.proxyOf("b2"));
 
-          const before = run.trace.length;
+        const before = run.trace.length;
 
-          yield* orphan.go;
+        yield* orphan.go;
 
-          yield* run.orphanSent("b1", "h1", "b2", {
-            direct: yield* readHostFile(directFile),
-            own: yield* readHostFile(ownFile),
-            through: yield* readHostFile(throughFile),
-          });
+        yield* run.orphanSent("b1", "h1", "b2", {
+          direct: yield* readHostFile(directFile),
+          own: yield* readHostFile(ownFile),
+          through: yield* readHostFile(throughFile),
+        });
 
-          yield* run.tunnel("b2", "h1", "b1");
+        yield* run.tunnel("b2", "h1", "b1");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
 
-          expect(
-            yield* traceOutcome(
-              withStepAt(run.trace, before, "forward", ["b1"])
-            )
-          ).toMatchObject({ kind: "diverges", line: before + 1 });
-        } finally {
-          yield* closeUpstreams(upstreams);
-
-          yield* removeKept(kept);
-        }
+        expect(
+          yield* traceOutcome(withStepAt(run.trace, before, "forward", ["b1"]))
+        ).toMatchObject({ kind: "diverges", line: before + 1 });
       })
     );
 
@@ -1192,42 +1171,36 @@ describe.skipIf(!isSupported)(
 
         const run = observe(upstreams, kept);
 
-        try {
-          yield* writeHostFile(run.deniedFile(), "kept\n");
+        yield* writeHostFile(run.deniedFile(), "kept\n");
 
-          yield* writeHostFile(run.deniedBelow(), "kept\n");
+        yield* writeHostFile(run.deniedBelow(), "kept\n");
 
-          yield* run.create("b1", true);
+        yield* run.create("b1", true);
 
-          const before = yield* run.recordOf("b1");
+        const before = yield* run.recordOf("b1");
 
-          yield* run.tamper("b1", "b1");
+        yield* run.tamper("b1", "b1");
 
-          yield* run.writeDenied("b1");
+        yield* run.writeDenied("b1");
 
-          const orphan = yield* run.leaveGroup("b1", "record", [
-            rewriteRecord(run.idOf("b1")),
-            writeDenied(run.deniedFile()),
-          ]);
+        const orphan = yield* run.leaveGroup("b1", "record", [
+          rewriteRecord(run.idOf("b1")),
+          writeDenied(run.deniedFile()),
+        ]);
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          yield* orphan.go;
+        yield* orphan.go;
 
-          yield* run.orphanTampered("b1", "b1", before);
+        yield* run.orphanTampered("b1", "b1", before);
 
-          yield* run.deniedKept("b1");
+        yield* run.deniedKept("b1");
 
-          yield* run.resume("b1");
+        yield* run.resume("b1");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
-        } finally {
-          yield* closeUpstreams(upstreams);
-
-          yield* removeKept(kept);
-        }
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
       })
     );
 
@@ -1242,33 +1215,25 @@ describe.skipIf(!isSupported)(
 
         const run = observe(upstreams, kept, dir);
 
-        try {
-          yield* writeHostFile(`${dir}/${deniedName}`, "kept\n");
+        yield* writeHostFile(`${dir}/${deniedName}`, "kept\n");
 
-          yield* run.create("b1", true);
+        yield* run.create("b1", true);
 
-          yield* run.fsWriteDenied("b1");
+        yield* run.fsWriteDenied("b1");
 
-          yield* run.connectHostSocket("b1", dir);
+        yield* run.connectHostSocket("b1", dir);
 
-          yield* run.create("b2");
+        yield* run.create("b2");
 
-          yield* run.connectHostSocket("b2", dir);
+        yield* run.connectHostSocket("b2", dir);
 
-          yield* run.connectHostSocket("b2", kept);
+        yield* run.connectHostSocket("b2", kept);
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
-        } finally {
-          yield* closeUpstreams(upstreams);
-
-          yield* removeKept(kept);
-
-          yield* removeKept(dir);
-        }
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
       })
     );
 
@@ -1281,35 +1246,29 @@ describe.skipIf(!isSupported)(
 
         const run = observe(upstreams, kept);
 
-        try {
-          yield* run.create("b1");
+        yield* run.create("b1");
 
-          yield* run.create("b2", true, "p2");
+        yield* run.create("b2", true, "p2");
 
-          yield* run.writeOther("b1", "b2");
+        yield* run.writeOther("b1", "b2");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          yield* run.writeOther("b1", "b2");
+        yield* run.writeOther("b1", "b2");
 
-          yield* run.resume("b2");
+        yield* run.resume("b2");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          yield* run.resume("b1");
+        yield* run.resume("b1");
 
-          yield* run.request("b1", "h1", "b1");
+        yield* run.request("b1", "h1", "b1");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
-        } finally {
-          yield* closeUpstreams(upstreams);
-
-          yield* removeKept(kept);
-        }
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
       })
     );
 
@@ -1322,51 +1281,43 @@ describe.skipIf(!isSupported)(
 
         const run = observe(upstreams, kept);
 
-        try {
-          yield* run.create("b1");
+        yield* run.create("b1");
 
-          const { at, written } = yield* run.writeOlder(
-            "b1",
-            "b2",
-            run.create("b2", true, "p2")
-          );
+        const { at, written } = yield* run.writeOlder(
+          "b1",
+          "b2",
+          run.create("b2", true, "p2")
+        );
 
-          expect(written).toBe(isLinux ? "x\n" : "");
+        expect(written).toBe(isLinux ? "x\n" : "");
 
-          yield* run.writeOther("b1", "b2");
+        yield* run.writeOther("b1", "b2");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          yield* run.resume("b2");
+        yield* run.resume("b2");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          expect(yield* traceOutcome(run.trace)).toMatchObject(
-            isLinux ? { kind: "diverges", line: at + 1 } : matches
-          );
+        expect(yield* traceOutcome(run.trace)).toMatchObject(
+          isLinux ? { kind: "diverges", line: at + 1 } : matches
+        );
 
-          expect(
-            yield* traceOutcome(run.trace, "rules_at_start")
-          ).toStrictEqual(
-            isLinux
-              ? {
-                  kind: "invariant",
-                  line: at + 1,
-                  name: "State::sandboxes_written_only_by_their_own_commands",
-                }
-              : matches
-          );
+        expect(yield* traceOutcome(run.trace, "rules_at_start")).toStrictEqual(
+          isLinux
+            ? {
+                kind: "invariant",
+                line: at + 1,
+                name: "State::sandboxes_written_only_by_their_own_commands",
+              }
+            : matches
+        );
 
-          expect(
-            yield* traceOutcome(run.trace, "rules_at_start_otherwise")
-          ).toStrictEqual(matches);
-        } finally {
-          yield* closeUpstreams(upstreams);
-
-          yield* removeKept(kept);
-        }
+        expect(
+          yield* traceOutcome(run.trace, "rules_at_start_otherwise")
+        ).toStrictEqual(matches);
       })
     );
 
@@ -1379,31 +1330,25 @@ describe.skipIf(!isSupported)(
 
         const run = observe(upstreams, kept);
 
-        try {
-          yield* run.create("b1");
+        yield* run.create("b1");
 
-          yield* run.moveBase("b1", "p2");
+        yield* run.moveBase("b1", "p2");
 
-          yield* run.createRefused("b2", "p2");
+        yield* run.createRefused("b2", "p2");
 
-          yield* run.restoreBase("p2");
+        yield* run.restoreBase("p2");
 
-          yield* run.createAborted("b2", "p2");
+        yield* run.createAborted("b2", "p2");
 
-          yield* run.create("b2", false, "p2");
+        yield* run.create("b2", false, "p2");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          expect(yield* traceOutcome(run.trace, "base_folders")).toStrictEqual(
-            matches
-          );
-        } finally {
-          yield* closeUpstreams(upstreams);
-
-          yield* removeKept(kept);
-        }
+        expect(yield* traceOutcome(run.trace, "base_folders")).toStrictEqual(
+          matches
+        );
       })
     );
 
@@ -1414,45 +1359,39 @@ describe.skipIf(!isSupported)(
 
         const baseDir = yield* makeKept();
 
-        try {
-          const run = observeNetwork(upstream.port, baseDir, ["127.0.0.1"]);
+        const run = observeNetwork(upstream.port, baseDir, ["127.0.0.1"]);
 
-          yield* run.create("b1", { adapterName: "claude-code" });
+        yield* run.create("b1", { adapterName: "claude-code" });
 
-          yield* run.create("b2", {});
+        yield* run.create("b2", {});
 
-          yield* run.request("b1", "h2");
+        yield* run.request("b1", "h2");
 
-          yield* run.request("b2", "h1");
+        yield* run.request("b2", "h1");
 
-          yield* run.request("b2", "h2");
+        yield* run.request("b2", "h2");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          yield* run.resumeInNewProvider("b1");
+        yield* run.resumeInNewProvider("b1");
 
-          yield* run.request("b1", "h1");
+        yield* run.request("b1", "h1");
 
-          yield* run.request("b1", "h2");
+        yield* run.request("b1", "h2");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          yield* run.resumeInNewProvider("b2");
+        yield* run.resumeInNewProvider("b2");
 
-          yield* run.request("b2", "h2");
+        yield* run.request("b2", "h2");
 
-          yield* run.destroy("b2");
+        yield* run.destroy("b2");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          expect(
-            yield* traceOutcome(run.trace, "network_access")
-          ).toStrictEqual(matches);
-        } finally {
-          yield* upstream.close;
-
-          yield* removeKept(baseDir);
-        }
+        expect(yield* traceOutcome(run.trace, "network_access")).toStrictEqual(
+          matches
+        );
       })
     );
 
@@ -1463,29 +1402,23 @@ describe.skipIf(!isSupported)(
 
         const baseDir = yield* makeKept();
 
-        try {
-          const run = observeNetwork(upstream.port, baseDir, "all");
+        const run = observeNetwork(upstream.port, baseDir, "all");
 
-          yield* run.create("b1", { adapterName: "claude-code" });
+        yield* run.create("b1", { adapterName: "claude-code" });
 
-          yield* run.reachPrivate("b1");
+        yield* run.reachPrivate("b1");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          yield* run.resumeInNewProvider("b1");
+        yield* run.resumeInNewProvider("b1");
 
-          yield* run.reachPrivate("b1");
+        yield* run.reachPrivate("b1");
 
-          yield* run.destroy("b1");
+        yield* run.destroy("b1");
 
-          expect(
-            yield* traceOutcome(run.trace, "network_access")
-          ).toStrictEqual(matches);
-        } finally {
-          yield* upstream.close;
-
-          yield* removeKept(baseDir);
-        }
+        expect(yield* traceOutcome(run.trace, "network_access")).toStrictEqual(
+          matches
+        );
       })
     );
   }

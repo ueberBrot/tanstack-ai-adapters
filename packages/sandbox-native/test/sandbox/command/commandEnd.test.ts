@@ -4,7 +4,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { isSupported, nativeSandbox } from "../../platform.test-utils.ts";
-import { hostWithPlatform } from "../../sandbox.test-utils.ts";
+import {
+  destroyWhenTestEnds,
+  hostWithPlatform,
+} from "../../sandbox.test-utils.ts";
 
 const leftover =
   '(trap "" TERM; while :; do echo x >> beats; sleep 0.02; done) >/dev/null 2>&1 & sleep 0.1';
@@ -52,21 +55,15 @@ describe.skipIf(!isSupported)("the end of a command", () => {
   ])(
     "comes only after $call stopped the processes that the command left behind, also one that ignores SIGTERM",
     Effect.fnUntraced(function* comesOnlyAfterStopped({ runIn }) {
-      const box = yield* Effect.promise(
+      const box = yield* destroyWhenTestEnds(
         async () => await nativeSandbox().create({})
       );
 
-      try {
-        const { first, later } = yield* beatsAfter(box, runIn(box));
+      const { first, later } = yield* beatsAfter(box, runIn(box));
 
-        expect(first).not.toBe("");
+      expect(first).not.toBe("");
 
-        expect(later).toBe(first);
-      } finally {
-        yield* Effect.promise(async () => {
-          await box.destroy();
-        });
-      }
+      expect(later).toBe(first);
     })
   );
 

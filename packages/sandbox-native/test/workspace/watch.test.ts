@@ -25,7 +25,11 @@ import { createProvider } from "../../src/sandbox/provider.ts";
 import { createFolderWatch } from "../../src/workspace/watch.ts";
 import { createWorkspacePaths } from "../../src/workspace/workspacePaths.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
-import { eventually, hostWithPlatform } from "../sandbox.test-utils.ts";
+import {
+  destroyWhenTestEnds,
+  eventually,
+  hostWithPlatform,
+} from "../sandbox.test-utils.ts";
 
 const { Create } = Data.taggedEnum<FileSystem.WatchEvent>();
 
@@ -172,7 +176,7 @@ const againstSpec = Effect.fnUntraced(function* againstSpec(
 
   const provider: SandboxProvider = controlledProvider(watchers);
 
-  const box = yield* Effect.promise(async () => await provider.create({}));
+  const box = yield* destroyWhenTestEnds(async () => await provider.create({}));
 
   const opened = new Map<Call, Opened>();
   const answers: Promise<void>[] = [];
@@ -326,51 +330,45 @@ const againstSpec = Effect.fnUntraced(function* againstSpec(
     return [kind, [call]] as const;
   });
 
-  try {
-    yield* Effect.promise(async () => {
-      await box.fs.mkdir("sub");
-    });
+  yield* Effect.promise(async () => {
+    await box.fs.mkdir("sub");
+  });
 
-    const trace = createTrace(yield* observe());
+  const trace = createTrace(yield* observe());
 
-    const actions: string[] = [];
+  const actions: string[] = [];
 
-    yield* Effect.forEach(
-      steps,
-      Effect.fnUntraced(function* takeStep(step) {
-        const [action, args] = yield* take(step);
+  yield* Effect.forEach(
+    steps,
+    Effect.fnUntraced(function* takeStep(step) {
+      const [action, args] = yield* take(step);
 
-        actions.push(action);
+      actions.push(action);
 
-        trace.step(action, [...args], yield* observe());
-      }),
-      { discard: true }
-    );
+      trace.step(action, [...args], yield* observe());
+    }),
+    { discard: true }
+  );
 
-    const { outcome, ...report } = yield* Effect.promise(
-      async () =>
-        await runSpockTrace(
-          {
-            model: "watch",
-            ndjson: trace.toNdjson(),
-            spec: "spec/sandbox_native/watch.spock",
-          },
-          { rootDir: repository }
-        )
-    );
+  const { outcome, ...report } = yield* Effect.promise(
+    async () =>
+      await runSpockTrace(
+        {
+          model: "watch",
+          ndjson: trace.toNdjson(),
+          spec: "spec/sandbox_native/watch.spock",
+        },
+        { rootDir: repository }
+      )
+  );
 
-    coverage.record({ ...report, outcome }, trace.lines());
+  coverage.record({ ...report, outcome }, trace.lines());
 
-    if (outcome.kind === "matches") {
-      matchedRuns.push(actions);
-    }
-
-    return outcome;
-  } finally {
-    yield* Effect.promise(async () => {
-      await box.destroy();
-    });
+  if (outcome.kind === "matches") {
+    matchedRuns.push(actions);
   }
+
+  return outcome;
 });
 
 describe("the gate on a watch call between die and explain", () => {

@@ -121,17 +121,13 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
         const allowed = plainHttpUrl(`127.0.0.1:${upstream.port}`);
         const refused = plainHttpUrl("refused.example");
 
-        try {
-          expect(
-            yield* inHost({
-              command: `curl -s ${allowed}; curl -s -o /dev/null -w ' %{http_code}' ${refused}`,
-              options: { network: { allow: ["127.0.0.1"] } },
-              runtime,
-            })
-          ).toStrictEqual(answer("from the host 403"));
-        } finally {
-          yield* upstream.close;
-        }
+        expect(
+          yield* inHost({
+            command: `curl -s ${allowed}; curl -s -o /dev/null -w ' %{http_code}' ${refused}`,
+            options: { network: { allow: ["127.0.0.1"] } },
+            runtime,
+          })
+        ).toStrictEqual(answer("from the host 403"));
       })
     );
 
@@ -396,16 +392,16 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
 
       yield* sh('cp "$1" "$2"', [process.execPath, program]);
 
-      try {
-        expect(
-          yield* inHost({
-            command: `ls -d /tmp/* | grep -vx "$(dirname "$HOME")"`,
-            runtime: program,
-          })
-        ).toStrictEqual(answer(`${program}\n`));
-      } finally {
-        yield* sh('rm "$1"', [program]);
-      }
+      yield* Effect.addFinalizer(() =>
+        sh('rm "$1"', [program]).pipe(Effect.orDie)
+      );
+
+      expect(
+        yield* inHost({
+          command: `ls -d /tmp/* | grep -vx "$(dirname "$HOME")"`,
+          runtime: program,
+        })
+      ).toStrictEqual(answer(`${program}\n`));
     })
   );
 
