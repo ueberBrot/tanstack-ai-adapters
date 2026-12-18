@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 
 export const linkLimit = 32;
 
-export const lstatIfThere = Effect.fnUntraced(function* lstat(path: string) {
+const lstatIfThere = Effect.fnUntraced(function* lstat(path: string) {
   const fs = yield* FileSystem.FileSystem;
 
   return yield* fs.lstat(path).pipe(

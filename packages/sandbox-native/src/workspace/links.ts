@@ -7,7 +7,7 @@ import * as PlatformError from "effect/PlatformError";
 import type { ProfileInput } from "../platform/rules.ts";
 import { linkLimit, typeIfThere } from "./disk.ts";
 import { isLastName, stepFrom } from "./linkStep.ts";
-import type { Walker } from "./linkStep.ts";
+import type { Step, Walker } from "./linkStep.ts";
 
 export interface Lookup {
   readonly end: string;
@@ -31,11 +31,45 @@ const notAFolder = (at: string) =>
     description: "a name follows something that is not a folder",
   });
 
+interface Trail {
+  readonly endLinks: string[];
+  readonly folders: string[];
+  readonly waypoints: string[];
+  reachedAll: boolean;
+}
+
+const track = (
+  trail: Trail,
+  here: Walker,
+  step: Exclude<Step, { readonly _tag: "NotFolder" | "TooManyLinks" }>
+) => {
+  if (step._tag === "Up") {
+    trail.waypoints.push(here.at);
+  }
+
+  if (step._tag === "Followed") {
+    trail.waypoints.push(step.link);
+
+    if (isLastName(here.names.slice(1))) {
+      trail.endLinks.push(step.link);
+    }
+  }
+
+  if (step._tag !== "Stayed" && step._tag !== "Up") {
+    trail.folders.push(here.at);
+  }
+
+  trail.reachedAll &&= step._tag !== "Missing";
+};
+
 export const followLinks = Effect.fnUntraced(function* lookup(written: string) {
-  const endLinks: string[] = [];
-  const folders: string[] = [];
-  const waypoints: ProfileInput["waypoints"][number][] = [];
-  let reachedAll = true;
+  const trail: Trail = {
+    endLinks: [],
+    folders: [],
+    reachedAll: true,
+    waypoints: [],
+  };
+
   let here: Walker = { at: "/", links: 0, names: written.split("/") };
 
   while (here.names.length > 0) {
@@ -49,34 +83,18 @@ export const followLinks = Effect.fnUntraced(function* lookup(written: string) {
       return yield* new TooManyLinks({ written });
     }
 
-    if (step._tag === "Up") {
-      waypoints.push({ at: here.at, written });
-    }
-
-    if (step._tag === "Followed") {
-      waypoints.push({ at: step.link, written });
-
-      if (isLastName(here.names.slice(1))) {
-        endLinks.push(step.link);
-      }
-    }
-
-    if (step._tag !== "Stayed" && step._tag !== "Up") {
-      folders.push(here.at);
-    }
-
-    reachedAll &&= step._tag !== "Missing";
+    track(trail, here, step);
 
     here = step.next;
   }
 
   return {
-    end: here.at,
-    endLinks,
-    folders,
-    reachedAll,
-    waypoints,
     written,
+    end: here.at,
+    endLinks: trail.endLinks,
+    folders: trail.folders,
+    reachedAll: trail.reachedAll,
+    waypoints: trail.waypoints.map((at) => ({ at, written })),
   } satisfies Lookup;
 });
 
