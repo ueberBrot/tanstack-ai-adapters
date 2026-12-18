@@ -1,12 +1,18 @@
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
+import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { findSpockBinary } from "vitest-spock/node";
 
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+const repository = new URL("..", import.meta.url).pathname;
 
-const repository = new URL("../../../..", import.meta.url).pathname;
+const host = NodeChildProcessSpawner.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
+);
 
 const spock = findSpockBinary({ rootDir: repository }) ?? "spock";
 
@@ -243,7 +249,7 @@ describe("a model that copies the base model of another spec file", () => {
         Effect.all([
           lowered(copy[0], copy[1]),
           lowered(source[0], source[1]),
-        ]).pipe(Effect.provide(hostWithCommands))
+        ]).pipe(Effect.provide(host))
       );
 
       const copiedSettings = settingsOf(copied.program);

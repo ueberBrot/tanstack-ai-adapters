@@ -1,7 +1,7 @@
 // How the proxy of the provider spec (provider.spock) keeps sandboxes, their allow-lists and their
 // secrets apart. Each model breaks that in one way. shared_allow_list runs as the model provider
 // does, and the others start from it.
-// packages/sandbox-native/test/workspace/specCopies.test.ts fails when its settings drift.
+// lint/spec-copies.test.ts fails when its settings drift.
 
 use sandbox_native::provider {
     type Box = Box;
