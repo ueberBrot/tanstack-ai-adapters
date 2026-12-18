@@ -448,6 +448,47 @@ describe.skipIf(!isLinux).each(runtimes)(
       expect(seen).toContain("end");
     });
 
+    it.each([
+      { blocked: '"$1"', name: "its own folder" },
+      { blocked: '"$1/a"', name: "a folder above" },
+    ])(
+      "keeps following a folder when $name cannot be read for a moment",
+      async ({ blocked }) => {
+        const seen = await runTest(
+          Effect.gen(function* blockParent() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* fs.makeDirectory(`${folder}/a/b/c`, { recursive: true });
+
+            const { pid, until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            const others = Array.from({ length: 40 }, (_, at) => `f${at}`);
+
+            yield* run(`cd "$1" && mkdir ${others.join(" ")}`, folder);
+
+            yield* until(...others);
+
+            process.kill(pid, "SIGSTOP");
+
+            yield* run(`touch "$1/a/b/c" && chmod 000 ${blocked}`, folder);
+
+            process.kill(pid, "SIGCONT");
+
+            yield* until("a/b/c");
+
+            yield* run(`chmod 755 ${blocked} && touch "$1/a/b/c/file"`, folder);
+
+            return yield* until("a/b/c/file");
+          })
+        );
+
+        expect(seen).toContain("a/b/c/file");
+      }
+    );
+
     it.skipIf(!canMountExt4)(
       "follows a folder made again with the same inode on a file system without birth times",
       async () => {
