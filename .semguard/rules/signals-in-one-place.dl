@@ -1,0 +1,29 @@
+% Only platform/exitStatus.ts maps signal names to numbers, and `process.kill` in sandbox-native's src gets a number.
+%
+% Signal numbers differ between macOS and Linux, and Node and Bun know names that the other does
+% not. Before #39 the provider had a table of its own, and `kill()` handed a name on to the
+% runtime: an unknown one such as `SIGEMT` threw there, and `Effect.ignore` hid the error, so the
+% command never got its signal. Now exitStatus.ts holds the only tables, and `kill()` turns a name
+% into a number there or rejects. So outside it no object or array of src pairs a `SIG` name with
+% a number. `process.kill` gets a second argument that is a number: a number written in place, a
+% name declared as `number`, or a value exitStatus.ts exports. With none, Node sends `"SIGTERM"`
+% by name. A `killSignal` option gets a name written in place, never a value handed in.
+% no-namespace-aliases keeps `process.kill` under its own name.
+exit_status("packages/sandbox-native/src/platform/exitStatus.ts").
+signal_name(E) :- ts:expr(E, _, string, Name, _, _), matchesRegex(Name, "^SIG[A-Z0-9]+$").
+item(Array, Item) :- ts:expr(Array, _, array, _, _, _), ts:expr_node(Array, Node), ts:parent(ItemNode, Node), ts:expr_node(Item, ItemNode).
+pairs(File, Line) :- ts:property(Object, Key, Value), matchesRegex(Key, "^SIG[A-Z0-9]+$"), ts:expr(Value, _, number, _, _, _),
+  ts:expr(Object, _, _, _, File, Line).
+pairs(File, Line) :- ts:expr(Array, _, array, _, File, Line), item(Array, Name), signal_name(Name), item(Array, Number),
+  ts:expr(Number, _, number, _, _, _).
+kill(Call, File, Line) :- ts:expr(Call, _, call, _, File, Line), ts:operand(Call, 0, Member), ts:expr(Member, _, member, "kill", _, _),
+  ts:operand(Member, 0, Process), ts:names(Process, "process").
+number(E) :- ts:expr(E, _, number, _, _, _).
+number(E) :- ts:expr(E, _, unary, "-", _, _), ts:operand(E, 0, Operand), number(Operand).
+number(E) :- ts:expr(E, _, name, _, _, _), ts:names(E, Binding), ts:binding_type(Binding, Type), ts:type(Type, number, _, _, _).
+number(E) :- ts:expr(E, _, name, _, _, _), ts:names(E, Target), startsWith(Target, "packages/sandbox-native/src/platform/exitStatus.ts#").
+numbered(Call) :- ts:argument(Call, 1, Signal), number(Signal).
+by_name(File, Line) :- ts:property(_, "killSignal", Value), !signal_name(Value), ts:expr(Value, _, _, _, File, Line).
+pairs(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_status(File);
+kill(Call, File, Line), startsWith(File, "packages/sandbox-native/src/"), !numbered(Call);
+by_name(File, Line), startsWith(File, "packages/sandbox-native/src/")

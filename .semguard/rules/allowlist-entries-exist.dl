@@ -10,6 +10,7 @@ named(Symbol, starter) :- starter(Symbol).
 named(Symbol, runner) :- runner(Symbol).
 named(Symbol, opens) :- opens(Symbol).
 named(Symbol, loader) :- loader(Symbol).
+named(Symbol, quiet) :- quiet(Symbol).
 named(Symbol, needs) :- needs(Symbol, _).
 named(Symbol, needs) :- needs(_, Symbol).
 named(Symbol, writes) :- writes(Symbol, _, _).
