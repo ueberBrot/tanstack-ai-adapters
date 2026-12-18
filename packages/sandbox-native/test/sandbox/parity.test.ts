@@ -5,7 +5,7 @@ import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { identity } from "effect/Function";
+import { identity, pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -426,25 +426,44 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     }
   );
 
-  it("numbers every signal of its table as the shell on this system does", async () => {
+  it("numbers its signals as the system does, and knows every signal that the system names", async () => {
     const box = await nativeSandbox().create({});
 
-    const numbers = Arr.dedupe(Record.values(signalNumbers));
-
     try {
-      const names = await output(
+      const listed = await output(
         box,
-        `for n in ${numbers.join(" ")}; do kill -l "$n"; done`
+        `perl -MConfig -e 'my @names = split " ", $Config{sig_name}; my @numbers = split " ", $Config{sig_num}; print "SIG$names[$_] $numbers[$_]\\n" for 0..$#names'`
       );
 
-      const differing = Arr.zip(numbers, names.trim().split("\n")).filter(
-        ([number, name]) =>
-          Record.get(signalNumbers, `SIG${name.toUpperCase()}`).pipe(
-            Option.getOrUndefined
-          ) !== number
+      const system = Record.fromEntries(
+        listed
+          .trim()
+          .split("\n")
+          .map((line) => {
+            const [name = "", number = ""] = line.split(" ");
+
+            return [name, Number(number)] as const;
+          })
       );
 
-      expect(differing).toStrictEqual([]);
+      const named = pipe(
+        system,
+        Record.filter(
+          (_number, name) => !/^SIG(?:ZERO|NUM\d+|RTMIN|RTMAX)$/u.test(name)
+        ),
+        Record.values,
+        Arr.dedupe
+      );
+
+      const known = Record.values(signalNumbers);
+
+      expect({
+        differing: Record.toEntries(signalNumbers).filter(
+          ([name, number]) =>
+            Option.getOrUndefined(Record.get(system, name)) !== number
+        ),
+        missing: named.filter((number) => !known.includes(number)),
+      }).toStrictEqual({ differing: [], missing: [] });
     } finally {
       await box.destroy();
     }
