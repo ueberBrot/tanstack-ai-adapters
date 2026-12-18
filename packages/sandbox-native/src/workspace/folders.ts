@@ -1,14 +1,12 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
-import type { SandboxRecord } from "../platform/record.ts";
-import { withCanonicalParent } from "./disk.ts";
+import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
 
 export const sandboxFolderName = {
   prefix: "tanstack-sandbox-",
@@ -46,11 +44,24 @@ export const foldersOf = Effect.fnUntraced(function* folders(
   };
 });
 
+const identityOf = ({ birthtime, dev, ino }: FileSystem.File.Info) => {
+  const born = Option.match(birthtime, {
+    onNone: () => 0,
+    onSome: (time) => time.getTime(),
+  });
+
+  return ino.pipe(
+    Option.map(
+      (inode) =>
+        ({ device: dev, born, inode }) satisfies typeof FolderIdentity.Type
+    )
+  );
+};
+
 export const folderIdentity = Effect.fnUntraced(function* identity(
   folder: string
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const { identityOf } = yield* Platform;
 
   const info = yield* Effect.option(fs.lstat(folder));
 
@@ -77,14 +88,13 @@ export const removeFolders = Effect.fnUntraced(function* remove(
   folders: readonly string[]
 ) {
   const platform = yield* Platform;
-  const own = yield* pipe(folders, Effect.forEach(withCanonicalParent));
 
   const removeOwn = fileCommandRunner(
     platform.fileCommand({
-      folders: own,
-      linkFree: [],
+      folders,
       pinned: [],
       unreadable: [],
+      waypoints: [],
     }),
     "/"
   );
@@ -92,13 +102,13 @@ export const removeFolders = Effect.fnUntraced(function* remove(
   yield* removeOwn(
     shell(
       String.raw`find "$@" -type d ! -perm -u=rwx -exec chmod u+rwx {} \; 2>/dev/null; rm -rf -- "$@"`,
-      own
+      folders
     )
   ).pipe(
     Effect.filterOrFail(
       ({ exitCode }) => exitCode === 0,
       ({ stderr }) =>
-        new FoldersNotRemoved({ folders: own, provider: platform.name, stderr })
+        new FoldersNotRemoved({ provider: platform.name, folders, stderr })
     )
   );
 });

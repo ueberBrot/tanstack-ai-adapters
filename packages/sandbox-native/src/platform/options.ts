@@ -1,5 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -252,16 +254,24 @@ ${message}`)
     Result.map(withDefaults)
   );
 
-export const expandHome = (config: SandboxConfig, home: string) => {
-  const expand = (path: string) =>
-    path.startsWith("~/") ? `${home}${path.slice(1)}` : path;
+export const expandPaths = Effect.fnUntraced(function* expand(
+  config: SandboxConfig
+) {
+  const directories = yield* UserDirectories.UserDirectories;
+  const path = yield* Path.Path;
+  const home = yield* directories.home;
+
+  const inHome = (written: string) =>
+    written.startsWith("~/") ? `${home}${written.slice(1)}` : written;
+
+  const folder = (written: string) => path.resolve(inHome(written));
 
   return {
     ...config,
-    allowWrite: config.allowWrite.map(expand),
-    denyWrite: config.denyWrite.map(expand),
-    baseDir: config.baseDir.pipe(Option.map(expand)),
-    denyFiles: config.denyFiles.map(expand),
-    dir: config.dir.pipe(Option.map(expand)),
+    allowWrite: config.allowWrite.map(inHome),
+    denyWrite: config.denyWrite.map(inHome),
+    baseDir: config.baseDir.pipe(Option.map(folder)),
+    denyFiles: config.denyFiles.map(inHome),
+    dir: config.dir.pipe(Option.map(folder)),
   } satisfies SandboxConfig;
-};
+});

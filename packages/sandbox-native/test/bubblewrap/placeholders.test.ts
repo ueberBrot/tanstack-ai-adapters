@@ -42,7 +42,7 @@ const planOf = (root: string, pattern: string) =>
     allowWrite: [],
     everything: false,
     hostPath: "",
-    linkFree: [],
+    waypoints: [],
     otherSandboxes: [],
     readable: [],
     sockets: [],

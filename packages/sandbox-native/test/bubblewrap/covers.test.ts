@@ -103,7 +103,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
             allowWrite: [root],
             everything: true,
             hostPath: "",
-            linkFree: [],
+            waypoints: [],
             otherSandboxes: make === "folder" ? [at] : [],
             readable: [],
             sockets: ["/"],

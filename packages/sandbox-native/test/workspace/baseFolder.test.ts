@@ -11,13 +11,14 @@ import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { makeSandbox } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
-import { isSupported, native } from "../platform.test-utils.ts";
+import { outsideRemovedDir } from "../../src/workspace/baseInDir.ts";
+import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
 import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 
 const refused = () => Effect.succeed("refused");
 
 describe("the baseDir without the option", () => {
-  it("is the system temp folder that TMPDIR, TMP or TEMP names, or /tmp, and never a link in a folder that commands could write or a folder other than the first", async () => {
+  it("is the system temp folder that the first of TMPDIR, TMP and TEMP that is set and not empty names, or /tmp, and never a link in a folder that commands could write or a folder other than the first", async () => {
     const { bases, root, temp } = await Effect.runPromise(
       Effect.gen(function* baseFromEnvironment() {
         const fs = yield* FileSystem.FileSystem;
@@ -58,6 +59,8 @@ describe("the baseDir without the option", () => {
             baseWith({ TEMP: `${made}/3`, TMP: `${made}/2` }),
             baseWith({ TEMP: `${made}/3` }),
             baseWith({}),
+            baseWith({ TEMP: `${made}/3`, TMP: "", TMPDIR: "" }),
+            baseWith({ TEMP: "", TMP: "", TMPDIR: "" }),
             baseWith({ TMPDIR: `${made}/link/` }),
             leadTo(made).pipe(Effect.andThen(pinned)),
             leadTo(`${made}/other`).pipe(Effect.andThen(pinned)),
@@ -81,6 +84,8 @@ describe("the baseDir without the option", () => {
       `${root}/2`,
       `${root}/3`,
       temp,
+      `${root}/3`,
+      temp,
       "refused",
       `${root}/4`,
       "refused",
@@ -89,6 +94,114 @@ describe("the baseDir without the option", () => {
 });
 
 describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
+  it("refuses the system temp folder when TMPDIR leads through dir and out of it again, and destroy() would remove that way", async () => {
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* tempThroughDir() {
+        const fs = yield* FileSystem.FileSystem;
+
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-base-" })
+        );
+
+        yield* fs.makeDirectory(`${root}/dir`);
+
+        yield* fs.makeDirectory(`${root}/outside`);
+
+        yield* fs.symlink(`${root}/outside`, `${root}/dir/out`);
+
+        const config = Result.getOrThrow(
+          native.decodeOptions({ dir: `${root}/dir`, removeOnDestroy: true })
+        );
+
+        return yield* pinnedBaseFolder(config)().pipe(
+          Effect.flatMap((base) => outsideRemovedDir(config, base)),
+          Effect.catchTag("BaseFolderInDir", refused),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromEnv({
+              env: { HOME: root, TMPDIR: `${root}/dir/out/temp` },
+            })
+          )
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          native.layer.pipe(
+            Layer.provideMerge(UserDirectories.layer),
+            Layer.provideMerge(hostWithCommands)
+          )
+        )
+      )
+    );
+
+    expect(outcome).toBe("refused");
+  });
+
+  it.each(["", "/", "//", "/."])(
+    "refuses a baseDir that is a link in a folder that commands could write, also with %j after it",
+    async (after) => {
+      const root = await onHost(
+        Effect.gen(function* linkedBase() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const made = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
+
+          yield* fs.makeDirectory(`${made}/target`);
+
+          yield* fs.symlink(`${made}/target`, `${made}/base`);
+
+          return made;
+        })
+      );
+
+      await expect(
+        nativeSandbox({ baseDir: `${root}/base${after}` }).create({})
+      ).rejects.toThrow(/is a link in a folder that commands could write/u);
+    }
+  );
+
+  it.each([
+    { base: "dir/out/boxes", dir: "dir" },
+    { base: "dir/out/boxes", dir: "real" },
+    { base: "hop/boxes", dir: "dir" },
+    { base: "hop/boxes", dir: "real" },
+  ])(
+    "refuses the baseDir $base, which leads through dir and out of it again, when destroy() would remove that way (dir is $dir)",
+    async ({ base, dir }) => {
+      const root = await onHost(
+        Effect.gen(function* baseThroughDir() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const made = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
+
+          yield* fs.makeDirectory(`${made}/real`);
+
+          yield* fs.makeDirectory(`${made}/outside`);
+
+          yield* fs.symlink(`${made}/real`, `${made}/dir`);
+
+          yield* fs.symlink(`${made}/outside`, `${made}/real/out`);
+
+          yield* fs.symlink(`${made}/dir/../outside`, `${made}/hop`);
+
+          return made;
+        })
+      );
+
+      await expect(
+        nativeSandbox({
+          baseDir: `${root}/${base}`,
+          dir: `${root}/${dir}`,
+          removeOnDestroy: true,
+        }).create({})
+      ).rejects.toThrow("choose a baseDir outside dir");
+    }
+  );
+
   it("refuses a sandbox folder that a link swapped in after the check led out of baseDir, and removes that folder", async () => {
     const { linked, target } = await onHost(
       Effect.gen(function* linkAfterCheck() {

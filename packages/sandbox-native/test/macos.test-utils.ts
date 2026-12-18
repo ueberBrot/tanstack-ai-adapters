@@ -26,6 +26,7 @@ export const onMacos: NativePlatform = {
   linkMode: 0o12_0755,
   lock: (word) => `chflags uchg ${word}`,
   readRecord: (word) => `${xattr} -p -s ${recordAttribute} ${word}`,
+  removeRecord: (word) => `${xattr} -c ${word}`,
   sandbox: seatbeltSandbox,
   protect: (word) => `chflags uchg ${word}`,
   refused: {
@@ -38,7 +39,7 @@ export const onMacos: NativePlatform = {
       seatbeltProfile({
         allowWrite: [],
         keychain: false,
-        linkFree: [],
+        waypoints: [],
         network: { _tag: "Offline" },
         pinned: [],
         sockets: [],
