@@ -5,9 +5,9 @@ import * as Path from "effect/Path";
 
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
-import type { SandboxRecord } from "../platform/record.ts";
+import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
 import type { BaseFolder } from "./baseFolder.ts";
-import { typeIfThere } from "./disk.ts";
+import { typeIfThere, withCanonicalParent } from "./disk.ts";
 import {
   folderIdentity,
   foldersOf,
@@ -19,8 +19,6 @@ const ownName = new RegExp(
   `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
   "u"
 );
-
-const noBirthTime = ":0";
 
 const roundedByNodeNotByBun = 1;
 
@@ -40,19 +38,25 @@ const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
   return owned ? yield* platform.record.read(id) : Option.none<SandboxRecord>();
 });
 
-const isSameFolder = (found: Option.Option<string>, recorded: string) => {
-  const [device, inode, born = "0"] = recorded.split(":");
+const isSameFolder = Effect.fnUntraced(function* sameFolder(
+  folder: string,
+  { born, device, inode }: typeof FolderIdentity.Type
+) {
+  const { birthTimeMovesBack } = yield* Platform;
 
-  return Option.exists(found, (identity) => {
-    const [deviceNow, inodeNow, bornNow = "0"] = identity.split(":");
+  return Option.exists(yield* folderIdentity(folder), (now) => {
+    const later = now.born - born;
 
     return (
-      deviceNow === device &&
-      inodeNow === inode &&
-      Math.abs(Number(bornNow) - Number(born)) <= roundedByNodeNotByBun
+      now.device === device &&
+      now.inode === inode &&
+      (birthTimeMovesBack ? later : Math.abs(later)) <= roundedByNodeNotByBun
     );
   });
-};
+});
+
+export const pathOfDir = ({ dir }: SandboxConfig) =>
+  dir.pipe(Option.map(withCanonicalParent), Effect.transposeOption);
 
 const assess = Effect.fnUntraced(function* matchRecord(
   config: SandboxConfig,
@@ -60,30 +64,35 @@ const assess = Effect.fnUntraced(function* matchRecord(
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  const [root, workspace] = yield* Effect.all([
-    folderIdentity(record.root),
-    folderIdentity(record.workspace),
+  const [own, sameWorkspace] = yield* Effect.all([
+    isSameFolder(record.root, record.rootFolder),
+    isSameFolder(record.workspace, record.workspaceFolder),
   ]);
+
+  const dir = Option.flatten(yield* Effect.option(pathOfDir(config)));
+
+  const leadsTo = yield* Effect.fromOption(dir).pipe(
+    Effect.flatMap(fs.realPath),
+    Effect.option
+  );
 
   const sameMount = Option.isNone(config.dir)
     ? record.mount === "Clone"
-    : record.mount === "Direct" &&
-      Option.contains(
-        yield* Effect.option(fs.realPath(config.dir.value)),
-        record.workspace
-      );
+    : record.mount === "Direct" && Option.contains(leadsTo, record.workspace);
 
-  const agrees = sameMount && record.removeOnDestroy === config.removeOnDestroy;
+  const whole =
+    sameMount &&
+    sameWorkspace &&
+    record.removeOnDestroy === config.removeOnDestroy;
 
-  const whole = agrees && isSameFolder(workspace, record.workspaceFolder);
+  const hasBirthTime = record.workspaceFolder.born !== 0;
 
   return {
     disposable:
-      whole &&
-      record.mount === "Direct" &&
-      record.removeOnDestroy &&
-      !record.workspaceFolder.endsWith(noBirthTime),
-    own: isSameFolder(root, record.rootFolder),
+      whole && hasBirthTime && record.removeOnDestroy
+        ? record.dir.pipe(Option.filter((at) => Option.contains(dir, at)))
+        : Option.none<string>(),
+    own,
     whole,
   };
 });
@@ -92,6 +101,11 @@ const isGone = (folder: string) =>
   typeIfThere(folder).pipe(
     Effect.map(Option.isNone),
     Effect.orElseSucceed(() => false)
+  );
+
+const isSymbolicLink = (path: string) =>
+  typeIfThere(path).pipe(
+    Effect.map(Option.exists((type) => type === "SymbolicLink"))
   );
 
 const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
@@ -134,7 +148,7 @@ const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
   root,
   rootFolder,
 }: SandboxRecord) {
-  if (isSameFolder(yield* folderIdentity(root), rootFolder)) {
+  if (yield* isSameFolder(root, rootFolder)) {
     yield* removeFolders([root]);
   }
 
@@ -164,10 +178,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     return;
   }
 
-  const { home, temp, workspace } = yield* foldersOf(
-    record.root,
-    Option.some(record.workspace)
-  );
+  const { home, temp } = yield* foldersOf(record.root, Option.none());
 
   if (record.mount === "Clone" && !record.removeOnDestroy) {
     yield* removeFolders([temp, home]);
@@ -175,8 +186,14 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     return;
   }
 
-  if (disposable) {
-    yield* removeFolders([workspace]);
+  if (Option.isSome(disposable)) {
+    const dir = disposable.value;
+
+    yield* removeFolders([dir]).pipe(
+      Effect.tapError(() =>
+        removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)), Effect.ignore)
+      )
+    );
   }
 
   yield* removeRoot(record);

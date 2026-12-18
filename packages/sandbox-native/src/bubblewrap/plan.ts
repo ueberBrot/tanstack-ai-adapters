@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import { patternRegex, RulesRefused } from "../platform/rules.ts";
 import type { FileProfileInput } from "../platform/rules.ts";
 import type { Placeholder } from "./placeholders.ts";
-import { canReach, hostSockets } from "./sockets.ts";
+import { hostSockets, isReachable, outermostClosed } from "./sockets.ts";
 import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
 import type { TypeOf } from "./walk.ts";
 
@@ -29,12 +29,12 @@ export interface PlanInput {
   readonly allowWrite: readonly string[];
   readonly everything: boolean;
   readonly hostPath: string;
-  readonly linkFree: readonly string[];
   readonly otherSandboxes: readonly string[];
   readonly readOnly?: boolean;
   readonly readable: readonly string[];
   readonly sockets: readonly string[];
   readonly unreadable: readonly string[];
+  readonly waypoints: FileProfileInput["waypoints"];
   readonly writable: readonly string[];
   readonly writeDenied: NonNullable<FileProfileInput["writeDenied"]>;
 }
@@ -66,14 +66,11 @@ const seal = (places: Places, at: string, except: readonly string[]) => {
   }
 };
 
-const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
-  places: Places,
+const programFolders = Effect.fnUntraced(function* foldersOfPath(
   hostPath: string
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-
-  const isPrivate = (at: string) => nearest(places, at)?._tag === "Private";
 
   const program = process.execPath;
   const programFolder = path.dirname(program);
@@ -86,9 +83,7 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
       )
       .map((folder) => path.resolve(folder)),
     privateFolders.includes(programFolder) ? program : programFolder,
-  ]
-    .filter(isPrivate)
-    .toSorted(byDepth);
+  ].toSorted(byDepth);
 
   const links = new Map<string, string>();
 
@@ -97,10 +92,20 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
 
     if (Option.isSome(real)) {
       links.set(at, real.value);
+    }
+  }
 
-      if (isPrivate(real.value)) {
-        places.set(real.value, { _tag: "Read" });
-      }
+  return links;
+});
+
+const addHostPath = (places: Places, programs: ReadonlyMap<string, string>) => {
+  const isPrivate = (at: string) => nearest(places, at)?._tag === "Private";
+
+  const links = [...programs].filter(([at]) => isPrivate(at));
+
+  for (const [, real] of links) {
+    if (isPrivate(real)) {
+      places.set(real, { _tag: "Read" });
     }
   }
 
@@ -109,7 +114,7 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
       places.set(at, { _tag: "Link", to });
     }
   }
-});
+};
 
 const refuseMoved = Effect.fnUntraced(function* realRoots(
   roots: readonly string[]
@@ -168,6 +173,7 @@ const addOwnFolders = Effect.fnUntraced(function* addOwn(
 interface Planner {
   readonly input: PlanInput;
   readonly places: Places;
+  readonly programs: ReadonlyMap<string, string>;
   readonly roots: readonly string[];
   readonly typeOf: TypeOf;
 }
@@ -302,7 +308,7 @@ const denyWrites = Effect.fnUntraced(function* denyWritesOf(planner: Planner) {
 });
 
 const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
-  input: { linkFree },
+  input: { waypoints },
   places,
   roots,
   typeOf,
@@ -313,17 +319,18 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
     return Option.contains(yield* typeOf(at), "Directory");
   });
 
-  const free = yield* pipe(
-    linkFree,
-    Effect.forEach((at) => walkTo(typeOf, roots, at))
+  const passed = yield* pipe(
+    waypoints,
+    Effect.forEach(({ at, written }) => walkTo(typeOf, roots, at, written))
   );
 
-  for (const at of [...places.keys(), ...free.map((found) => found.at)]) {
-    const tops = roots.filter((root) => isBelow(root, at));
-
+  for (const at of [
+    ...[...places.keys()].map((place) => path.dirname(place)),
+    ...passed.map((found) => found.at),
+  ]) {
     for (
-      let folder = path.dirname(at);
-      tops.some((top) => isBelow(top, folder));
+      let folder = at;
+      roots.some((root) => isBelow(root, folder));
       folder = path.dirname(folder)
     ) {
       if (
@@ -337,31 +344,64 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
   }
 });
 
-const hideSockets = Effect.fnUntraced(function* hideHostSockets({
-  input: { sockets },
-  places,
-  typeOf,
-}: Planner) {
-  const isOpenSocket = Effect.fnUntraced(function* isSocket(at: string) {
-    return (
-      (yield* canReach(at)) && Option.contains(yield* typeOf(at), "Socket")
-    );
-  });
+const placeThatHides = Effect.fnUntraced(function* placeOver(
+  { places, programs }: Planner,
+  at: string,
+  socket: string
+) {
+  const closed = yield* outermostClosed(at, [...places.keys()]);
+
+  if (Option.isNone(closed)) {
+    return at;
+  }
+
+  return places.has(closed.value) ||
+    [...programs].flat().some((folder) => isIn(closed.value, folder))
+    ? yield* new RulesRefused({
+        message: `bubblewrap: a command could connect to the unix socket ${JSON.stringify(socket)}, and bubblewrap cannot hide it without the folder ${JSON.stringify(closed.value)}, which the sandbox or PATH needs, because your user may not list that folder. Let your user list it, or move the socket`,
+      })
+    : closed.value;
+});
+
+const hideSockets = Effect.fnUntraced(function* hideHostSockets(
+  planner: Planner
+) {
+  const {
+    input: { sockets },
+    places,
+    typeOf,
+  } = planner;
+
+  const typeIfSeen: TypeOf = (at) =>
+    typeOf(at).pipe(Effect.orElseSucceed(() => Option.none()));
 
   for (const named of yield* hostSockets) {
-    const { at } = yield* walkTo(typeOf, [], named).pipe(
+    const { at } = yield* walkTo(typeIfSeen, [], named).pipe(
       Effect.orElseSucceed(() => ({ at: named }))
     );
 
     const place = nearest(places, at);
 
     if (
-      place?._tag !== "Private" &&
-      !isOpaque(place) &&
-      !sockets.some((own) => isIn(own, at)) &&
-      (yield* isOpenSocket(at))
+      place?._tag === "Private" ||
+      isOpaque(place) ||
+      sockets.some((own) => isIn(own, at))
     ) {
-      places.set(at, { _tag: "Hidden" });
+      continue;
+    }
+
+    const isReached = yield* isReachable(
+      at,
+      (step) => nearest(places, step)?._tag === "Write"
+    );
+
+    const mayBeSocket = yield* typeOf(at).pipe(
+      Effect.map((type) => Option.contains(type, "Socket")),
+      Effect.orElseSucceed(() => true)
+    );
+
+    if (isReached && mayBeSocket) {
+      places.set(yield* placeThatHides(planner, at, named), { _tag: "Hidden" });
     }
   }
 });
@@ -396,14 +436,17 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   yield* addOwnFolders(places, input);
 
-  if (input.everything) {
-    yield* addHostPath(places, input.hostPath);
-  }
+  const programs = input.everything
+    ? yield* programFolders(input.hostPath)
+    : new Map<string, string>();
+
+  addHostPath(places, programs);
 
   const planner: Planner = {
     typeOf: yield* typeLookup,
     input,
     places,
+    programs,
     roots,
   };
 

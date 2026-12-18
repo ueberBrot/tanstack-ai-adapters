@@ -25,6 +25,7 @@ export interface CommandSettings {
 export interface CommandRunner {
   readonly commands: Scope.Closeable;
   readonly config: SandboxConfig;
+  readonly defaults: Readonly<Record<string, string>>;
   readonly home: string;
   readonly host: Readonly<Record<string, string>>;
   readonly launchOf: LaunchOf<string>;
@@ -82,6 +83,7 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
       : yield* runner.paths.follow(settings.cwd);
 
   const env = commandEnvironment({
+    defaults: runner.defaults,
     denyEnv: config.denyEnv,
     given: { ...settings.given, ...settings.env },
     homeDirectory: runner.home,

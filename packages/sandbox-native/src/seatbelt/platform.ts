@@ -1,13 +1,16 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { Platform } from "../platform/platform.ts";
 import type { Launch, Surroundings } from "../platform/platform.ts";
 import { missingSandboxExec, sandboxExec } from "./availability.ts";
-import { fileProfile, seatbeltProfile } from "./profile.ts";
+import {
+  certificateVariables,
+  fileProfile,
+  seatbeltProfile,
+} from "./profile.ts";
 import { readRecord, writeRecord } from "./record.ts";
 
 export const name = "seatbelt";
@@ -31,6 +34,7 @@ export const layer = Layer.effect(
     );
 
     return Platform.of({
+      birthTimeMovesBack: true,
       canStartAgain: () => false,
       check: fs
         .access(sandboxExec, { ok: true })
@@ -55,8 +59,6 @@ export const layer = Layer.effect(
         stat: ["stat", "-f", "0o%p %z", "--"],
       },
       groupOf: () => Effect.succeedNone,
-      identityOf: ({ dev, ino }) =>
-        ino.pipe(Option.map((inode) => `${dev}:${inode}`)),
       ignoresCase: true,
       listener: Effect.succeed({ _tag: "Tcp" }),
       prepare: () => Effect.void,
@@ -65,6 +67,7 @@ export const layer = Layer.effect(
         remove: () => Effect.void,
         write: (record) => withSpawner(writeRecord(record)),
       },
+      variables: certificateVariables,
       watch: (root, onReady) => fs.watch(root, { recursive: true, onReady }),
       name,
     });

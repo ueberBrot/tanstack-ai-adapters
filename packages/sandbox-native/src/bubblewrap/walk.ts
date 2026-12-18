@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { RulesRefused } from "../platform/rules.ts";
-import { typeIfThere } from "../workspace/disk.ts";
+import { linkLimit, typeIfThere } from "../workspace/disk.ts";
 import { placeholderAt } from "./placeholders.ts";
 
 type Found =
@@ -17,8 +17,6 @@ interface Step {
   readonly links: number;
   readonly names: readonly string[];
 }
-
-const linkLimit = 32;
 
 export const isBelow = (folder: string, path: string) =>
   path !== folder && path.startsWith(folder === "/" ? "/" : `${folder}/`);
@@ -95,7 +93,8 @@ const stepTo = (path: Path.Path, { at, links, names }: Step) => {
 export const walkTo = Effect.fnUntraced(function* walk(
   typeOf: TypeOf,
   roots: readonly string[],
-  target: string
+  target: string,
+  written: string = target
 ) {
   const path = yield* Path.Path;
 
@@ -114,7 +113,7 @@ export const walkTo = Effect.fnUntraced(function* walk(
         here.links >= linkLimit ||
         roots.some((root) => isBelow(root, next.at))
       ) {
-        return yield* refusedLink(target, next.at);
+        return yield* refusedLink(written, next.at);
       }
 
       here = yield* followLink(here, next);

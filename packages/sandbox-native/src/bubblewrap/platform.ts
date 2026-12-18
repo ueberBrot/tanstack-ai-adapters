@@ -4,7 +4,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
@@ -47,15 +46,6 @@ const hostPath = Config.String("PATH").pipe(
   Config.withDefault(""),
   Effect.orElseSucceed(() => "")
 );
-
-const identityOf = ({ birthtime, dev, ino }: FileSystem.File.Info) => {
-  const born = Option.match(birthtime, {
-    onNone: () => 0,
-    onSome: (time) => time.getTime(),
-  });
-
-  return ino.pipe(Option.map((inode) => [dev, inode, born].join(":")));
-};
 
 const launchCommand = Effect.fnUntraced(function* launchShell(
   rules: ProfileInput,
@@ -191,7 +181,7 @@ const tryCommand = Effect.fnUntraced(function* runOnce({
 });
 
 const tryBubblewrap = launchFileCommand(
-  { folders: [], linkFree: [], pinned: [], unreadable: [] },
+  { folders: [], pinned: [], unreadable: [], waypoints: [] },
   ["/bin/sh", "-c", ":"],
   nowhere
 ).pipe(Effect.flatMap(tryCommand), Effect.scoped);
@@ -214,6 +204,7 @@ export const layer = Layer.effect(
     const onHost = Effect.provide(Context.omit(Scope.Scope)(services));
 
     return Platform.of({
+      birthTimeMovesBack: false,
       check: Effect.gen(function* canRun() {
         if (isSingleExecutable()) {
           yield* Effect.fail(singleExecutable);
@@ -287,6 +278,7 @@ export const layer = Layer.effect(
         remove: (root) => onHost(removeRecord(root)),
         write: (record) => onHost(writeRecord(record)),
       },
+      variables: () => ({}),
       watch: (root, onReady) =>
         Stream.unwrap(
           onHost(
@@ -302,7 +294,6 @@ export const layer = Layer.effect(
         ),
       canStartAgain,
       groupOf,
-      identityOf,
       name,
     });
   })

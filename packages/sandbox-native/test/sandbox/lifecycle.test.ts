@@ -66,6 +66,7 @@ const secretValue = "real-k1-value";
 const bugModelOnly = [
   "connect_channel",
   "connect_host_socket",
+  "fetch_through_trustd",
   "follow_redirect",
   "fs_write_denied",
   "move_denied_out",

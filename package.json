@@ -13,7 +13,7 @@
     "@changesets/cli": "^3.2.0",
     "@interfere/landmines": "^0.4.0",
     "@types/node": "^26.6.12",
-    "eslint-plugin-jsdoc": "^65.8.2",
+    "eslint-plugin-jsdoc": "^65.8.4",
     "eslint-plugin-sonarjs": "^4.2.3",
     "eslint-plugin-tsdoc": "^0.5.4",
     "fallow": "^3.58.0",

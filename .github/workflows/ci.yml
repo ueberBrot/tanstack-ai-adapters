@@ -25,6 +25,10 @@ jobs:
       # A download is faster than the GitHub cache here, and nobody can tamper with it.
       - &setup
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        # pnpm waits a day before it takes a new version, and 26.15.1 fixes CVE-2026-143945.
+        # Remove this once 26.15.1 is a day old, on 2026-12-19.
+        env:
+          pnpm_config_minimum_release_age_exclude: '["node@26.15.1"]'
         with:
           cache: false
           require-lockfile: true
@@ -61,7 +65,7 @@ jobs:
         env:
           HOST: packages/sandbox-native/test/fixtures/bubblewrapHost.ts
         run: |
-          docker run --rm -v "$PWD:/work:ro" -w /work node:26-trixie-slim sh -c \
+          docker run --rm -v "$PWD:/work:ro" -w /work node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b sh -c \
             "(apt-get update && apt-get install -y bubblewrap) >&2 && node $HOST" > "$RUNNER_TEMP/docker.json"
           jq -e '.reason == "blocked-user-namespaces" and (.message | contains("--security-opt"))' "$RUNNER_TEMP/docker.json"
           node "$HOST" | tee "$RUNNER_TEMP/apparmor.json"

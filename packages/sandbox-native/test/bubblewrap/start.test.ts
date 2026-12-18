@@ -36,6 +36,7 @@ interface World {
 
 interface ChangedStart {
   readonly change: string;
+  readonly isEarly?: boolean;
   readonly rules?: (world: World) => Partial<PlanInput>;
 }
 
@@ -46,9 +47,14 @@ const startsOnce = Layer.effect(
   )
 ).pipe(Layer.provideMerge(hostWithPlatform));
 
-const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
+const startAfter = async ({
+  change,
+  isEarly = false,
+  rules = () => ({}),
+}: ChangedStart) =>
   await Effect.runPromise(
     Effect.gen(function* changeBeforeStart() {
+      const fs = yield* FileSystem.FileSystem;
       const temp = yield* makeVisibleFolder;
       const world = { folder: `${temp}/folder`, outside: `${temp}/outside` };
 
@@ -61,6 +67,16 @@ const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
         'mkdir "$1" "$2" "$1/below"; echo before | tee "$2/file" > "$1/file"'
       );
 
+      const changeOnce = yield* Effect.cached(onHost(change));
+
+      const host = {
+        ...fs,
+        lstat: (path) =>
+          Effect.when(changeOnce, Effect.succeed(isEarly)).pipe(
+            Effect.andThen(fs.lstat(path))
+          ),
+      } satisfies FileSystem.FileSystem;
+
       const refused = yield* fileCommandRunner(
         (command, surroundings) =>
           launch({
@@ -68,7 +84,7 @@ const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
               allowWrite: [world.folder],
               everything: false,
               hostPath: "",
-              linkFree: [],
+              waypoints: [],
               otherSandboxes: [],
               readable: [],
               sockets: [],
@@ -84,7 +100,8 @@ const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
             ],
             surroundings,
           }).pipe(
-            Effect.tap(() => onHost(change)),
+            Effect.provideService(FileSystem.FileSystem, host),
+            Effect.tap(() => changeOnce),
             Effect.provide(hostWithCommands)
           ),
         "/"
@@ -193,6 +210,17 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
     });
 
     expect(refused).toContain("was replaced while the command started");
+    expect(files).toBe("./outside/file\nbefore\n");
+  });
+
+  it("runs nothing when a writable folder became a link while the rules were read", async () => {
+    const { files, refused } = await startAfter({
+      change: 'rm -r "$1" && ln -s "$2" "$1"',
+      isEarly: true,
+      rules: () => ({ everything: true }),
+    });
+
+    expect(refused).toContain("was replaced with a link");
     expect(files).toBe("./outside/file\nbefore\n");
   });
 

@@ -12,10 +12,11 @@ import { hostWithPlatform } from "../sandbox.test-utils.ts";
 const emptyProfile = {
   allowWrite: [],
   keychain: false,
-  linkFree: [],
+  waypoints: [],
   network: { _tag: "Offline" },
   pinned: [],
   sockets: [],
+  trustd: false,
   unreadable: [],
   writable: [],
   writeDenied: { except: [], paths: [], patterns: [], roots: [] },
@@ -69,7 +70,6 @@ const usesOfFolders = ([
       const profile = seatbeltProfile({
         ...emptyProfile,
         allowWrite: [folder],
-        linkFree: [folder],
         pinned: [folder],
         sockets: [folder],
         unreadable: [unreadable],
