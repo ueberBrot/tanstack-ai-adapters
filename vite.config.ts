@@ -63,12 +63,16 @@ const effectRunners = (modifiers: readonly string[]) =>
     modifiers.map((modifier) => `it.${runner}${modifier}`)
   );
 
-const effectTests = effectRunners(["", ".fails", ".only", ".skip"]);
-
-const effectTestBlocks = [
-  ...effectTests,
-  ...effectRunners([".each", ".prop", ".runIf", ".skipIf"]),
-];
+const effectTestBlocks = effectRunners([
+  "",
+  ".each",
+  ".fails",
+  ".only",
+  ".prop",
+  ".runIf",
+  ".skip",
+  ".skipIf",
+]);
 
 const quality = { ...selectJsPlugins(["sonarjs", "tsdoc"]), jsPlugins: [] };
 
@@ -133,9 +137,22 @@ export default defineConfig({
         files: ultraciteVitest.overrides?.flatMap(({ files }) => files) ?? [],
         plugins: ["vitest"],
         rules: {
+          "app/expect-in-effect-tests": "error",
+          "app/no-conditional-effect-expect": "error",
+          "app/no-disabled-effect-tests": "error",
+          "app/no-focused-effect-tests": "error",
+          "app/no-identical-effect-title": "error",
+          "app/require-describe-for-effect-tests": "error",
           "vitest/expect-expect": [
             "error",
-            { additionalTestBlockFunctions: effectTests },
+            {
+              additionalTestBlockFunctions: effectRunners([
+                "",
+                ".fails",
+                ".only",
+                ".skip",
+              ]),
+            },
           ],
           "vitest/no-standalone-expect": [
             "error",
