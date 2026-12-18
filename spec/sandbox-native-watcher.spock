@@ -83,6 +83,9 @@ const NOTES_UNREAD: Bool;
 // An entry of a folder that the program can open but not pass through is noted, and the folder it
 // follows there is kept. False: that folder is dropped, and nothing follows it again.
 const NOTES_BARRED: Bool;
+// A folder the program follows stays followed while it cannot be passed through. False: an event
+// about it drops it and the folders below it as soon as it is barred.
+const KEEPS_BARRED: Bool;
 
 type Entry =
     | Missing
@@ -353,6 +356,8 @@ impl Watcher {
         };
         if known == None && now == None {
             (self, false)
+        } else if !KEEPS_BARRED && known != None && !self.passable[p] {
+            (self.unfollow(p), false)
         } else if kept {
             (if rechecks { self.recheck_in(p, depth + 1) } else { self }, false)
         } else {
@@ -725,6 +730,7 @@ model watcher {
     const NAMESAKE_SCANNED = false;
     const NOTES_UNREAD = true;
     const NOTES_BARRED = true;
+    const KEEPS_BARRED = true;
     init = Watcher::init;
     next = Watcher::next;
     invariants = [
@@ -903,4 +909,15 @@ model drops_below_barred {
     expect = invariant(Watcher::follows_what_it_can_reach);
     invariants = [Watcher::follows_what_it_can_reach];
     step_properties = [];
+}
+
+// An event about a folder that cannot be passed through drops the folder and the folders below it,
+// though the program could keep them. The program follows them again once the folder can be
+// passed, so only the step property sees it.
+model drops_barred {
+    ..watcher;
+    const KEEPS_BARRED = false;
+    expect = step_property(Watcher::keeps_what_it_cannot_reach);
+    invariants = [];
+    step_properties = [Watcher::keeps_what_it_cannot_reach];
 }
