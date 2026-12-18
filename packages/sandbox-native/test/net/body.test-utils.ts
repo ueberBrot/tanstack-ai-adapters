@@ -16,28 +16,27 @@ type Step = BodyState | undefined;
 
 type LineState = Exclude<BodyState, { readonly _tag: "Data" | "Done" }>;
 
-const carriageReturn = 13;
+const codeOf = (character: string) => character.codePointAt(0) ?? 0;
 
-const lineFeed = 10;
+const carriageReturn = codeOf("\r");
 
-const semicolon = 59;
+const lineFeed = codeOf("\n");
 
-const largestSize = 2 ** 48;
+const semicolon = codeOf(";");
 
-const isWhitespace = (byte: number) => byte === 32 || byte === 9;
+const largestSize = 16 ** 12;
+
+const characterOf = (byte: number) => String.fromCodePoint(byte);
+
+const isWhitespace = (byte: number) => /^[ \t]$/u.test(characterOf(byte));
 
 const isFieldByte = (byte: number) =>
-  byte === 9 || (byte >= 32 && byte !== 127);
+  /^[\t\u0020-\u007E\u0080-\u00FF]$/u.test(characterOf(byte));
 
-const hexValue = (byte: number) => {
-  if (byte >= 48 && byte <= 57) {
-    return byte - 48;
-  }
-
-  const lower = byte >= 65 && byte <= 70 ? byte + 32 : byte;
-
-  return lower >= 97 && lower <= 102 ? lower - 87 : undefined;
-};
+const hexValue = (byte: number) =>
+  /^[\dA-Fa-f]$/u.test(characterOf(byte))
+    ? Number.parseInt(characterOf(byte), 16)
+    : undefined;
 
 const lineEnd: (next: BodyState) => BodyState = (next) =>
   State.Literal({ byte: lineFeed, next });
