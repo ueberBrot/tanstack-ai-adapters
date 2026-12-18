@@ -19,4 +19,6 @@ allowBuilds:
   cbor-extract: true
   isolated-vm: false
 minimumReleaseAgeStrict: true
+minimumReleaseAgeExclude:
+  - node@26.15.1
 dedupePeers: true
