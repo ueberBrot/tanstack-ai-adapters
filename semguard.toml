@@ -11,7 +11,9 @@ include = [
 ]
 
 [rules]
-# No bash or perl pack: the project has no shell or Perl file of its own. No datalog pack:
+# No bash or perl pack. semguard knows a shell file by a `.sh` ending or a `#!` line, and the Git
+# hooks in .vite-hooks have neither: Vite+ runs them with sh. The only `.sh` files are scripts of
+# agent skills in .agents/, which semguard does not read, and no file is Perl. No datalog pack:
 # semguard never reads .semguard/, and every .dl file of the project is there.
 packs = [
   "typescript",
@@ -24,6 +26,7 @@ packs = [
 ]
 # The lint allows no comment but TSDoc on the public API and `// SAFETY:`, and no `as`.
 # Effect's AGENTS.md handles errors with `catchTag`, `catchTags` and `catchReason`.
+# No library ends its process, and a test skips only through `skipIf` on what the machine has.
 deny = [
   "anti-slop/no-manual-effect-error-tag",
   "typescript/comment-ai-vocabulary",

@@ -255,7 +255,7 @@ impl Start {
 
     // Once the host is gone, neither the command nor the relay stays. Init can stay: when the outer
     // process ends before `let_init_go`, init waits for it forever and runs nothing. That is a bug
-    // of bubblewrap.
+    // of bubblewrap, filed there as issue 845.
     fn nothing_outlives_the_host() -> Temporal {
         leads_to(fn(s: Start) { !s.host }, fn(s: Start) { s.script in {NotYet, Ended} && !s.relay })
     }
