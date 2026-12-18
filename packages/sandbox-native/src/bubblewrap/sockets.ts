@@ -8,7 +8,30 @@ import { isBelow } from "./walk.ts";
 
 const socketTable = "/proc/net/unix";
 
-const betweenPaths = /\n(?:\S+:(?: [\dA-F]+){5} +\d+ ?|$)/u;
+const betweenPaths = /(?<row>\n(?:\S+:(?: [\dA-F]+){5} +\d+ ?|$))/u;
+
+const longestPath = 108;
+
+const pathsIn = (table: string) => {
+  const [, ...cut] = table.split(betweenPaths);
+  const paths = new Set<string>();
+
+  for (let start = 1; start < cut.length; start += 2) {
+    for (let end = start + 1; end <= cut.length; end += 2) {
+      const path = cut.slice(start, end).join("");
+
+      if (path.length > longestPath) {
+        break;
+      }
+
+      if (path.startsWith("/")) {
+        paths.add(path);
+      }
+    }
+  }
+
+  return paths;
+};
 
 export const hostSockets = Effect.gen(function* readSocketTable() {
   const fs = yield* FileSystem.FileSystem;
@@ -22,22 +45,43 @@ export const hostSockets = Effect.gen(function* readSocketTable() {
     )
   );
 
-  return new Set(table.split(betweenPaths).filter((at) => at.startsWith("/")));
+  return pathsIn(table);
 });
+
+const digitIn = (mode: number, place: number) => Math.floor(mode / place) % 8;
+
+const isOwn = ({ uid }: FileSystem.File.Info) =>
+  Option.contains(uid, process.getuid?.());
+
+const ofMode = (info: FileSystem.File.Info) => {
+  const groups = [process.getegid?.(), ...(process.getgroups?.() ?? [])];
+  const isOfGroup = groups.some((own) => Option.contains(info.gid, own));
+  const others = isOfGroup ? 0o010 : 0o001;
+
+  return [digitIn(info.mode, isOwn(info) ? 0o100 : others)];
+};
+
+const withAcl = (info: FileSystem.File.Info) =>
+  (isOwn(info) ? [0o100] : [0o010, 0o001]).map((place) =>
+    digitIn(info.mode, place)
+  );
 
 const uses = {
   connect: {
     access: { writable: true },
+    digitsForRoot: withAcl,
     digits: new Set([2, 3, 6, 7]),
     suffix: "",
   },
   enter: {
     access: { ok: true },
+    digitsForRoot: withAcl,
     digits: new Set([1, 3, 5, 7]),
     suffix: "/.",
   },
   list: {
     access: { readable: true },
+    digitsForRoot: ofMode,
     digits: new Set([5, 7]),
     suffix: "/.",
   },
@@ -45,27 +89,16 @@ const uses = {
 
 const isRoot = () => process.getuid?.() === 0;
 
-const isOwn = ({ uid }: FileSystem.File.Info) =>
-  Option.contains(uid, process.getuid?.());
-
-const digitForRoot = (info: FileSystem.File.Info) => {
-  const groups = [process.getegid?.(), ...(process.getgroups?.() ?? [])];
-  const isOfGroup = groups.some((own) => Option.contains(info.gid, own));
-  const others = isOfGroup ? 0o010 : 0o001;
-
-  return Math.floor(info.mode / (isOwn(info) ? 0o100 : others)) % 8;
-};
-
 const isAllowed = Effect.fnUntraced(function* mayCommand(
   use: keyof typeof uses,
   at: string,
   info: FileSystem.File.Info
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const { access, digits, suffix } = uses[use];
+  const { access, digits, digitsForRoot, suffix } = uses[use];
 
   return isRoot()
-    ? digits.has(digitForRoot(info))
+    ? digitsForRoot(info).some((digit) => digits.has(digit))
     : yield* Effect.isSuccess(fs.access(`${at}${suffix}`, access));
 });
 

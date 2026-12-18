@@ -98,15 +98,10 @@ const programFolders = Effect.fnUntraced(function* foldersOfPath(
   return links;
 });
 
-const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
-  places: Places,
-  hostPath: string
-) {
+const addHostPath = (places: Places, programs: ReadonlyMap<string, string>) => {
   const isPrivate = (at: string) => nearest(places, at)?._tag === "Private";
 
-  const links = [...(yield* programFolders(hostPath))].filter(([at]) =>
-    isPrivate(at)
-  );
+  const links = [...programs].filter(([at]) => isPrivate(at));
 
   for (const [, real] of links) {
     if (isPrivate(real)) {
@@ -119,7 +114,7 @@ const addHostPath = Effect.fnUntraced(function* addFoldersOfPath(
       places.set(at, { _tag: "Link", to });
     }
   }
-});
+};
 
 const refuseMoved = Effect.fnUntraced(function* realRoots(
   roots: readonly string[]
@@ -178,6 +173,7 @@ const addOwnFolders = Effect.fnUntraced(function* addOwn(
 interface Planner {
   readonly input: PlanInput;
   readonly places: Places;
+  readonly programs: ReadonlyMap<string, string>;
   readonly roots: readonly string[];
   readonly typeOf: TypeOf;
 }
@@ -349,7 +345,7 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
 });
 
 const placeThatHides = Effect.fnUntraced(function* placeOver(
-  { input: { hostPath }, places }: Planner,
+  { places, programs }: Planner,
   at: string,
   socket: string
 ) {
@@ -359,10 +355,8 @@ const placeThatHides = Effect.fnUntraced(function* placeOver(
     return at;
   }
 
-  const used = [...(yield* programFolders(hostPath))].flat();
-
   return places.has(closed.value) ||
-    used.some((folder) => isIn(closed.value, folder))
+    [...programs].flat().some((folder) => isIn(closed.value, folder))
     ? yield* new RulesRefused({
         message: `bubblewrap: a command could connect to the unix socket ${JSON.stringify(socket)}, and bubblewrap cannot hide it without the folder ${JSON.stringify(closed.value)}, which the sandbox or PATH needs, because your user may not list that folder. Let your user list it, or move the socket`,
       })
@@ -442,14 +436,17 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   yield* addOwnFolders(places, input);
 
-  if (input.everything) {
-    yield* addHostPath(places, input.hostPath);
-  }
+  const programs = input.everything
+    ? yield* programFolders(input.hostPath)
+    : new Map<string, string>();
+
+  addHostPath(places, programs);
 
   const planner: Planner = {
     typeOf: yield* typeLookup,
     input,
     places,
+    programs,
     roots,
   };
 
