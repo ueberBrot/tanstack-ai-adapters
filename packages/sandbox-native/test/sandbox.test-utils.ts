@@ -264,9 +264,14 @@ const diskImage = (format: string) =>
       image,
     ]);
 
+    const detach = Effect.ignore(hdiutil(["detach", "-force", mount]));
+
     yield* Effect.acquireRelease(
-      hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
-      () => Effect.ignore(hdiutil(["detach", "-force", mount]))
+      hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]).pipe(
+        Effect.onInterrupt(() => detach)
+      ),
+      () => detach,
+      { interruptible: true }
     );
 
     return mount;
