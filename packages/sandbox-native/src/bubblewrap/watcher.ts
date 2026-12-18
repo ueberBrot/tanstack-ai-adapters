@@ -116,10 +116,6 @@ const openTop = () => {
     return;
   }
   if (identityAt(fd).key !== top.identity.key) end("the folder is gone");
-  if (top.isUnreached) {
-    top.isUnreached = false;
-    left.push(["recheck", top]);
-  }
   return fd;
 };
 const reach = (folder) => {
@@ -284,7 +280,10 @@ const kindOf = (folder, name, type) => {
 };
 const changed = (folder, type, name) => {
   if (folder.isClosed) return;
-  if (top.isUnreached) within(top, () => undefined);
+  if (top.isUnreached && within(top, () => true)) {
+    top.isUnreached = false;
+    left.push(["recheck", top]);
+  }
   const kind = kindOf(folder, name, type);
   if (kind === "unnamed") {
     left.push(["scan", folder, false]);
