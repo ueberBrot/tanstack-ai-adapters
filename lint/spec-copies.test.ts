@@ -4,11 +4,17 @@ import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { findSpockBinary } from "vitest-spock/node";
 
-const repository = new URL("..", import.meta.url).pathname;
+const repository = Effect.runSync(
+  Path.Path.pipe(
+    Effect.flatMap((path) => path.fromFileUrl(new URL("..", import.meta.url))),
+    Effect.provide(NodePath.layer)
+  )
+);
 
 const host = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))

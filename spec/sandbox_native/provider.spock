@@ -95,7 +95,7 @@ type Secret;
 type Prov;
 
 // network.allowLocalBinding is on, so a command may connect to every loopback port. A user's
-// choice, not a bug; its model shows what the option costs.
+// choice, not a bug; the model local_binding in provider_proxy.spock shows what the option costs.
 const LOCAL_BINDING: Bool;
 // A command may replace another provider's baseDir with a link. No proxy or secret action reads
 // baseDir, so only the model base_folders turns this on, with one host, to keep both models small.
