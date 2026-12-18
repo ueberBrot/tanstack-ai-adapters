@@ -5,7 +5,8 @@
 % Everywhere else return the effect and let the caller run it, so its scope, interruption and
 % errors stay in one fiber tree. `runWith` honors the caller's abort signal. A run is a
 % `run(Promise|Sync|Fork|Callback)*` read off any value, called or handed on uncalled
-% (`effect.pipe(runtime.runFork)`), one imported by name from `effect`, a runtime made by
+% (`effect.pipe(runtime.runFork)`), one imported by name from `effect`, one destructured out of a
+% value (`const { runPromise } = Effect`, also under another name), a runtime made by
 % `FiberSet`, `FiberHandle` or `FiberMap`, or `NodeRuntime.runMain`; no-namespace-aliases reports
 % such a module read as `Module["member"]`. The `runner` list is in .semguard/lib/allowlists.dl.
 member_run("", "^run(Promise|Sync|Fork|Callback)").
@@ -19,6 +20,10 @@ computed(E) :- ts:operand(E, 1, _).
 runs(E, File, Line) :- ts:expr(E, _, member, Name, File, Line), !computed(E), ts:operand(E, 0, Module), ts:names(Module, Target),
   member_run(ModulePattern, NamePattern), ModulePattern != "", matchesRegex(Target, ModulePattern), matchesRegex(Name, NamePattern).
 runs(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, Target), named_run(Pattern), matchesRegex(Target, Pattern).
+destructured(Source, Key, File, Line) :- ts:destructures(_, Source), ts:expr(Source, _, _, _, File, Line), ts:identifier(Key, name, File, Line).
+runs(Source, File, Line) :- destructured(Source, Key, File, Line), member_run("", NamePattern), matchesRegex(Key, NamePattern).
+runs(Source, File, Line) :- destructured(Source, Key, File, Line), ts:names(Source, Target),
+  member_run(ModulePattern, NamePattern), ModulePattern != "", matchesRegex(Target, ModulePattern), matchesRegex(Key, NamePattern).
 inside(Symbol, Symbol) :- symbol(Symbol, _, _).
 inside(Symbol, Ancestor) :- parent(Symbol, Parent), inside(Parent, Ancestor).
 holder(E, Symbol) :- runs(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
