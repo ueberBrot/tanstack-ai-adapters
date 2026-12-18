@@ -1,7 +1,7 @@
-% No `setTimeout`, `setInterval` or `setImmediate` in sandbox-native's src: use `Effect.sleep` or `Schedule`.
+% No `setTimeout`, `setInterval`, `setImmediate` or `queueMicrotask` in sandbox-native's src: use `Effect.sleep` or `Schedule`.
 %
-% A host timer runs outside every fiber. `destroy()` cannot interrupt it, its scope's finalizers
-% do not wait for it, and an error it throws stops the user's whole process.
+% A host timer or microtask runs outside every fiber. `destroy()` cannot interrupt it, its scope's
+% finalizers do not wait for it, and an error it throws stops the user's whole process.
 ts:identifier(Timer, Role, File, Line), Role != "binding", Role != "name",
-matchesRegex(Timer, "^(setTimeout|setInterval|setImmediate)$"),
+matchesRegex(Timer, "^(setTimeout|setInterval|setImmediate|queueMicrotask)$"),
 startsWith(File, "packages/sandbox-native/src/")

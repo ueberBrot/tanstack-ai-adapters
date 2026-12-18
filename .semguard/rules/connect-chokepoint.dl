@@ -1,9 +1,17 @@
 % Only `connectTo` in net/connection.ts opens a connection to a host that a command named.
 %
 % It runs after the allow list and the check for the computer's own addresses. `connectOnce` in
-% net/sharedProxy.ts only reaches the proxy on 127.0.0.1.
+% net/sharedProxy.ts only reaches the proxy on 127.0.0.1. An opener is a socket maker of
+% `NodeSocket` (`make*`, `layer*`, `fromDuplex`), a WebSocket maker of `effect/socket/Socket`,
+% an HTTP client layer (`FetchHttpClient` or a platform's `*HttpClient`), or the global `fetch`
+% or `WebSocket`.
 opens("packages/sandbox-native/src/net/connection.ts#connectTo").
 opens("packages/sandbox-native/src/net/sharedProxy.ts#connectOnce").
+opener("^@effect/platform-[a-z-]+/NodeSocket#(make|layer|fromDuplex)").
+opener("^effect/socket/Socket#(makeWebSocket|fromWebSocket|layerWebSocket)").
+opener("^effect/http/FetchHttpClient#").
+opener("^@effect/platform-[a-z-]+/[A-Za-z]*HttpClient#").
+opener("^(fetch|WebSocket)$").
 may_open(Symbol) :- opens(Opener), within(Symbol, Opener).
-ref(From, Connect, _, File, Line), within(From, "packages/sandbox-native/src"),
-matchesRegex(Connect, "^@effect/platform-node-shared/NodeSocket#(make|layer)"), !may_open(From)
+ref(From, To, Kind, File, Line), Kind != "use", Kind != "type", within(From, "packages/sandbox-native/src"),
+opener(Pattern), matchesRegex(To, Pattern), !may_open(From)

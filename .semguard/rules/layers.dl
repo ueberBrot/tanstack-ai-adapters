@@ -1,6 +1,8 @@
-% A folder in sandbox-native's src imports only from the layers below it.
+% A folder in sandbox-native's src imports only from the layers below it, and every file in src has a layer.
 %
 % Move what both sides need into the lower layer. Seatbelt and Bubblewrap never know each other.
+% A new file directly in src needs a layer here, or nothing stops it from passing one layer's
+% code to a lower one.
 layer("packages/sandbox-native/src/net", 0).
 layer("packages/sandbox-native/src/platform", 1).
 layer("packages/sandbox-native/src/workspace", 2).
@@ -10,5 +12,8 @@ layer("packages/sandbox-native/src/bubblewrap", 4).
 layer("packages/sandbox-native/src/Seatbelt.ts", 5).
 layer("packages/sandbox-native/src/Bubblewrap.ts", 5).
 in_layer(Symbol, Folder, Level) :- layer(Folder, Level), within(Symbol, Folder).
+layered(Symbol) :- in_layer(Symbol, _, _).
 ref(From, To, _, File, Line), in_layer(From, Importer, Low), in_layer(To, Imported, High),
-Importer != Imported, High >= Low
+Importer != Imported, High >= Low;
+symbol(Module, module, _), within(Module, "packages/sandbox-native/src"), !layered(Module),
+defined_at(Module, File, Line)

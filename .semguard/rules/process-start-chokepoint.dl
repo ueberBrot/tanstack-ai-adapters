@@ -7,7 +7,13 @@ starter("packages/sandbox-native/src/platform/fileCommand.ts#startFileCommand").
 starter("packages/sandbox-native/src/seatbelt/record.ts#xattr").
 starter("packages/sandbox-native/src/bubblewrap/watch.ts#startWatcher").
 starter("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
-may_start(Symbol) :- starter(Starter), within(Symbol, Starter).
-ref(From, Start, _, File, Line), within(From, "packages/sandbox-native/src"),
-matchesRegex(Start, "^effect/process(/ChildProcess#make|#ChildProcess)$"), !may_start(From);
-ts:method_call(From, "spawn", File, Line), within(From, "packages/sandbox-native/src")
+process("effect/process/ChildProcess").
+process("effect/process#ChildProcess").
+start(Make, File, Line) :- ts:expr(Make, _, member, "make", File, Line), ts:operand(Make, 0, Module),
+  ts:names(Module, Name), process(Name).
+start(Make, File, Line) :- ts:expr(Make, _, name, _, File, Line), ts:names(Make, "effect/process/ChildProcess#make").
+holder(Make, Symbol) :- start(Make, _, _), symbol(Symbol, _, _), startsWith(Make, Symbol).
+inner(Make, Symbol) :- holder(Make, Symbol), holder(Make, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+may_start(Make) :- holder(Make, Symbol), !inner(Make, Symbol), starter(Symbol).
+start(Make, File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_start(Make);
+ts:expr(_, _, member, "spawn", File, Line), startsWith(File, "packages/sandbox-native/src/")

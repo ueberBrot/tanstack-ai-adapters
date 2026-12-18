@@ -2,5 +2,10 @@
 %
 % Names of folders and files in shared places, such as the stand-ins in placeholders.ts, must not
 % be guessable. A name another process guesses can be made first, as a link to somewhere else.
-ts:expr(Random, _, member, "random", File, Line), ts:operand(Random, 0, Math),
-ts:expr(Math, _, name, "Math", _, _), startsWith(File, "packages/sandbox-native/src/")
+% Taking `random` out of `Math` by destructuring counts too.
+math(Math) :- ts:expr(Math, _, name, "Math", _, _).
+math(Math) :- ts:expr(Math, _, member, "Math", _, _).
+ts:expr(Random, _, member, "random", File, Line), ts:operand(Random, 0, Math), math(Math),
+startsWith(File, "packages/sandbox-native/src/");
+ts:binding(Binding, _, _, _, File, Line), ts:destructures(Binding, Math), math(Math),
+ts:identifier("random", _, File, Line), startsWith(File, "packages/sandbox-native/src/")
