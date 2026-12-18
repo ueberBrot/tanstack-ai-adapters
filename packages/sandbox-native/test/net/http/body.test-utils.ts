@@ -2,13 +2,13 @@ import * as Data from "effect/Data";
 import * as Match from "effect/Match";
 import * as Result from "effect/Result";
 
-import { Framings } from "../../src/net/body.ts";
+import { Framings } from "../../../src/net/http/body.ts";
 import type {
   BodyFraming,
   BodyProgress,
   BodyState,
-} from "../../src/net/body.ts";
-import { Refusal } from "../../src/net/refusal.ts";
+} from "../../../src/net/http/body.ts";
+import { Refusal } from "../../../src/net/http/refusal.ts";
 
 const State = Data.taggedEnum<BodyState>();
 

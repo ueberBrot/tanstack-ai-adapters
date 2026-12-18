@@ -6,9 +6,9 @@ import type { SandboxPolicy, SandboxProvider } from "@tanstack/ai-sandbox";
 import { fakeText } from "@tanstack/ai/testing";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 
-import { withBubblewrapBridge } from "../../src/Bubblewrap.ts";
-import { withSeatbeltBridge } from "../../src/Seatbelt.ts";
-import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import { withBubblewrapBridge } from "../../../src/Bubblewrap.ts";
+import { withSeatbeltBridge } from "../../../src/Seatbelt.ts";
+import { isSupported, nativeSandbox } from "../../platform.test-utils.ts";
 
 const waitTool = toolDefinition({
   description: "Waits.",

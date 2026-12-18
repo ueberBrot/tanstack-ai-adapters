@@ -10,25 +10,25 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
-import { launch } from "../../src/bubblewrap/launch.ts";
-import type { PlanInput } from "../../src/bubblewrap/plan.ts";
-import { watchFolder } from "../../src/bubblewrap/watch.ts";
-import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
-import { Platform } from "../../src/platform/platform.ts";
-import { isLinux } from "../platform.test-utils.ts";
+import { bubblewrapSandbox } from "../../../src/Bubblewrap.ts";
+import { launch } from "../../../src/bubblewrap/launch.ts";
+import type { PlanInput } from "../../../src/bubblewrap/plan.ts";
+import { watchFolder } from "../../../src/bubblewrap/watch.ts";
+import { fileCommandRunner, shell } from "../../../src/platform/fileCommand.ts";
+import { Platform } from "../../../src/platform/platform.ts";
+import { isLinux } from "../../platform.test-utils.ts";
 import {
   hostWithCommands,
   hostWithPlatform,
   inSequence,
   startUpstream,
-} from "../sandbox.test-utils.ts";
+} from "../../sandbox.test-utils.ts";
 import {
   makeVisibleFolder,
   sandboxOf,
   sh,
   visibleFolder,
-} from "./linux.test-utils.ts";
+} from "../linux.test-utils.ts";
 
 interface World {
   readonly folder: string;

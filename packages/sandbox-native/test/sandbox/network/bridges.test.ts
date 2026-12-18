@@ -2,13 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import { CapabilityRegistry } from "@tanstack/ai";
 import { provideSandbox } from "@tanstack/ai-sandbox";
 
-import { reservedPorts } from "../../src/net/reservedPorts.ts";
-import { Networks } from "../../src/platform/network.ts";
+import { reservedPorts } from "../../../src/net/reservedPorts.ts";
+import { Networks } from "../../../src/platform/network.ts";
 import {
   acceptBridges,
   runBridgeProvisioner,
-} from "../../src/sandbox/bridges.ts";
-import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
+} from "../../../src/sandbox/bridges.ts";
+import { isSupported, nativeSandbox } from "../../platform.test-utils.ts";
 
 const options = { provider: "seatbelt", threadId: "bridges" };
 

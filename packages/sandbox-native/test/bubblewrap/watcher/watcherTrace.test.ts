@@ -5,8 +5,8 @@ import * as Option from "effect/Option";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { isLinux } from "../platform.test-utils.ts";
-import { runtimes } from "../runtimes.test-utils.ts";
+import { isLinux } from "../../platform.test-utils.ts";
+import { runtimes } from "../../runtimes.test-utils.ts";
 import { ready, run, runTest, watchWith } from "./watcher.test-utils.ts";
 
 const watchedInodes = Effect.fnUntraced(function* inotifyWatchesOf(
@@ -54,7 +54,7 @@ const hasInOrder = <A>(
   return next === steps.length;
 };
 
-const repository = new URL("../../../..", import.meta.url).pathname;
+const repository = new URL("../../../../..", import.meta.url).pathname;
 
 const coverage = createCoverageTracker();
 

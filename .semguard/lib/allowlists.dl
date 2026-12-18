@@ -45,10 +45,10 @@ opens("packages/sandbox-native/src/net/ownAddress.ts#isOwnAddress").
 
 % policy-before-connect: each function and the check it must refer to.
 needs("packages/sandbox-native/src/net/connection.ts#connect", "packages/sandbox-native/src/net/connection.ts#resolve").
-needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/policy.ts#allowsHost").
+needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/policy/policy.ts#allowsHost").
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/ownAddress.ts#withoutOwnAddresses").
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/connection.ts#lookup").
-needs("packages/sandbox-native/src/net/connection.ts#lookup", "packages/sandbox-native/src/net/policy.ts#allowsAddress").
+needs("packages/sandbox-native/src/net/connection.ts#lookup", "packages/sandbox-native/src/net/policy/policy.ts#allowsAddress").
 
 % profile-in-one-place: the files that write profile text, and what each may write ("" for all).
 writes("packages/sandbox-native/src/seatbelt/profile.ts", "sbpl", "").
@@ -95,18 +95,18 @@ quiet("packages/sandbox-native/test/bubblewrap/denied.test.ts#attack").
 % The host's server in the background.
 quiet("packages/sandbox-native/test/bubblewrap/host.test.ts#inBackground").
 % Random changes to folder trees: a change to a path that an earlier one removed fails by design.
-quiet("packages/sandbox-native/test/bubblewrap/watcher.test.ts#scriptOf").
+quiet("packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts#scriptOf").
 % Fills the file system until no inode is left, so the last `touch` must fail.
-quiet("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes").
+quiet("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#fillInodes").
 % Tells the host through a FIFO whose reader may already be gone.
-quiet("packages/sandbox-native/test/bubblewrap/bound.test.ts#hostThatHears").
+quiet("packages/sandbox-native/test/bubblewrap/launch/bound.test.ts#hostThatHears").
 % A loop in the background that outlives the command, which must let go of the pipes of exec().
-quiet("packages/sandbox-native/test/sandbox/commandEnd.test.ts#leftover").
+quiet("packages/sandbox-native/test/sandbox/command/commandEnd.test.ts#leftover").
 
 % no-hidden-stderr: each caller that may use a function of the `quiet` list, with the file of the use
 % and the caller: a function or value by its symbol, or a test or `describe` by its title.
 % The hosts that tell the test through a FIFO; the test reads what reached the FIFO.
-quiet_caller("packages/sandbox-native/test/bubblewrap/bound.test.ts#hostThatHears", "packages/sandbox-native/test/bubblewrap/bound.test.ts", "packages/sandbox-native/test/bubblewrap/bound.test.ts#hosts").
+quiet_caller("packages/sandbox-native/test/bubblewrap/launch/bound.test.ts#hostThatHears", "packages/sandbox-native/test/bubblewrap/launch/bound.test.ts", "packages/sandbox-native/test/bubblewrap/launch/bound.test.ts#hosts").
 % Builds the tree before the attack; the test compares the tree after it.
 quiet_caller("packages/sandbox-native/test/bubblewrap/denied.test.ts#build", "packages/sandbox-native/test/bubblewrap/denied.test.ts", "packages/sandbox-native/test/bubblewrap/denied.test.ts#attackWith").
 % Runs the attack, whose steps the sandbox must refuse; the test compares the tree after it and reads
@@ -125,27 +125,27 @@ quiet_caller("packages/sandbox-native/test/bubblewrap/linux.test-utils.ts#listen
 % Writes to denied paths, which must fail; the test reads git's output alone.
 quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/bubblewrap/promises.test.ts", "keeps a denied path that does not exist away from the folder and from git, and leaves nothing when the command ends").
 % Random changes, some of which fail by design; the test reads the watcher's reports.
-quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test.ts#scriptOf", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "reports a new file in every folder, whatever happened to the folders before and after it started").
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts#scriptOf", "packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts", "reports a new file in every folder, whatever happened to the folders before and after it started").
 % Fills the small file system, whose last `touch` must fail; the test reads the watcher's reports.
-quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "follows a folder made again with the same inode on a file system without birth times").
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts", "follows a folder made again with the same inode on a file system without birth times").
 % Fills the small file system, whose last `touch` must fail; the test reads the watcher's reports.
-quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "follows a folder made again with the same inode among more events than it notes one by one, on a file system without birth times, on Bun").
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts", "follows a folder made again with the same inode among more events than it notes one by one, on a file system without birth times, on Bun").
 % Fills the small file system, whose last `touch` must fail; the test reads the watcher's reports.
-quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "follows a folder made again with the same inode while it lost the events of the folder above and could not read it, on a file system without birth times, on Bun").
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts", "follows a folder made again with the same inode while it lost the events of the folder above and could not read it, on a file system without birth times, on Bun").
 % Fills the small file system, whose last `touch` must fail; the test reads the watcher's reports.
-quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "follows a folder made again with the same inode after a change of it and lost events while it could not read the folder above, on a file system without birth times, on Bun").
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts", "follows a folder made again with the same inode after a change of it and lost events while it could not read the folder above, on a file system without birth times, on Bun").
 % Fills the small file system, whose last `touch` must fail; the test reads how the watcher ends.
-quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "ends when its folder is made again with the same inode on a file system without birth times").
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts", "ends when its folder is made again with the same inode on a file system without birth times").
 % Fills the small file system, whose last `touch` must fail; the test reads how the watcher ends.
-quiet_caller("packages/sandbox-native/test/bubblewrap/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher.test.ts", "ends when its folder is made again with the same inode and cannot be read, without its list of watches, on a file system without birth times, on Bun").
+quiet_caller("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#fillInodes", "packages/sandbox-native/test/bubblewrap/watcher/watcher.test.ts", "ends when its folder is made again with the same inode and cannot be read, without its list of watches, on a file system without birth times, on Bun").
 % Lists processes that may end during the listing; the caller reads the ids it finds.
 quiet_caller("packages/sandbox-native/test/sandbox.test-utils.ts#processesWithIdInNamespace", "packages/sandbox-native/test/sandbox.test-utils.ts", "packages/sandbox-native/test/sandbox.test-utils.ts#hostPidsOf").
 % Starts a helper outside the command's group; the caller reads its process id.
 quiet_caller("packages/sandbox-native/test/sandbox.test-utils.ts#leaveTheGroupCommand", "packages/sandbox-native/test/sandbox.test-utils.ts", "packages/sandbox-native/test/sandbox.test-utils.ts#leaveTheGroup").
 % A loop in the background that the test watches through the file it writes.
-quiet_caller("packages/sandbox-native/test/sandbox/commandEnd.test.ts#leftover", "packages/sandbox-native/test/sandbox/commandEnd.test.ts", "packages/sandbox-native/test/sandbox/commandEnd.test.ts#beatsAfter").
+quiet_caller("packages/sandbox-native/test/sandbox/command/commandEnd.test.ts#leftover", "packages/sandbox-native/test/sandbox/command/commandEnd.test.ts", "packages/sandbox-native/test/sandbox/command/commandEnd.test.ts#beatsAfter").
 % A loop in the background that the test watches through the file it writes.
-quiet_caller("packages/sandbox-native/test/sandbox/commandEnd.test.ts#leftover", "packages/sandbox-native/test/sandbox/commandEnd.test.ts", "comes only after its processes stopped when destroy() follows spawn() at once").
+quiet_caller("packages/sandbox-native/test/sandbox/command/commandEnd.test.ts#leftover", "packages/sandbox-native/test/sandbox/command/commandEnd.test.ts", "comes only after its processes stopped when destroy() follows spawn() at once").
 % A child in the background whose process id the test reads and then stops.
 quiet_caller("packages/sandbox-native/test/sandbox/escape.test.ts#inBackground", "packages/sandbox-native/test/sandbox/escape.test.ts", "stops a backgrounded child when the command ends, and one of spawn() on destroy").
 % Removes and replaces its own folders, which must fail; the test reads `kept` or `replaced`.

@@ -8,13 +8,13 @@ import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { hold } from "../../src/bubblewrap/placeholders.ts";
-import type { Placeholder } from "../../src/bubblewrap/placeholders.ts";
-import { placeholdersOf, placesOf } from "../../src/bubblewrap/plan.ts";
-import { isLinux } from "../platform.test-utils.ts";
-import { fileOf, hostWithCommands } from "../sandbox.test-utils.ts";
+import { hold } from "../../../src/bubblewrap/placeholders.ts";
+import type { Placeholder } from "../../../src/bubblewrap/placeholders.ts";
+import { placeholdersOf, placesOf } from "../../../src/bubblewrap/plan.ts";
+import { isLinux } from "../../platform.test-utils.ts";
+import { fileOf, hostWithCommands } from "../../sandbox.test-utils.ts";
 
-const repository = fileOf(new URL("../../../..", import.meta.url));
+const repository = fileOf(new URL("../../../../..", import.meta.url));
 
 const coverage = createCoverageTracker();
 

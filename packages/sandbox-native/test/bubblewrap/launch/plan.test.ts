@@ -10,12 +10,12 @@ import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { hold } from "../../src/bubblewrap/placeholders.ts";
-import { placeholdersOf, placesOf } from "../../src/bubblewrap/plan.ts";
-import type { PlanInput } from "../../src/bubblewrap/plan.ts";
-import { isIn } from "../../src/bubblewrap/walk.ts";
-import { RulesRefused } from "../../src/platform/rules.ts";
-import { onHost } from "../sandbox.test-utils.ts";
+import { hold } from "../../../src/bubblewrap/placeholders.ts";
+import { placeholdersOf, placesOf } from "../../../src/bubblewrap/plan.ts";
+import type { PlanInput } from "../../../src/bubblewrap/plan.ts";
+import { isIn } from "../../../src/bubblewrap/walk.ts";
+import { RulesRefused } from "../../../src/platform/rules.ts";
+import { onHost } from "../../sandbox.test-utils.ts";
 import {
   forgedRow,
   HostTree,

@@ -16,27 +16,27 @@ import * as Socket from "effect/socket/Socket";
 
 import { isPublicAddress } from "./address.ts";
 import { Blocked, blockedReport, reportHost, reportPath } from "./blocked.ts";
-import { advanceBody, startBody } from "./body.ts";
-import type { BodyFraming, BodyProgress } from "./body.ts";
-import { withoutOwnAddresses } from "./ownAddress.ts";
-import { allowsAddress, allowsBridge, allowsHost } from "./policy.ts";
-import type { Policy } from "./policy.ts";
-import { Refusal, textResponse } from "./refusal.ts";
+import { advanceBody, startBody } from "./http/body.ts";
+import type { BodyFraming, BodyProgress } from "./http/body.ts";
+import { Refusal, textResponse } from "./http/refusal.ts";
 import {
   clientResponseHead,
   forwardHead,
   parseRequestHead,
-} from "./request.ts";
-import type { ProxyRequest } from "./request.ts";
-import { reservedPorts } from "./reservedPorts.ts";
+} from "./http/request.ts";
+import type { ProxyRequest } from "./http/request.ts";
 import {
   copyAll,
   discardAll,
   encodeLatin1,
   readHead,
   untilClosed,
-} from "./stream.ts";
-import type { BytePull } from "./stream.ts";
+} from "./http/stream.ts";
+import type { BytePull } from "./http/stream.ts";
+import { withoutOwnAddresses } from "./ownAddress.ts";
+import { allowsAddress, allowsBridge, allowsHost } from "./policy/policy.ts";
+import type { Policy } from "./policy/policy.ts";
+import { reservedPorts } from "./reservedPorts.ts";
 
 export interface Limits {
   readonly idleTimeout: Duration.Input;
