@@ -140,7 +140,6 @@ export default defineConfig({
           "app/expect-in-effect-tests": "error",
           "app/no-conditional-effect-expect": "error",
           "app/no-disabled-effect-tests": "error",
-          "app/no-focused-effect-tests": "error",
           "app/no-identical-effect-title": "error",
           "app/require-describe-for-effect-tests": "error",
           "vitest/expect-expect": [

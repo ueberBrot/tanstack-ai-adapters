@@ -64,14 +64,25 @@ const callOf = (node: ESTree.Node) => {
 const isFunction = (node: ESTree.Node) =>
   node.type === "ArrowFunctionExpression" || node.type === "FunctionExpression";
 
+const isLayerBlock = (chain: readonly string[]) => {
+  const [root, member] = chain;
+
+  return (
+    chain.at(-1) === called &&
+    (root === "layer" || (root === "it" && member === "layer"))
+  );
+};
+
 const isDescribeBody = (node: ESTree.Node) => {
   const call = callOf(node);
 
-  return (
-    isFunction(node) &&
-    call !== undefined &&
-    chainOf(call.callee)[0] === "describe"
-  );
+  if (!isFunction(node) || call === undefined) {
+    return false;
+  }
+
+  const chain = chainOf(call.callee);
+
+  return chain[0] === "describe" || isLayerBlock(chain);
 };
 
 const blockOf = (node: ESTree.Node): ESTree.Node => {
@@ -147,7 +158,7 @@ const conditionalInEffectTest = (
   const test = testOf(child);
 
   if (test !== undefined) {
-    return isEffectTest(test) && conditional;
+    return isEffectTest(test) && conditional && !isFunction(child);
   }
 
   return (
@@ -156,16 +167,80 @@ const conditionalInEffectTest = (
   );
 };
 
-const enclosingFactoryTest = (
+const isPropTest = (call: ESTree.CallExpression) =>
+  isEffectTest(call) && modifiersOf(call).includes("prop");
+
+const needsExpect = (call: ESTree.CallExpression) =>
+  isFactoryTest(call) || isPropTest(call);
+
+const enclosingCheckedTest = (
   node: ESTree.Node
 ): ESTree.CallExpression | undefined => {
   const test = testOf(node);
 
   if (test !== undefined) {
-    return isFactoryTest(test) ? test : undefined;
+    return needsExpect(test) ? test : undefined;
   }
 
-  return node.parent === null ? undefined : enclosingFactoryTest(node.parent);
+  return node.parent === null ? undefined : enclosingCheckedTest(node.parent);
+};
+
+const comparisons = new Set([
+  "==",
+  "===",
+  "!=",
+  "!==",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "in",
+  "instanceof",
+]);
+
+const predicates =
+  /^(?:every|some|includes|has|equals|test|startsWith|endsWith|is[A-Z]\w*)$/u;
+
+const isBoolean = (node: ESTree.Node | null | undefined): boolean => {
+  if (node === null || node === undefined) {
+    return false;
+  }
+
+  if (node.type === "BinaryExpression") {
+    return comparisons.has(node.operator);
+  }
+
+  if (node.type === "LogicalExpression") {
+    return isBoolean(node.left) || isBoolean(node.right);
+  }
+
+  if (node.type === "UnaryExpression") {
+    return node.operator === "!";
+  }
+
+  if (node.type === "Literal") {
+    return Predicate.isBoolean(node.value);
+  }
+
+  return (
+    node.type === "CallExpression" &&
+    predicates.test(chainOf(node.callee).at(-1) ?? "")
+  );
+};
+
+const resultOf = (node: ESTree.Node) => {
+  if (node.type === "ReturnStatement") {
+    return node.argument;
+  }
+
+  if (node.type === "ArrowFunctionExpression" && node.expression) {
+    return node.body;
+  }
+
+  return node.type === "CallExpression" &&
+    chainOf(node.callee).at(-1) === "succeed"
+    ? node.arguments[0]
+    : undefined;
 };
 
 const report = (context: Context, node: ESTree.Node, messageId: string) => {
@@ -185,11 +260,6 @@ const modifierRule = (modifier: string, message: string) =>
     },
     meta: { messages: { [modifier]: message }, type: "problem" },
   });
-
-const noFocused = modifierRule(
-  "only",
-  "Remove `.only` from this Effect test: it runs this test alone and skips every other test of the file."
-);
 
 const noDisabled = modifierRule(
   "skip",
@@ -281,26 +351,43 @@ const expectInFactoryTests = defineRule({
   create: (context) => {
     const asserted = new Set<ESTree.Node>();
 
-    const enter = (call: ESTree.CallExpression) => {
-      const test = isExpect(call) ? enclosingFactoryTest(call) : undefined;
+    const mark = (node: ESTree.Node) => {
+      const test = enclosingCheckedTest(node);
 
       if (test !== undefined) {
         asserted.add(test);
       }
     };
 
+    const enter = (call: ESTree.CallExpression) => {
+      if (isExpect(call) || isBoolean(resultOf(call))) {
+        mark(call);
+      }
+    };
+
+    const result = (node: ESTree.Node) => {
+      if (isBoolean(resultOf(node))) {
+        mark(node);
+      }
+    };
+
     const exit = (call: ESTree.CallExpression) => {
-      if (isFactoryTest(call) && !asserted.has(call)) {
+      if (needsExpect(call) && !asserted.has(call)) {
         report(context, call, "noExpect");
       }
     };
 
-    return { CallExpression: enter, "CallExpression:exit": exit };
+    return {
+      ArrowFunctionExpression: result,
+      CallExpression: enter,
+      "CallExpression:exit": exit,
+      ReturnStatement: result,
+    };
   },
   meta: {
     messages: {
       noExpect:
-        "This Effect test has no expect, so it passes whatever the code does. Assert what it should prove.",
+        "This Effect test has no expect, so it passes whatever the code does. Assert what it should prove, or in a property test return whether it holds.",
     },
     type: "problem",
   },
@@ -310,7 +397,6 @@ export const effectTestRules = {
   "expect-in-effect-tests": expectInFactoryTests,
   "no-conditional-effect-expect": noConditionalExpect,
   "no-disabled-effect-tests": noDisabled,
-  "no-focused-effect-tests": noFocused,
   "no-identical-effect-title": noIdenticalTitle,
   "require-describe-for-effect-tests": requireDescribe,
 };

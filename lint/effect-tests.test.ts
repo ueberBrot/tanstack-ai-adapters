@@ -1,7 +1,9 @@
+import { RuleTester as ESLintRuleTester } from "eslint";
 import { RuleTester } from "vite-plus/lint/plugins-dev";
 import { describe, expect, it } from "vite-plus/test";
 
 import { effectTestRules } from "./effect-tests.ts";
+import sonarjs from "./sonarjs.ts";
 
 const tester = new RuleTester({
   languageOptions: { parserOptions: { lang: "ts" }, sourceType: "module" },
@@ -18,18 +20,6 @@ interface Case {
 const inDescribe = (body: string) => `describe("tests", () => {\n${body}\n});`;
 
 const invalid: readonly (Case & { readonly messageId: string })[] = [
-  {
-    code: inDescribe('it.live.only("t", () => Effect.void);'),
-    messageId: "only",
-    name: "it.live.only",
-    rule: "no-focused-effect-tests",
-  },
-  {
-    code: inDescribe('it.effect.only("t", () => Effect.void);'),
-    messageId: "only",
-    name: "it.effect.only",
-    rule: "no-focused-effect-tests",
-  },
   {
     code: inDescribe('it.live.skip("t", () => Effect.void);'),
     messageId: "skip",
@@ -68,7 +58,7 @@ const invalid: readonly (Case & { readonly messageId: string })[] = [
   },
   {
     code: inDescribe(
-      'it.live.each([1])("t %d", () => Effect.gen(function* t() { yield* Effect.void; flag && expect(flag).toBe(true); }));'
+      'it.live.each([1])("t %d", Effect.fnUntraced(function* t() { yield* Effect.void; flag && expect(flag).toBe(true); }));'
     ),
     messageId: "conditional",
     name: "an expect after && in it.live.each",
@@ -76,10 +66,10 @@ const invalid: readonly (Case & { readonly messageId: string })[] = [
   },
   {
     code: inDescribe(
-      'it.effect.prop("t", [], () => Effect.sync(() => { try { run(); } catch { expect(flag).toBe(true); } }));'
+      'it.effect.prop("t", [], Effect.fn("t")(function* t() { yield* Effect.void; return flag ? expect(flag).toBe(true) : true; }));'
     ),
     messageId: "conditional",
-    name: "an expect in a catch of it.effect.prop",
+    name: "an expect in a ternary of it.effect.prop",
     rule: "no-conditional-effect-expect",
   },
   {
@@ -106,14 +96,23 @@ const invalid: readonly (Case & { readonly messageId: string })[] = [
     name: "it.effect.runIf without expect",
     rule: "expect-in-effect-tests",
   },
+  {
+    code: inDescribe('it.effect.prop("t", [], () => Effect.void);'),
+    messageId: "noExpect",
+    name: "it.effect.prop without expect or result",
+    rule: "expect-in-effect-tests",
+  },
+  {
+    code: inDescribe(
+      'it.live.prop("t", [], ([n]) => Effect.gen(function* t() { yield* Effect.log(n); }));'
+    ),
+    messageId: "noExpect",
+    name: "it.live.prop without expect or result",
+    rule: "expect-in-effect-tests",
+  },
 ];
 
 const valid: readonly Case[] = [
-  {
-    code: inDescribe('it.live("t", () => Effect.void);'),
-    name: "it.live",
-    rule: "no-focused-effect-tests",
-  },
   {
     code: inDescribe('it.live.skipIf(flag)("t", () => Effect.void);'),
     name: "it.live.skipIf",
@@ -148,8 +147,37 @@ const valid: readonly Case[] = [
     rule: "no-conditional-effect-expect",
   },
   {
+    code: inDescribe(
+      'it.live("t", () => Effect.gen(function* t() { yield* Effect.void; if (flag) { expect(flag).toBe(true); } }));'
+    ),
+    name: "an expect in an if of a test function, which landmines/no-conditional-expect checks",
+    rule: "no-conditional-effect-expect",
+  },
+  {
+    code: inDescribe(
+      'it.effect.prop("t", [], () => Effect.sync(() => { try { run(); } catch { expect(flag).toBe(true); } }));'
+    ),
+    name: "an expect in a catch of a test function, which landmines/no-conditional-expect checks",
+    rule: "no-conditional-effect-expect",
+  },
+  {
     code: inDescribe('it.live("t", () => Effect.void);'),
     name: "it.live in describe",
+    rule: "require-describe-for-effect-tests",
+  },
+  {
+    code: 'layer(Layer.empty)("tests", (it) => { it.effect("t", () => Effect.void); });',
+    name: "it.effect in a named layer block",
+    rule: "require-describe-for-effect-tests",
+  },
+  {
+    code: 'layer(Layer.empty)((it) => { it.live("t", () => Effect.void); });',
+    name: "it.live in a layer block without a name",
+    rule: "require-describe-for-effect-tests",
+  },
+  {
+    code: 'it.layer(Layer.empty)("tests", (it) => { it.effect("t", () => Effect.void); });',
+    name: "it.effect in an it.layer block",
     rule: "require-describe-for-effect-tests",
   },
   {
@@ -166,7 +194,86 @@ const valid: readonly Case[] = [
     name: "it.live.skipIf with expect",
     rule: "expect-in-effect-tests",
   },
+  {
+    code: inDescribe(
+      'it.effect.prop("t", [], ([n]) => Effect.sync(() => { expect(n).toBe(n); }));'
+    ),
+    name: "it.effect.prop with expect",
+    rule: "expect-in-effect-tests",
+  },
+  {
+    code: inDescribe(
+      'it.effect.prop("t", [], ([xs]) => Effect.succeed(xs).pipe(Effect.map((held) => held.every(Boolean))));'
+    ),
+    name: "it.effect.prop whose effect results in a predicate",
+    rule: "expect-in-effect-tests",
+  },
+  {
+    code: inDescribe(
+      'it.live.prop("t", [], ([n]) => Effect.gen(function* t() { const m = yield* Effect.succeed(n); return m === n; }));'
+    ),
+    name: "it.live.prop whose generator returns a comparison",
+    rule: "expect-in-effect-tests",
+  },
+  {
+    code: inDescribe('it.live.prop("t", [], ([n]) => Effect.succeed(n >= 0));'),
+    name: "it.live.prop that succeeds with a comparison",
+    rule: "expect-in-effect-tests",
+  },
 ];
+
+const runnerOnly = [
+  {
+    code: inDescribe('it.live.only("t", () => Effect.void);'),
+    name: "it.live.only",
+  },
+  {
+    code: inDescribe('it.effect.only("t", () => Effect.void);'),
+    name: "it.effect.only",
+  },
+];
+
+describe("the sonarjs rule for exclusive tests", () => {
+  const eslint = new ESLintRuleTester();
+
+  const rule = sonarjs.rules["no-exclusive-tests"];
+
+  it.each(runnerOnly)("reports $name", ({ code, name }) => {
+    expect(() => {
+      eslint.run("no-exclusive-tests", rule, {
+        invalid: [
+          {
+            code,
+            name,
+            errors: [
+              {
+                messageId: "issue",
+                suggestions: [
+                  { messageId: "quickfix", output: code.replace(".only", "") },
+                ],
+              },
+            ],
+          },
+        ],
+        valid: [],
+      });
+    }).not.toThrow();
+  });
+
+  it("accepts it.live", () => {
+    expect(() => {
+      eslint.run("no-exclusive-tests", rule, {
+        invalid: [],
+        valid: [
+          {
+            code: inDescribe('it.live("t", () => Effect.void);'),
+            name: "it.live",
+          },
+        ],
+      });
+    }).not.toThrow();
+  });
+});
 
 describe("the rules for Effect tests", () => {
   it.each(invalid)("$rule reports $name", ({ code, messageId, name, rule }) => {
