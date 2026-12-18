@@ -18,4 +18,6 @@ vp run verify
 
 `.node-version` sets Node.js 26.15.1, the version CI uses; fnm and other version managers read it.
 
+semguard checks the project's rules on every commit (`.vite-hooks/pre-commit`) and in CI. Claude Code (`.claude/settings.json`) and Codex (`.codex/hooks.json`) also run it each turn: when a turn adds a violation, the agent must fix it before it finishes. Codex runs project hooks only in a folder you trust. Both get semguard's MCP server (`.mcp.json`, `.codex/config.toml`).
+
 [`AGENTS.md`](AGENTS.md) lists the project rules.
