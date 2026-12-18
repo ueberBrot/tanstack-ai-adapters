@@ -3,14 +3,31 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
+import { createTrace } from "vitest-spock";
+import { runSpockTrace } from "vitest-spock/node";
 
 import { linkLimit } from "../../src/workspace/disk.ts";
 import { isLinux, nativeSandbox } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
-import { chainOfLinks, hostWithCommands } from "../sandbox.test-utils.ts";
+import {
+  chainOfLinks,
+  hostWithCommands,
+  onHost,
+} from "../sandbox.test-utils.ts";
+
+const repository = await onHost(
+  Effect.gen(function* repositoryRoot() {
+    const path = yield* Path.Path;
+
+    return path.resolve(
+      yield* path.fromFileUrl(new URL("../../../..", import.meta.url))
+    );
+  })
+);
 
 const mountCall: Partial<Record<NodeJS.Architecture, number>> = {
   arm64: 40,
@@ -104,10 +121,31 @@ const failedCreates = (options: (dir: string) => NativeSandboxOptions) =>
 describe.skipIf(!canMount)(
   "a path that leads through as many links as the provider follows, while another process mounts often, so that Linux before 3b70f8e60547 counts the links of a restarted lookup twice",
   () => {
-    it("lets create() work in it as dir", async () => {
-      await expect(
-        Effect.runPromise(failedCreates((dir) => ({ dir })))
-      ).resolves.toStrictEqual([]);
+    it("lets create() work in it as dir, as the model link_chain of spec/sandbox-native-allow-write.spock says", async () => {
+      const failed = await Effect.runPromise(failedCreates((dir) => ({ dir })));
+
+      const trace = createTrace({
+        call_start: 0,
+        counted: 0,
+        followed: 0,
+        restarted: false,
+        walk: "Walking",
+      });
+
+      trace.saw({ walk: failed.length === 0 ? "Reached" : "Looped" });
+
+      const report = await runSpockTrace(
+        {
+          model: "link_chain",
+          ndjson: trace.toNdjson(),
+          spec: "spec/sandbox-native-allow-write.spock",
+        },
+        { rootDir: repository }
+      );
+
+      expect(failed).toStrictEqual([]);
+
+      expect(report.outcome).toStrictEqual({ kind: "matches" });
     });
 
     it("lets create() grant it as a filesystem.allowWrite entry", async () => {

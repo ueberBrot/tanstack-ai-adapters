@@ -18,6 +18,12 @@
 // the user named to every later sandbox. The rules keep both in place, but Linux cannot do that for
 // a link, so there create() refuses an entry whose link a command may replace. On both, create() refuses an entry with more links than
 // the provider follows.
+//
+// And the lookup of a dir or an entry that leads through as many links as the provider follows.
+// Linux before 3b70f8e60547 restarts the lookup of a system call when a mount anywhere on the
+// machine comes between, and counts the links that the first try crossed again. It fails a call
+// whose count passes its limit with ELOOP. So the provider crosses at most one link in a system
+// call, and hands the kernel only the path that it reached.
 
 type Box;
 
@@ -35,6 +41,13 @@ const LINK_NOT_KEPT: Bool;
 // create() leaves out a deny entry that leads through more links than the provider follows. True
 // only in a bug model.
 const DROP_ENTRY: Bool;
+// The provider hands the whole path to one system call, as realPath does. True only in a bug
+// model.
+const KERNEL_CHAIN: Bool;
+// The links that the dir or entry leads through.
+const LINKS: Int;
+// The links that Linux follows in one system call.
+const KERNEL_LIMIT: Int;
 
 type Phase =
     | Absent
@@ -287,6 +300,84 @@ impl DeniedPath {
     }
 }
 
+type Walk =
+    | Walking
+    | Reached
+    | Looped
+
+struct ChainLookup {
+    // The links that the provider has followed.
+    followed: 0..=LINKS,
+    // The links that the provider had followed when the system call that runs now started.
+    call_start: 0..=LINKS,
+    // The links that Linux counts for the system call that runs now.
+    counted: 0..=KERNEL_LIMIT,
+    // A mount made the lookup of the system call that runs now restart. Linux restarts it once.
+    restarted: Bool,
+    walk: Walk,
+}
+
+impl ChainLookup {
+    action init() -> ChainLookup {
+        ChainLookup { followed: 0, call_start: 0, counted: 0, restarted: false, walk: Walking, }
+    }
+
+    // The system call that runs now crosses the next link.
+    action cross(self) -> ChainLookup {
+        require self.walk == Walking;
+        require self.followed < LINKS;
+        require KERNEL_CHAIN || self.followed == self.call_start;
+        if self.counted == KERNEL_LIMIT {
+            Self {
+                ..self,
+                walk: Looped,
+            }
+        } else {
+            Self {
+                ..self,
+                followed: self.followed + 1,
+                counted: self.counted + 1,
+            }
+        }
+    }
+
+    // A mount comes between, and Linux looks the path of the system call up again from its start,
+    // with the links that it counted so far.
+    action restart(self) -> ChainLookup {
+        require self.walk == Walking;
+        require !self.restarted;
+        require self.followed > self.call_start;
+        Self {
+            ..self,
+            followed: self.call_start,
+            restarted: true,
+        }
+    }
+
+    // The system call returns, and the provider starts the next one where it ended.
+    action end_call(self) -> ChainLookup {
+        require self.walk == Walking;
+        require self.followed > self.call_start;
+        require !KERNEL_CHAIN || self.followed == LINKS;
+        Self {
+            ..self,
+            call_start: self.followed,
+            counted: 0,
+            restarted: false,
+            walk: if self.followed == LINKS { Reached } else { Walking },
+        }
+    }
+
+    action next(self) -> ChainLookup {
+        any { self.cross(), self.restart(), self.end_call() }
+    }
+
+    // No system call of the lookup fails with ELOOP.
+    fn never_loops(self) -> Bool {
+        self.walk != Looped
+    }
+}
+
 model allow_write {
     type Box = {b1, b2};
     type Folder = {f1, f2};
@@ -294,6 +385,9 @@ model allow_write {
     const RULE_AS_WRITTEN = false;
     const LINK_NOT_KEPT = false;
     const DROP_ENTRY = false;
+    const KERNEL_CHAIN = false;
+    const LINKS = 32;
+    const KERNEL_LIMIT = 40;
     init = Entry::init;
     next = Entry::next;
     invariants = [Entry::grants_what_it_reached];
@@ -318,6 +412,9 @@ model linked_dir {
     const RULE_AS_WRITTEN = false;
     const LINK_NOT_KEPT = false;
     const DROP_ENTRY = false;
+    const KERNEL_CHAIN = false;
+    const LINKS = 32;
+    const KERNEL_LIMIT = 40;
     init = LinkedDir::init;
     next = LinkedDir::next;
     invariants = [LinkedDir::works_in_the_project];
@@ -356,4 +453,32 @@ model drop_entry {
     ..denied_path;
     const DROP_ENTRY = true;
     expect = invariant(DeniedPath::denies_what_the_user_named);
+}
+
+model link_chain {
+    ..linked_dir;
+    init = ChainLookup::init;
+    next = ChainLookup::next;
+    invariants = [ChainLookup::never_loops];
+    symmetry = [];
+    hidden = [
+        ChainLookup::cross,
+        ChainLookup::restart,
+        ChainLookup::end_call,
+    ];
+}
+
+// The provider hands the whole path to one system call. A mount comes between once the call
+// crossed 9 links or more, and Linux counts more than 40.
+model kernel_chain {
+    ..link_chain;
+    const KERNEL_CHAIN = true;
+    expect = invariant(ChainLookup::never_loops);
+}
+
+// A path through 20 links passes even in one system call: Linux counts at most 39.
+model twenty_links_in_one_call {
+    ..kernel_chain;
+    const LINKS = 20;
+    expect = ok;
 }
