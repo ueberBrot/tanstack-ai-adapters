@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxProvider } from "@tanstack/ai-sandbox";
 import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -34,6 +35,7 @@ type Call = keyof typeof folders;
 
 type Step =
   | "die"
+  | "explain"
   | "fail"
   | "ready"
   | readonly ["stop", Call]
@@ -44,7 +46,10 @@ interface Watcher {
     FileSystem.WatchEvent,
     Cause.Done | RulesRefused
   >;
+  hasEnded: boolean;
+  isLive: boolean;
   readonly onReady: () => void;
+  readonly reason: Deferred.Deferred<undefined, RulesRefused>;
 }
 
 interface Opened {
@@ -59,18 +64,11 @@ const everyFiberRan = async () => {
 
 class Watchers {
   readonly started: Watcher[] = [];
-  living = 0;
   warnings = 0;
 
-  readonly live = Effect.acquireRelease(
-    Effect.sync(() => {
-      this.living += 1;
-    }),
-    () =>
-      Effect.sync(() => {
-        this.living -= 1;
-      })
-  );
+  get isRunning() {
+    return this.started.some(({ hasEnded, isLive }) => isLive && !hasEnded);
+  }
 
   readonly logger = Logger.make(({ logLevel }) => {
     this.warnings += logLevel === "Warn" ? 1 : 0;
@@ -81,16 +79,28 @@ const watchUnderControl = Effect.fnUntraced(function* watchUntilEnd(
   watchers: Watchers,
   onReady: () => void
 ) {
-  const events = yield* Queue.unbounded<
-    FileSystem.WatchEvent,
-    Cause.Done | RulesRefused
-  >();
+  const watcher: Watcher = {
+    events: yield* Queue.unbounded<
+      FileSystem.WatchEvent,
+      Cause.Done | RulesRefused
+    >(),
+    hasEnded: false,
+    isLive: true,
+    reason: yield* Deferred.make<undefined, RulesRefused>(),
+    onReady,
+  };
 
-  yield* watchers.live;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      watcher.isLive = false;
+    })
+  );
 
-  watchers.started.push({ events, onReady });
+  watchers.started.push(watcher);
 
-  return Stream.fromQueue(events);
+  return Stream.fromQueue(watcher.events).pipe(
+    Stream.concat(Stream.fromEffectDrain(Deferred.await(watcher.reason)))
+  );
 });
 
 const controlledProvider = (watchers: Watchers) =>
@@ -111,6 +121,20 @@ const controlledProvider = (watchers: Watchers) =>
     ),
     Result.getOrThrow(native.decodeOptions({}))
   );
+
+const endEvents = async (watcher: Watcher) => {
+  watcher.hasEnded = true;
+
+  await Effect.runPromise(Queue.end(watcher.events));
+};
+
+const explain = async (watcher: Watcher) => {
+  await Effect.runPromise(
+    Deferred.fail(watcher.reason, new RulesRefused({ message: "it ended" }))
+  );
+
+  await expect.poll(() => watcher.isLive).toBe(false);
+};
 
 const againstSpec = async (steps: readonly Step[]) => {
   const watchers = new Watchers();
@@ -165,21 +189,9 @@ const againstSpec = async (steps: readonly Step[]) => {
     return {
       calls: Record.keys(folders).map((call) => [call, statusOf(call, probe)]),
       warnings: watchers.warnings,
-      watcher: watchers.living > 0 ? running : "Off",
+      watcher: watchers.isRunning ? running : "Off",
       deaths,
     };
-  };
-
-  const endWatcher = async () => {
-    const watcher = started.at(-1);
-
-    if (watcher !== undefined) {
-      await Effect.runPromise(
-        Queue.fail(watcher.events, new RulesRefused({ message: "it ended" }))
-      );
-    }
-
-    await expect.poll(() => watchers.living).toBe(0);
   };
 
   const openWatch = async (call: Call, open: Opened) => {
@@ -210,7 +222,7 @@ const againstSpec = async (steps: readonly Step[]) => {
           until: (isOver) => isOver,
         }),
         Effect.timeoutOption(
-          watchers.living > 0 ? Duration.millis(500) : Duration.infinity
+          watchers.isRunning ? Duration.millis(500) : Duration.infinity
         )
       )
     );
@@ -236,12 +248,32 @@ const againstSpec = async (steps: readonly Step[]) => {
     }
 
     if (step === "die" || step === "fail") {
-      deaths += step === "die" ? 1 : 0;
+      const watcher = started.at(-1);
 
-      await endWatcher();
+      if (watcher !== undefined) {
+        await endEvents(watcher);
+      }
 
-      if (step === "fail") {
-        await Promise.all(answers);
+      if (step === "die") {
+        deaths += 1;
+
+        return [step, []] as const;
+      }
+
+      if (watcher !== undefined) {
+        await explain(watcher);
+      }
+
+      await Promise.all(answers);
+
+      return [step, []] as const;
+    }
+
+    if (step === "explain") {
+      const dying = started.find(({ hasEnded, isLive }) => hasEnded && isLive);
+
+      if (dying !== undefined) {
+        await explain(dying);
       }
 
       return [step, []] as const;
@@ -316,8 +348,22 @@ describe.skipIf(!isSupported)(
           ["watch", "c1"],
           "ready",
           "die",
+          "explain",
           ["watch", "c2"],
           "ready",
+          ["stop", "c1"],
+          ["stop", "c2"],
+        ],
+      },
+      {
+        name: "get a new watcher also for a call between the death of the first one and the moment the provider read why it died",
+        steps: [
+          ["watch", "c1"],
+          "ready",
+          "die",
+          ["watch", "c2"],
+          "ready",
+          "explain",
           ["stop", "c1"],
           ["stop", "c2"],
         ],
@@ -419,9 +465,11 @@ describe.skipIf(!isSupported)("the watcher of an fs.watch call", () => {
         const watch = yield* folderWatchOf(watchers);
 
         const call = yield* Effect.forkChild(watch);
-        const { events } = yield* firstWatcher(watchers);
+        const { events, reason } = yield* firstWatcher(watchers);
 
         yield* Queue.end(events);
+
+        yield* Deferred.succeed(reason, undefined);
 
         return yield* Fiber.await(call);
       })
