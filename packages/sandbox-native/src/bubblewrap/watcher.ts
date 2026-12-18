@@ -7,6 +7,7 @@ const root = process.argv[1];
 const keptOpen = Number(process.argv[2]);
 const { O_DIRECTORY, O_NOFOLLOW, O_RDONLY } = fs.constants;
 const mostNoted = 256;
+const afterRepeats = 5;
 const gone = ["ELOOP", "ENOENT", "ENOTDIR"];
 const skipped = [...gone, "EACCES", "ENAMETOOLONG"];
 const isBun = process.versions.bun !== undefined;
@@ -56,7 +57,6 @@ const below = (path, name) => (path === "" ? name : path + "/" + name);
 const top = {
   folders: new Map(),
   hasNamesake: false,
-  isGoneSaid: false,
   isUnreached: false,
   notedBelow: 0,
   ownName: basename(root),
@@ -66,6 +66,7 @@ const open = new Map();
 const noted = new Map();
 const says = new Map();
 const left = [];
+const later = [];
 let isRootRename = false;
 const note = (folder, name, type = "rename", saying) => {
   let names = noted.get(folder);
@@ -127,7 +128,7 @@ const isWatched = () => top.watch !== undefined && watches().includes(top.watch)
 const checkTop = (type) => {
   const now = unlessGone(() => fs.statSync(root, { bigint: true }));
   if (now === undefined) {
-    if (!isWatched()) end("the folder is gone");
+    if (top.watch !== undefined && !isWatched()) end("the folder is gone");
     return;
   }
   const identity = identityOf(now);
@@ -186,7 +187,10 @@ const unfollow = (folder) => {
   }
 };
 const watch = (folder, fd) => {
-  folder.watcher = fs.watch(inFd(fd), (type, name) => changed(folder, type, name));
+  folder.watcher = fs.watch(inFd(fd), (type, name) => {
+    changed(folder, type, name);
+    retry();
+  });
   folder.watcher.on("error", end);
   return folder.watcher;
 };
@@ -194,20 +198,23 @@ const refresh = (parent, name, type) => {
   const opened = within(parent, (at) => {
     isRefused = false;
     const fd = unlessSkipped(() => openFolder(inFd(at, name)));
+    const isLocked = fd === undefined && isRefused;
     const isNoted =
-      fd === undefined &&
-      isRefused &&
+      isLocked &&
       (parent.folders.has(name) || unlessSkipped(() => fs.lstatSync(inFd(at, name))) === undefined);
-    return { fd, isNoted };
+    return { fd, isLocked, isNoted };
   });
   if (opened === undefined || opened.isNoted) return note(parent, name, type);
-  const { fd } = opened;
+  const { fd, isLocked } = opened;
   const identity = fd === undefined ? undefined : identityAt(fd);
   const known = parent.folders.get(name);
   const names = noted.get(parent);
   const kind = names?.get(name) === "rename" ? "rename" : type;
   if (fd !== undefined && names?.delete(name) && names.size === 0) unnote(parent);
-  if (known === undefined && fd === undefined) return;
+  if (known === undefined && fd === undefined) {
+    if (isBun && isLocked) later.push([parent, name]);
+    return;
+  }
   if (known && identity && isSame(known.identity, identity, kind)) {
     fs.closeSync(fd);
     return { kept: known };
@@ -243,7 +250,9 @@ const scan = (folder, saying) => {
   folder.hasNamesake = entries.some(({ name }) => name === folder.ownName);
   if (isBun && hadNamesake && !folder.hasNamesake) {
     say("rename", below(folder.path, folder.ownName));
-    if (folder === top && !isRootRename) top.isGoneSaid = true;
+    const found =
+      folder.folders.has(folder.ownName) && refresh(folder, folder.ownName, "rename")?.found;
+    if (found) left.push(["scan", found, "all"]);
   }
   for (const entry of entries) {
     const isNewFolder = entry.isDirectory() && !folder.folders.has(entry.name);
@@ -304,19 +313,18 @@ const kindOf = (folder, name, type) => {
   if (name === ".") return "itself";
   if (!isBun || name !== folder.ownName) return "entry";
   const hadNamesake = folder.hasNamesake;
-  const isSaid = isRootRename && top.isGoneSaid;
-  if (isRootRename) top.isGoneSaid = false;
   isRefused = false;
   if (scan(folder, "folders")) {
     if (folder.hasNamesake) return "entry";
     if (hadNamesake) return "gone";
-    return isRootRename && !isSaid ? "unseen" : "itself";
+    return isRootRename ? "unseen" : "itself";
   }
   const isOwn = isRefused ? hasOwnEntry(folder) : false;
   note(folder, name, type);
   if (!hadNamesake && isOwn === false) return "itself";
   say(type, below(folder.path, name));
-  if (isOwn === true || type === "rename") folder.hasNamesake = isOwn === true;
+  if (type === "rename") folder.hasNamesake = isOwn ?? !hadNamesake;
+  else if (isOwn === true) folder.hasNamesake = true;
   return "noted";
 };
 const changed = (folder, type, name) => {
@@ -344,6 +352,19 @@ const changed = (folder, type, name) => {
     checkTop(type);
   }
   drain();
+};
+const retry = () => {
+  if (later.length === 0) return;
+  const each = later.splice(0);
+  setTimeout(() => {
+    for (const [parent, name] of each) {
+      if (parent.isClosed) continue;
+      const found = refresh(parent, name, "rename")?.found;
+      if (found) left.push(["scan", found, "all"]);
+    }
+    drain();
+    later.length = 0;
+  }, afterRepeats);
 };
 try {
   const fd = openFolder(root);
