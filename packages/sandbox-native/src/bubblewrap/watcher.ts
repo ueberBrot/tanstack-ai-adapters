@@ -224,10 +224,8 @@ const refresh = (parent, name, type) => {
   const names = noted.get(parent);
   const kind = names?.get(name) === "rename" ? "rename" : type;
   if (fd !== undefined && names?.delete(name) && names.size === 0) unnote(parent);
-  if (known === undefined && fd === undefined) {
-    if (isBun && isLocked) later.push([parent, name]);
-    return;
-  }
+  if (isBun && isLocked) later.push([parent, name]);
+  if (known === undefined && fd === undefined) return;
   if (known && identity && isSame(known.identity, identity, kind)) {
     fs.closeSync(fd);
     return { kept: known };

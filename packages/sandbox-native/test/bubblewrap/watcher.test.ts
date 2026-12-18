@@ -954,6 +954,48 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     it.skipIf(name !== "Bun")(
+      "follows a followed folder made again that it could not read at its events when the event of the chmod that gives the right back is dropped, on Bun",
+      async () => {
+        const folders = Array.from({ length: 12 }, (_, at) => `x${at}`);
+
+        const seen = await runTest(
+          Effect.gen(function* remakeLockedDropUnlock() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            yield* run(
+              [
+                'cd "$1" && perl -MTime::HiRes=time,usleep -e',
+                `'my $at = 0; for my $x (@ARGV) { my $wait = 0.0001 * ($at % 4 + 1); my $gap = 0.0001 * (int($at++ / 4) % 3 + 1); mkdir $x or die $!; my $until = time + $wait; 1 while time < $until; rmdir $x or die $!; mkdir $x or die $!; chmod 0311, $x or die $!; $until = time + $gap; 1 while time < $until; chmod 0755, $x or die $!; usleep 20000 }'`,
+                folders.join(" "),
+              ].join(" "),
+              folder
+            );
+
+            yield* run(
+              ['cd "$1" && touch', ...folders.map((at) => `${at}/file`)].join(
+                " "
+              ),
+              folder
+            );
+
+            return yield* watching.until(...folders.map((at) => `${at}/file`));
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect(seen).toContain("x0/file");
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
       "reports the removal of an entry named like a folder that it saw made only while it could not read that folder, on Bun",
       async () => {
         const events = await runTest(
