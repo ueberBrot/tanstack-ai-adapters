@@ -201,31 +201,34 @@ const comparisons = new Set([
 const predicates =
   /^(?:every|some|includes|has|equals|test|startsWith|endsWith|is[A-Z]\w*)$/u;
 
+const isComparison = (node: ESTree.Node) =>
+  node.type === "BinaryExpression" && comparisons.has(node.operator);
+
+const isNegation = (node: ESTree.Node) =>
+  node.type === "UnaryExpression" && node.operator === "!";
+
+const isBooleanLiteral = (node: ESTree.Node) =>
+  node.type === "Literal" && Predicate.isBoolean(node.value);
+
+const isPredicateCall = (node: ESTree.Node) =>
+  node.type === "CallExpression" &&
+  predicates.test(chainOf(node.callee).at(-1) ?? "");
+
+const booleanForms = [
+  isComparison,
+  isNegation,
+  isBooleanLiteral,
+  isPredicateCall,
+];
+
 const isBoolean = (node: ESTree.Node | null | undefined): boolean => {
-  if (node === null || node === undefined) {
+  if (Predicate.isNullish(node)) {
     return false;
   }
 
-  if (node.type === "BinaryExpression") {
-    return comparisons.has(node.operator);
-  }
-
-  if (node.type === "LogicalExpression") {
-    return isBoolean(node.left) || isBoolean(node.right);
-  }
-
-  if (node.type === "UnaryExpression") {
-    return node.operator === "!";
-  }
-
-  if (node.type === "Literal") {
-    return Predicate.isBoolean(node.value);
-  }
-
-  return (
-    node.type === "CallExpression" &&
-    predicates.test(chainOf(node.callee).at(-1) ?? "")
-  );
+  return node.type === "LogicalExpression"
+    ? isBoolean(node.left) || isBoolean(node.right)
+    : booleanForms.some((form) => form(node));
 };
 
 const resultOf = (node: ESTree.Node) => {
