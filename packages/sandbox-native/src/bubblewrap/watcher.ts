@@ -117,7 +117,11 @@ const watch = (folder, fd) => {
   return folder.watcher;
 };
 const refresh = (parent, name, type) => {
-  const fd = within(parent, (at) => unlessSkipped(() => openFolder(inFd(at, name))));
+  const opened = within(parent, (at) => ({
+    fd: unlessSkipped(() => openFolder(inFd(at, name))),
+  }));
+  if (opened === undefined) return;
+  const { fd } = opened;
   const identity = fd === undefined ? undefined : identityAt(fd);
   const known = parent.folders.get(name);
   if (known === undefined && fd === undefined) return;
