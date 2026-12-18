@@ -156,7 +156,7 @@ The provider has no built-in list. No list of such files is complete: `package.j
 
 ## Options
 
-All options are optional. A path is absolute or starts with `~/`. A `/` at the end, `//` and `.` change nothing. After a symbolic link, `..` can mean two folders. `dir` and `baseDir` take it from the path as written, as `localProcessSandbox` does. `filesystem.allowWrite` takes it as the system does. `filesystem.denyWrite` and `secrets.deny.files` deny both, and `create()` refuses an entry of theirs that leads through more than 32 links.
+All options are optional. A path is absolute or starts with `~/`. A `/` at the end, `//` and `.` change nothing. After a symbolic link, `..` can mean two folders. `dir` and `baseDir` take it from the path as written, as `localProcessSandbox` does. `filesystem.allowWrite` takes it as the system does. `filesystem.denyWrite` and `secrets.deny.files` deny both. `create()` refuses `dir` and any entry of these three lists that leads through more than 32 links.
 
 | Option | What it does |
 | --- | --- |

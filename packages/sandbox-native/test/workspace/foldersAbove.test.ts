@@ -14,6 +14,7 @@ import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
+import { linkLimit } from "../../src/workspace/disk.ts";
 import { isWithin } from "../../src/workspace/paths.ts";
 import { quote } from "../native.test-utils.ts";
 import {
@@ -1095,17 +1096,29 @@ describe.skipIf(!isSupported)(
       expect(stdout).toBe("granted\n");
     });
 
-    it("refuses a dir that leads through more links than the provider follows", async () => {
+    const dirThroughLinks = async (links: number) => {
       const world = `${root}/chain-${uuidV4Unsafe()}`;
 
       await makeFolders(`${world}/project`);
 
-      await onHost(chainOfLinks(`${world}/project`, `${world}/dir`));
+      await onHost(chainOfLinks(`${world}/project`, `${world}/dir`, links));
 
-      await expect(
-        nativeSandbox({ dir: `${world}/dir` }).create({})
-      ).rejects.toThrow(
-        isLinux ? /through more than 32 symbolic links/u : /./u
+      return `${world}/dir`;
+    };
+
+    it("works in a dir that leads through as many links as the provider follows", async () => {
+      const dir = await dirThroughLinks(linkLimit);
+
+      const { stdout } = await inSandbox({ dir }, "echo ok");
+
+      expect(stdout).toBe("ok\n");
+    });
+
+    it("refuses a dir that leads through more links than the provider follows", async () => {
+      const dir = await dirThroughLinks(linkLimit + 1);
+
+      await expect(nativeSandbox({ dir }).create({})).rejects.toThrow(
+        /leads through more than 32 symbolic links/u
       );
     });
 

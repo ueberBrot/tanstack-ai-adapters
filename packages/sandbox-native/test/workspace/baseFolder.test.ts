@@ -18,7 +18,7 @@ import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 const refused = () => Effect.succeed("refused");
 
 describe("the baseDir without the option", () => {
-  it("is the system temp folder that TMPDIR, TMP or TEMP names, or /tmp, and never a link in a folder that commands could write or a folder other than the first", async () => {
+  it("is the system temp folder that the first of TMPDIR, TMP and TEMP that is set and not empty names, or /tmp, and never a link in a folder that commands could write or a folder other than the first", async () => {
     const { bases, root, temp } = await Effect.runPromise(
       Effect.gen(function* baseFromEnvironment() {
         const fs = yield* FileSystem.FileSystem;
@@ -59,6 +59,8 @@ describe("the baseDir without the option", () => {
             baseWith({ TEMP: `${made}/3`, TMP: `${made}/2` }),
             baseWith({ TEMP: `${made}/3` }),
             baseWith({}),
+            baseWith({ TEMP: `${made}/3`, TMP: "", TMPDIR: "" }),
+            baseWith({ TEMP: "", TMP: "", TMPDIR: "" }),
             baseWith({ TMPDIR: `${made}/link/` }),
             leadTo(made).pipe(Effect.andThen(pinned)),
             leadTo(`${made}/other`).pipe(Effect.andThen(pinned)),
@@ -80,6 +82,8 @@ describe("the baseDir without the option", () => {
     expect(bases).toStrictEqual([
       `${root}/1`,
       `${root}/2`,
+      `${root}/3`,
+      temp,
       `${root}/3`,
       temp,
       "refused",

@@ -29,6 +29,7 @@ import { makeSharedProxy, SharedProxy } from "../src/net/sharedProxy.ts";
 import { discardAll, readHead, untilClosed } from "../src/net/stream.ts";
 import type { Platform } from "../src/platform/platform.ts";
 import { makeProvider } from "../src/sandbox/provider.ts";
+import { linkLimit } from "../src/workspace/disk.ts";
 import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
 import type { NativeSandboxOptions } from "./platform.test-utils.ts";
@@ -204,18 +205,14 @@ export const onHost = async <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Platform>
 ) => await Effect.runPromise(effect.pipe(Effect.provide(hostWithPlatform)));
 
-const moreLinksThanFollowed = 33;
-
 export const chainOfLinks = Effect.fnUntraced(function* chain(
   target: string,
-  link: string
+  link: string,
+  count = linkLimit + 1
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  const links = [
-    ...Arr.makeBy(moreLinksThanFollowed - 1, (index) => `${link}${index}`),
-    link,
-  ];
+  const links = [...Arr.makeBy(count - 1, (index) => `${link}${index}`), link];
 
   yield* Effect.forEach(
     Arr.zip([target, ...links], links),

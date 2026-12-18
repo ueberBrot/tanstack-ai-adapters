@@ -269,6 +269,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const config = yield* expandPaths(options);
 
+    const toDir = yield* config.dir.pipe(
+      Option.map(lookupOf),
+      Effect.transposeOption
+    );
+
     const access = place._tag === "New" ? place.access : place.record;
 
     const network = access.network
@@ -324,11 +329,6 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
     const added = yield* addedWriteFolders(config.allowWrite, own);
 
     const listed = added.map(({ end }) => end);
-
-    const toDir = yield* config.dir.pipe(
-      Option.map(lookupOf),
-      Effect.transposeOption
-    );
 
     const writable = [
       ...(access.writeWorkspace ? [workspace] : []),

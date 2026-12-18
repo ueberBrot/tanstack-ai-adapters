@@ -19,10 +19,10 @@ export class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
   }
 }
 
-const systemTemp = Config.String("TMPDIR").pipe(
-  Config.orElse(() => Config.String("TMP")),
-  Config.orElse(() => Config.String("TEMP")),
-  Config.withDefault("/tmp")
+const systemTemp = Config.NonEmptyString("TMPDIR").pipe(
+  Config.orElse(() => Config.NonEmptyString("TMP")),
+  Config.orElse(() => Config.NonEmptyString("TEMP")),
+  Config.orElse(() => Config.succeed("/tmp"))
 );
 
 export const writtenBaseFolder = Effect.fnUntraced(function* writtenBase({
