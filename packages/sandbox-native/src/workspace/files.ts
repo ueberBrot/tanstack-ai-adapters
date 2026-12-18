@@ -17,14 +17,12 @@ export type WorkspacePaths = Effect.Success<
   ReturnType<typeof makeWorkspacePaths>
 >;
 
-export type FileServices =
-  | ChildProcessSpawner
-  | FileSystem.FileSystem
-  | Path.Path
-  | Platform;
-
 export type Runner = <A, E>(
-  effect: Effect.Effect<A, E, FileServices>,
+  effect: Effect.Effect<
+    A,
+    E,
+    ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Platform
+  >,
   signal?: AbortSignal
 ) => Promise<A>;
 
