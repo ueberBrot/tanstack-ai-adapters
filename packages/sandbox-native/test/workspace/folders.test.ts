@@ -1703,7 +1703,7 @@ describe.skipIf(!isSupported)(
       })
     );
 
-    it.live.each([
+    for (const { later, op } of [
       {
         later: "the handle",
         op: Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
@@ -1723,28 +1723,28 @@ describe.skipIf(!isSupported)(
     ] satisfies readonly {
       readonly later: string;
       readonly op: typeof Op.Type;
-    }[])(
-      "rejects every destroy() and create() of the id while the record outside the folder cannot be removed, and removes it later through $later",
-      Effect.fnUntraced(function* rejectsWhileRecordIsStuck({ op }, { skip }) {
-        skip(!isLinux);
-
-        expect(
-          yield* runAgainstSpec({
-            ops: [
-              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
-              Op.cases.stickRecord.make({ b: "b1" }),
-              Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
-              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
-              Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
-              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
-              Op.cases.unstickRecord.make({ b: "b1" }),
-              op,
-            ],
-            options: { p1: "dir-keep", p2: "clone-remove" },
-          })
-        ).toStrictEqual(matches);
-      })
-    );
+    }[]) {
+      it.live.skipIf(!isLinux)(
+        `rejects every destroy() and create() of the id while the record outside the folder cannot be removed, and removes it later through ${later}`,
+        Effect.fnUntraced(function* rejectsWhileRecordIsStuck() {
+          expect(
+            yield* runAgainstSpec({
+              ops: [
+                Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+                Op.cases.stickRecord.make({ b: "b1" }),
+                Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+                Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+                Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+                Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+                Op.cases.unstickRecord.make({ b: "b1" }),
+                op,
+              ],
+              options: { p1: "dir-keep", p2: "clone-remove" },
+            })
+          ).toStrictEqual(matches);
+        })
+      );
+    }
 
     it.live(
       "refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, makes nothing there, and makes dir again once destroy() removed it",

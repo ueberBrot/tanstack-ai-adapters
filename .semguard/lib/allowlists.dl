@@ -41,6 +41,11 @@ runner("packages/isolate-agentos/test/live.test.ts#live").
 runner("packages/isolate-agentos/test/slow.test.ts#slow").
 runner("packages/sandbox-native/test/native.test-utils.ts#state").
 runner("packages/sandbox-native/test/runtimes.test-utils.ts#bunPath").
+runner("packages/sandbox-native/test/bubblewrap/launch/bound.test.ts#hasBash").
+runner("packages/sandbox-native/test/bubblewrap/launch/bound.test.ts#hasBusybox").
+runner("packages/sandbox-native/test/sandbox/escape.test.ts#python3HasXcodeTools").
+runner("packages/sandbox-native/test/sandbox/escape.test.ts#reachesExampleCom").
+runner("packages/sandbox-native/test/sandbox/parity.test.ts#registryReachable").
 runner("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#succeeds").
 runner("packages/sandbox-native/test/sandbox/command/timedOut.test.ts#pidFile").
 runner("packages/sandbox-native/test/sandbox/live.test.ts#claudeToken").

@@ -887,114 +887,120 @@ describe.skipIf(!isSupported)(
       })
     );
 
-    it.live.each([
+    const worksInTheUsersProject = Effect.fnUntraced(function* linkOutcome(
+      spelling: string
+    ) {
+      const world = `${root}/linked-${uuidV4Unsafe()}`;
+      const folders = { f1: `${world}/project`, f2: `${world}/other` };
+      const link = `${world}/area/link`;
+
+      yield* makeFolders(...Record.values(folders), `${world}/area`);
+
+      yield* linkTo(folders.f1, link);
+
+      yield* linkTo(`${world}/area`, `${world}/via`);
+
+      yield* linkTo(link, `${world}/hop`);
+
+      const trace = createTrace({
+        leads_to: { Some: "f1" },
+        project: "f1",
+      });
+
+      const nameOf = (folder: string) =>
+        Option.match(
+          Record.findFirst(folders, (at) => at === folder),
+          { onNone: () => null, onSome: ([name]) => ({ Some: name }) }
+        );
+
+      const linkNow = onHost(
+        FileSystem.FileSystem.pipe(
+          Effect.flatMap((fs) => fs.readLink(link)),
+          Effect.map(nameOf),
+          Effect.orElseSucceed(() => null)
+        )
+      );
+
+      const provider = nativeSandbox({
+        dir: `${world}/${spelling}`,
+        filesystem: { allowWrite: [`${world}/area`] },
+      });
+
+      const createIn = Effect.fnUntraced(function* createIn(name: string) {
+        const box = yield* Effect.promise(
+          async () => await provider.create({})
+        );
+
+        trace.step("create", [name], {
+          [`phase[${name}]`]: "Live",
+          [`works_in[${name}]`]: nameOf(box.workspaceRoot ?? ""),
+        });
+
+        return box;
+      });
+
+      const first = yield* createIn("b1");
+
+      yield* Effect.promise(
+        async () => await first.process.exec(`rm ${quote(link)}`)
+      );
+
+      trace.step("remove", ["b1"], { leads_to: yield* linkNow });
+
+      yield* Effect.promise(
+        async () =>
+          await first.process.exec(`ln -s ${quote(folders.f2)} ${quote(link)}`)
+      );
+
+      trace.step("point_at", ["b1", "f2"], { leads_to: yield* linkNow });
+
+      yield* Effect.promise(async () => {
+        await first.destroy();
+      });
+
+      trace.step("destroy", ["b1"], { "phase[b1]": "Destroyed" });
+
+      const second = yield* createIn("b2");
+
+      yield* Effect.promise(async () => {
+        await second.destroy();
+      });
+
+      const rootDir = yield* repository;
+
+      const report = yield* Effect.promise(
+        async () =>
+          await runSpockTrace(
+            {
+              model: "linked_dir",
+              ndjson: trace.toNdjson(),
+              spec: "spec/sandbox_native/allow_write.spock",
+            },
+            { rootDir }
+          )
+      );
+
+      linkCoverage.record(report, trace.lines());
+
+      return report.outcome;
+    });
+
+    for (const { name: spellingName, spelling } of [
       { name: "a clean path", spelling: "area/link" },
       { name: "a / at the end", spelling: "area/link/" },
       { name: "a . in it", spelling: "area/./link" },
       { name: "a link above it", spelling: "via/link" },
       { name: "a link that leads to it", spelling: "hop" },
-    ])(
-      "works in the user's project after a command tried to remove the link that dir names and to point it at another one, with $name, as spec/sandbox_native/allow_write.spock says",
-      Effect.fnUntraced(function* worksInTheUsers({ spelling }, { skip }) {
-        skip(isLinux);
-
-        const world = `${root}/linked-${uuidV4Unsafe()}`;
-        const folders = { f1: `${world}/project`, f2: `${world}/other` };
-        const link = `${world}/area/link`;
-
-        yield* makeFolders(...Record.values(folders), `${world}/area`);
-
-        yield* linkTo(folders.f1, link);
-
-        yield* linkTo(`${world}/area`, `${world}/via`);
-
-        yield* linkTo(link, `${world}/hop`);
-
-        const trace = createTrace({
-          leads_to: { Some: "f1" },
-          project: "f1",
-        });
-
-        const nameOf = (folder: string) =>
-          Option.match(
-            Record.findFirst(folders, (at) => at === folder),
-            { onNone: () => null, onSome: ([name]) => ({ Some: name }) }
-          );
-
-        const linkNow = onHost(
-          FileSystem.FileSystem.pipe(
-            Effect.flatMap((fs) => fs.readLink(link)),
-            Effect.map(nameOf),
-            Effect.orElseSucceed(() => null)
-          )
-        );
-
-        const provider = nativeSandbox({
-          dir: `${world}/${spelling}`,
-          filesystem: { allowWrite: [`${world}/area`] },
-        });
-
-        const createIn = Effect.fnUntraced(function* createIn(name: string) {
-          const box = yield* Effect.promise(
-            async () => await provider.create({})
-          );
-
-          trace.step("create", [name], {
-            [`phase[${name}]`]: "Live",
-            [`works_in[${name}]`]: nameOf(box.workspaceRoot ?? ""),
+    ]) {
+      it.live.skipIf(isLinux)(
+        `works in the user's project after a command tried to remove the link that dir names and to point it at another one, with ${spellingName}, as spec/sandbox_native/allow_write.spock says`,
+        Effect.fnUntraced(function* worksInTheUsers() {
+          expect(yield* worksInTheUsersProject(spelling)).toStrictEqual({
+            kind: "matches",
           });
-
-          return box;
-        });
-
-        const first = yield* createIn("b1");
-
-        yield* Effect.promise(
-          async () => await first.process.exec(`rm ${quote(link)}`)
-        );
-
-        trace.step("remove", ["b1"], { leads_to: yield* linkNow });
-
-        yield* Effect.promise(
-          async () =>
-            await first.process.exec(
-              `ln -s ${quote(folders.f2)} ${quote(link)}`
-            )
-        );
-
-        trace.step("point_at", ["b1", "f2"], { leads_to: yield* linkNow });
-
-        yield* Effect.promise(async () => {
-          await first.destroy();
-        });
-
-        trace.step("destroy", ["b1"], { "phase[b1]": "Destroyed" });
-
-        const second = yield* createIn("b2");
-
-        yield* Effect.promise(async () => {
-          await second.destroy();
-        });
-
-        const rootDir = yield* repository;
-
-        const report = yield* Effect.promise(
-          async () =>
-            await runSpockTrace(
-              {
-                model: "linked_dir",
-                ndjson: trace.toNdjson(),
-                spec: "spec/sandbox_native/allow_write.spock",
-              },
-              { rootDir }
-            )
-        );
-
-        linkCoverage.record(report, trace.lines());
-
-        expect(report.outcome).toStrictEqual({ kind: "matches" });
-      })
-    );
+        })
+      );
+    }
 
     it.live.each([
       {

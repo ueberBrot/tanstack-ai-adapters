@@ -2185,38 +2185,35 @@ describe.skipIf(!isLinux).each(runtimes)(
       })
     );
 
-    it.live.each([
+    for (const { limit, text, value } of [
       { limit: "max_inotify_instances", text: "EMFILE", value: 0 },
       { limit: "max_inotify_watches", text: "ENOSPC", value: 1 },
-    ])(
-      "ends with $text before it is ready when the system refuses to watch one of the folders",
-      Effect.fnUntraced(function* endsBeforeReady(
-        { limit, text, value },
-        { skip }
-      ) {
-        skip(!canLimitInotify);
+    ]) {
+      it.live.skipIf(!canLimitInotify)(
+        `ends with ${text} before it is ready when the system refuses to watch one of the folders`,
+        Effect.fnUntraced(function* endsBeforeReady() {
+          const error = yield* runTest(
+            Effect.gen(function* watchTwoFolders() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
 
-        const error = yield* runTest(
-          Effect.gen(function* watchTwoFolders() {
-            const fs = yield* FileSystem.FileSystem;
-            const folder = yield* fs.makeTempDirectoryScoped();
+              yield* run('mkdir "$1/folder" && chmod 755 "$1"', folder);
 
-            yield* run('mkdir "$1/folder" && chmod 755 "$1"', folder);
+              const watching = yield* watchWith(
+                inotifyLimits(limit, value, command),
+                folder
+              );
 
-            const watching = yield* watchWith(
-              inotifyLimits(limit, value, command),
-              folder
-            );
+              yield* Effect.flip(watching.until(ready));
 
-            yield* Effect.flip(watching.until(ready));
+              return yield* watching.error;
+            })
+          );
 
-            return yield* watching.error;
-          })
-        );
-
-        expect(error).toContain(text);
-      })
-    );
+          expect(error).toContain(text);
+        })
+      );
+    }
 
     it.live.skipIf(!canLimitInotify)(
       "ends with ENOSPC when the system refuses to watch a folder that appears later",

@@ -101,20 +101,6 @@ const endingSignals = [
 
 const registry = "registry.npmjs.org";
 
-const reachesRegistry = Effect.fnUntraced(function* reachesRegistry() {
-  return yield* onHost(
-    NodeSocket.makeNet({
-      host: registry,
-      openTimeout: "3 seconds",
-      port: 443,
-    }).pipe(
-      Effect.scoped,
-      Effect.as(true),
-      Effect.orElseSucceed(() => false)
-    )
-  );
-});
-
 const isOnPathInSandbox = async (tool: string) => {
   const box = await nativeSandbox({
     network: { allow: [registry] },
@@ -129,14 +115,25 @@ const isOnPathInSandbox = async (tool: string) => {
   }
 };
 
-const canInstallWith = Effect.fnUntraced(function* canInstallWith(
-  tool: string
-) {
-  return (
-    (yield* reachesRegistry()) &&
-    (yield* Effect.promise(async () => await isOnPathInSandbox(tool)))
-  );
-});
+const registryReachable =
+  isSupported &&
+  (await Effect.runPromise(
+    onHost(
+      NodeSocket.makeNet({
+        host: registry,
+        openTimeout: "3 seconds",
+        port: 443,
+      }).pipe(
+        Effect.scoped,
+        Effect.as(true),
+        Effect.orElseSucceed(() => false)
+      )
+    )
+  ));
+
+const pnpmOnPath = registryReachable && (await isOnPathInSandbox("pnpm"));
+
+const bunOnPath = registryReachable && (await isOnPathInSandbox("bun"));
 
 const probeManifest = JSON.stringify({
   dependencies: { "is-number": "7.0.0" },
@@ -199,22 +196,18 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     })
   );
 
-  it.live(
+  it.live.skipIf(!registryReachable || !pnpmOnPath)(
     "installs a dependency with pnpm install when the allow-list has the registry",
-    Effect.fnUntraced(function* installsWithPnpm({ skip }) {
-      skip(!(yield* canInstallWith("pnpm")));
-
+    Effect.fnUntraced(function* installsWithPnpm() {
       expect(yield* Effect.promise(async () => await installWith("pnpm"))).toBe(
         "7.0.0\n"
       );
     })
   );
 
-  it.live(
+  it.live.skipIf(!registryReachable || !bunOnPath)(
     "installs a dependency with bun install when the allow-list has the registry",
-    Effect.fnUntraced(function* installsWithBun({ skip }) {
-      skip(!(yield* canInstallWith("bun")));
-
+    Effect.fnUntraced(function* installsWithBun() {
       expect(yield* Effect.promise(async () => await installWith("bun"))).toBe(
         "7.0.0\n"
       );

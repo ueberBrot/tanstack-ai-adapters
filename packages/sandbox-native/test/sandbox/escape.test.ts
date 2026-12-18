@@ -94,13 +94,18 @@ const powerManagementOfHost = ChildProcessSpawner.ChildProcessSpawner.pipe(
   Effect.provide(hostWithCommands)
 );
 
-const python3HasXcodeTools = ChildProcessSpawner.ChildProcessSpawner.pipe(
-  Effect.flatMap((spawner) =>
-    spawner.exitCode(ChildProcess.make("/usr/bin/xcode-select", ["-p"]))
-  ),
-  Effect.map((code) => code === 0),
-  Effect.provide(hostWithCommands)
-);
+const python3HasXcodeTools =
+  isSupported &&
+  !isLinux &&
+  (await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.exitCode(ChildProcess.make("/usr/bin/xcode-select", ["-p"]))
+      ),
+      Effect.map((code) => code === 0),
+      Effect.provide(hostWithCommands)
+    )
+  ));
 
 const loginKeychain = (home: string) => {
   const keychain = quote(`${home}/Library/Keychains/login.keychain-db`);
@@ -117,12 +122,11 @@ const hostHome = UserDirectories.UserDirectories.pipe(
   Effect.provide(UserDirectories.layer)
 );
 
-const reachesExampleCom = Effect.fnUntraced(function* reachesExampleCom() {
-  const live = yield* Config.String("LIVE").pipe(Config.withDefault(""));
-
-  return (
-    live === "1" &&
-    (yield* onHost(
+const reachesExampleCom =
+  isSupported &&
+  Effect.runSync(Config.String("LIVE").pipe(Config.withDefault(""))) === "1" &&
+  (await Effect.runPromise(
+    onHost(
       NodeSocket.makeNet({
         host: "example.com",
         openTimeout: "3 seconds",
@@ -132,9 +136,8 @@ const reachesExampleCom = Effect.fnUntraced(function* reachesExampleCom() {
         Effect.as(true),
         Effect.orElseSucceed(() => false)
       )
-    ))
-  );
-});
+    )
+  ));
 
 const hostFolders = onHost(
   Effect.gen(function* folders() {
@@ -336,11 +339,9 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     expect(result.stdout).toBe("200\n200\n200 upstream-body\n");
   });
 
-  it.live(
+  it.live.skipIf(!reachesExampleCom)(
     "reaches a real allowed host over HTTPS in a live run (LIVE=1)",
-    Effect.fnUntraced(function* reachesARealHost({ skip }) {
-      skip(!(yield* reachesExampleCom()));
-
+    Effect.fnUntraced(function* reachesARealHost() {
       const result = yield* Effect.promise(async () => {
         const box = await nativeSandbox({
           network: { allow: ["example.com"] },
@@ -763,11 +764,9 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
         60_000
       );
 
-      it.live(
+      it.live.skipIf(!python3HasXcodeTools)(
         "cannot open the power management of the Mac, so it cannot put the Mac to sleep",
-        Effect.fnUntraced(function* cannotOpenPowerManagement({ skip }) {
-          skip(!(yield* python3HasXcodeTools));
-
+        Effect.fnUntraced(function* cannotOpenPowerManagement() {
           expect(onHostItself).toBe("opened found\n");
 
           const { stdout } = yield* Effect.promise(async () => {

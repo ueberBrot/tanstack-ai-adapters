@@ -230,11 +230,13 @@ const stopAfter = (line: string, command: string) =>
     yield* Scope.close(scope, Exit.void);
   }).pipe(Effect.provide(hostWithCommands));
 
-const isOnThisMachine = Effect.fnUntraced(function* isOnThisMachine(
-  program: string
-) {
-  return isLinux && (yield* sh('command -v "$1"', [program])) !== "";
-});
+const hasBash =
+  isLinux &&
+  (await Effect.runPromise(sh('command -v "$1"', ["/bin/bash"]))) !== "";
+
+const hasBusybox =
+  isLinux &&
+  (await Effect.runPromise(sh('command -v "$1"', ["/bin/busybox"]))) !== "";
 
 describe.skipIf(!isLinux)(
   "the start of a command against spec/sandbox_native/start.spock",
@@ -322,22 +324,18 @@ describe.skipIf(!isLinux)(
       })
     );
 
-    it.live(
+    it.live.skipIf(!hasBash)(
       "runs no command and leaves no relay when the host is gone and /bin/bash is the shell",
-      Effect.fnUntraced(function* runsNoCommandAnd({ skip }) {
-        skip(!(yield* isOnThisMachine("/bin/bash")));
-
+      Effect.fnUntraced(function* runsNoCommandAnd() {
         expect(
           yield* startUnder(hosts.closed, { shell: ["/bin/bash"] })
         ).toStrictEqual(["bound"]);
       })
     );
 
-    it.live(
+    it.live.skipIf(!hasBusybox)(
       "runs no command and leaves no relay when the host is gone and /bin/busybox is the shell",
-      Effect.fnUntraced(function* runsNoCommandAnd({ skip }) {
-        skip(!(yield* isOnThisMachine("/bin/busybox")));
-
+      Effect.fnUntraced(function* runsNoCommandAnd() {
         expect(
           yield* startUnder(hosts.closed, { shell: ["/bin/busybox", "sh"] })
         ).toStrictEqual(["bound"]);
