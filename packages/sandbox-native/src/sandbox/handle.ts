@@ -26,7 +26,7 @@ import {
   signalNumberOf,
 } from "../platform/exitStatus.ts";
 import type { SandboxConfig } from "../platform/options.ts";
-import { makeSandboxFs, requireExisting } from "../workspace/files.ts";
+import { createSandboxFs, requireExisting } from "../workspace/files.ts";
 import type { OnChange } from "../workspace/watch.ts";
 import { runWith } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
@@ -95,7 +95,7 @@ export interface HandleInput {
   readonly sandbox: Sandbox;
 }
 
-export const makeHandle = ({
+export const createHandle = ({
   config,
   createEnv,
   destroy,
@@ -181,7 +181,7 @@ export const makeHandle = ({
 
   const process = { exec, spawn } satisfies SandboxProcess;
 
-  const fs = makeSandboxFs(
+  const fs = createSandboxFs(
     sandbox.paths,
     sandbox.file,
     sandbox.fileTools,
@@ -195,7 +195,7 @@ export const makeHandle = ({
     const report: OnChange = (event) => {
       onEvent({
         path: `${base}/${event.path}`,
-        type: event._tag === "Update" ? "change" : "rename",
+        type: Predicate.isTagged(event, "Update") ? "change" : "rename",
       });
     };
 

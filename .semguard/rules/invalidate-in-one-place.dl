@@ -1,6 +1,6 @@
-% `RcMap.invalidate` is called once in sandbox-native's src: in `makeFolderWatch` of workspace/watch.ts, through one `Effect.cached`.
+% `RcMap.invalidate` is called once in sandbox-native's src: in `createFolderWatch` of workspace/watch.ts, through one `Effect.cached`.
 %
-% The map of watchers forgets a watcher in one place: the `forget` that `makeFolderWatch` hands to
+% The map of watchers forgets a watcher in one place: the `forget` that `createFolderWatch` hands to
 % each watcher, which runs once, from the step in which its events end. In #39 a dead watcher was
 % forgotten only after its error output was read, and each `fs.watch()` in between shared it and
 % got no events. A second `invalidate` of the same root, anywhere or later, can also take the next
@@ -9,7 +9,7 @@
 % name imported from it. subpath-imports and no-namespace-aliases keep it under its own name. Two
 % of them count as two, also on one line: the rule compares the expressions, not their lines.
 %
-% `makeFolderWatch` hands its `invalidate` to `watchRecursively` as its second argument, the
+% `createFolderWatch` hands its `invalidate` to `watchRecursively` as its second argument, the
 % parameter `forget`. That function uses `forget` once, as the one argument of `Effect.cached`
 % (a member of `effect/Effect` or the name imported from it), yielded into a `const` in its own
 % body: `forgetOnce`, which runs `forget` at most once however many steps end. The rule finds the
@@ -17,10 +17,10 @@
 % a `forget` used another way, cached twice, cached inside a callback, or cached inside a loop,
 % which caches it anew on each turn, is reported at the use.
 % An `invalidate` handed to anything else, or a `forget` renamed or left unused, is reported at
-% the `invalidate`. Several `invalidate` of `makeFolderWatch` are reported once, at the last.
+% the `invalidate`. Several `invalidate` of `createFolderWatch` are reported once, at the last.
 invalidate(E, File, Line) :- ts:expr(E, _, member, "invalidate", File, Line), ts:operand(E, 0, Module), ts:names(Module, "effect/RcMap").
 invalidate(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, "effect/RcMap#invalidate").
-in_place(E) :- invalidate(E, _, _), startsWith(E, "packages/sandbox-native/src/workspace/watch.ts#makeFolderWatch~").
+in_place(E) :- invalidate(E, _, _), startsWith(E, "packages/sandbox-native/src/workspace/watch.ts#createFolderWatch~").
 handed(E) :- in_place(E), ts:expr(Call, _, call, _, _, _), ts:operand(Call, 0, E), ts:argument(Outer, 1, Call),
   ts:expr(Outer, _, call, "watchRecursively", _, _).
 forget(B, Fn) :- ts:binding(B, Fn, param, "forget", "packages/sandbox-native/src/workspace/watch.ts", _), ts:param(Fn, 1, B),

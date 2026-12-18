@@ -31,7 +31,7 @@ import { runSpockTrace } from "vitest-spock/node";
 
 import { serveConnection } from "../../src/net/connection.ts";
 import { reservedPorts } from "../../src/net/reservedPorts.ts";
-import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
+import { Listeners } from "../../src/net/sharedProxy.ts";
 import type { Listen, Listener } from "../../src/net/sharedProxy.ts";
 import {
   closedPort,
@@ -41,6 +41,8 @@ import {
   greetingServer,
   openClient,
   policyOf,
+  proxyInScope,
+  proxyOf,
   recordingServer,
   requestStatus,
   slowServer,
@@ -48,13 +50,13 @@ import {
   twoPieceServer,
 } from "./sharedProxy.test-utils.ts";
 
-const tcp: Listener = { _tag: "Tcp" };
+const tcp: Listener = Listeners.Tcp();
 
 const resolverOf = (hosts: Readonly<Record<string, readonly string[]>>) =>
   Effect.succeed(Result.getOrThrow(Dns.makeStatic({ hosts })));
 
 const portOf = (address: NetAddress.SocketAddress) =>
-  address._tag === "UnixPathAddress" ? 0 : address.port;
+  NetAddress.isUnixPathAddress(address) ? 0 : address.port;
 
 const listenOn = (port: number) =>
   NodeSocketServer.make({ host: "127.0.0.1", port }).pipe(
@@ -149,7 +151,7 @@ describe("shared proxy", () => {
           "",
         ].join("\r\n");
 
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           resolver: resolverOf({ "inside.test": ["127.0.0.1"] }),
         });
 
@@ -213,7 +215,7 @@ describe("shared proxy", () => {
     const received = await run(
       Effect.gen(function* tunnelClientHalfClose() {
         const echo = yield* echoServer;
-        const proxy = yield* makeSharedProxy();
+        const proxy = yield* proxyInScope;
         const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
         const client = yield* openClient(channel.address);
 
@@ -232,7 +234,7 @@ describe("shared proxy", () => {
     const { received, sent } = await run(
       Effect.gen(function* tunnelDestinationHalfClose() {
         const greeter = yield* greetingServer("hello");
-        const proxy = yield* makeSharedProxy();
+        const proxy = yield* proxyInScope;
         const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
         const client = yield* openClient(channel.address);
 
@@ -324,7 +326,7 @@ describe("shared proxy", () => {
 
         yield* talkative.answer;
 
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           resolver: resolverOf({
             "inside.test": ["127.0.0.1", "::1"],
             "mixed.test": ["127.0.0.1", "2.5.0.1"],
@@ -371,7 +373,7 @@ describe("shared proxy", () => {
           "final"
         );
 
-        const proxy = yield* makeSharedProxy();
+        const proxy = yield* proxyInScope;
         const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
         const client = yield* openClient(channel.address);
 
@@ -397,7 +399,7 @@ describe("shared proxy", () => {
       Effect.gen(function* leaveBeforeAnswer() {
         const upstream = yield* recordingServer("");
 
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           limits: { idleTimeout: "100 millis" },
         });
 
@@ -427,7 +429,7 @@ describe("shared proxy", () => {
           "150 millis"
         );
 
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           limits: { idleTimeout: "400 millis" },
         });
 
@@ -460,7 +462,7 @@ describe("shared proxy", () => {
           "300 millis"
         );
 
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           limits: { idleTimeout: "50 millis" },
         });
 
@@ -519,7 +521,7 @@ describe("shared proxy", () => {
   it("answers 408 to a client that never finishes its request head", async () => {
     const status = await run(
       Effect.gen(function* timeOutSlowClient() {
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           limits: { headTimeout: "100 millis" },
         });
 
@@ -536,7 +538,7 @@ describe("shared proxy", () => {
     const status = await run(
       Effect.gen(function* connectTwice() {
         const echo = yield* echoServer;
-        const proxy = yield* makeSharedProxy();
+        const proxy = yield* proxyInScope;
         const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
         const silent = yield* openClient(channel.address);
 
@@ -558,7 +560,7 @@ describe("shared proxy", () => {
     const statuses = await run(
       Effect.gen(function* separateSandboxes() {
         const echo = yield* echoServer;
-        const proxy = yield* makeSharedProxy();
+        const proxy = yield* proxyInScope;
         const strict = yield* proxy.attach(policyOf("example.com"), tcp);
         const open = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
         const request = connectRequest(`127.0.0.1:${echo}`);
@@ -577,7 +579,7 @@ describe("shared proxy", () => {
     { listener: () => tcp, name: "TCP" },
     {
       listener: (directory: string) =>
-        ({ _tag: "Unix", path: `${directory}/proxy.sock` }) as const,
+        Listeners.Unix({ path: `${directory}/proxy.sock` }),
       name: "Unix socket",
     },
   ])(
@@ -588,7 +590,7 @@ describe("shared proxy", () => {
           const fs = yield* FileSystem.FileSystem;
           const directory = yield* fs.makeTempDirectoryScoped();
           const echo = yield* echoServer;
-          const proxy = yield* makeSharedProxy();
+          const proxy = yield* proxyInScope;
           const sandbox = yield* Scope.make();
 
           const channel = yield* Scope.provide(
@@ -623,7 +625,7 @@ describe("shared proxy", () => {
     const closed = await run(
       Effect.gen(function* removeStalledSandbox() {
         const stalled = yield* stalledServer;
-        const proxy = yield* makeSharedProxy();
+        const proxy = yield* proxyInScope;
         const sandbox = yield* Scope.make();
 
         const channel = yield* Scope.provide(
@@ -657,7 +659,7 @@ describe("shared proxy", () => {
         const echo = yield* echoServer;
         const lifecycle: string[] = [];
 
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           resolver: Effect.acquireRelease(
             Effect.orDie(NodeDns.make()).pipe(
               Effect.tap(() => Effect.sync(() => lifecycle.push("start")))
@@ -706,7 +708,7 @@ describe("shared proxy", () => {
   it("keeps the port of a closed channel, so no other listener takes it", async () => {
     const taken = await run(
       Effect.gen(function* takeClosedPort() {
-        const proxy = yield* makeSharedProxy();
+        const proxy = yield* proxyInScope;
         const sandbox = yield* Scope.make();
 
         const channel = yield* Scope.provide(
@@ -738,7 +740,7 @@ describe("shared proxy", () => {
 
         const wanted = [belowEphemeralPorts];
 
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           listen: () =>
             NodeSocketServer.make({
               allowHalfOpen: true,
@@ -812,7 +814,7 @@ const onLoopback = NodeSocketServer.make({ host: "127.0.0.1", port: 0 });
 
 const attachWith = async (listen: Listen) => {
   const { result, warnings } = await runWarned(
-    makeSharedProxy({ listen }).pipe(
+    proxyOf({ listen }).pipe(
       Effect.flatMap((proxy) => proxy.attach(policyOf("127.0.0.1"), tcp)),
       Effect.as("attached")
     )
@@ -923,7 +925,7 @@ describe("the probe of a channel", () => {
 
     const { result, warnings } = await runWarned(
       Effect.gen(function* interruptDuringProbe() {
-        const proxy = yield* makeSharedProxy({
+        const proxy = yield* proxyOf({
           listen: withHandler(() =>
             Deferred.succeed(probing, true).pipe(Effect.andThen(Effect.never))
           ),
@@ -1068,7 +1070,7 @@ const traceAttach = Effect.fnUntraced(function* traceAttach(
       })
     );
 
-  const proxy = yield* makeSharedProxy({ listen });
+  const proxy = yield* proxyOf({ listen });
 
   const attach = proxy.attach(policyOf("127.0.0.1"), tcp);
 

@@ -10,18 +10,19 @@ import type * as Scope from "effect/Scope";
 
 import { addBlocked, Blocked } from "../../src/net/blocked.ts";
 import type { Policy } from "../../src/net/policy.ts";
-import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
+import { Listeners } from "../../src/net/sharedProxy.ts";
 import type { Listener } from "../../src/net/sharedProxy.ts";
 import {
   closedPort,
   connectRequest,
   exchange,
   policyOf,
+  proxyOf,
   recordingServer,
   requestStatus,
 } from "./sharedProxy.test-utils.ts";
 
-const tcp: Listener = { _tag: "Tcp" };
+const tcp: Listener = Listeners.Tcp();
 
 const reserved = "tanstack-sandbox.internal";
 
@@ -36,7 +37,7 @@ const readBlocked = (address: NetAddress.SocketAddress) =>
   );
 
 const proxyWith = (names: Readonly<Record<string, readonly string[]>> = {}) =>
-  makeSharedProxy({
+  proxyOf({
     resolver: Effect.succeed(
       Result.getOrThrow(Dns.makeStatic({ hosts: names }))
     ),

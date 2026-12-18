@@ -4,7 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import type * as NetAddress from "effect/net/NetAddress";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
@@ -14,22 +14,23 @@ import * as Scope from "effect/Scope";
 import type { Blocked } from "../net/blocked.ts";
 import { withModelHosts } from "../net/modelHosts.ts";
 import { relayPort } from "../net/reservedPorts.ts";
-import type { SharedProxy } from "../net/sharedProxy.ts";
+import { SharedProxy } from "../net/sharedProxy.ts";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
+import { Networks } from "../platform/network.ts";
 import { expandPaths, isRelativePattern } from "../platform/options.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
 import type { SandboxRecord } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
-import type { Network, ProfileInput } from "../platform/rules.ts";
+import type { ProfileInput } from "../platform/rules.ts";
 import { BaseFolderMoved } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../workspace/baseInDir.ts";
 import type { FileCommands } from "../workspace/files.ts";
 import {
+  createRoot,
   folderIdentity,
   foldersOf,
-  makeRoot,
   removeFolders,
 } from "../workspace/folders.ts";
 import type { SandboxAccess } from "../workspace/folders.ts";
@@ -40,14 +41,14 @@ import {
   isWithin,
   isWithinOnDisk,
   lookupOf,
-  makeWorkspacePaths,
 } from "../workspace/paths.ts";
 import {
   pathOfDir,
   removeRecorded,
   resumableRecord,
 } from "../workspace/recorded.ts";
-import { makeFolderWatch } from "../workspace/watch.ts";
+import { createFolderWatch } from "../workspace/watch.ts";
+import { createWorkspacePaths } from "../workspace/workspacePaths.ts";
 import { startCommand } from "./command.ts";
 import type { CommandRunner, CommandSettings } from "./command.ts";
 import { keptHostVariables } from "./environment.ts";
@@ -156,23 +157,22 @@ const hostVariables = (names: readonly string[]) =>
     ])
   ).pipe(Effect.map(Record.getSomes));
 
-const offline = { _tag: "Offline" } satisfies Network;
+const offline = Networks.Offline();
 
 const proxyNetwork = (
   address: NetAddress.SocketAddress,
   localBinding: boolean,
   bridgePorts: () => readonly number[]
 ) =>
-  (address._tag === "UnixPathAddress"
-    ? {
-        _tag: "Proxy",
+  NetAddress.isUnixPathAddress(address)
+    ? Networks.Proxy({
         port: relayPort,
         relay: { socket: address.path, bridgePorts },
         localBinding,
-      }
-    : { localBinding, _tag: "Proxy", port: address.port }) satisfies Network;
+      })
+    : Networks.Proxy({ localBinding, port: address.port });
 
-export type Place =
+type Place =
   | {
       readonly _tag: "New";
       readonly access: SandboxAccess;
@@ -183,6 +183,8 @@ export type Place =
       readonly record: SandboxRecord;
     };
 
+const Places = Data.taggedEnum<Place>();
+
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit)
     ? removeFolders([root]).pipe(
@@ -191,14 +193,14 @@ const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
       )
     : Effect.void;
 
-const newRoot = Effect.fnUntraced(function* makeRootInBase(
+const newRoot = Effect.fnUntraced(function* createRootInBase(
   config: SandboxConfig,
   base: BaseFolder
 ) {
   const path = yield* Path.Path;
   const pinned = yield* outsideRemovedDir(config, yield* base());
 
-  const root = yield* Effect.acquireRelease(makeRoot(pinned), rollBack);
+  const root = yield* Effect.acquireRelease(createRoot(pinned), rollBack);
 
   if (path.dirname(root) !== pinned) {
     return yield* new BaseFolderMoved({
@@ -218,7 +220,7 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
   access: SandboxAccess,
   place: Place
 ) {
-  if (place._tag === "Existing") {
+  if (Places.$is("Existing")(place)) {
     const { record } = place;
 
     const prepared = yield* prepareFolders(
@@ -254,11 +256,11 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
   return { ...prepared, record, root };
 });
 
-export const makeSandbox = Effect.fnUntraced(function* createSandbox(
+const openSandbox = Effect.fnUntraced(function* openSandbox(
   options: SandboxConfig,
-  proxy: SharedProxy["Service"],
   place: Place
 ) {
+  const proxy = yield* SharedProxy;
   const scope = yield* Scope.make("sequential");
 
   const bridgePorts = new Set<number>();
@@ -283,7 +285,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       Effect.transposeOption
     );
 
-    const access = place._tag === "New" ? place.access : place.record;
+    const access = Places.$is("New")(place) ? place.access : place.record;
 
     const network = access.network
       ? yield* proxy
@@ -390,7 +392,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       write: fileCommandRunner(platform.fileCommand(fileRules), temp),
     } satisfies FileCommands;
 
-    const paths = yield* makeWorkspacePaths(
+    const paths = yield* createWorkspacePaths(
       access.workspaceRoot,
       workspace,
       home,
@@ -399,7 +401,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
 
     const commands = yield* Scope.fork(scope, "parallel");
 
-    const watch = yield* makeFolderWatch(commands, paths);
+    const watch = yield* createFolderWatch(commands, paths);
 
     const runner: CommandRunner = {
       defaults: platform.variables(rules),
@@ -434,12 +436,17 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   );
 });
 
-export type Sandbox = Effect.Success<ReturnType<typeof makeSandbox>>;
+export type Sandbox = Effect.Success<ReturnType<typeof openSandbox>>;
+
+export const createSandbox = (
+  options: SandboxConfig,
+  access: SandboxAccess,
+  base: BaseFolder
+) => openSandbox(options, Places.New({ access, base }));
 
 export const resumeSandbox = Effect.fnUntraced(function* resume(
   options: SandboxConfig,
   base: BaseFolder,
-  proxy: SharedProxy["Service"],
   id: string
 ) {
   const record = yield* resumableRecord(yield* expandPaths(options), base, id);
@@ -449,10 +456,7 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
   }
 
   return Option.some(
-    yield* makeSandbox(options, proxy, {
-      _tag: "Existing",
-      record: record.value,
-    })
+    yield* openSandbox(options, Places.Existing({ record: record.value }))
   );
 });
 

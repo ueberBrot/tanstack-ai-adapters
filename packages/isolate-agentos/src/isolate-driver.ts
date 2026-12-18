@@ -15,7 +15,7 @@ import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import { z } from "zod";
 
-import { makeAgentOsIsolateContext } from "./isolate-context.ts";
+import { createAgentOsIsolateContext } from "./isolate-context.ts";
 
 /** A log level of agentOS. */
 export type AgentOsLogLevel =
@@ -178,7 +178,7 @@ export const createAgentOsIsolateDriver: (
       const tools = { ...bindings };
 
       return await runtime.runPromise(
-        makeAgentOsIsolateContext({
+        createAgentOsIsolateContext({
           createVm: async (released) =>
             await AgentOs.create({
               ...config.vm,

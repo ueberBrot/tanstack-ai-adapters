@@ -1,21 +1,11 @@
 import * as Data from "effect/Data";
 import { escape as escapeRegExp } from "effect/RegExp";
 
+import type { Network } from "./network.ts";
+
 export class RulesRefused extends Data.TaggedError("RulesRefused")<{
   readonly message: string;
 }> {}
-
-export type Network =
-  | { readonly _tag: "Offline" }
-  | {
-      readonly _tag: "Proxy";
-      readonly localBinding: boolean;
-      readonly port: number;
-      readonly relay?: {
-        readonly bridgePorts: () => readonly number[];
-        readonly socket: string;
-      };
-    };
 
 export interface ProfileInput {
   readonly allowWrite: readonly string[];

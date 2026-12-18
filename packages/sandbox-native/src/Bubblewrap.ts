@@ -6,7 +6,7 @@ import type { BubblewrapSandboxOptions } from "./bubblewrap/BubblewrapOptions.ts
 import { decodeOptions } from "./bubblewrap/options.ts";
 import * as BubblewrapPlatform from "./bubblewrap/platform.ts";
 import { bridgeMiddleware } from "./sandbox/bridges.ts";
-import { makeProvider } from "./sandbox/provider.ts";
+import { createProvider } from "./sandbox/provider.ts";
 
 export type { BlockedRequest } from "./net/BlockedRequest.ts";
 
@@ -50,7 +50,7 @@ export const bubblewrapSandbox: (
     throw unavailable;
   }
 
-  return makeProvider(
+  return createProvider(
     BubblewrapPlatform.name,
     BubblewrapPlatform.layer,
     config

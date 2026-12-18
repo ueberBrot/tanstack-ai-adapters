@@ -3,6 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { Listeners } from "../net/sharedProxy.ts";
 import { Platform } from "../platform/platform.ts";
 import type { Launch, Surroundings } from "../platform/platform.ts";
 import { missingSandboxExec, sandboxExec } from "./availability.ts";
@@ -60,7 +61,7 @@ export const layer = Layer.effect(
       },
       groupOf: () => Effect.succeedNone,
       ignoresCase: true,
-      listener: Effect.succeed({ _tag: "Tcp" }),
+      listener: Effect.succeed(Listeners.Tcp()),
       prepare: () => Effect.void,
       record: {
         read: (root) => withSpawner(readRecord(root)),

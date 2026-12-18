@@ -1,7 +1,9 @@
+import * as Data from "effect/Data";
 import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
+import { Framings } from "./body.ts";
 import type { BodyFraming } from "./body.ts";
 import { parseHostPort } from "./host.ts";
 import { Refusal } from "./refusal.ts";
@@ -19,6 +21,8 @@ export type ProxyRequest =
       readonly path: string;
       readonly version: string;
     };
+
+const { Connect, Forward } = Data.taggedEnum<ProxyRequest>();
 
 const requestLine =
   /^(?<method>[!#$%&'*+.^_`|~0-9A-Za-z-]+) (?<target>[^\s]+) (?<version>HTTP\/1\.[01])$/u;
@@ -123,13 +127,13 @@ const parseBody: (headers: Headers, version: string) => Parsed<BodyFraming> = (
 
   if (codings.length > 0) {
     return version === "HTTP/1.1" && codings.at(-1)?.toLowerCase() === "chunked"
-      ? Result.succeed({ _tag: "Chunked" })
+      ? Result.succeed(Framings.Chunked())
       : badRequest(`Unsupported Transfer-Encoding: ${codings.join(", ")}`);
   }
 
   return /^\d{1,15}$/u.test(length) &&
     lengths.every((other) => other === length)
-    ? Result.succeed({ _tag: "Length", length: Number(length) })
+    ? Result.succeed(Framings.Length({ length: Number(length) }))
     : badRequest(`Invalid Content-Length: ${lengths.join(", ")}`);
 };
 
@@ -158,17 +162,15 @@ const parseForward: (
     body: parseBody(headers, version),
     destination: parseDestination(withHttpPort(authority)),
   }).pipe(
-    Result.map(
-      ({ body, destination }) =>
-        ({
-          _tag: "Forward",
-          path: path.startsWith("/") ? path : `/${path}`,
-          body,
-          destination,
-          headers,
-          method,
-          version,
-        }) as const
+    Result.map(({ body, destination }) =>
+      Forward({
+        path: path.startsWith("/") ? path : `/${path}`,
+        body,
+        destination,
+        headers,
+        method,
+        version,
+      })
     )
   );
 };
@@ -189,9 +191,7 @@ export const parseRequestHead: (
     Result.flatMap((headers) =>
       method === "CONNECT"
         ? parseDestination(target).pipe(
-            Result.map(
-              (destination) => ({ _tag: "Connect", destination }) as const
-            )
+            Result.map((destination) => Connect({ destination }))
           )
         : parseForward(method, target, version, headers)
     )

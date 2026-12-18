@@ -1,4 +1,4 @@
-% Only `runWith` and `makeHandle` in sandbox/ run an effect, where TanStack wants a Promise or a callback.
+% Only `runWith` and `createHandle` in sandbox/ run an effect, where TanStack wants a Promise or a callback.
 %
 % Everywhere else return the effect and let the caller run it, so its scope, interruption and
 % errors stay in one fiber tree. `runWith` honors the caller's abort signal. A run is a

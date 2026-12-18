@@ -13,18 +13,17 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import { Adapter } from "../net/modelHosts.ts";
-import { SharedProxy } from "../net/sharedProxy.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { pinnedBaseFolder } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
 import { acceptBridges } from "./bridges.ts";
-import { capabilitiesOf, makeHandle } from "./handle.ts";
+import { capabilitiesOf, createHandle } from "./handle.ts";
 import { oneAtATime } from "./locks.ts";
 import { startRuntime } from "./runtime.ts";
 import type { PlatformLayer, Runtime } from "./runtime.ts";
 import {
+  createSandbox,
   isResumable,
-  makeSandbox,
   removeSandbox,
   resumeSandbox,
 } from "./sandbox.ts";
@@ -45,34 +44,11 @@ const isDenied = (
   return decision === "deny" && !needsApproval;
 };
 
-const createSandbox = Effect.fnUntraced(function* createWithSharedProxy(
-  provider: string,
-  config: SandboxConfig,
-  base: BaseFolder,
-  input: SandboxCreateInput
-) {
-  const proxy = yield* SharedProxy;
-
-  return yield* makeSandbox(config, proxy, {
-    _tag: "New",
-    access: {
-      adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
-      network: !isDenied(provider, input.policy, "network"),
-      workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
-      writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
-    },
-    base,
-  });
-});
-
-const reopenSandbox = Effect.fnUntraced(function* reopenWithSharedProxy(
-  config: SandboxConfig,
-  base: BaseFolder,
-  id: string
-) {
-  const proxy = yield* SharedProxy;
-
-  return yield* resumeSandbox(config, base, proxy, id);
+const accessOf = (provider: string, input: SandboxCreateInput) => ({
+  adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
+  network: !isDenied(provider, input.policy, "network"),
+  workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
+  writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
 });
 
 interface Live {
@@ -164,7 +140,7 @@ const adopt = (
   const { config, live, named, provider, run, runtime } = shared;
   const destroy = destroyOwn(shared, sandbox);
 
-  const handle = makeHandle({
+  const handle = createHandle({
     createEnv: env,
     destroy: async () => {
       await run(destroy);
@@ -199,7 +175,11 @@ const createNew = (
 ) =>
   Effect.uninterruptibleMask((restore) =>
     restore(
-      createSandbox(shared.provider, shared.config, shared.base, input)
+      createSandbox(
+        shared.config,
+        accessOf(shared.provider, input),
+        shared.base
+      )
     ).pipe(
       Effect.map((sandbox) => adopt(shared, sandbox, input.env ?? {}, name))
     )
@@ -223,7 +203,7 @@ const replace = Effect.fnUntraced(function* destroyThenCreate(
 
 const reopen = (shared: Shared, id: string) =>
   Effect.uninterruptibleMask((restore) =>
-    restore(reopenSandbox(shared.config, shared.base, id)).pipe(
+    restore(resumeSandbox(shared.config, shared.base, id)).pipe(
       Effect.map(
         Option.map((sandbox) => adopt(shared, sandbox, {}, Option.none()))
       ),
@@ -246,7 +226,7 @@ const resumeRoot = Effect.fnUntraced(function* reopenOrCheckHeld(
     : null;
 });
 
-export const makeProvider = (
+export const createProvider = (
   provider: string,
   platform: PlatformLayer,
   config: SandboxConfig

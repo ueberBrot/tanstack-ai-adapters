@@ -25,10 +25,16 @@ packs = [
   "structure",
 ]
 # The lint allows no comment but TSDoc on the public API and `// SAFETY:`, and no `as`.
-# Effect's AGENTS.md handles errors with `catchTag`, `catchTags` and `catchReason`.
+# Effect's AGENTS.md handles errors with `catchTag`, `catchTags` and `catchReason`, builds a tagged
+# value with its constructor, branches on one with `Match` or `Predicate.isTagged`, and yields a
+# service from its Layer. `make*` names only a service's constructor that its own module hands to
+# `Layer.effect`; a function that builds a value or a folder for its caller is `create*`.
 # No library ends its process, and a test skips only through `skipIf` on what the machine has.
 deny = [
   "anti-slop/no-manual-effect-error-tag",
+  "anti-slop/no-manual-tag-comparison",
+  "anti-slop/no-manual-tagged-construction",
+  "anti-slop/no-service-constructor-imports",
   "typescript/comment-ai-vocabulary",
   "typescript/comment-banner",
   "typescript/comment-change-narration",

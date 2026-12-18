@@ -5,9 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
-import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
-import { makeSandbox } from "../../src/sandbox/sandbox.ts";
+import { createSandbox } from "../../src/sandbox/sandbox.ts";
 import {
   NativeSandboxUnavailableError,
   seatbeltSandbox,
@@ -47,19 +46,15 @@ describe("the host check", () => {
       Effect.gen(function* createWithoutSandboxExec() {
         const fs = yield* FileSystem.FileSystem;
 
-        return yield* makeSandbox(
+        return yield* createSandbox(
           Result.getOrThrow(decodeOptions({})),
-          yield* SharedProxy,
           {
-            _tag: "New",
-            access: {
-              adapter: Option.none(),
-              network: false,
-              workspaceRoot: "/workspace",
-              writeWorkspace: true,
-            },
-            base: () => Effect.die("made a folder"),
-          }
+            adapter: Option.none(),
+            network: false,
+            workspaceRoot: "/workspace",
+            writeWorkspace: true,
+          },
+          () => Effect.die("made a folder")
         ).pipe(
           Effect.provide(
             SeatbeltPlatform.layer.pipe(

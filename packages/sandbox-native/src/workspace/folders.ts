@@ -72,7 +72,7 @@ export const folderIdentity = Effect.fnUntraced(function* identity(
   );
 });
 
-export const makeRoot = Effect.fnUntraced(function* makeRootFolder(
+export const createRoot = Effect.fnUntraced(function* createRootFolder(
   base: string
 ) {
   const fs = yield* FileSystem.FileSystem;

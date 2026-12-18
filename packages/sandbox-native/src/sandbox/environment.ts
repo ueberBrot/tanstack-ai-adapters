@@ -1,7 +1,8 @@
 import { pipe } from "effect/Function";
 import * as Record from "effect/Record";
 
-import type { Network } from "../platform/rules.ts";
+import { Networks } from "../platform/network.ts";
+import type { Network } from "../platform/network.ts";
 
 export interface EnvironmentInput {
   readonly defaults: Readonly<Record<string, string>>;
@@ -20,7 +21,7 @@ const isProxyVariable = (name: string) =>
   /^(?:all|https?|no)_proxy$|^NODE_USE_ENV_PROXY$/iu.test(name);
 
 const proxyVariables = (network: Network) => {
-  if (network._tag === "Offline") {
+  if (Networks.$is("Offline")(network)) {
     return {};
   }
 

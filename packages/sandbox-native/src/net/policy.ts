@@ -1,4 +1,5 @@
 import { hostForSandbox } from "@tanstack/ai-sandbox";
+import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Match from "effect/Match";
@@ -20,13 +21,15 @@ export interface Policy {
   readonly onBlocked?: (blocked: Blocked) => Effect.Effect<void>;
 }
 
+const { Exact, Subdomains } = Data.taggedEnum<HostPattern>();
+
 const toPattern = (input: string, wildcard: boolean) => (host: Host.Host) => {
   if (!wildcard) {
-    return Result.succeed<HostPattern>({ _tag: "Exact", host });
+    return Result.succeed<HostPattern>(Exact({ host }));
   }
 
   return Host.isDomainName(host)
-    ? Result.succeed<HostPattern>({ _tag: "Subdomains", parent: host })
+    ? Result.succeed<HostPattern>(Subdomains({ parent: host }))
     : Result.fail(
         new InvalidHost({ input, reason: "a wildcard cannot match addresses" })
       );

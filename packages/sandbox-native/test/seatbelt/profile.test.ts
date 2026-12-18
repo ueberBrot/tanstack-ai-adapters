@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
+import { Networks } from "../../src/platform/network.ts";
 import type { ProfileInput } from "../../src/platform/rules.ts";
 import { underProfile } from "../../src/seatbelt/platform.ts";
 import { seatbeltProfile } from "../../src/seatbelt/profile.ts";
@@ -13,7 +14,7 @@ const emptyProfile = {
   allowWrite: [],
   keychain: false,
   waypoints: [],
-  network: { _tag: "Offline" },
+  network: Networks.Offline(),
   pinned: [],
   sockets: [],
   trustd: false,
