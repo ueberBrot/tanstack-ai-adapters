@@ -1,13 +1,25 @@
+import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Record from "effect/Record";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { hold } from "../../src/bubblewrap/placeholders.ts";
 import { placeholdersOf, placesOf } from "../../src/bubblewrap/plan.ts";
+import type { PlanInput } from "../../src/bubblewrap/plan.ts";
+import { isIn } from "../../src/bubblewrap/walk.ts";
+import { RulesRefused } from "../../src/platform/rules.ts";
 import { onHost } from "../sandbox.test-utils.ts";
+import {
+  forgedRow,
+  HostTree,
+  hostWith,
+  withoutSockets,
+} from "./sockets.test-utils.ts";
 
 const files = [
   ".env",
@@ -76,7 +88,7 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
       patterns,
     },
     everything,
-  });
+  }).pipe(withoutSockets);
 });
 
 const tagsIn = (
@@ -88,6 +100,36 @@ const tagsIn = (
       .filter(([at]) => at.startsWith(root))
       .map(([at, { _tag }]) => [at.slice(root.length + 1), _tag])
   );
+
+const socketPlan: PlanInput = {
+  allowWrite: [],
+  everything: true,
+  hostPath: "",
+  otherSandboxes: [],
+  readable: [],
+  sockets: [],
+  unreadable: [],
+  waypoints: [],
+  writable: ["/work"],
+  writeDenied: { except: [], paths: [], patterns: [], roots: [] },
+};
+
+const hiddenBy = (
+  input: Partial<PlanInput>,
+  layer: ReturnType<typeof hostWith>["layer"]
+) =>
+  placesOf({ ...socketPlan, ...input }).pipe(
+    Effect.map((places) =>
+      places.filter(([, { _tag }]) => _tag === "Hidden").map(([at]) => at)
+    ),
+    Effect.provide([layer, NodePath.layer])
+  );
+
+const namesSocket = (message: string, at: string) =>
+  at
+    .split(forgedRow)
+    .map((_, cut, parts) => parts.slice(0, cut + 1).join(forgedRow))
+    .some((named) => message.includes(JSON.stringify(named)));
 
 describe("the places of a command", () => {
   it.each<{
@@ -124,6 +166,19 @@ describe("the places of a command", () => {
       denied: { patterns: [".github", ".github/workflows/*.yml"] },
       name: "keeps a denied folder read-only under a later * pattern",
       places: { "": "Write", ".github": "Read" },
+    },
+    {
+      denied: {
+        patterns: [".github/workflows/notes.md", ".github/workflows/*.yml"],
+      },
+      name: "keeps a denied file read-only in the folder of a later * pattern that does not match it",
+      places: {
+        "": "Write",
+        ".github": "Write",
+        ".github/workflows": "Read",
+        ".github/workflows/ci.yml": "Read",
+        ".github/workflows/notes.md": "Read",
+      },
     },
     {
       denied: { patterns: [".github/workflows/*.yml", ".github"] },
@@ -183,14 +238,15 @@ describe("the places of a command", () => {
     },
     {
       denied: {
-        allowWrite: [".github"],
+        allowWrite: [".github", "secret"],
         otherSandboxes: [".github/workflows", "src"],
       },
-      name: "covers another sandbox below an allowWrite entry",
+      name: "covers another sandbox below one of the allowWrite entries",
       places: {
         "": "Write",
         ".github": "Write",
         ".github/workflows": "Other",
+        secret: "Write",
       },
     },
   ])("$name", async ({ denied, places }) => {
@@ -260,6 +316,32 @@ describe("the places of a command", () => {
     expect(refused).toContain("no longer leads");
   });
 
+  it("leaves a link in the folder of a * pattern to that folder, and seals only the missing path in an empty folder", async () => {
+    const planned = await onHost(
+      Effect.gen(function* plan() {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* workspace;
+
+        yield* fs.symlink("pre-commit", `${root}/hooks/link`);
+
+        yield* fs.makeDirectory(`${root}/empty`);
+
+        return tagsIn(
+          root,
+          yield* planIn(root, { patterns: ["hooks/*.sh", "empty/deploy/key"] })
+        );
+      }).pipe(Effect.scoped)
+    );
+
+    expect(planned).toStrictEqual({
+      "": "Write",
+      empty: "Write",
+      "empty/deploy": "Absent",
+      hooks: "Read",
+      "hooks/pre-commit": "Write",
+    });
+  });
+
   it("follows a link outside the writable folders and refuses a loop of links", async () => {
     const { loop, through } = await onHost(
       Effect.gen(function* plan() {
@@ -289,7 +371,7 @@ describe("the places of a command", () => {
     });
   });
 
-  it("keeps the placeholder of another command, the user's empty folder and the user's file", async () => {
+  it("keeps the placeholder of another command, the user's empty folders and the user's file", async () => {
     const seen = await onHost(
       Effect.gen(function* holdTwice() {
         const fs = yield* FileSystem.FileSystem;
@@ -330,9 +412,20 @@ describe("the places of a command", () => {
           )
         );
 
+        yield* Effect.scoped(
+          planIn(root, { patterns: ["made/prod"] }).pipe(
+            Effect.tap((places) =>
+              Effect.forEach(placeholdersOf(places), hold, { discard: true })
+            ),
+            Effect.andThen(fs.remove(`${root}/made`, { recursive: true })),
+            Effect.andThen(fs.makeDirectory(`${root}/made`))
+          )
+        );
+
         return {
           afterFirst,
           afterSecond,
+          made: yield* fs.exists(`${root}/made`),
           empty: yield* fs.readDirectory(`${root}/empty`),
           file: yield* fs.readFileString(`${root}/deploy`),
         };
@@ -344,6 +437,86 @@ describe("the places of a command", () => {
       afterSecond: [{ "": "Write", deploy: "Absent", empty: "Absent" }, true],
       empty: [],
       file: "mine",
+      made: true,
     });
   });
+
+  it("hides a socket alone when its folder, which the user may not list, also holds dir", async () => {
+    const closed = {
+      digits: { group: 1, others: 1, owner: 3 },
+      isMine: false,
+      isOfMyGroup: false,
+    };
+
+    const { layer } = hostWith([
+      {
+        allowed: Option.none(),
+        folders: [
+          { name: [], rights: closed },
+          { name: [], rights: { ...closed, isMine: true } },
+        ],
+        isInWritable: false,
+        onPath: Option.none(),
+        sockets: [
+          {
+            depth: 1,
+            name: [],
+            now: "Socket",
+            rights: { ...closed, digits: { group: 7, others: 7, owner: 7 } },
+          },
+        ],
+      },
+    ]);
+
+    await expect(
+      Effect.runPromise(hiddenBy({ allowWrite: ["/srv/0/0/1"] }, layer))
+    ).resolves.toStrictEqual(["/srv/0/0/s0"]);
+  });
+
+  it("refuses when the host does not say which sockets are open", async () => {
+    const refused = await Effect.runPromise(
+      hiddenBy({}, FileSystem.layerNoop({ realPath: Effect.succeed })).pipe(
+        Effect.flip
+      )
+    );
+
+    expect(refused).toBeInstanceOf(RulesRefused);
+
+    expect(refused.message).toContain("/proc/net/unix");
+  });
+
+  it.effect.prop(
+    "hides every socket that a command could connect to and as little else as bubblewrap can, and refuses when that would hide a folder of the user, for every tree of folders",
+    [Schema.Array(HostTree).check(Schema.isMaxLength(3))],
+    ([trees]) => {
+      const { allowWrite, canMount, layer, onPath, sockets } = hostWith(trees);
+
+      const suspects = sockets.filter(({ mayBeReached }) => mayBeReached);
+
+      const holdsFolderOfUser = (place: string) =>
+        [...allowWrite, ...onPath].some((folder) => isIn(place, folder));
+
+      return hiddenBy({ allowWrite, hostPath: onPath.join(":") }, layer).pipe(
+        Effect.match({
+          onFailure: ({ message }) =>
+            suspects.some(
+              ({ at, places }) =>
+                namesSocket(message, at) && places.every(holdsFolderOfUser)
+            ),
+          onSuccess: (hidden) =>
+            sockets.every(
+              ({ at, isReached }) =>
+                !isReached || hidden.some((place) => isIn(place, at))
+            ) &&
+            hidden.every(
+              (place) =>
+                canMount(place) &&
+                !holdsFolderOfUser(place) &&
+                suspects.some(({ places }) => places.at(-1) === place)
+            ),
+        })
+      );
+    },
+    { arbitrary: { runs: 1000 } }
+  );
 });

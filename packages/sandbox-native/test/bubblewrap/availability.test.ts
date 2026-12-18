@@ -113,7 +113,9 @@ describe("the host check of bubblewrapSandbox()", () => {
   });
 
   it("gives no command on a distribution it does not know", async () => {
-    const refused = await checkWithout("ID=nixos\n");
+    const refused = await checkWithout(
+      'ID=void\nHOME_URL="https://search.example/"\n'
+    );
 
     expect(refused).toMatchObject({ reason: "missing-bubblewrap" });
     expect(refused).not.toHaveProperty("fixCommand", expect.any(String));

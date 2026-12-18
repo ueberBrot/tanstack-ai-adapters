@@ -9,6 +9,7 @@ import { runSpockTrace } from "vitest-spock/node";
 
 import { launch } from "../../src/bubblewrap/launch.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { withoutSockets } from "./sockets.test-utils.ts";
 
 const repository = new URL("../../../..", import.meta.url).pathname;
 
@@ -113,7 +114,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
           },
           script: () => [],
           surroundings: { cwd: "/", env: {} },
-        }).pipe(Scope.provide(scope));
+        }).pipe(withoutSockets, Scope.provide(scope));
 
         trace.step("look", [], { phase: { Looked: alike } });
       }),
