@@ -33,6 +33,12 @@ const isWrite = $is("Write");
 
 const isPrivate = $is("Private");
 
+const isAbsent = $is("Absent");
+
+const isHidden = $is("Hidden");
+
+const isOther = $is("Other");
+
 type Places = Map<string, Place>;
 
 export interface PlanInput {
@@ -61,7 +67,7 @@ const nearest = (places: Places, at: string) =>
     .at(0);
 
 const isOpaque = (place: Place | undefined) =>
-  $is("Absent")(place) || $is("Hidden")(place) || $is("Other")(place);
+  isAbsent(place) || isHidden(place) || isOther(place);
 
 const seal = (places: Places, at: string, except: readonly string[]) => {
   for (const [below, place] of places) {
@@ -474,5 +480,5 @@ export const placeholdersOf = (
   places: Effect.Success<ReturnType<typeof placesOf>>
 ) =>
   places.flatMap(([at, place]) =>
-    $is("Absent")(place) ? [{ at, keep: place.keep } satisfies Placeholder] : []
+    isAbsent(place) ? [{ at, keep: place.keep } satisfies Placeholder] : []
   );
