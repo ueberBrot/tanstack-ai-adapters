@@ -5,6 +5,7 @@ import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer
 import { vi } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -475,29 +476,48 @@ export const abortOnceFolderAppears = Effect.fnUntraced(function* watchBase(
 
 const lastSeen = <A>(seen: Option.Option<A>) =>
   Option.match(seen, {
-    onNone: () => "none, because every try failed",
+    onNone: () => "none",
     onSome: (value) => Formatter.format(value),
   });
+
+const lastFailure = <E>(failure: Option.Option<Cause.Cause<E>>) =>
+  Option.match(failure, {
+    onNone: () => "none",
+    onSome: Cause.pretty,
+  });
+
+interface Polled<A, E> {
+  readonly failure: Option.Option<Cause.Cause<E>>;
+  readonly value: Option.Option<A>;
+}
 
 export const eventually = Effect.fnUntraced(function* eventually<A, E, R>(
   effect: Effect.Effect<A, E, R>,
   done: (value: A) => boolean,
   timeout: Duration.Input
 ) {
-  const last = yield* Ref.make(Option.none<A>());
+  const last = yield* Ref.make<Polled<A, E>>({
+    failure: Option.none(),
+    value: Option.none(),
+  });
 
   return yield* effect.pipe(
-    Effect.tap((value) => Ref.set(last, Option.some(value))),
+    Effect.tap((value) =>
+      Ref.update(last, (polled) => ({ ...polled, value: Option.some(value) }))
+    ),
+    Effect.tapCause((cause) =>
+      Ref.update(last, (polled) => ({ ...polled, failure: Option.some(cause) }))
+    ),
     Effect.retry(Schedule.spaced("50 millis")),
     Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: done }),
     Effect.timeoutOrElse({
       duration: timeout,
       orElse: () =>
         Ref.get(last).pipe(
-          Effect.flatMap((seen) =>
+          Effect.flatMap(({ failure, value }) =>
             Effect.die(
               new Error(
-                `no value met the condition within ${Duration.format(Duration.fromInputUnsafe(timeout))}; the last value was ${lastSeen(seen)}`
+                `no value met the condition within ${Duration.format(Duration.fromInputUnsafe(timeout))}; the last value was ${lastSeen(value)}; the last failure was ${lastFailure(failure)}`
               )
             )
           )
