@@ -1,22 +1,16 @@
 import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
 
 import { Platform } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
-import type { ProfileInput } from "../platform/rules.ts";
-import {
-  canonicalPath,
-  linkLimit,
-  lstatIfThere,
-  withCanonicalParent,
-} from "./disk.ts";
+import { linkLimit } from "./disk.ts";
+import { canonicalPath, followLinks, withCanonicalParent } from "./links.ts";
+import type { Lookup } from "./links.ts";
 
 class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
@@ -40,84 +34,16 @@ export const isWithinOnDisk = (
   child: string
 ) => isWithin(path, nameOnDisk(platform, parent), nameOnDisk(platform, child));
 
-interface Lookup {
-  readonly end: string;
-  readonly endLinks: readonly string[];
-  readonly folders: readonly string[];
-  readonly waypoints: ProfileInput["waypoints"];
-  readonly written: string;
-}
-
-const namesOf = (path: string) =>
-  path.split("/").filter((name) => name !== "" && name !== ".");
-
 const tooManyLinks = (provider: string, written: string) =>
   new RulesRefused({
     message: `${provider}: ${JSON.stringify(written)} leads through more than ${linkLimit} symbolic links: name the path that they lead to`,
   });
 
-const lookupFrom: (
-  passed: Lookup,
-  names: readonly string[],
-  links: number
-) => Effect.Effect<
-  Lookup,
-  PlatformError | RulesRefused,
-  FileSystem.FileSystem | Path.Path | Platform
-> = Effect.fnUntraced(function* lookup(passed, names, links) {
-  const fs = yield* FileSystem.FileSystem;
-  const paths = yield* Path.Path;
-  const { end, endLinks, waypoints, written } = passed;
-  const [name, ...rest] = names;
-
-  if (name === undefined) {
-    return passed;
-  }
-
-  if (name === "..") {
-    return yield* lookupFrom(
-      {
-        ...passed,
-        end: paths.dirname(end),
-        waypoints: [...waypoints, { at: end, written }],
-      },
-      rest,
-      links
-    );
-  }
-
-  const next = paths.join(end, name);
-  const folders = [...passed.folders, end];
-  const info = yield* lstatIfThere(next);
-
-  if (Option.isNone(info) || info.value.type !== "SymbolicLink") {
-    return yield* lookupFrom({ ...passed, end: next, folders }, rest, links);
-  }
-
-  if (links >= linkLimit) {
-    return yield* tooManyLinks((yield* Platform).name, written);
-  }
-
-  const target = yield* fs.readLink(next);
-
-  return yield* lookupFrom(
-    {
-      end: target.startsWith("/") ? "/" : end,
-      endLinks: rest.length === 0 ? [...endLinks, next] : endLinks,
-      waypoints: [...waypoints, { at: next, written }],
-      folders,
-      written,
-    },
-    [...namesOf(target), ...rest],
-    links + 1
-  );
-});
-
 export const lookupOf = (written: string) =>
-  lookupFrom(
-    { end: "/", endLinks: [], folders: [], waypoints: [], written },
-    namesOf(written),
-    0
+  followLinks(written).pipe(
+    Effect.catchTag("TooManyLinks", () =>
+      Platform.use(({ name }) => Effect.fail(tooManyLinks(name, written)))
+    )
   );
 
 const isInAnyOnDisk = (

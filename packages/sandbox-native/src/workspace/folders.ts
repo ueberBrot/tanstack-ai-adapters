@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
 import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
+import { pathOnDisk } from "./links.ts";
 
 export const sandboxFolderName = {
   prefix: "tanstack-sandbox-",
@@ -76,7 +77,7 @@ export const makeRoot = Effect.fnUntraced(function* makeRootFolder(
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  return yield* fs.realPath(
+  return yield* pathOnDisk(
     yield* fs.makeTempDirectory({
       directory: base,
       prefix: sandboxFolderName.prefix,

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
@@ -36,7 +37,7 @@ interface World {
 
 interface ChangedStart {
   readonly change: string;
-  readonly isEarly?: boolean;
+  readonly beforeLstatOfFolder?: number;
   readonly rules?: (world: World) => Partial<PlanInput>;
 }
 
@@ -49,7 +50,7 @@ const startsOnce = Layer.effect(
 
 const startAfter = async ({
   change,
-  isEarly = false,
+  beforeLstatOfFolder,
   rules = () => ({}),
 }: ChangedStart) =>
   await Effect.runPromise(
@@ -68,11 +69,22 @@ const startAfter = async ({
       );
 
       const changeOnce = yield* Effect.cached(onHost(change));
+      const lstatsOfFolder = yield* Ref.make(0);
 
       const host = {
         ...fs,
         lstat: (path) =>
-          Effect.when(changeOnce, Effect.succeed(isEarly)).pipe(
+          Ref.updateAndGet(lstatsOfFolder, (count) =>
+            path === world.folder ? count + 1 : count
+          ).pipe(
+            Effect.flatMap((count) =>
+              Effect.when(
+                changeOnce,
+                Effect.succeed(
+                  path === world.folder && count === beforeLstatOfFolder
+                )
+              )
+            ),
             Effect.andThen(fs.lstat(path))
           ),
       } satisfies FileSystem.FileSystem;
@@ -215,8 +227,8 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
 
   it("runs nothing when a writable folder became a link while the rules were read", async () => {
     const { files, refused } = await startAfter({
+      beforeLstatOfFolder: 2,
       change: 'rm -r "$1" && ln -s "$2" "$1"',
-      isEarly: true,
       rules: () => ({ everything: true }),
     });
 

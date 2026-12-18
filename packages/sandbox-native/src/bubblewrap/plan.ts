@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 
 import { patternRegex, RulesRefused } from "../platform/rules.ts";
 import type { FileProfileInput } from "../platform/rules.ts";
+import { pathOnDisk } from "../workspace/links.ts";
 import type { Placeholder } from "./placeholders.ts";
 import { hostSockets, isReachable, outermostClosed } from "./sockets.ts";
 import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
@@ -69,7 +70,6 @@ const seal = (places: Places, at: string, except: readonly string[]) => {
 const programFolders = Effect.fnUntraced(function* foldersOfPath(
   hostPath: string
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
   const program = process.execPath;
@@ -88,7 +88,7 @@ const programFolders = Effect.fnUntraced(function* foldersOfPath(
   const links = new Map<string, string>();
 
   for (const at of shown) {
-    const real = yield* Effect.option(fs.realPath(at));
+    const real = yield* Effect.option(pathOnDisk(at));
 
     if (Option.isSome(real)) {
       links.set(at, real.value);
@@ -119,12 +119,10 @@ const addHostPath = (places: Places, programs: ReadonlyMap<string, string>) => {
 const refuseMoved = Effect.fnUntraced(function* realRoots(
   roots: readonly string[]
 ) {
-  const fs = yield* FileSystem.FileSystem;
-
   yield* Effect.forEach(
     roots,
     (root) =>
-      fs.realPath(root).pipe(
+      pathOnDisk(root).pipe(
         Effect.filterOrFail(
           (real) => real === root,
           () =>
