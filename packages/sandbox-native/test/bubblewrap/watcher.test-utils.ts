@@ -153,3 +153,20 @@ export const runTest = async <A, E>(
   await Effect.runPromise(
     program.pipe(Effect.scoped, Effect.provide(hostWithCommands))
   );
+
+export const hideWatchList = [
+  'const fs = require("node:fs");',
+  "const read = fs.readFileSync;",
+  "fs.readFileSync = (path, ...rest) => {",
+  '  if (String(path).startsWith("/proc/self/fdinfo/")) {',
+  '    throw Object.assign(new Error("refused"), { code: "EACCES" });',
+  "  }",
+  "  return read(path, ...rest);",
+  "};",
+].join("\n");
+
+export const lastFiles = [
+  'cd "$1" && chmod -R u+rwx . &&',
+  "find . -type d -exec sh -c 'for at; do touch \"$at/last\"; done' sh {} + &&",
+  "find . -type d -printf '%P/last\\n'",
+].join(" ");
