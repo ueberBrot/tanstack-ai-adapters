@@ -195,6 +195,13 @@ const Written = Schema.Struct({
   ),
 });
 
+const Text = Schema.Array(
+  Schema.Union([
+    Schema.Literals(["\uFEFF", "\0", "\r\n", "ü", "\u{1F600}"]),
+    Schema.String.check(Schema.makeFilter((text) => text.isWellFormed())),
+  ])
+);
+
 const Kind = Schema.Literals([
   "missing",
   "file",
@@ -362,6 +369,16 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
       );
     });
 
+  const readsBack = (parts: typeof Text.Type) =>
+    Effect.promise(async () => {
+      const file = `${nextCase()}.txt`;
+      const text = parts.join("");
+
+      await box.fs.write(file, text);
+
+      return (await box.fs.read(file)) === text;
+    });
+
   const changes = ({ change, from, to }: typeof Changed.Type) =>
     Effect.gen(function* changeOnBoth() {
       const fs = yield* FileSystem.FileSystem;
@@ -461,6 +478,21 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
       Effect.forEach(written, writes, { concurrency: casesPerRun }).pipe(
         Effect.map((held) => held.every(Boolean)),
         Effect.provide(hostWithCommands)
+      ),
+    { arbitrary: { runs: 5 } }
+  );
+
+  it.effect.prop(
+    "reads the same text that it wrote, with a byte order mark anywhere in it",
+    [
+      Schema.Array(Text).check(
+        Schema.isMinLength(casesPerRun),
+        Schema.isMaxLength(casesPerRun)
+      ),
+    ],
+    ([texts]) =>
+      Effect.forEach(texts, readsBack, { concurrency: casesPerRun }).pipe(
+        Effect.map((held) => held.every(Boolean))
       ),
     { arbitrary: { runs: 5 } }
   );

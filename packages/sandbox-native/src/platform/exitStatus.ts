@@ -1,35 +1,104 @@
+import * as Channel from "effect/Channel";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
-const signalNumbersSharedByMacosAndLinux = {
-  SIGABRT: 6,
-  SIGALRM: 14,
-  SIGFPE: 8,
+type Signals = Partial<Record<ChildProcess.Signal, number>>;
+
+const macosSignals = {
   SIGHUP: 1,
-  SIGILL: 4,
   SIGINT: 2,
-  SIGKILL: 9,
-  SIGPIPE: 13,
   SIGQUIT: 3,
-  SIGSEGV: 11,
-  SIGTERM: 15,
+  SIGILL: 4,
   SIGTRAP: 5,
-} as const satisfies Partial<Record<ChildProcess.Signal, number>>;
+  SIGABRT: 6,
+  SIGIOT: 6,
+  SIGEMT: 7,
+  SIGBUS: 10,
+  SIGFPE: 8,
+  SIGKILL: 9,
+  SIGUSR1: 30,
+  SIGSEGV: 11,
+  SIGUSR2: 31,
+  SIGPIPE: 13,
+  SIGALRM: 14,
+  SIGTERM: 15,
+  SIGCHLD: 20,
+  SIGCONT: 19,
+  SIGSTOP: 17,
+  SIGTSTP: 18,
+  SIGTTIN: 21,
+  SIGTTOU: 22,
+  SIGURG: 16,
+  SIGXCPU: 24,
+  SIGXFSZ: 25,
+  SIGVTALRM: 26,
+  SIGPROF: 27,
+  SIGWINCH: 28,
+  SIGIO: 23,
+  SIGINFO: 29,
+  SIGSYS: 12,
+} as const satisfies Signals;
 
-const numberOfSignal: Record.ReadonlyRecord<string, number> =
-  signalNumbersSharedByMacosAndLinux;
+const linuxSignals = {
+  SIGHUP: 1,
+  SIGINT: 2,
+  SIGQUIT: 3,
+  SIGILL: 4,
+  SIGTRAP: 5,
+  SIGABRT: 6,
+  SIGIOT: 6,
+  SIGBUS: 7,
+  SIGFPE: 8,
+  SIGKILL: 9,
+  SIGUSR1: 10,
+  SIGSEGV: 11,
+  SIGUSR2: 12,
+  SIGPIPE: 13,
+  SIGALRM: 14,
+  SIGTERM: 15,
+  SIGCHLD: 17,
+  SIGSTKFLT: 16,
+  SIGCONT: 18,
+  SIGSTOP: 19,
+  SIGTSTP: 20,
+  SIGTTIN: 21,
+  SIGTTOU: 22,
+  SIGURG: 23,
+  SIGXCPU: 24,
+  SIGXFSZ: 25,
+  SIGVTALRM: 26,
+  SIGPROF: 27,
+  SIGWINCH: 28,
+  SIGIO: 29,
+  SIGPOLL: 29,
+  SIGPWR: 30,
+  SIGSYS: 31,
+} as const satisfies Signals;
 
-export const signalWithNumber = (number: number) =>
-  Record.findFirst(
-    signalNumbersSharedByMacosAndLinux,
-    (known) => known === number
-  ).pipe(
-    Option.map(([signal]) => signal),
-    Option.getOrUndefined
-  );
+const isMacos = process.platform === "darwin";
+
+const signals = isMacos ? macosSignals : linuxSignals;
+
+const highestSignal = isMacos ? 31 : 64;
+
+export const signalNumbers: Record.ReadonlyRecord<string, number> = signals;
+
+export const sigterm = signals.SIGTERM;
+
+export const sigkill = signals.SIGKILL;
+
+export const signalNumberOf = (signal: number | string) =>
+  Predicate.isNumber(signal)
+    ? Option.liftPredicate(
+        signal,
+        (number) =>
+          Number.isInteger(number) && number >= 0 && number <= highestSignal
+      )
+    : Record.get(signalNumbers, signal);
 
 export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
   if (status._tag === "Exited") {
@@ -37,9 +106,12 @@ export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
   }
 
   return (
-    128 + Option.getOrElse(Record.get(numberOfSignal, status.signal), () => 0)
+    128 + Option.getOrElse(Record.get(signalNumbers, status.signal), () => 0)
   );
 };
 
 export const collectText = <E>(stream: Stream.Stream<Uint8Array, E>) =>
-  Stream.mkString(Stream.decodeText(stream));
+  stream.pipe(
+    Stream.pipeThroughChannel(Channel.decodeText("utf-8", { ignoreBOM: true })),
+    Stream.mkString
+  );

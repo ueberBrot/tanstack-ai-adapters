@@ -13,6 +13,7 @@ import type {
 import type * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import * as Queue from "effect/Queue";
@@ -22,7 +23,7 @@ import * as Stream from "effect/Stream";
 import {
   collectText,
   exitCodeOf,
-  signalWithNumber,
+  signalNumberOf,
 } from "../platform/exitStatus.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { makeSandboxFs, requireExisting } from "../workspace/files.ts";
@@ -31,14 +32,17 @@ import { runWith } from "./runtime.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
 
-const isSignal = (name: string | undefined): name is ChildProcess.Signal =>
-  name?.startsWith("SIG") === true;
-
-const toSignal = (signal: NodeJS.Signals | number | undefined) => {
-  const name = Predicate.isNumber(signal) ? signalWithNumber(signal) : signal;
-
-  return isSignal(name) ? name : undefined;
-};
+const toSignal = (
+  provider: string,
+  signal: NodeJS.Signals | number = "SIGTERM"
+) =>
+  Option.getOrThrowWith(
+    signalNumberOf(signal),
+    () =>
+      new TypeError(
+        `${provider}: kill() knows no signal with the ${Predicate.isNumber(signal) ? "number" : "name"} ${signal} on ${process.platform}. Pass a signal name such as "SIGTERM"`
+      )
+  );
 
 export const capabilitiesOf = (config: SandboxConfig) =>
   ({
@@ -153,7 +157,7 @@ export const makeHandle = ({
 
     return {
       kill: async (signal) => {
-        runtime.runFork(kill(toSignal(signal)));
+        runtime.runFork(kill(toSignal(provider, signal)));
 
         await Promise.resolve();
       },

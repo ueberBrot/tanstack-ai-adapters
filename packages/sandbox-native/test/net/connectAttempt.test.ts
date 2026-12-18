@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Dns from "effect/net/Dns";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 
 import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
@@ -49,6 +50,13 @@ describe("connection attempts, alone in this file because it counts every socket
         const channel = yield* proxy.attach(
           policyOf("direct.test", "retried.test", "127.0.0.1", "192.0.2.1"),
           { _tag: "Tcp" }
+        );
+
+        yield* Effect.sync(openSockets).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 millis"),
+            until: (open) => open === 0,
+          })
         );
 
         const socketsOpenedBy = (host: string) =>

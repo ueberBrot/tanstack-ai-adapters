@@ -1,0 +1,202 @@
+// The watcher that the fs.watch calls of one sandbox share (packages/sandbox-native).
+//
+// All calls whose folder lies in the same root get their events from one watcher: FSEvents on macOS,
+// a process on Linux. The first call starts it, and the stop of the last one ends it. A call resolves
+// when the watcher is ready.
+//
+// The watcher can die at any time, for example when Linux has no inotify watch left, or when someone
+// kills the process. TanStack's `SandboxFs.watch` has no way to tell the app that an open watch gets
+// no events any more, so the provider logs one warning for a dead watcher. The next call starts a new
+// one. The calls from before stay without events.
+//
+// A death comes in two steps. First the events end, for example when the output of the process on
+// Linux ends. Then the provider reads why, such as the error output of that process, and logs the
+// warning with it. Other calls can come between the two.
+
+type Call;
+
+const DEATHS: Nat;
+// A dead watcher is not shared any more, from the step in which its events end on: no call can come
+// between its death and the moment it is forgotten. False in a bug model, which forgets it only once
+// it has read why it died.
+const FORGETS_THE_DEAD: Bool;
+// The death of a watcher gives a warning. False in a bug model.
+const WARNS: Bool;
+// The stop of the last call ends the watcher. False in a bug model.
+const ENDS_WITH_THE_LAST: Bool;
+
+type Watcher =
+    | Off
+    | Starting
+    | Ready
+    // Only in a bug model: the next call still shares it, until the provider has read why it died.
+    | Dead
+
+type Status =
+// No call, or one that rejected or stopped.
+    | Idle
+    | Waiting
+    // The call resolved, and the app takes silence for "no changes".
+    | Watching
+    // The watcher of the call died.
+    | Deaf
+
+struct Shared {
+    watcher: Watcher,
+    calls: Map<Call, Status>,
+    deaths: 0..=DEATHS,
+    // Deaths whose reason the provider is still reading.
+    unexplained: 0..=DEATHS,
+    warnings: 0..=DEATHS,
+}
+
+impl Shared {
+    action init() -> Shared {
+        Shared { watcher: Off, calls: {c -> Idle for c: Call}, deaths: 0, unexplained: 0, warnings: 0, }
+    }
+
+    fn moved(self, from: Status, to: Status) -> Map<Call, Status> {
+        {c -> if self.calls[c] == from { to } else { self.calls[c] } for c: Call}
+    }
+
+    action start(self, c: Call) -> Shared {
+        require self.calls[c] == Idle;
+        require self.watcher == Off;
+        Self {
+            ..self,
+            watcher: Starting,
+            calls: self.calls.update(c, Waiting),
+        }
+    }
+
+    action share(self, c: Call) -> Shared {
+        require self.calls[c] == Idle;
+        require self.watcher != Off;
+        Self {
+            ..self,
+            calls: self.calls.update(c, if self.watcher == Starting { Waiting } else { Watching }),
+        }
+    }
+
+    action ready(self) -> Shared {
+        require self.watcher == Starting;
+        Self {
+            ..self,
+            watcher: Ready,
+            calls: self.moved(Waiting, Watching),
+        }
+    }
+
+    // The watcher ends before it is ready, with or without an error, and the calls that wait for it
+    // reject.
+    action fail(self) -> Shared {
+        require self.watcher == Starting;
+        Self {
+            ..self,
+            watcher: Off,
+            calls: self.moved(Waiting, Idle),
+        }
+    }
+
+    action die(self) -> Shared {
+        require self.watcher == Ready;
+        require self.deaths < DEATHS;
+        Self {
+            ..self,
+            watcher: if FORGETS_THE_DEAD { Off } else { Dead },
+            calls: self.moved(Watching, Deaf),
+            deaths: self.deaths + 1,
+            unexplained: self.unexplained + 1,
+        }
+    }
+
+    // The provider has read why a watcher died, and logs the warning.
+    action explain(self) -> Shared {
+        require self.unexplained > 0;
+        Self {
+            ..self,
+            watcher: if self.watcher == Dead { Off } else { self.watcher },
+            unexplained: self.unexplained - 1,
+            warnings: if WARNS { self.warnings + 1 } else { self.warnings },
+        }
+    }
+
+    action stop(self, c: Call) -> Shared {
+        require self.calls[c] in {Watching, Deaf};
+        let is_last = self.calls[c] == Watching
+        && all other: Call {
+            self.calls[other] == Watching ==> other == c
+        };
+        Self {
+            ..self,
+            watcher: if is_last && ENDS_WITH_THE_LAST { Off } else { self.watcher },
+            calls: self.calls.update(c, Idle),
+        }
+    }
+
+    action next(self) -> Shared {
+        any {
+            self.ready(),
+            self.fail(),
+            self.die(),
+            self.explain(),
+            any c: Call { self.start(c), self.share(c), self.stop(c) },
+        }
+    }
+
+    // A call that resolved gets events.
+    fn watches_with_a_living_watcher(self) -> Bool {
+        all c: Call {
+            self.calls[c] == Watching ==> self.watcher == Ready
+        }
+    }
+
+    fn tells_of_every_death(self) -> Bool {
+        self.warnings + self.unexplained == self.deaths
+    }
+
+    fn runs_only_for_a_call(self) -> Bool {
+        self.watcher in {Starting, Ready}
+        ==> exists c: Call {
+            self.calls[c] in {Waiting, Watching}
+        }
+    }
+}
+
+model watch {
+    type Call = {c1, c2, c3};
+    const DEATHS = 2;
+    const FORGETS_THE_DEAD = true;
+    const WARNS = true;
+    const ENDS_WITH_THE_LAST = true;
+    init = Shared::init;
+    next = Shared::next;
+    invariants = [
+        Shared::watches_with_a_living_watcher,
+        Shared::tells_of_every_death,
+        Shared::runs_only_for_a_call,
+    ];
+    symmetry = [Call];
+}
+
+// The next call shares the dead watcher while the provider reads why it died: it resolves, and no event
+// comes.
+model dead_watcher_is_reused {
+    ..watch;
+    const FORGETS_THE_DEAD = false;
+    expect = invariant(Shared::watches_with_a_living_watcher);
+}
+
+// The calls stay open, and nobody sees that their watcher is gone.
+model dies_in_silence {
+    ..watch;
+    const WARNS = false;
+    expect = invariant(Shared::tells_of_every_death);
+}
+
+// The watcher runs on after the last call stopped.
+model runs_on {
+    ..watch;
+    const ENDS_WITH_THE_LAST = false;
+    expect = invariant(Shared::runs_only_for_a_call);
+}

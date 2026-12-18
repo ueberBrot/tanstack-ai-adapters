@@ -98,7 +98,7 @@ const statType = (mode: number) =>
     Match.orElse(() => "other" as const)
   );
 
-const decoder = new TextDecoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const encoder = new TextEncoder();
 
 const toStat = (output: string) => {

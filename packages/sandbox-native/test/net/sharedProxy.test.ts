@@ -1,14 +1,22 @@
 import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Fn from "effect/Function";
+import * as Inspectable from "effect/Inspectable";
+import * as Logger from "effect/Logger";
 import * as Dns from "effect/net/Dns";
-import type * as NetAddress from "effect/net/NetAddress";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Random from "effect/Random";
@@ -16,10 +24,12 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
+import type * as SocketServer from "effect/socket/SocketServer";
 
 import { serveConnection } from "../../src/net/connection.ts";
+import { reservedPorts } from "../../src/net/reservedPorts.ts";
 import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
-import type { Listener } from "../../src/net/sharedProxy.ts";
+import type { Listen, Listener } from "../../src/net/sharedProxy.ts";
 import {
   closedPort,
   connectRequest,
@@ -774,5 +784,163 @@ describe("shared proxy", () => {
     );
 
     expect(result).toStrictEqual({ kept: true, reused: true, status: 502 });
+  });
+});
+
+const runWarned = async <A, E>(
+  program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>
+) => {
+  const warnings: string[] = [];
+
+  const logger = Logger.make(({ cause, logLevel, message }) => {
+    if (logLevel === "Warn") {
+      warnings.push(Inspectable.toStringUnknown(message), Cause.pretty(cause));
+    }
+  });
+
+  const result = await run(
+    program.pipe(Effect.provide(Logger.layer([logger])))
+  );
+
+  return { result, warnings: warnings.join("\n") };
+};
+
+const onLoopback = NodeSocketServer.make({ host: "127.0.0.1", port: 0 });
+
+const attachWith = async (listen: Listen) => {
+  const { result, warnings } = await runWarned(
+    makeSharedProxy({ listen }).pipe(
+      Effect.flatMap((proxy) => proxy.attach(policyOf("127.0.0.1"), tcp)),
+      Effect.as("attached")
+    )
+  );
+
+  return { attached: result, warnings };
+};
+
+const runFirst = (
+  server: SocketServer.SocketServer["Service"],
+  first: Effect.Effect<void>
+) => ({
+  ...server,
+  run: <R, E, A>(handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>) =>
+    server.run((socket) => Effect.andThen(first, handler(socket))),
+});
+
+const withHandler =
+  (
+    before: (
+      server: SocketServer.SocketServer["Service"]
+    ) => Effect.Effect<void>
+  ) =>
+  () =>
+    onLoopback.pipe(Effect.map((server) => runFirst(server, before(server))));
+
+const withoutNetSocket = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.updateContext(effect, (context: Context.Context<R>) =>
+    // SAFETY: the handlers of the proxy only look for NetSocket with Effect.serviceOption, so R does not hold it
+    Fn.cast<
+      Context.Context<Exclude<R, NodeSocket.NetSocket>>,
+      Context.Context<R>
+    >(Context.omit(NodeSocket.NetSocket)(context))
+  );
+
+const answerAndEnd = (socket: Socket.Socket) =>
+  Socket.readerBytes(socket).pipe(
+    Effect.andThen(socket.writer),
+    Effect.flatMap((writer) => writer.write("bye")),
+    Effect.scoped
+  );
+
+describe("a channel whose server the proxy cannot unref", () => {
+  it("attaches and warns, when the connections of its server do not tell their server", async () => {
+    const { attached, warnings } = await attachWith(() =>
+      onLoopback.pipe(
+        Effect.map((server) => ({
+          ...server,
+          run: <R, E, A>(
+            handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+          ) => server.run((socket) => withoutNetSocket(handler(socket))),
+        }))
+      )
+    );
+
+    expect(attached).toBe("attached");
+    expect(warnings).toContain("keeps your process");
+  });
+
+  it("attaches and warns with the reason, when the probe cannot connect to its server", async () => {
+    const port = await run(closedPort);
+
+    const { attached, warnings } = await attachWith(() =>
+      onLoopback.pipe(
+        Effect.map((server) => ({
+          ...server,
+          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", port),
+        }))
+      )
+    );
+
+    expect(attached).toBe("attached");
+    expect(warnings).toContain("ECONNREFUSED");
+  });
+
+  it("attaches and warns, when its server answers the probe and ends its connection before a handler runs", async () => {
+    const { attached, warnings } = await attachWith(() =>
+      onLoopback.pipe(
+        Effect.map((server) => ({
+          ...server,
+          run: () => server.run(answerAndEnd),
+        }))
+      )
+    );
+
+    expect(attached).toBe("attached");
+    expect(warnings).toContain("keeps your process");
+  });
+});
+
+describe("the probe of a channel", () => {
+  it("connects to a port that the proxy already holds, so no other channel can tunnel to it", async () => {
+    const held: boolean[] = [];
+
+    const { attached } = await attachWith(
+      withHandler((server) =>
+        Effect.sync(() => {
+          held.push(reservedPorts.has(portOf(server.address)));
+        })
+      )
+    );
+
+    expect([attached, held[0]]).toStrictEqual(["attached", true]);
+  });
+
+  it("warns of nothing, when the attach is interrupted during the probe", async () => {
+    const probing = Deferred.makeUnsafe<boolean>();
+
+    const { result, warnings } = await runWarned(
+      Effect.gen(function* interruptDuringProbe() {
+        const proxy = yield* makeSharedProxy({
+          listen: withHandler(() =>
+            Deferred.succeed(probing, true).pipe(Effect.andThen(Effect.never))
+          ),
+        });
+
+        const attaching = yield* Effect.forkChild(
+          Effect.scoped(proxy.attach(policyOf("127.0.0.1"), tcp))
+        );
+
+        yield* Deferred.await(probing);
+
+        yield* Fiber.interrupt(attaching);
+
+        return Exit.hasInterrupts(yield* Fiber.await(attaching));
+      })
+    );
+
+    expect({ interrupted: result, warnings }).toStrictEqual({
+      interrupted: true,
+      warnings: "",
+    });
   });
 });

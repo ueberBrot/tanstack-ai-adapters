@@ -1,32 +1,70 @@
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import type { PlatformError } from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { Platform } from "../platform/platform.ts";
+import type { RulesRefused } from "../platform/rules.ts";
 import type { WorkspacePaths } from "./files.ts";
 
+class WatcherEnded extends Data.TaggedError("WatcherEnded")<{
+  readonly root: string;
+}> {
+  override get message() {
+    return `fs.watch of ${JSON.stringify(this.root)}: its watcher ended`;
+  }
+}
+
+type WatchError = PlatformError | RulesRefused | WatcherEnded;
+
 const watchRecursively = Effect.fnUntraced(function* startWatching(
-  root: string
+  root: string,
+  forget: Effect.Effect<void>
 ) {
   const platform = yield* Platform;
   const events = yield* PubSub.unbounded<FileSystem.WatchEvent>();
-  const ready = yield* Deferred.make<boolean>();
+  const ready = yield* Deferred.make<boolean, WatchError>();
+  const forgetOnce = yield* Effect.cached(forget);
 
-  const watching = yield* platform
-    .watch(root, () => {
-      Deferred.doneUnsafe(ready, Effect.succeed(true));
+  const ended = (cause: Cause.Cause<WatchError>) =>
+    Deferred.failCause(ready, cause).pipe(
+      Effect.flatMap((isEarly) =>
+        isEarly
+          ? Effect.void
+          : forgetOnce.pipe(
+              Effect.andThen(
+                Effect.logWarning(
+                  `fs.watch of ${JSON.stringify(root)} gets no more events, because its watcher ended. Call fs.watch again to get new ones`,
+                  cause
+                )
+              )
+            )
+      )
+    );
+
+  yield* platform
+    .watch(root, {
+      onEnd: Effect.asVoid(Effect.when(forgetOnce, Deferred.isDone(ready))),
+      onReady: () => {
+        Deferred.doneUnsafe(ready, Exit.succeed(true));
+      },
     })
-    .pipe(Stream.runIntoPubSub(events), Effect.forkScoped);
+    .pipe(
+      Stream.runIntoPubSub(events),
+      Effect.andThen(Effect.fail(new WatcherEnded({ root }))),
+      Effect.catchCauseIf((cause) => !Cause.hasInterruptsOnly(cause), ended),
+      Effect.forkScoped
+    );
 
-  yield* Deferred.await(ready).pipe(Effect.raceFirst(Fiber.join(watching)));
+  yield* Deferred.await(ready);
 
   return events;
 });
@@ -90,7 +128,10 @@ export const makeFolderWatch = Effect.fnUntraced(function* folderWatch(
   commands: Scope.Scope,
   paths: WorkspacePaths
 ) {
-  const roots = yield* RcMap.make({ lookup: watchRecursively });
+  const roots: Roots = yield* RcMap.make({
+    lookup: (root: string) =>
+      watchRecursively(root, RcMap.invalidate(roots, root)),
+  });
 
   return (folder: string, onChange: OnChange) =>
     watchFolder(commands, roots, paths, folder, onChange);

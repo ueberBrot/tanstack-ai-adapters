@@ -68,7 +68,8 @@ export const layer = Layer.effect(
         write: (record) => withSpawner(writeRecord(record)),
       },
       variables: certificateVariables,
-      watch: (root, onReady) => fs.watch(root, { recursive: true, onReady }),
+      watch: (root, { onReady }) =>
+        fs.watch(root, { recursive: true, onReady }),
       name,
     });
   })

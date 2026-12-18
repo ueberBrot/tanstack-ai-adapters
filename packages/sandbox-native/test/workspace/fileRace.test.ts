@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 
-import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import {
   inSequence,
   leaveTheGroup,
@@ -47,19 +47,23 @@ const swapTrials = 5;
 
 const linksPerTrial = 40;
 
-const swapWithLinksAfterDestroy = (victim: string) => `exec perl -e '
+const swapWithLinksAfterDestroy = (victim: string) => `exec /usr/bin/perl -e '
 my ($victim, $count) = @ARGV;
 my @names = map { "v_$_" } 0..29;
 sub fill { my $dir = shift; mkdir $dir; for my $name (@names) { open(my $f, ">", "$dir/$name") } }
-for my $i (0..$count - 1) { fill("d$i"); symlink($victim, "L$i"); }
-while (1) {
-  for my $i (0..$count - 1) {
-    fill("d$i") if !-e "d$i" && !-l "d$i";
-    symlink($victim, "L$i") if !-e "L$i" && !-l "L$i";
-    fill("L$i") if -d "L$i" && !-l "L$i";
-    syscall(488, -2, "d$i", -2, "L$i", 2);
+sub tell_test { open(my $f, ">", "swapped"); print $f shift }
+my $told;
+eval {
+  while (1) {
+    for my $i (0..$count - 1) {
+      fill("d$i") if !-e "d$i" && !-l "d$i";
+      symlink($victim, "L$i") if !-e "L$i" && !-l "L$i";
+      fill("L$i") if -d "L$i" && !-l "L$i";
+      tell_test("swapped") if syscall(488, -2, "d$i", -2, "L$i", 2) == 0 && !$told++;
+    }
   }
-}' '${victim}' ${linksPerTrial}`;
+};
+tell_test($@);' '${victim}' ${linksPerTrial}`;
 
 const pause = async (milliseconds: number) => {
   await Effect.runPromise(Effect.sleep(milliseconds));
@@ -116,9 +120,11 @@ const settle = async <A>(call: () => Promise<A>) => {
 };
 
 const raceOnce = async (box: SandboxHandle, index: number) => {
-  const [, read, listed] = await Promise.all([
+  const [written, read, listed] = await Promise.all([
     settle(async () => {
       await box.fs.write(`w/escaped-${index}.txt`, "x");
+
+      return true;
     }),
     settle(async () => await box.fs.read("r")),
     settle(async () => await box.fs.list("l")),
@@ -127,6 +133,7 @@ const raceOnce = async (box: SandboxHandle, index: number) => {
   return {
     listed: listed.value?.some(({ name }) => name === "id_ed25519"),
     read: read.value?.includes("SECRET-KEY"),
+    wrote: written.value,
   };
 };
 
@@ -139,6 +146,16 @@ describe.skipIf(!isSupported)(
         const folders = await untilTestEnds(raceFolders);
 
         const box = await swapperBox(folders);
+
+        await box.fs.write("r", "inside");
+
+        await box.fs.mkdir("l");
+
+        await expect(raceOnce(box, -1)).resolves.toStrictEqual({
+          listed: false,
+          read: false,
+          wrote: true,
+        });
 
         await box.process.spawn(swapLoop, {
           env: {
@@ -237,7 +254,9 @@ describe.skipIf(!isSupported)(
       }
     );
 
-    it("removes only its own folders on destroy(), while a process that left its group swaps folders for links", async () => {
+    it("removes only its own folders on destroy(), while a process that left its group swaps folders for links", async (context) => {
+      context.skip(isLinux, "on Linux such a process ends with its command");
+
       const folders = await untilTestEnds(raceFolders);
 
       const victim = `${folders.root}/victim`;
@@ -268,12 +287,19 @@ describe.skipIf(!isSupported)(
 
           const box = await provider.create({});
 
+          await box.process.exec("mkfifo swapped");
+
+          const swapped = box.process.exec("cat swapped");
+
           const pids = await leaveTheGroup(
             box,
             swapWithLinksAfterDestroy(`${victim}/${trial}`)
           );
 
-          await pause(300);
+          await expect(swapped).resolves.toMatchObject({
+            exitCode: 0,
+            stdout: "swapped",
+          });
 
           const [destroyed] = await Promise.allSettled([box.destroy()]);
 

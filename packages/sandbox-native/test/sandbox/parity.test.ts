@@ -5,13 +5,26 @@ import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { identity } from "effect/Function";
+import { identity, pipe } from "effect/Function";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
-import { exitCodeOf, signalWithNumber } from "../../src/platform/exitStatus.ts";
-import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
-import { hostPidsOf, isRunning, onHost } from "../sandbox.test-utils.ts";
+import { signalNumbers } from "../../src/platform/exitStatus.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
+import {
+  hostPidsOf,
+  hostWithCommands,
+  isRunning,
+  onHost,
+} from "../sandbox.test-utils.ts";
 
 const exists = async (path: string) =>
   await onHost(
@@ -20,6 +33,18 @@ const exists = async (path: string) =>
 
       return yield* fs.exists(path);
     })
+  );
+
+const exitOnHost = async (script: string, path: string) =>
+  await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.exitCode(
+          ChildProcess.make("/bin/sh", ["-c", script, "sh", path])
+        )
+      ),
+      Effect.provide(hostWithCommands)
+    )
   );
 
 const output = async (sandbox: SandboxHandle, command: string) => {
@@ -42,6 +67,33 @@ const textUntil = async ({ stdout }: SpawnHandle, end: string) =>
   );
 
 const unset = (name: string) => ["${", name, "-none}"].join("");
+
+const signalsWithCrashReportOnMacos = [
+  "ABRT",
+  "FPE",
+  "ILL",
+  "QUIT",
+  "SEGV",
+  "SYS",
+  "TRAP",
+];
+
+const endingSignals = [
+  "ALRM",
+  "BUS",
+  "HUP",
+  "INT",
+  "KILL",
+  "PIPE",
+  "PROF",
+  "TERM",
+  "USR1",
+  "USR2",
+  "VTALRM",
+  "XCPU",
+  "XFSZ",
+  ...(isLinux ? signalsWithCrashReportOnMacos : []),
+];
 
 const registry = "registry.npmjs.org";
 
@@ -315,34 +367,237 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     );
   });
 
-  it("gives a command that a signal ended the exit code that a shell gives on this system", async () => {
-    const box = await nativeSandbox().create({});
+  it("refuses every call on a handle whose destroy() could not remove the folders, and removes them with the next destroy()", async () => {
+    const box = await nativeSandbox({ baseDir: base }).create({});
 
-    const numbers = [1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 14, 15];
+    const stuck = `${box.id}/home/stuck`;
+
+    await box.process.exec(': > "$HOME/stuck"');
+
+    await expect(exitOnHost(native.lock('"$1"'), stuck)).resolves.toBe(0);
 
     try {
-      const names = await output(
+      await expect(box.destroy()).rejects.toThrow(box.id);
+
+      await Promise.all(
+        [
+          box.process.exec("true"),
+          box.process.spawn("true"),
+          box.fs.exists("."),
+          box.fs.watch?.(".", () => {}),
+        ].map(async (call) => {
+          await expect(call).rejects.toThrow(/was destroyed$/u);
+        })
+      );
+    } finally {
+      await exitOnHost(native.unlock('"$1"'), stuck);
+    }
+
+    await box.destroy();
+
+    await expect(exists(box.id)).resolves.toBeFalsy();
+  });
+
+  it.each(endingSignals)(
+    "gives a command that SIG%s ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
+    async (signal) => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const inShell = Number(
+          await output(box, `sh -c 'kill -${signal} $$'; echo $?`)
+        );
+
+        const { exitCode } = await box.process.exec(`kill -${signal} $$`);
+
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await child.kill(inShell - 128);
+
+        expect([exitCode, await child.wait()]).toStrictEqual([
+          inShell,
+          inShell,
+        ]);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
+  it("numbers its signals as the system does, and knows every signal that the system names", async () => {
+    const box = await nativeSandbox().create({});
+
+    try {
+      const listed = await output(
         box,
-        `for n in ${numbers.join(" ")}; do kill -l $n; done`
+        `perl -MConfig -e 'my @names = split " ", $Config{sig_name}; my @numbers = split " ", $Config{sig_num}; print "SIG$names[$_] $numbers[$_]\\n" for 0..$#names'`
       );
 
-      const known = numbers.map((number) => {
-        const signal = signalWithNumber(number) ?? "SIGUSR1";
-
-        return `${signal.slice(3)} ${exitCodeOf({ _tag: "Signaled", signal })}`;
-      });
-
-      expect(known).toStrictEqual(
-        names
-          .toUpperCase()
+      const system = Record.fromEntries(
+        listed
           .trim()
           .split("\n")
-          .map((name, at) => `${name} ${128 + (numbers[at] ?? 0)}`)
+          .map((line) => {
+            const [name = "", number = ""] = line.split(" ");
+
+            return [name, Number(number)] as const;
+          })
       );
 
-      const { exitCode } = await box.process.exec("kill -USR1 $$");
+      const named = pipe(
+        system,
+        Record.filter(
+          (_number, name) => !/^SIG(?:ZERO|NUM\d+|RTMIN|RTMAX)$/u.test(name)
+        ),
+        Record.values,
+        Arr.dedupe
+      );
 
-      expect(exitCode).toBeGreaterThanOrEqual(128);
+      const known = Record.values(signalNumbers);
+
+      expect({
+        differing: Record.toEntries(signalNumbers).filter(
+          ([name, number]) =>
+            Option.getOrUndefined(Record.get(system, name)) !== number
+        ),
+        missing: named.filter((number) => !known.includes(number)),
+      }).toStrictEqual({ differing: [], missing: [] });
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it("sends nothing on kill(0), which only checks that the command runs, as in localProcessSandbox", async () => {
+    const box = await nativeSandbox().create({});
+
+    try {
+      const child = await box.process.spawn("echo started; exec sleep 300");
+
+      await textUntil(child, "started\n");
+
+      await child.kill(0);
+
+      await child.kill("SIGKILL");
+
+      await expect(child.wait()).resolves.toBe(137);
+    } finally {
+      await box.destroy();
+    }
+  });
+
+  it.skipIf(!isLinux)(
+    "ends a command on kill() with the number 40, a real-time signal of Linux without a name, with the exit code 168 that bubblewrap gives as a shell does",
+    async () => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await child.kill(40);
+
+        await expect(child.wait()).resolves.toBe(168);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
+  it.each([-1, 1.5, isLinux ? 65 : 32])(
+    "rejects kill() with the number %d, which the system takes as no signal, and sends no signal",
+    async (number) => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await expect(child.kill(number)).rejects.toThrow(
+          `no signal with the number ${number}`
+        );
+
+        await child.kill("SIGKILL");
+
+        await expect(child.wait()).resolves.toBe(137);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
+  it.skipIf(isLinux)(
+    "ends a command on kill() with the number 7 of SIGEMT on macOS, which Node.js does not name, with the exit code 0 as in localProcessSandbox",
+    async () => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await child.kill(7);
+
+        await expect(child.wait()).resolves.toBe(0);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
+  it.each(["SIGBREAK", isLinux ? "SIGINFO" : "SIGPWR"] as const)(
+    "rejects kill() with the name %s, which names no signal on this system, and sends no signal",
+    async (name) => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await expect(child.kill(name)).rejects.toThrow(
+          `no signal with the name ${name}`
+        );
+
+        await child.kill("SIGKILL");
+
+        await expect(child.wait()).resolves.toBe(137);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
+  it("keeps a byte order mark at the start of a file in fs.read() and in the output of exec(), but not in the streams of spawn()", async () => {
+    const box = await nativeSandbox().create({});
+
+    const text = "\uFEFFfirst\uFEFFsecond\n";
+
+    try {
+      await box.fs.write("marked.txt", text);
+
+      const read = await box.fs.read("marked.txt");
+
+      const { stderr, stdout } = await box.process.exec(
+        "cat marked.txt; cat marked.txt >&2"
+      );
+
+      const child = await box.process.spawn("cat marked.txt");
+
+      expect({
+        spawned: await textUntil(child, "\n"),
+        read,
+        stderr,
+        stdout,
+      }).toStrictEqual({
+        read: text,
+        spawned: text.slice(1),
+        stderr: text,
+        stdout: text,
+      });
     } finally {
       await box.destroy();
     }
