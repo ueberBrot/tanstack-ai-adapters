@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "violations": [
+    {
+      "rule": "anti-slop/no-manual-tagged-construction",
+      "bindings": {
+        "O": "packages/sandbox-native/src/bubblewrap/start.ts#awaitStart~untilStarted~e8",
+        "V": "packages/sandbox-native/src/bubblewrap/start.ts#awaitStart~untilStarted~e9"
+      }
+    },
+    {
+      "rule": "anti-slop/no-manual-tagged-construction",
+      "bindings": {
+        "O": "packages/sandbox-native/src/workspace/links.ts#notAFolder~e2",
+        "V": "packages/sandbox-native/src/workspace/links.ts#notAFolder~e4"
+      }
+    },
+    {
+      "rule": "anti-slop/no-service-constructor-imports",
+      "bindings": {
+        "Name": "makeFolderWatch",
+        "Spec": "../workspace/watch.ts",
+        "Target": "packages/sandbox-native/src/workspace/watch.ts"
+      }
+    },
+    {
+      "rule": "anti-slop/no-service-constructor-imports",
+      "bindings": {
+        "Name": "makeRoot",
+        "Spec": "../workspace/folders.ts",
+        "Target": "packages/sandbox-native/src/workspace/folders.ts"
+      }
+    },
+    {
+      "rule": "anti-slop/no-service-constructor-imports",
+      "bindings": {
+        "Name": "makeWorkspacePaths",
+        "Spec": "../workspace/paths.ts",
+        "Target": "packages/sandbox-native/src/workspace/paths.ts"
+      }
+    },
+    {
+      "rule": "anti-slop/no-service-constructor-imports",
+      "bindings": {
+        "Name": "makeWorkspacePaths",
+        "Spec": "./paths.ts",
+        "Target": "packages/sandbox-native/src/workspace/paths.ts"
+      }
+    }
+  ]
+}
