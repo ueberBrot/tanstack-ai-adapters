@@ -1,0 +1,10 @@
+% Only `hostPath`, `systemTemp` and `hostVariables` read the host's environment, through `effect/Config`.
+%
+% The host's environment holds the user's tokens. Read a new variable in one of them, so a reader
+% finds every variable the sandbox can see in three places. The lint already bans `process.env`.
+reader("packages/sandbox-native/src/bubblewrap/platform.ts#hostPath").
+reader("packages/sandbox-native/src/workspace/baseFolder.ts#systemTemp").
+reader("packages/sandbox-native/src/sandbox/sandbox.ts#hostVariables").
+may_read(Symbol) :- reader(Reader), within(Symbol, Reader).
+ref(From, To, Kind, File, Line), within(From, "packages/sandbox-native/src"),
+startsWith(To, "effect/Config"), Kind != "use", Kind != "type", !may_read(From)

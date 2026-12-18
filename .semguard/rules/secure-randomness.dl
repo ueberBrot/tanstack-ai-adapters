@@ -1,0 +1,6 @@
+% No `Math.random` in sandbox-native's src: use `effect/crypto/SecureRandom`.
+%
+% Names of folders and files in shared places, such as the stand-ins in placeholders.ts, must not
+% be guessable. A name another process guesses can be made first, as a link to somewhere else.
+ts:expr(Random, _, member, "random", File, Line), ts:operand(Random, 0, Math),
+ts:expr(Math, _, name, "Math", _, _), startsWith(File, "packages/sandbox-native/src/")

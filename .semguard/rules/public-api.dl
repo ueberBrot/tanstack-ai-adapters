@@ -1,0 +1,12 @@
+% Code outside sandbox-native imports it only by its `exports`: `/bubblewrap` and `/seatbelt`.
+%
+% Everything else in src is internal and may change in any release. Its own `test/` may import src.
+entry("packages/sandbox-native/src/Bubblewrap.ts").
+entry("packages/sandbox-native/src/Seatbelt.ts").
+entry("packages/sandbox-native/package.json").
+outside(File) :- ts:import_kind(File, _, _, _), notStartsWith(File, "packages/sandbox-native/").
+ts:import_kind(File, Specifier, Target, _), outside(File),
+startsWith(Target, "packages/sandbox-native/"), !entry(Target);
+ts:import_kind(File, Specifier, _, _), outside(File),
+startsWith(Specifier, "@ueberbrot/tanstack-ai-sandbox-native/"),
+notMatchesRegex(Specifier, "^@ueberbrot/tanstack-ai-sandbox-native/(bubblewrap|seatbelt|package\.json)$")

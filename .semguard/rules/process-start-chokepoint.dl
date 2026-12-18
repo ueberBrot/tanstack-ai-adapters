@@ -1,0 +1,13 @@
+% Only the five starters call `ChildProcess.make`, and nothing calls a spawner's `spawn`.
+%
+% Each starter runs its command under the platform's profile or as a fixed host tool. A new
+% start goes through one of them, so the profile and `extendEnv: false` cannot be skipped.
+starter("packages/sandbox-native/src/sandbox/command.ts#startCommand").
+starter("packages/sandbox-native/src/platform/fileCommand.ts#startFileCommand").
+starter("packages/sandbox-native/src/seatbelt/record.ts#xattr").
+starter("packages/sandbox-native/src/bubblewrap/watch.ts#startWatcher").
+starter("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
+may_start(Symbol) :- starter(Starter), within(Symbol, Starter).
+ref(From, Start, _, File, Line), within(From, "packages/sandbox-native/src"),
+matchesRegex(Start, "^effect/process(/ChildProcess#make|#ChildProcess)$"), !may_start(From);
+ts:method_call(From, "spawn", File, Line), within(From, "packages/sandbox-native/src")

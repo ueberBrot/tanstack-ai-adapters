@@ -1,0 +1,11 @@
+% Only `runWith` and `makeHandle` in sandbox/ run an effect, where TanStack wants a Promise or a callback.
+%
+% Everywhere else return the effect and let the caller run it, so its scope, interruption and
+% errors stay in one fiber tree. `runWith` honors the caller's abort signal.
+runner("packages/sandbox-native/src/sandbox/runtime.ts#runWith").
+runner("packages/sandbox-native/src/sandbox/handle.ts#makeHandle").
+may_run(Symbol) :- runner(Runner), within(Symbol, Runner).
+ts:method_call(From, Name, File, Line), within(From, "packages/sandbox-native/src"),
+matchesRegex(Name, "^run(Promise|Sync|Fork|Callback)"), !may_run(From);
+ref(From, To, _, File, Line), within(From, "packages/sandbox-native/src"),
+matchesRegex(To, "^effect/[A-Za-z]+#run(Promise|Sync|Fork|Callback)"), !may_run(From)

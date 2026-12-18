@@ -1,0 +1,25 @@
+% Only the functions listed here change the host's files through `FileSystem`.
+%
+% A remove, rename, link or write follows the path it gets, and a path the sandbox can reach may
+% be a link it planted. Each function here checks its path first. A new one needs the same check.
+changer("packages/sandbox-native/src/bubblewrap/covers.ts#removeRemade").
+changer("packages/sandbox-native/src/bubblewrap/placeholders.ts#hold").
+changer("packages/sandbox-native/src/bubblewrap/platform.ts#layer").
+changer("packages/sandbox-native/src/bubblewrap/platform.ts#makeAllowedFolders").
+changer("packages/sandbox-native/src/bubblewrap/record.ts#removeRecord").
+changer("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
+changer("packages/sandbox-native/src/bubblewrap/record.ts#writeRecord").
+changer("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
+changer("packages/sandbox-native/src/workspace/baseFolder.ts#pinnedBaseFolder").
+changer("packages/sandbox-native/src/workspace/folders.ts#makeRoot").
+service(E) :- ts:expr(E, _, member, "FileSystem", _, _), ts:operand(E, 0, M), ts:names(M, "effect/FileSystem").
+fs(B) :- ts:binding_init(B, Y), ts:expr(Y, _, yield, _, _, _), ts:operand(Y, 0, S), service(S).
+fs(B) :- ts:operand(Call, 0, Use), ts:operand(Use, 0, S), service(S), ts:argument(Call, 0, F), ts:param(F, 0, B).
+fs(B) :- ts:binding_type(B, T), ts:type(T, reference, "FileSystem.FileSystem", _, _).
+change(W, File, Line) :- ts:expr(Call, W, call, Method, File, Line), ts:operand(Call, 0, M),
+  ts:operand(M, 0, R), ts:names(R, B), fs(B),
+  matchesRegex(Method, "^(remove|rename|symlink|link|chmod|chown|utimes|truncate|copy|copyFile|writeFile|writeFileString|makeDirectory|makeTemp[A-Za-z]*|open|sink)$").
+holder(W, S) :- change(W, _, _), symbol(S, _, _), startsWith(W, S).
+inner(W, S) :- holder(W, S), holder(W, Inner), Inner != S, startsWith(Inner, S).
+may_change(W) :- holder(W, S), !inner(W, S), changer(S).
+change(W, File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_change(W)

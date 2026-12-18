@@ -1,0 +1,14 @@
+% Seatbelt profile text is written only in seatbelt/profile.ts, and bwrap flags only in bubblewrap/launch.ts.
+%
+% A reviewer reads one file to know what a sandbox may do. bubblewrap/platform.ts adds the one
+% `--ro-bind` of the proxy's socket; a mount it can write to belongs in launch.ts.
+writes("packages/sandbox-native/src/seatbelt/profile.ts", "sbpl", "").
+writes("packages/sandbox-native/src/bubblewrap/launch.ts", "bwrap", "").
+writes("packages/sandbox-native/src/bubblewrap/platform.ts", "bwrap", "--ro-bind").
+text(T, File, Line) :- ts:expr(_, _, string, T, File, Line).
+text(T, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, _, T, _).
+kind(T, sbpl) :- text(T, _, _), matchesRegex(T, "^\s*\((allow|deny|version|import|literal|subpath|regex)\b").
+kind(T, bwrap) :- text(T, _, _), matchesRegex(T, "^--[a-z]").
+may_write(File, Kind, T) :- writes(File, Kind, ""), text(T, File, _).
+may_write(File, Kind, T) :- writes(File, Kind, T).
+text(T, File, Line), kind(T, Kind), startsWith(File, "packages/sandbox-native/src/"), !may_write(File, Kind, T)
