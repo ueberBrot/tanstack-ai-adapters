@@ -819,7 +819,7 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     it.skipIf(name !== "Bun")(
-      "reports no entry named like a folder whose folder above it cannot read, on Bun",
+      "reports an entry named like a folder at once when it cannot tell whether there is one, and none when it can tell there is none, on Bun",
       async () => {
         const events = await runTest(
           Effect.gen(function* lockAbove() {
@@ -830,7 +830,7 @@ describe.skipIf(!isLinux).each(runtimes)(
               Effect.ignore(run('chmod -R u+rwx "$1"', folder))
             );
 
-            yield* fs.makeDirectory(`${folder}/x/y`, { recursive: true });
+            yield* run('mkdir -p "$1/x/y" "$1/p/q"', folder);
 
             const watching = yield* watchWith([command], folder, 1);
 
@@ -840,15 +840,106 @@ describe.skipIf(!isLinux).each(runtimes)(
 
             yield* watching.until("c");
 
+            yield* run('chmod 311 "$1/p/q"', folder);
+
+            yield* watching.until("p/q");
+
             process.kill(watching.pid, "SIGSTOP");
 
             yield* run('touch "$1/x/y" && chmod 311 "$1/x"', folder);
 
             process.kill(watching.pid, "SIGCONT");
 
-            yield* watching.until("x/y");
+            yield* watching.until("x/y", "x/y/y");
 
             yield* run('chmod 755 "$1/x" && touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect({
+          known: events.filter((event) => event.endsWith(" p/q/q")),
+          unknown: events.filter((event) => event.endsWith(" x/y/y")),
+        }).toStrictEqual({ known: [], unknown: ["change x/y/y"] });
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "reports an entry named like a folder whose folder above it cannot read, also when Bun drops the event that gives the right back, on Bun",
+      async () => {
+        const folders = Array.from({ length: 12 }, (_, at) => `x${at}`);
+
+        const seen = await runTest(
+          Effect.gen(function* lockAboveDropUnlock() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run(
+              [
+                'cd "$1" && mkdir',
+                ...folders.flatMap((at) => [at, `${at}/y`]),
+              ].join(" "),
+              folder
+            );
+
+            const watching = yield* watchWith([command], folder, 1);
+
+            yield* watching.until(ready);
+
+            yield* run('mkdir "$1/c"', folder);
+
+            yield* watching.until("c");
+
+            yield* run(
+              [
+                'cd "$1" && perl -MTime::HiRes=time,usleep -e',
+                `'my $at = 0; for my $x (@ARGV) { mkdir "$x/y/y" or die $!; chmod 0311, $x or die $!; my $until = time + 0.0002 * ($at++ % 6 + 1); 1 while time < $until; chmod 0755, $x or die $!; usleep 20000 }'`,
+                folders.join(" "),
+              ].join(" "),
+              folder
+            );
+
+            yield* run('touch "$1/end"', folder);
+
+            return yield* watching.until(
+              ...folders.map((at) => `${at}/y/y`),
+              "end"
+            );
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect(seen).toContain("end");
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "reports the removal of an entry named like its folder only once while it cannot read its folder, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* removeNamesakeOnce() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/root/root`, { recursive: true });
+
+            const watching = yield* watchWith([command], `${folder}/root`);
+
+            yield* watching.until(ready);
+
+            yield* run('cd "$1" && chmod 311 root && rmdir root/root', folder);
+
+            yield* run('cd "$1" && chmod 755 root && touch root/end', folder);
 
             yield* watching.until("end");
 
@@ -856,9 +947,9 @@ describe.skipIf(!isLinux).each(runtimes)(
           })
         );
 
-        expect(
-          events.filter((event) => event.endsWith(" x/y/y"))
-        ).toStrictEqual([]);
+        expect(events.filter((event) => event === "rename root")).toStrictEqual(
+          ["rename root"]
+        );
       }
     );
 
@@ -1432,6 +1523,119 @@ describe.skipIf(!isLinux).each(runtimes)(
           inodes: 1,
           last: "a/k/file",
         });
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "reports no folder it follows again at each change of that folder after it followed it anew, on a file system without birth times, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* touchRefollowed() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/a/k"', folder);
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              'cd "$1" && rm -rf a/k && mkdir a/k && chmod 000 a/k',
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("a/k");
+
+            yield* run('chmod 755 "$1/a/k" && touch "$1/a/k/file"', folder);
+
+            yield* watching.until("a/k/file");
+
+            const before = watching.events.length;
+
+            yield* run(
+              'for at in 1 2 3; do touch "$1/a/k"; sleep 0.05; done; touch "$1/end"',
+              folder
+            );
+
+            yield* watching.until("end");
+
+            return watching.events.slice(before);
+          })
+        );
+
+        expect(
+          events.filter((event) => event.startsWith("rename a/k/"))
+        ).toStrictEqual([]);
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "goes on when an entry named like its folder is made while it can only read its folder, on a file system without birth times, on Bun",
+      async () => {
+        const seen = await runTest(
+          Effect.gen(function* makeNamesakeBarred() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            const { pid, until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            process.kill(pid, "SIGSTOP");
+
+            yield* run('mkdir "$1/watched" && chmod 644 "$1"', folder);
+
+            process.kill(pid, "SIGCONT");
+
+            yield* until("watched");
+
+            yield* run('chmod 755 "$1" && touch "$1/watched/file"', folder);
+
+            return yield* until("watched/file");
+          })
+        );
+
+        expect(seen).toContain("watched/file");
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "reports an entry named like its folder that is made and removed before it looks at the event, and goes on, on a file system without birth times, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* shortLivedRootNamesake() {
+            const folder = yield* withoutBirthTimes;
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run('mkdir "$1/watched" && rmdir "$1/watched"', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* run('touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          })
+        );
+
+        expect(events).toContain("rename watched");
       }
     );
 
