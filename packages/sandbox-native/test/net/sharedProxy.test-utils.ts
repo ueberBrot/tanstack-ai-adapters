@@ -1,9 +1,11 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import * as Bytes from "effect/Bytes";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Pull from "effect/Pull";
 import * as Ref from "effect/Ref";
@@ -13,8 +15,13 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 
 import { parseHostPattern } from "../../src/net/policy.ts";
+import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { copyAll, untilClosed } from "../../src/net/stream.ts";
 import type { BytePull } from "../../src/net/stream.ts";
+
+export const proxyInScope = Layer.build(SharedProxy.layer).pipe(
+  Effect.map((services) => Context.get(services, SharedProxy))
+);
 
 export const policyOf = (...entries: string[]) => ({
   allow: entries.map((entry) => Result.getOrThrow(parseHostPattern(entry))),

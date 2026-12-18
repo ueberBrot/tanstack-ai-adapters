@@ -271,5 +271,8 @@ export class SharedProxy extends Context.Service<
     ) => Effect.Effect<Channel, SocketServer.SocketServerError, Scope.Scope>;
   }
 >()("@ueberbrot/tanstack-ai-sandbox-native/net/SharedProxy") {
-  static readonly layer = Layer.effect(SharedProxy, makeSharedProxy());
+  static readonly layerWith = (options: SharedProxyOptions) =>
+    Layer.effect(SharedProxy, makeSharedProxy(options));
+
+  static readonly layer = SharedProxy.layerWith({});
 }

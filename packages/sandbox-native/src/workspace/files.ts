@@ -151,7 +151,7 @@ const entriesOf = (base: string, host: string, output: Uint8Array) => {
   });
 };
 
-export const makeSandboxFs = (
+export const createSandboxFs = (
   { follow, followToEntry, toHost }: WorkspacePaths,
   file: FileCommands,
   fileTools: Platform["Service"]["fileTools"],

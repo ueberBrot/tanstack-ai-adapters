@@ -3,20 +3,21 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { Listeners, makeSharedProxy } from "../../src/net/sharedProxy.ts";
+import { Listeners } from "../../src/net/sharedProxy.ts";
 import type { Listener } from "../../src/net/sharedProxy.ts";
 import {
   connectRequest,
   echoServer,
   openClient,
   policyOf,
+  proxyInScope,
   requestStatus,
 } from "../net/sharedProxy.test-utils.ts";
 
 const tunnelThrough = (listener: Listener) =>
   Effect.gen(function* tunnelPing() {
     const echo = yield* echoServer;
-    const proxy = yield* makeSharedProxy();
+    const proxy = yield* proxyInScope;
     const channel = yield* proxy.attach(policyOf("127.0.0.1"), listener);
     const client = yield* openClient(channel.address);
 
@@ -34,7 +35,7 @@ const tunnelThrough = (listener: Listener) =>
 const program = Effect.gen(function* runInHost() {
   const fs = yield* FileSystem.FileSystem;
   const directory = yield* fs.makeTempDirectoryScoped();
-  const proxy = yield* makeSharedProxy();
+  const proxy = yield* proxyInScope;
   const channel = yield* proxy.attach(policyOf("localhost"), Listeners.Tcp());
 
   const socketPath = `${directory}/proxy.sock`;

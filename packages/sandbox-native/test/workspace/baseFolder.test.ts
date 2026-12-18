@@ -7,9 +7,8 @@ import * as Option from "effect/Option";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Result from "effect/Result";
 
-import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
-import { makeSandbox, Places } from "../../src/sandbox/sandbox.ts";
+import { openSandbox, Places } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../../src/workspace/baseInDir.ts";
 import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
@@ -223,23 +222,18 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
     const config = Result.getOrThrow(native.decodeOptions({}));
 
     const outcome = await run(
-      Effect.gen(function* makeInLinkedBase() {
-        const proxy = yield* SharedProxy;
-
-        return yield* makeSandbox(
-          config,
-          proxy,
-          Places.New({
-            access: {
-              adapter: Option.none(),
-              network: false,
-              workspaceRoot: "/workspace",
-              writeWorkspace: true,
-            },
-            base: () => Effect.succeed(linked),
-          })
-        );
-      }).pipe(Effect.as("made"), Effect.catchTag("BaseFolderMoved", refused))
+      openSandbox(
+        config,
+        Places.New({
+          access: {
+            adapter: Option.none(),
+            network: false,
+            workspaceRoot: "/workspace",
+            writeWorkspace: true,
+          },
+          base: () => Effect.succeed(linked),
+        })
+      ).pipe(Effect.as("made"), Effect.catchTag("BaseFolderMoved", refused))
     );
 
     const left = await onHost(

@@ -2,7 +2,7 @@ import type { SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Result from "effect/Result";
 
 import { bridgeMiddleware } from "./sandbox/bridges.ts";
-import { makeProvider } from "./sandbox/provider.ts";
+import { createProvider } from "./sandbox/provider.ts";
 import { unsupportedPlatform } from "./seatbelt/availability.ts";
 import { decodeOptions } from "./seatbelt/options.ts";
 import * as SeatbeltPlatform from "./seatbelt/platform.ts";
@@ -46,7 +46,7 @@ export const seatbeltSandbox: (
     throw unavailable;
   }
 
-  return makeProvider(SeatbeltPlatform.name, SeatbeltPlatform.layer, config);
+  return createProvider(SeatbeltPlatform.name, SeatbeltPlatform.layer, config);
 };
 
 /**

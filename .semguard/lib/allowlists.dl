@@ -33,7 +33,7 @@ starter("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
 
 % no-effect-run: the functions that run an effect.
 runner("packages/sandbox-native/src/sandbox/runtime.ts#runWith").
-runner("packages/sandbox-native/src/sandbox/handle.ts#makeHandle").
+runner("packages/sandbox-native/src/sandbox/handle.ts#createHandle").
 
 % no-module-loading: the functions that load a module Effect has no service for.
 loader("packages/sandbox-native/src/bubblewrap/platform.ts#isSingleExecutable").

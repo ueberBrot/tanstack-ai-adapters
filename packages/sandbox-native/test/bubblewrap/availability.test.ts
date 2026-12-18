@@ -16,7 +16,7 @@ import {
 import { decodeOptions } from "../../src/bubblewrap/options.ts";
 import * as BubblewrapPlatform from "../../src/bubblewrap/platform.ts";
 import { Platform } from "../../src/platform/platform.ts";
-import { makeProvider } from "../../src/sandbox/provider.ts";
+import { createProvider } from "../../src/sandbox/provider.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
 
 const realPlatform = process.platform;
@@ -99,7 +99,7 @@ describe("the host check of bubblewrapSandbox()", () => {
       )
     );
 
-    const provider = makeProvider(
+    const provider = createProvider(
       BubblewrapPlatform.name,
       BubblewrapPlatform.layer.pipe(Layer.provide(host)),
       Result.getOrThrow(decodeOptions({}))

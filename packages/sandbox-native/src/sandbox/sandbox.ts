@@ -14,7 +14,7 @@ import * as Scope from "effect/Scope";
 import type { Blocked } from "../net/blocked.ts";
 import { withModelHosts } from "../net/modelHosts.ts";
 import { relayPort } from "../net/reservedPorts.ts";
-import type { SharedProxy } from "../net/sharedProxy.ts";
+import { SharedProxy } from "../net/sharedProxy.ts";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
 import { Networks } from "../platform/network.ts";
 import { expandPaths, isRelativePattern } from "../platform/options.ts";
@@ -256,11 +256,11 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
   return { ...prepared, record, root };
 });
 
-export const makeSandbox = Effect.fnUntraced(function* createSandbox(
+export const openSandbox = Effect.fnUntraced(function* openSandbox(
   options: SandboxConfig,
-  proxy: SharedProxy["Service"],
   place: Place
 ) {
+  const proxy = yield* SharedProxy;
   const scope = yield* Scope.make("sequential");
 
   const bridgePorts = new Set<number>();
@@ -436,12 +436,11 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
   );
 });
 
-export type Sandbox = Effect.Success<ReturnType<typeof makeSandbox>>;
+export type Sandbox = Effect.Success<ReturnType<typeof openSandbox>>;
 
 export const resumeSandbox = Effect.fnUntraced(function* resume(
   options: SandboxConfig,
   base: BaseFolder,
-  proxy: SharedProxy["Service"],
   id: string
 ) {
   const record = yield* resumableRecord(yield* expandPaths(options), base, id);
@@ -451,11 +450,7 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
   }
 
   return Option.some(
-    yield* makeSandbox(
-      options,
-      proxy,
-      Places.Existing({ record: record.value })
-    )
+    yield* openSandbox(options, Places.Existing({ record: record.value }))
   );
 });
 

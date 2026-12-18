@@ -3,7 +3,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
 import { Platform } from "../../src/platform/platform.ts";
-import { makeProvider } from "../../src/sandbox/provider.ts";
+import { createProvider } from "../../src/sandbox/provider.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
 
 const tooLarge = "x".repeat(1_500_000);
@@ -30,7 +30,7 @@ const countingStarts = () => {
   ).pipe(Layer.provide(native.layer));
 
   return {
-    provider: makeProvider(
+    provider: createProvider(
       native.name,
       layer,
       Result.getOrThrow(native.decodeOptions({}))

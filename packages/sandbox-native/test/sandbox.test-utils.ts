@@ -27,10 +27,10 @@ import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 
-import { makeSharedProxy, SharedProxy } from "../src/net/sharedProxy.ts";
+import { SharedProxy } from "../src/net/sharedProxy.ts";
 import { discardAll, readHead, untilClosed } from "../src/net/stream.ts";
 import type { Platform } from "../src/platform/platform.ts";
-import { makeProvider } from "../src/sandbox/provider.ts";
+import { createProvider } from "../src/sandbox/provider.ts";
 import { linkLimit } from "../src/workspace/disk.ts";
 import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
@@ -174,18 +174,15 @@ export const sandboxResolving = (
   hosts: Readonly<Record<string, readonly string[]>>,
   options: NativeSandboxOptions
 ) =>
-  makeProvider(
+  createProvider(
     native.name,
     Layer.mergeAll(
       native.layer,
-      Layer.effect(
-        SharedProxy,
-        makeSharedProxy({
-          resolver: Effect.fromResult(Dns.makeStatic({ hosts })).pipe(
-            Effect.orDie
-          ),
-        })
-      )
+      SharedProxy.layerWith({
+        resolver: Effect.fromResult(Dns.makeStatic({ hosts })).pipe(
+          Effect.orDie
+        ),
+      })
     ),
     Result.getOrThrow(native.decodeOptions(options))
   );

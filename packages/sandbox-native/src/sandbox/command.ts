@@ -11,7 +11,7 @@ import type { Network } from "../platform/network.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
 import type { Launch, LaunchOf } from "../platform/platform.ts";
-import type { makeWorkspacePaths } from "../workspace/paths.ts";
+import type { WorkspacePaths } from "../workspace/files.ts";
 import { commandEnvironment } from "./environment.ts";
 
 const sigtermToSigkillGrace = "1 second";
@@ -30,7 +30,7 @@ export interface CommandRunner {
   readonly home: string;
   readonly host: Readonly<Record<string, string>>;
   readonly launchOf: LaunchOf<string>;
-  readonly paths: Effect.Success<ReturnType<typeof makeWorkspacePaths>>;
+  readonly paths: WorkspacePaths;
   readonly network: Network;
   readonly temp: string;
   readonly workspace: string;

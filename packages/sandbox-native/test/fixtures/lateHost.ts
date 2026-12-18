@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 
-import { Listeners, makeSharedProxy } from "../../src/net/sharedProxy.ts";
-import { policyOf } from "../net/sharedProxy.test-utils.ts";
+import { Listeners } from "../../src/net/sharedProxy.ts";
+import { policyOf, proxyInScope } from "../net/sharedProxy.test-utils.ts";
 
 const noTimeLeft: Clock.Clock = {
   currentTimeMillis: Effect.succeed(0),
@@ -21,7 +21,7 @@ const noTimeLeft: Clock.Clock = {
 const program = Effect.gen(function* attachLate() {
   const channel = yield* Config.Literals(["closed", "open"], "HOST_CHANNEL");
 
-  const proxy = yield* makeSharedProxy();
+  const proxy = yield* proxyInScope;
   const sandbox = yield* Scope.make();
 
   yield* proxy

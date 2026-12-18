@@ -21,7 +21,7 @@ import { runSpockTrace } from "vitest-spock/node";
 import { Platform } from "../../src/platform/platform.ts";
 import type { WatchHooks } from "../../src/platform/platform.ts";
 import { RulesRefused } from "../../src/platform/rules.ts";
-import { makeProvider } from "../../src/sandbox/provider.ts";
+import { createProvider } from "../../src/sandbox/provider.ts";
 import { makeWorkspacePaths } from "../../src/workspace/paths.ts";
 import { makeFolderWatch } from "../../src/workspace/watch.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
@@ -127,7 +127,7 @@ const watchUnderControl = Effect.fnUntraced(function* watchUntilEnd(
 });
 
 const controlledProvider = (watchers: Watchers) =>
-  makeProvider(
+  createProvider(
     native.name,
     Layer.effect(
       Platform,
