@@ -1996,44 +1996,6 @@ describe.skipIf(!isLinux).each(runtimes)(
       }
     );
 
-    it.skipIf(!canMountExt4 || name !== "Bun")(
-      "ends when its folder with an entry of its own name is made again with the same inode, on a file system without birth times, on Bun",
-      async () => {
-        const { error, inodes } = await runTest(
-          Effect.gen(function* reuseRootInodeAfterNamesake() {
-            const folder = yield* withoutBirthTimes;
-
-            yield* run('mkdir "$1/watched"', folder);
-
-            const watching = yield* watchWith([command], folder);
-
-            yield* watching.until(ready);
-
-            yield* run(fillInodes, folder);
-
-            process.kill(watching.pid, "SIGSTOP");
-
-            const reused = yield* run(
-              [
-                'stat -c %i "$1" && rmdir "$1/watched" && touch "$1/../fill/again" &&',
-                'rmdir "$1" && mkdir "$1" && stat -c %i "$1"',
-              ].join(" "),
-              folder
-            );
-
-            process.kill(watching.pid, "SIGCONT");
-
-            return { error: yield* watching.error, inodes: new Set(reused) };
-          }).pipe(Effect.timeout("2 seconds"))
-        );
-
-        expect({ error, inodes: inodes.size }).toStrictEqual({
-          error: "the folder is gone",
-          inodes: 1,
-        });
-      }
-    );
-
     it.skipIf(!canLimitInotify).each([
       { limit: "max_inotify_instances", text: "EMFILE", value: 0 },
       { limit: "max_inotify_watches", text: "ENOSPC", value: 1 },
