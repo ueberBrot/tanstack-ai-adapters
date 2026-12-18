@@ -2,7 +2,7 @@ import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
-import { describe, expect, it } from "@effect/vitest";
+import { afterAll, describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -25,6 +25,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import type * as SocketServer from "effect/socket/SocketServer";
+import { createCoverageTracker, createTrace } from "vitest-spock";
+import { runSpockTrace } from "vitest-spock/node";
 
 import { serveConnection } from "../../src/net/connection.ts";
 import { reservedPorts } from "../../src/net/reservedPorts.ts";
@@ -941,6 +943,203 @@ describe("the probe of a channel", () => {
     expect({ interrupted: result, warnings }).toStrictEqual({
       interrupted: true,
       warnings: "",
+    });
+  });
+});
+
+const repository = new URL("../../../..", import.meta.url).pathname;
+
+const probeCoverage = createCoverageTracker();
+
+type Server = SocketServer.SocketServer["Service"];
+
+const traceAttach = Effect.fnUntraced(function* traceAttach(
+  changeServer: (server: Server) => Server,
+  interruptOn: Option.Option<Deferred.Deferred<boolean>>
+) {
+  const seen = { interrupting: false, port: 0, runs: 0, warnings: 0 };
+
+  const observe = (status: string) => ({
+    status,
+    reserved: reservedPorts.has(seen.port),
+    warnings: seen.warnings,
+  });
+
+  const trace = createTrace(observe("Idle"));
+
+  const logger = Logger.make(({ logLevel }) => {
+    if (logLevel === "Warn") {
+      seen.warnings += 1;
+    }
+  });
+
+  const handle = Effect.serviceOption(NodeSocket.NetSocket).pipe(
+    Effect.flatMap((netSocket) =>
+      Effect.sync(() => {
+        trace.step("handle", [Option.isSome(netSocket)], observe("Probing"));
+      })
+    )
+  );
+
+  const traced = (server: Server) =>
+    ({
+      ...server,
+      run: <R, E, A>(
+        handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+      ) => {
+        seen.runs += 1;
+
+        const call = seen.runs;
+
+        if (call === 1) {
+          trace.step("probe", [], observe("Probing"));
+        }
+
+        if (call === 2 && !seen.interrupting) {
+          trace.step("serve", [], observe("Serving"));
+        }
+
+        return server.run((socket) =>
+          call === 1 ? Effect.andThen(handle, handler(socket)) : handler(socket)
+        );
+      },
+    }) satisfies Server;
+
+  const listen: Listen = () =>
+    onLoopback.pipe(
+      Effect.map((server) => {
+        const changed = traced(changeServer(server));
+
+        seen.port = portOf(changed.address);
+
+        trace.step("listen", [], observe("Listening"));
+
+        return changed;
+      })
+    );
+
+  const proxy = yield* makeSharedProxy({ listen });
+
+  const attach = proxy.attach(policyOf("127.0.0.1"), tcp);
+
+  yield* Option.match(interruptOn, {
+    onNone: () =>
+      attach.pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            trace.step("attached", [], observe("Served"));
+          })
+        ),
+        Effect.asVoid
+      ),
+    onSome: (probing) =>
+      Effect.forkChild(Effect.scoped(attach)).pipe(
+        Effect.tap(() => Deferred.await(probing)),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            seen.interrupting = true;
+          })
+        ),
+        Effect.tap(Fiber.interrupt),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            trace.step("interrupt", [], observe("Interrupted"));
+          })
+        ),
+        Effect.asVoid
+      ),
+  }).pipe(Effect.provide(Logger.layer([logger])));
+
+  return trace;
+});
+
+const checkAgainstProbeSpec = async (
+  trace: Effect.Success<ReturnType<typeof traceAttach>>
+) => {
+  const { outcome, ...report } = await runSpockTrace(
+    {
+      model: "attach",
+      ndjson: trace.toNdjson(),
+      spec: "spec/sandbox-native-proxy-probe.spock",
+    },
+    { rootDir: repository }
+  );
+
+  probeCoverage.record({ ...report, outcome }, trace.lines());
+
+  return outcome;
+};
+
+const probing = Deferred.makeUnsafe<boolean>();
+
+describe("the attach of a channel against spec/sandbox-native-proxy-probe.spock", () => {
+  afterAll(() => {
+    probeCoverage.assertCoverage({
+      requireActions: [
+        "listen",
+        "probe",
+        "handle",
+        "serve",
+        "attached",
+        "interrupt",
+      ],
+    });
+  });
+
+  it.each<{
+    readonly change: (server: Server, closed: number) => Server;
+    readonly interruptOn: Option.Option<Deferred.Deferred<boolean>>;
+    readonly name: string;
+  }>([
+    {
+      change: Fn.identity,
+      interruptOn: Option.none(),
+      name: "unrefs its server and serves it without a warning",
+    },
+    {
+      change: (server) => ({
+        ...server,
+        run: <R, E, A>(
+          handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+        ) => server.run((socket) => withoutNetSocket(handler(socket))),
+      }),
+      interruptOn: Option.none(),
+      name: "serves with a warning a server it cannot unref",
+    },
+    {
+      change: (server) => ({
+        ...server,
+        run: () => server.run(answerAndEnd),
+      }),
+      interruptOn: Option.none(),
+      name: "serves with a warning a server that ends the probe before a handler runs",
+    },
+    {
+      change: (server, closed) => ({
+        ...server,
+        address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", closed),
+      }),
+      interruptOn: Option.none(),
+      name: "serves with a warning a server its probe cannot connect to",
+    },
+    {
+      change: (server) =>
+        runFirst(
+          server,
+          Deferred.succeed(probing, true).pipe(Effect.andThen(Effect.never))
+        ),
+      interruptOn: Option.some(probing),
+      name: "warns of nothing when it is interrupted during the probe",
+    },
+  ])("$name", async ({ change, interruptOn }) => {
+    const closed = await run(closedPort);
+
+    const trace = await run(
+      traceAttach((server) => change(server, closed), interruptOn)
+    );
+
+    await expect(checkAgainstProbeSpec(trace)).resolves.toStrictEqual({
+      kind: "matches",
     });
   });
 });
