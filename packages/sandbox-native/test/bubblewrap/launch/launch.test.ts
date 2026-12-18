@@ -2,9 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { launch } from "../../src/bubblewrap/launch.ts";
-import { state } from "../native.test-utils.ts";
-import { onHost } from "../sandbox.test-utils.ts";
+import { launch } from "../../../src/bubblewrap/launch.ts";
+import { state } from "../../native.test-utils.ts";
+import { onHost } from "../../sandbox.test-utils.ts";
 import { withoutSockets } from "./sockets.test-utils.ts";
 
 const launchWith = (env: Readonly<Record<string, string>>) =>

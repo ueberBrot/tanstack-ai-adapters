@@ -8,9 +8,9 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { keptOpen, watcher } from "../../src/bubblewrap/watcher.ts";
-import { isLinux } from "../platform.test-utils.ts";
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { keptOpen, watcher } from "../../../src/bubblewrap/watcher.ts";
+import { isLinux } from "../../platform.test-utils.ts";
+import { hostWithCommands } from "../../sandbox.test-utils.ts";
 
 const decodeLine = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Array(Schema.String))

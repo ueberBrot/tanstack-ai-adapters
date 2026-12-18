@@ -7,11 +7,11 @@ import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { launch } from "../../src/bubblewrap/launch.ts";
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { launch } from "../../../src/bubblewrap/launch.ts";
+import { hostWithCommands } from "../../sandbox.test-utils.ts";
 import { withoutSockets } from "./sockets.test-utils.ts";
 
-const repository = new URL("../../../..", import.meta.url).pathname;
+const repository = new URL("../../../../..", import.meta.url).pathname;
 
 const coverage = createCoverageTracker();
 

@@ -10,7 +10,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { HostPattern } from "../../src/net/policy.ts";
+import type { HostPattern } from "../../src/net/policy/policy.ts";
 import { expandPaths } from "../../src/platform/options.ts";
 import { isLinux, native, nativeSandbox } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";

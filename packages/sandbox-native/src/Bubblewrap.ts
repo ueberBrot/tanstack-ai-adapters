@@ -10,7 +10,7 @@ import { createProvider } from "./sandbox/provider.ts";
 
 export type { BlockedRequest } from "./net/BlockedRequest.ts";
 
-export { hosts } from "./net/Hosts.ts";
+export { hosts } from "./net/policy/Hosts.ts";
 
 export { NativeSandboxUnavailableError } from "./platform/UnavailableError.ts";
 

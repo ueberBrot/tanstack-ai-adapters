@@ -5,13 +5,17 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { advanceBody, Framings, startBody } from "../../src/net/body.ts";
+import {
+  advanceBody,
+  Framings,
+  startBody,
+} from "../../../src/net/http/body.ts";
 import type {
   BodyFraming,
   BodyProgress,
   BodyState,
-} from "../../src/net/body.ts";
-import type { Refusal } from "../../src/net/refusal.ts";
+} from "../../../src/net/http/body.ts";
+import type { Refusal } from "../../../src/net/http/refusal.ts";
 import { advanceReference, startReference } from "./body.test-utils.ts";
 
 const ChunkSize = Schema.Int.check(

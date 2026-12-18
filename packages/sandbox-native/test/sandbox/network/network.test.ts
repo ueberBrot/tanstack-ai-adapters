@@ -6,11 +6,15 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
-import type { BlockedRequest } from "../../src/net/BlockedRequest.ts";
-import { hosts } from "../../src/net/Hosts.ts";
-import { quote } from "../native.test-utils.ts";
-import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
-import type { NativeSandboxOptions } from "../platform.test-utils.ts";
+import type { BlockedRequest } from "../../../src/net/BlockedRequest.ts";
+import { hosts } from "../../../src/net/policy/Hosts.ts";
+import { quote } from "../../native.test-utils.ts";
+import {
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../../platform.test-utils.ts";
+import type { NativeSandboxOptions } from "../../platform.test-utils.ts";
 import {
   hostWithCommands,
   plainHttpUrl,
@@ -18,7 +22,7 @@ import {
   sandboxResolving,
   startUpstream,
   untilTestEnds,
-} from "../sandbox.test-utils.ts";
+} from "../../sandbox.test-utils.ts";
 
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
 

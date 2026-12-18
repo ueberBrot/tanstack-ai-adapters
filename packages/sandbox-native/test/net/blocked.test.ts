@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import { addBlocked, Blocked } from "../../src/net/blocked.ts";
-import type { Policy } from "../../src/net/policy.ts";
+import type { Policy } from "../../src/net/policy/policy.ts";
 import { Listeners } from "../../src/net/sharedProxy.ts";
 import type { Listener } from "../../src/net/sharedProxy.ts";
 import {

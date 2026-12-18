@@ -1,7 +1,7 @@
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
 
-import { Adapter } from "../net/modelHosts.ts";
+import { Adapter } from "../net/policy/modelHosts.ts";
 
 export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
   readonly provider: string;

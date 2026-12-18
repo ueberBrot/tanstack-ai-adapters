@@ -3,9 +3,9 @@ import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Result from "effect/Result";
 
+import { parseHostPort } from "../host.ts";
 import { Framings } from "./body.ts";
 import type { BodyFraming } from "./body.ts";
-import { parseHostPort } from "./host.ts";
 import { Refusal } from "./refusal.ts";
 
 type Headers = readonly (readonly [name: string, value: string])[];

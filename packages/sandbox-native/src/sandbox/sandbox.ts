@@ -12,7 +12,7 @@ import * as Record from "effect/Record";
 import * as Scope from "effect/Scope";
 
 import type { Blocked } from "../net/blocked.ts";
-import { withModelHosts } from "../net/modelHosts.ts";
+import { withModelHosts } from "../net/policy/modelHosts.ts";
 import { relayPort } from "../net/reservedPorts.ts";
 import { SharedProxy } from "../net/sharedProxy.ts";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";

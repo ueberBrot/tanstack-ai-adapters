@@ -3,9 +3,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { isLinux } from "../platform.test-utils.ts";
-import { runtimes } from "../runtimes.test-utils.ts";
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { isLinux } from "../../platform.test-utils.ts";
+import { runtimes } from "../../runtimes.test-utils.ts";
+import { hostWithCommands } from "../../sandbox.test-utils.ts";
 import {
   canLimitInotify,
   canMountExt4,
