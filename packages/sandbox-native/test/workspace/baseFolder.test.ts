@@ -17,57 +17,62 @@ import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 const refused = () => Effect.succeed("refused");
 
 describe("the baseDir without the option", () => {
-  it("is the system temp folder that the first of TMPDIR, TMP and TEMP that is set and not empty names, or /tmp, and never a link in a folder that commands could write or a folder other than the first", async () => {
-    const { bases, root, temp } = await Effect.runPromise(
-      Effect.gen(function* baseFromEnvironment() {
-        const fs = yield* FileSystem.FileSystem;
+  it.live(
+    "is the system temp folder that the first of TMPDIR, TMP and TEMP that is set and not empty names, or /tmp, and never a link in a folder that commands could write or a folder other than the first",
+    Effect.fnUntraced(function* isTheSystemTemp() {
+      const { bases, root, temp } = yield* Effect.gen(
+        function* baseFromEnvironment() {
+          const fs = yield* FileSystem.FileSystem;
 
-        const made = yield* fs.realPath(
-          yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-temp-" })
-        );
-
-        yield* fs.symlink(made, `${made}/link`);
-
-        const baseWith = (env: Readonly<Record<string, string>>) =>
-          pinnedBaseFolder(Result.getOrThrow(native.decodeOptions({})))().pipe(
-            Effect.catchTag("BaseFolderMoved", refused),
-            Effect.provideService(
-              ConfigProvider.ConfigProvider,
-              ConfigProvider.fromEnv({ env: { HOME: made, ...env } })
-            )
+          const made = yield* fs.realPath(
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-temp-" })
           );
 
-        const pinned = pinnedBaseFolder(
-          Result.getOrThrow(native.decodeOptions({ baseDir: `${made}/up/4` }))
-        )().pipe(Effect.catchTag("BaseFolderMoved", refused));
+          yield* fs.symlink(made, `${made}/link`);
 
-        const leadTo = (folder: string) =>
-          fs
-            .remove(`${made}/up`, { force: true })
-            .pipe(Effect.andThen(fs.symlink(folder, `${made}/up`)));
+          const baseWith = (env: Readonly<Record<string, string>>) =>
+            pinnedBaseFolder(
+              Result.getOrThrow(native.decodeOptions({}))
+            )().pipe(
+              Effect.catchTag("BaseFolderMoved", refused),
+              Effect.provideService(
+                ConfigProvider.ConfigProvider,
+                ConfigProvider.fromEnv({ env: { HOME: made, ...env } })
+              )
+            );
 
-        yield* fs.makeDirectory(`${made}/other`);
+          const pinned = pinnedBaseFolder(
+            Result.getOrThrow(native.decodeOptions({ baseDir: `${made}/up/4` }))
+          )().pipe(Effect.catchTag("BaseFolderMoved", refused));
 
-        return {
-          bases: yield* Effect.all([
-            baseWith({
-              TEMP: `${made}/3`,
-              TMP: `${made}/2`,
-              TMPDIR: `${made}/1/`,
-            }),
-            baseWith({ TEMP: `${made}/3`, TMP: `${made}/2` }),
-            baseWith({ TEMP: `${made}/3` }),
-            baseWith({}),
-            baseWith({ TEMP: `${made}/3`, TMP: "", TMPDIR: "" }),
-            baseWith({ TEMP: "", TMP: "", TMPDIR: "" }),
-            baseWith({ TMPDIR: `${made}/link/` }),
-            leadTo(made).pipe(Effect.andThen(pinned)),
-            leadTo(`${made}/other`).pipe(Effect.andThen(pinned)),
-          ]),
-          root: made,
-          temp: yield* fs.realPath("/tmp"),
-        };
-      }).pipe(
+          const leadTo = (folder: string) =>
+            fs
+              .remove(`${made}/up`, { force: true })
+              .pipe(Effect.andThen(fs.symlink(folder, `${made}/up`)));
+
+          yield* fs.makeDirectory(`${made}/other`);
+
+          return {
+            bases: yield* Effect.all([
+              baseWith({
+                TEMP: `${made}/3`,
+                TMP: `${made}/2`,
+                TMPDIR: `${made}/1/`,
+              }),
+              baseWith({ TEMP: `${made}/3`, TMP: `${made}/2` }),
+              baseWith({ TEMP: `${made}/3` }),
+              baseWith({}),
+              baseWith({ TEMP: `${made}/3`, TMP: "", TMPDIR: "" }),
+              baseWith({ TEMP: "", TMP: "", TMPDIR: "" }),
+              baseWith({ TMPDIR: `${made}/link/` }),
+              leadTo(made).pipe(Effect.andThen(pinned)),
+              leadTo(`${made}/other`).pipe(Effect.andThen(pinned)),
+            ]),
+            root: made,
+            temp: yield* fs.realPath("/tmp"),
+          };
+        }
+      ).pipe(
         Effect.scoped,
         Effect.provide(
           native.layer.pipe(
@@ -75,27 +80,28 @@ describe("the baseDir without the option", () => {
             Layer.provideMerge(hostWithCommands)
           )
         )
-      )
-    );
+      );
 
-    expect(bases).toStrictEqual([
-      `${root}/1`,
-      `${root}/2`,
-      `${root}/3`,
-      temp,
-      `${root}/3`,
-      temp,
-      "refused",
-      `${root}/4`,
-      "refused",
-    ]);
-  });
+      expect(bases).toStrictEqual([
+        `${root}/1`,
+        `${root}/2`,
+        `${root}/3`,
+        temp,
+        `${root}/3`,
+        temp,
+        "refused",
+        `${root}/4`,
+        "refused",
+      ]);
+    })
+  );
 });
 
 describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
-  it("refuses the system temp folder when TMPDIR leads through dir and out of it again, and destroy() would remove that way", async () => {
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* tempThroughDir() {
+  it.live(
+    "refuses the system temp folder when TMPDIR leads through dir and out of it again, and destroy() would remove that way",
+    Effect.fnUntraced(function* refusesTheSystemTemp() {
+      const outcome = yield* Effect.gen(function* tempThroughDir() {
         const fs = yield* FileSystem.FileSystem;
 
         const root = yield* fs.realPath(
@@ -130,16 +136,16 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
             Layer.provideMerge(hostWithCommands)
           )
         )
-      )
-    );
+      );
 
-    expect(outcome).toBe("refused");
-  });
+      expect(outcome).toBe("refused");
+    })
+  );
 
-  it.each(["", "/", "//", "/."])(
+  it.live.each(["", "/", "//", "/."])(
     "refuses a baseDir that is a link in a folder that commands could write, also with %j after it",
-    async (after) => {
-      const root = await onHost(
+    Effect.fnUntraced(function* refusesABasedirThat(after) {
+      const root = yield* onHost(
         Effect.gen(function* linkedBase() {
           const fs = yield* FileSystem.FileSystem;
 
@@ -155,21 +161,23 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
         })
       );
 
-      await expect(
-        nativeSandbox({ baseDir: `${root}/base${after}` }).create({})
-      ).rejects.toThrow(/is a link in a folder that commands could write/u);
-    }
+      yield* Effect.promise(async () => {
+        await expect(
+          nativeSandbox({ baseDir: `${root}/base${after}` }).create({})
+        ).rejects.toThrow(/is a link in a folder that commands could write/u);
+      });
+    })
   );
 
-  it.each([
+  it.live.each([
     { base: "dir/out/boxes", dir: "dir" },
     { base: "dir/out/boxes", dir: "real" },
     { base: "hop/boxes", dir: "dir" },
     { base: "hop/boxes", dir: "real" },
   ])(
     "refuses the baseDir $base, which leads through dir and out of it again, when destroy() would remove that way (dir is $dir)",
-    async ({ base, dir }) => {
-      const root = await onHost(
+    Effect.fnUntraced(function* refusesTheBasedirWhich({ base, dir }) {
+      const root = yield* onHost(
         Effect.gen(function* baseThroughDir() {
           const fs = yield* FileSystem.FileSystem;
 
@@ -191,60 +199,71 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
         })
       );
 
-      await expect(
-        nativeSandbox({
-          baseDir: `${root}/${base}`,
-          dir: `${root}/${dir}`,
-          removeOnDestroy: true,
-        }).create({})
-      ).rejects.toThrow("choose a baseDir outside dir");
-    }
+      yield* Effect.promise(async () => {
+        await expect(
+          nativeSandbox({
+            baseDir: `${root}/${base}`,
+            dir: `${root}/${dir}`,
+            removeOnDestroy: true,
+          }).create({})
+        ).rejects.toThrow("choose a baseDir outside dir");
+      });
+    })
   );
 
-  it("refuses a sandbox folder that a link swapped in after the check led out of baseDir, and removes that folder", async () => {
-    const { linked, target } = await onHost(
-      Effect.gen(function* linkAfterCheck() {
-        const fs = yield* FileSystem.FileSystem;
+  it.live(
+    "refuses a sandbox folder that a link swapped in after the check led out of baseDir, and removes that folder",
+    Effect.fnUntraced(function* refusesASandboxFolder() {
+      const { linked, target } = yield* onHost(
+        Effect.gen(function* linkAfterCheck() {
+          const fs = yield* FileSystem.FileSystem;
 
-        const root = yield* fs.realPath(
-          yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
-        );
+          const root = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
 
-        yield* fs.makeDirectory(`${root}/target`);
+          yield* fs.makeDirectory(`${root}/target`);
 
-        yield* fs.symlink(`${root}/target`, `${root}/base`);
+          yield* fs.symlink(`${root}/target`, `${root}/base`);
 
-        return { linked: `${root}/base`, target: `${root}/target` };
-      })
-    );
+          return { linked: `${root}/base`, target: `${root}/target` };
+        })
+      );
 
-    const { run } = startRuntime(native.layer);
-    const config = Result.getOrThrow(native.decodeOptions({}));
+      const { run } = startRuntime(native.layer);
+      const config = Result.getOrThrow(native.decodeOptions({}));
 
-    const outcome = await run(
-      createSandbox(
-        config,
-        {
-          adapter: Option.none(),
-          network: false,
-          workspaceRoot: "/workspace",
-          writeWorkspace: true,
-        },
-        () => Effect.succeed(linked)
-      ).pipe(Effect.as("made"), Effect.catchTag("BaseFolderMoved", refused))
-    );
+      const outcome = yield* Effect.promise(
+        async () =>
+          await run(
+            createSandbox(
+              config,
+              {
+                adapter: Option.none(),
+                network: false,
+                workspaceRoot: "/workspace",
+                writeWorkspace: true,
+              },
+              () => Effect.succeed(linked)
+            ).pipe(
+              Effect.as("made"),
+              Effect.catchTag("BaseFolderMoved", refused)
+            )
+          )
+      );
 
-    const left = await onHost(
-      Effect.gen(function* listTarget() {
-        const fs = yield* FileSystem.FileSystem;
+      const left = yield* onHost(
+        Effect.gen(function* listTarget() {
+          const fs = yield* FileSystem.FileSystem;
 
-        return yield* fs.readDirectory(target);
-      })
-    );
+          return yield* fs.readDirectory(target);
+        })
+      );
 
-    expect({ left, outcome }).toStrictEqual({
-      left: [],
-      outcome: "refused",
-    });
-  });
+      expect({ left, outcome }).toStrictEqual({
+        left: [],
+        outcome: "refused",
+      });
+    })
+  );
 });

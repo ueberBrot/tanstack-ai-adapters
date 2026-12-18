@@ -8,20 +8,18 @@ import type { BubblewrapSandboxOptions } from "../../src/Bubblewrap.ts";
 import {
   hostWithCommands,
   processId,
-  untilTestEnds,
+  withHostFileSystem,
 } from "../sandbox.test-utils.ts";
 
-export const sh = async (script: string, args: readonly string[] = []) =>
-  await Effect.runPromise(
-    ChildProcessSpawner.ChildProcessSpawner.pipe(
-      Effect.flatMap((spawner) =>
-        spawner.string(
-          ChildProcess.make("/bin/sh", ["-c", script, "sh", ...args]),
-          { includeStderr: true }
-        )
-      ),
-      Effect.provide(hostWithCommands)
-    )
+export const sh = (script: string, args: readonly string[] = []) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.string(
+        ChildProcess.make("/bin/sh", ["-c", script, "sh", ...args]),
+        { includeStderr: true }
+      )
+    ),
+    Effect.provide(hostWithCommands)
   );
 
 export const makeVisibleFolder = FileSystem.FileSystem.pipe(
@@ -33,32 +31,25 @@ export const makeVisibleFolder = FileSystem.FileSystem.pipe(
   )
 );
 
-export const visibleFolder = async () =>
-  await untilTestEnds(
-    makeVisibleFolder.pipe(
-      Effect.tap((folder) =>
-        Effect.addFinalizer(() =>
-          Effect.promise(
-            async () =>
-              await sh(
-                'sudo -n chown -hR "$(id -u)" "$1"; chmod -R u+rwX "$1"',
-                [folder]
-              )
-          )
-        )
+export const visibleFolder = withHostFileSystem(
+  makeVisibleFolder.pipe(
+    Effect.tap((folder) =>
+      Effect.addFinalizer(() =>
+        sh('sudo -n chown -hR "$(id -u)" "$1"; chmod -R u+rwX "$1"', [
+          folder,
+        ]).pipe(Effect.orDie)
       )
     )
-  );
+  )
+);
 
-export const sandboxOf = async (options: BubblewrapSandboxOptions = {}) =>
-  await untilTestEnds(
-    Effect.acquireRelease(
-      Effect.promise(async () => await bubblewrapSandbox(options).create({})),
-      (box) =>
-        Effect.promise(async () => {
-          await box.destroy();
-        })
-    )
+export const sandboxOf = (options: BubblewrapSandboxOptions = {}) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => await bubblewrapSandbox(options).create({})),
+    (box) =>
+      Effect.promise(async () => {
+        await box.destroy();
+      })
   );
 
 const listener = `
@@ -77,24 +68,16 @@ const client =
 export const connectTo = (sockets: readonly string[]) =>
   `perl -e '${client}' ${sockets.join(" ")}`;
 
-export const listenOn = async (
+export const listenOn = Effect.fnUntraced(function* listenOn(
   sockets: readonly string[],
   { as = "", from = "/" } = {}
-) => {
-  await untilTestEnds(
-    Effect.acquireRelease(
-      Effect.promise(async () =>
-        processId(
-          await sh(
-            `cd "$1" && ${as} perl -e '${listener}' ${sockets.join(" ")}`,
-            [from]
-          )
-        )
-      ),
-      (pid) => Effect.promise(async () => await sh(`sudo -n kill ${pid}`))
-    )
+) {
+  yield* Effect.acquireRelease(
+    sh(`cd "$1" && ${as} perl -e '${listener}' ${sockets.join(" ")}`, [
+      from,
+    ]).pipe(Effect.map(processId), Effect.orDie),
+    (pid) => sh(`sudo -n kill ${pid}`).pipe(Effect.orDie)
   );
 
-  return async () =>
-    await sh(`cd "$1" && sudo -n ${connectTo(sockets)}`, [from]);
-};
+  return sh(`cd "$1" && sudo -n ${connectTo(sockets)}`, [from]);
+});

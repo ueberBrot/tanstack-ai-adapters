@@ -29,12 +29,11 @@ import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
   hostWithCommands,
-  inSequence,
   onHost,
   recordOf,
 } from "../sandbox.test-utils.ts";
 
-const repository = await onHost(
+const repository = onHost(
   Effect.gen(function* repositoryRoot() {
     const path = yield* Path.Path;
 
@@ -123,36 +122,41 @@ const recOfRecord = ({ mount, removeOnDestroy }: Recorded) => ({
   remove: removeOnDestroy,
 });
 
-const exists = async (path: string) =>
-  await onHost(
+const exists = Effect.fnUntraced(function* exists(path: string) {
+  return yield* onHost(
     Effect.gen(function* existsOnHost() {
       const fs = yield* FileSystem.FileSystem;
 
       return yield* fs.exists(path);
     })
   );
+});
 
-const identityOf = async (path: string) =>
-  Option.getOrUndefined(await onHost(folderIdentity(path)));
+const identityOf = Effect.fnUntraced(function* identityOf(path: string) {
+  return Option.getOrUndefined(yield* onHost(folderIdentity(path)));
+});
 
-const deviceAndInode = async (path: string) => {
-  const { device, inode } = (await identityOf(path)) ?? {};
+const deviceAndInode = Effect.fnUntraced(function* deviceAndInode(
+  path: string
+) {
+  const { device, inode } = (yield* identityOf(path)) ?? {};
 
   return [device, inode].join(":");
-};
+});
 
-const recordedAt = async (id: string) =>
-  await recordOf(id)
-    .then((text) =>
-      Option.some(Schema.decodeUnknownSync(RecordOnDisk)(text.trim()))
-    )
-    .catch(() => Option.none<Recorded>());
+const recordedAt = (id: string) =>
+  recordOf(id).pipe(
+    Effect.map((text) => Schema.decodeUnknownOption(RecordOnDisk)(text.trim())),
+    Effect.orElseSucceed(() => Option.none<Recorded>())
+  );
 
 const recordFileOf = (id: string) =>
   `${state}/${id.slice(id.lastIndexOf("/") + 1)}.json`;
 
-const rootsRecordedIn = async (base: string) =>
-  await onHost(
+const rootsRecordedIn = Effect.fnUntraced(function* rootsRecordedIn(
+  base: string
+) {
+  return yield* onHost(
     Effect.gen(function* listRecords() {
       const fs = yield* FileSystem.FileSystem;
       const names = yield* fs.readDirectory(state);
@@ -175,6 +179,7 @@ const rootsRecordedIn = async (base: string) =>
         .filter((recorded) => recorded.startsWith(`${base}/`));
     })
   );
+});
 
 const signalFor = (abort: typeof Abort.Type) => {
   if (abort === "before") {
@@ -186,6 +191,20 @@ const signalFor = (abort: typeof Abort.Type) => {
 
 const withSignal = <A extends object>(input: A, signal?: AbortSignal) =>
   signal === undefined ? input : { ...input, signal };
+
+const allRefuse = async (
+  providers: readonly ReturnType<typeof nativeSandbox>[],
+  message: string
+) => {
+  await Promise.all(
+    providers.map(async (provider) => {
+      await expect(provider.create({})).rejects.toThrow(message);
+    })
+  );
+};
+
+const destroyQuietly = (handle: SandboxHandle) =>
+  Effect.promise(async () => await settle(handle.destroy()));
 
 const rejects = async (call: Promise<unknown>) =>
   await call.then(() => false).catch(() => true);
@@ -206,14 +225,19 @@ const isLive = async (handle: SandboxHandle) =>
 
 const coverage = createCoverageTracker();
 
-const traceOutcome = async (trace: Trace) => {
-  const report = await runSpockTrace(
-    {
-      model: "folders",
-      ndjson: trace.toNdjson(),
-      spec: "spec/sandbox_native/folders.spock",
-    },
-    { rootDir: repository }
+const traceOutcome = Effect.fnUntraced(function* traceOutcome(trace: Trace) {
+  const rootDir = yield* repository;
+
+  const report = yield* Effect.promise(
+    async () =>
+      await runSpockTrace(
+        {
+          model: "folders",
+          ndjson: trace.toNdjson(),
+          spec: "spec/sandbox_native/folders.spock",
+        },
+        { rootDir }
+      )
   );
 
   if (report.outcome.kind === "matches") {
@@ -221,43 +245,47 @@ const traceOutcome = async (trace: Trace) => {
   }
 
   return report.outcome;
-};
+});
 
-const onWorld = async (script: string, args: readonly string[]) =>
-  await Effect.runPromise(
-    Effect.gen(function* runScript() {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+const onWorld = Effect.fnUntraced(function* onWorld(
+  script: string,
+  args: readonly string[]
+) {
+  return yield* Effect.gen(function* runScript() {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-      return yield* spawner.exitCode(
-        ChildProcess.make("/bin/sh", ["-c", script, "sh", ...args])
-      );
-    }).pipe(Effect.provide(hostWithCommands))
+    return yield* spawner.exitCode(
+      ChildProcess.make("/bin/sh", ["-c", script, "sh", ...args])
+    );
+  }).pipe(Effect.provide(hostWithCommands));
+});
+
+const removeWorld = (root: string) =>
+  onWorld(`${native.unlock('"$1"')}; chmod -R u+rwx "$1"; rm -rf "$1"`, [
+    root,
+  ]).pipe(Effect.orDie);
+
+const makeWorld = Effect.fnUntraced(function* makeWorld() {
+  const root = yield* Effect.acquireRelease(
+    onHost(
+      Effect.gen(function* makeFolders() {
+        const fs = yield* FileSystem.FileSystem;
+
+        return yield* fs.realPath(
+          yield* fs.makeTempDirectory({ prefix: "seatbelt-folders-" })
+        );
+      })
+    ),
+    removeWorld
   );
 
-const makeWorld = async () => {
-  const root = await onHost(
-    Effect.gen(function* makeFolders() {
-      const fs = yield* FileSystem.FileSystem;
-
-      return yield* fs.realPath(
-        yield* fs.makeTempDirectory({ prefix: "seatbelt-folders-" })
-      );
-    })
-  );
-
-  await onWorld(
+  yield* onWorld(
     'mkdir "$1/d1" "$1/boxes" && echo files > "$1/d1/keep" && : > "$1/not-a-folder" && echo mine > "$1/linked" && chmod 444 "$1/linked"',
     [root]
   );
 
   return root;
-};
-
-const removeWorld = async (root: string) => {
-  await onWorld(`${native.unlock('"$1"')}; chmod -R u+rwx "$1"; rm -rf "$1"`, [
-    root,
-  ]);
-};
+});
 
 const optionsIn = (root: string, mount: MountName) => {
   const options: NativeSandboxOptions = {
@@ -323,100 +351,104 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
   const records = new Map<Box, Recorded>();
 
-  const recordOfBox = async (b: Box) => {
+  const recordOfBox = Effect.fnUntraced(function* recordOfBox(b: Box) {
     const known = records.get(b);
 
     if (known !== undefined) {
       return Option.some(known);
     }
 
-    const read = await recordedAt(ids.get(b) ?? "");
+    const read = yield* recordedAt(ids.get(b) ?? "");
 
     if (Option.isSome(read)) {
       records.set(b, read.value);
     }
 
     return read;
-  };
+  });
 
-  const ownRecord = async (b: Box) => {
-    const folder = await identityOf(ids.get(b) ?? "");
+  const ownRecord = Effect.fnUntraced(function* ownRecord(b: Box) {
+    const folder = yield* identityOf(ids.get(b) ?? "");
 
     if (folder === undefined) {
       return Option.none<Recorded>();
     }
 
-    const record = await recordOfBox(b);
+    const record = yield* recordOfBox(b);
 
     return record.pipe(
       Option.filter(({ rootFolder }) => Equal.equals(rootFolder, folder))
     );
-  };
+  });
 
-  const recorded = async (b: Box) => Option.isSome(await ownRecord(b));
+  const recorded = Effect.fnUntraced(function* recorded(b: Box) {
+    return Option.isSome(yield* ownRecord(b));
+  });
 
-  const folderOf = async (b: Box) => {
-    const folder = await identityOf(ids.get(b) ?? "");
+  const folderOf = Effect.fnUntraced(function* folderOf(b: Box) {
+    const folder = yield* identityOf(ids.get(b) ?? "");
 
     if (folder === undefined) {
       return "Gone";
     }
 
-    return Option.match(await recordOfBox(b), {
+    return Option.match(yield* recordOfBox(b), {
       onNone: () => "Bare",
       onSome: (record) =>
         Equal.equals(record.rootFolder, folder)
           ? { Recorded: recOfRecord(record) }
           : "Gone",
     });
-  };
+  });
 
-  const isClone = async (b: Box) =>
-    Option.match(await recordOfBox(b), {
+  const isClone = Effect.fnUntraced(function* isClone(b: Box) {
+    return Option.match(yield* recordOfBox(b), {
       onNone: () => !mounts[creators.get(b) ?? "p1"].startsWith("dir"),
       onSome: (record) => record.mount === "Clone",
     });
+  });
 
-  const workspaceOf = async (b: Box) => {
-    if (!(await isClone(b))) {
+  const workspaceOf = Effect.fnUntraced(function* workspaceOf(b: Box) {
+    if (!(yield* isClone(b))) {
       return "NoFiles";
     }
 
-    const there = await exists(`${ids.get(b) ?? ""}/workspace`);
+    const there = yield* exists(`${ids.get(b) ?? ""}/workspace`);
 
     if (moved.has(b)) {
       return there ? "Recreated" : "Moved";
     }
 
     return there ? "Files" : "NoFiles";
-  };
+  });
 
-  const dirOf = async () => {
-    if (await exists(`${root}/d1/keep`)) {
+  const dirOf = Effect.fnUntraced(function* dirOf() {
+    if (yield* exists(`${root}/d1/keep`)) {
       return "Kept";
     }
 
-    if (await exists(`${root}/d1/other`)) {
+    if (yield* exists(`${root}/d1/other`)) {
       return "Replaced";
     }
 
-    return (await exists(`${root}/d1`)) ? "Empty" : "Removed";
-  };
+    return (yield* exists(`${root}/d1`)) ? "Empty" : "Removed";
+  });
 
-  const linkedMode = async () =>
-    await onHost(
+  const linkedMode = Effect.fnUntraced(function* linkedMode() {
+    return yield* onHost(
       Effect.gen(function* modeOf() {
         const fs = yield* FileSystem.FileSystem;
 
         return (yield* fs.stat(`${root}/linked`)).mode % 0o1000;
       })
     );
+  });
 
-  const strays = async () => {
+  const strays = Effect.fnUntraced(function* strays() {
     const base = `${root}/boxes`;
     const known = new Set(ids.values());
 
-    const folders = await onHost(
+    const folders = yield* onHost(
       Effect.gen(function* listBase() {
         const fs = yield* FileSystem.FileSystem;
 
@@ -428,57 +460,61 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       })
     );
 
-    const recordedRoots = isLinux ? await rootsRecordedIn(base) : [];
+    const recordedRoots = isLinux ? yield* rootsRecordedIn(base) : [];
 
     return Arr.dedupe([...folders, ...recordedRoots]).filter(
       (path) => !known.has(path)
     );
-  };
+  });
 
-  const hasRecordFile = async (b: Box) => {
+  const hasRecordFile = Effect.fnUntraced(function* hasRecordFile(b: Box) {
     const id = ids.get(b) ?? "";
 
     return (
       isLinux &&
-      ((await recorded(b))
-        ? Option.isSome(await recordedAt(id))
-        : await exists(recordFileOf(id)))
+      ((yield* recorded(b))
+        ? Option.isSome(yield* recordedAt(id))
+        : yield* exists(recordFileOf(id)))
     );
-  };
+  });
 
-  const saw = async () => {
+  const saw = Effect.fnUntraced(function* saw() {
     const seen = new Map<string, unknown>([
-      ["dirs[d1]", await dirOf()],
-      ["mode_changed", (await linkedMode()) !== 0o444],
+      ["dirs[d1]", yield* dirOf()],
+      ["mode_changed", (yield* linkedMode()) !== 0o444],
     ]);
 
-    await Promise.all(
-      boxes.map(async (b) => {
-        const used = creators.has(b);
+    yield* Effect.forEach(
+      boxes,
+      (b) =>
+        Effect.gen(function* each() {
+          const used = creators.has(b);
 
-        seen.set(`folder[${b}]`, used ? await folderOf(b) : "Unused");
+          seen.set(`folder[${b}]`, used ? yield* folderOf(b) : "Unused");
 
-        seen.set(`workspace[${b}]`, used ? await workspaceOf(b) : "NoFiles");
+          seen.set(`workspace[${b}]`, used ? yield* workspaceOf(b) : "NoFiles");
 
-        if (isLinux) {
-          seen.set(`record_file[${b}]`, used && (await hasRecordFile(b)));
-        }
-      })
+          if (isLinux) {
+            seen.set(`record_file[${b}]`, used && (yield* hasRecordFile(b)));
+          }
+        }),
+      { concurrency: "unbounded" }
     );
 
     trace.saw(Record.fromEntries(seen));
-  };
+  });
 
-  const intact = async (b: Box, record: Recorded) =>
-    record.mount === "Clone"
-      ? (await workspaceOf(b)) === "Files"
+  const intact = Effect.fnUntraced(function* intact(b: Box, record: Recorded) {
+    return record.mount === "Clone"
+      ? (yield* workspaceOf(b)) === "Files"
       : Equal.equals(
-          await identityOf(record.workspace),
+          yield* identityOf(record.workspace),
           record.workspaceFolder
         );
+  });
 
-  const opens = async (p: Prov, b: Box) => {
-    const record = await ownRecord(b);
+  const opens = Effect.fnUntraced(function* opens(p: Prov, b: Box) {
+    const record = yield* ownRecord(b);
 
     if (Option.isNone(record)) {
       return false;
@@ -488,8 +524,8 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
       JSON.stringify(recOfRecord(record.value)) ===
       JSON.stringify(recOf(mounts[p]));
 
-    return agrees && (await intact(b, record.value));
-  };
+    return agrees && (yield* intact(b, record.value));
+  });
 
   const resumed = (p: Prov, b: Box, handle: SandboxHandle | null) => {
     if (handle === null) {
@@ -509,15 +545,15 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     trace.step("finish_resume", [p, b]);
   };
 
-  const failCreate = async (p: Prov, b: Box) => {
+  const failCreate = Effect.fnUntraced(function* failCreate(p: Prov, b: Box) {
     trace.step("fail_create", [p, b]);
 
-    const [stray] = await strays();
+    const [stray] = yield* strays();
 
     if (stray !== undefined) {
       ids.set(b, stray);
     }
-  };
+  });
 
   const created = (p: Prov, b: Box, handle: SandboxHandle, named: boolean) => {
     ids.set(b, handle.id);
@@ -535,25 +571,33 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     trace.step("finish_create", [p, b]);
   };
 
-  const createIn = async (p: Prov, b: Box, signal?: AbortSignal) => {
+  const createIn = Effect.fnUntraced(function* createIn(
+    p: Prov,
+    b: Box,
+    signal?: AbortSignal
+  ) {
     creators.set(b, p);
 
     trace.step("begin_create", [p, b, false]);
 
-    const handle = await providers[p]
-      .create(withSignal({}, signal))
-      .catch(() => {});
+    const handle = yield* Effect.promise(
+      async () =>
+        await providers[p].create(withSignal({}, signal)).catch(() => {})
+    );
 
     if (handle === undefined) {
-      await failCreate(p, b);
+      yield* failCreate(p, b);
 
       return;
     }
 
     created(p, b, handle, false);
-  };
+  });
 
-  const dropOwner = async (p: Prov, failed: boolean) => {
+  const dropOwner = Effect.fnUntraced(function* dropOwner(
+    p: Prov,
+    failed: boolean
+  ) {
     const owner = owners.get(p);
 
     if (owner === undefined) {
@@ -562,7 +606,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
     closeHeld(p, owner);
 
-    const cannot = await cannotRemove(p, owner);
+    const cannot = yield* cannotRemove(p, owner);
 
     expect(failed || !cannot).toBeTruthy();
 
@@ -577,68 +621,80 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     trace.step("drop_owner", [p]);
 
     return true;
-  };
+  });
 
-  const cannotRemoveRecord = async (b: Box) =>
-    stuckRecords.has(b) &&
-    Option.exists(
-      await recordOfBox(b),
-      ({ mount, removeOnDestroy }) => mount === "Direct" || removeOnDestroy
+  const cannotRemoveRecord = Effect.fnUntraced(function* cannotRemoveRecord(
+    b: Box
+  ) {
+    return (
+      stuckRecords.has(b) &&
+      Option.exists(
+        yield* recordOfBox(b),
+        ({ mount, removeOnDestroy }) => mount === "Direct" || removeOnDestroy
+      )
     );
+  });
 
-  const cannotRemove = async (p: Prov, b: Box) => {
-    if (await cannotRemoveRecord(b)) {
+  const cannotRemove = Effect.fnUntraced(function* cannotRemove(
+    p: Prov,
+    b: Box
+  ) {
+    if (yield* cannotRemoveRecord(b)) {
       return true;
     }
 
-    if (!(await recorded(b))) {
+    if (!(yield* recorded(b))) {
       return false;
     }
 
     const removesDir = Option.exists(
-      await recordOfBox(b),
+      yield* recordOfBox(b),
       ({ mount, removeOnDestroy }) => mount === "Direct" && removeOnDestroy
     );
 
-    return stuck.has(b) || (stuckDir && removesDir && (await opens(p, b)));
-  };
+    return stuck.has(b) || (stuckDir && removesDir && (yield* opens(p, b)));
+  });
 
-  const snapshot = async (b: Box) =>
-    JSON.stringify([
-      await folderOf(b),
-      await workspaceOf(b),
-      await dirOf(),
-      await hasRecordFile(b),
+  const snapshot = Effect.fnUntraced(function* snapshot(b: Box) {
+    return JSON.stringify([
+      yield* folderOf(b),
+      yield* workspaceOf(b),
+      yield* dirOf(),
+      yield* hasRecordFile(b),
     ]);
+  });
 
-  const beforeDestroy = async (p: Prov, b: Box) => {
-    const there = await recorded(b);
+  const beforeDestroy = Effect.fnUntraced(function* beforeDestroy(
+    p: Prov,
+    b: Box
+  ) {
+    const there = yield* recorded(b);
 
     return {
-      cannot: await cannotRemove(p, b),
-      left: !there && (await hasRecordFile(b)),
+      cannot: yield* cannotRemove(p, b),
+      left: !there && (yield* hasRecordFile(b)),
       there,
     };
-  };
+  });
 
-  const destroyById = async (
+  const destroyById = Effect.fnUntraced(function* destroyById(
     p: Prov,
     b: Box,
-    { cannot, left, there }: Awaited<ReturnType<typeof beforeDestroy>>,
+    { cannot, left, there }: Effect.Success<ReturnType<typeof beforeDestroy>>,
     call: Promise<void>,
     signal?: AbortSignal
-  ) => {
+  ) {
     const settled = settle(call, signal);
 
-    const before = await snapshot(b);
+    const before = yield* snapshot(b);
 
-    const { aborted, value } = await settled;
+    const { aborted, value } = yield* Effect.promise(async () => await settled);
 
     const failed = Option.isNone(value);
 
     expect(failed).toBe(aborted || cannot);
 
-    const acted = !aborted || (await snapshot(b)) !== before;
+    const acted = !aborted || (yield* snapshot(b)) !== before;
 
     if ((there || left) && acted) {
       const removal = there ? "destroy_by_id" : "remove_left_record";
@@ -647,7 +703,25 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     }
 
     return failed;
-  };
+  });
+
+  const restoreWhileDirGoes = (id: string, b: Box) =>
+    onHost(
+      Effect.gen(function* restore() {
+        const fs = yield* FileSystem.FileSystem;
+
+        yield* fs.stat(`${root}/d1/locked`).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 millis"),
+            until: ({ mode }) => mode % 0o1000 === 0o700,
+          })
+        );
+
+        yield* fs.rename(id, `${root}/aside-${b}`);
+
+        yield* fs.rename(`${root}/copy-${b}`, id);
+      })
+    );
 
   const destroyHandle = async (
     p: Prov,
@@ -692,630 +766,690 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
     return failed;
   };
 
-  const onBox = async (b: Box, script: string) => {
+  const onBox = Effect.fnUntraced(function* onBox(b: Box, script: string) {
     const id = ids.get(b) ?? "";
 
-    await expect(onWorld(script, [id, root, b])).resolves.toBe(0);
-  };
+    expect(yield* onWorld(script, [id, root, b])).toBe(0);
+  });
 
-  const freeRecord = async (b: Box) => {
-    await expect(
-      onWorld(native.unlock('"$1"'), [recordFileOf(ids.get(b) ?? "")])
-    ).resolves.toBe(0);
-  };
+  const freeRecord = Effect.fnUntraced(function* freeRecord(b: Box) {
+    expect(
+      yield* onWorld(native.unlock('"$1"'), [recordFileOf(ids.get(b) ?? "")])
+    ).toBe(0);
+  });
 
   const perform = Match.type<typeof Op.Type>().pipe(
     Match.tagsExhaustive({
-      create: async ({ abort, p }) => {
-        const b = freeBox();
-        const signal = signalFor(abort);
+      create: ({ abort, p }) =>
+        Effect.gen(function* create() {
+          const b = freeBox();
+          const signal = signalFor(abort);
 
-        if (b === undefined || signal?.aborted === true) {
-          expect(
-            b === undefined ||
-              (await rejects(providers[p].create(withSignal({}, signal))))
-          ).toBeTruthy();
+          if (b === undefined || signal?.aborted === true) {
+            expect(
+              b === undefined ||
+                (yield* Effect.promise(
+                  async () =>
+                    await rejects(providers[p].create(withSignal({}, signal)))
+                ))
+            ).toBeTruthy();
 
-          return;
-        }
-
-        await createIn(p, b, signal);
-      },
-      createAbortedOnceMade: async ({ p }) => {
-        const b = freeBox();
-        const made = new AbortController();
-
-        if (b === undefined) {
-          return;
-        }
-
-        const stopWatching = await abortOnceFolderAppears(
-          `${root}/boxes`,
-          made
-        );
-
-        creators.set(b, p);
-
-        trace.step("begin_create", [p, b, false]);
-
-        await expect(
-          providers[p].create({ signal: made.signal })
-        ).rejects.toThrow("the sandbox folder appeared");
-
-        await stopWatching();
-
-        await failCreate(p, b);
-
-        await expect(strays()).resolves.toStrictEqual([]);
-      },
-      createFailing: async ({ p }) => {
-        const b = freeBox();
-
-        if (b === undefined) {
-          return;
-        }
-
-        creators.set(b, p);
-
-        trace.step("begin_create", [p, b, false]);
-
-        await expect(rejects(failingTwins[p].create({}))).resolves.toBeTruthy();
-
-        trace.step("write_record", [p, b]);
-
-        await failCreate(p, b);
-      },
-      createInDir: async ({ p }) => {
-        if (!mounts[p].startsWith("dir") || (await dirOf()) === "Removed") {
-          return;
-        }
-
-        if (mounts[p] === "dir-keep") {
-          const inDir = providerOf(mounts[p], { baseDir: `${root}/d1/boxes` });
-
-          const box = await inDir.create({});
-
-          await expect(box.destroy()).resolves.toBeUndefined();
-
-          return;
-        }
-
-        await Promise.all(
-          [`${root}/d1`, `${root}/d1/boxes`].map(async (baseDir) => {
-            await expect(
-              providerOf(mounts[p], { baseDir }).create({})
-            ).rejects.toThrow("choose a baseDir outside dir");
-          })
-        );
-
-        await expect(
-          onHost(
-            Effect.gen(function* listBoxesInDir() {
-              const fs = yield* FileSystem.FileSystem;
-
-              return yield* fs.readDirectory(`${root}/d1/boxes`);
-            })
-          )
-        ).resolves.toStrictEqual([]);
-
-        trace.step("refuse_in_dir", [p]);
-      },
-      createNamed: async ({ abort, p }) => {
-        const b = freeBox();
-        const signal = signalFor(abort);
-        const id = `name-${p}`;
-
-        if (b === undefined || signal?.aborted === true) {
-          if (signal?.aborted === true) {
-            await expect(
-              rejects(providers[p].create({ id, signal }))
-            ).resolves.toBeTruthy();
+            return;
           }
 
-          return;
-        }
+          yield* createIn(p, b, signal);
+        }),
+      createAbortedOnceMade: ({ p }) =>
+        Effect.gen(function* createAbortedOnceMade() {
+          const b = freeBox();
+          const made = new AbortController();
 
-        const handle = await providers[p]
-          .create(withSignal({ id }, signal))
-          .catch(() => {});
-
-        if (!(await dropOwner(p, handle === undefined))) {
-          return;
-        }
-
-        if (handle === undefined) {
-          return;
-        }
-
-        creators.set(b, p);
-
-        trace.step("begin_create", [p, b, true]);
-
-        created(p, b, handle, true);
-      },
-      createNamedTwice: async ({ p }) => {
-        const free = boxes.filter((box) => !creators.has(box));
-        const id = `name-${p}`;
-
-        const firstStaysStuck = stuckDir && mounts[p] === "dir-remove";
-
-        if (free.length < 2 || owners.has(p) || firstStaysStuck) {
-          return;
-        }
-
-        const [first, second] = await Promise.all([
-          providers[p].create({ id }),
-          providers[p].create({ id }),
-        ]);
-
-        const made = [first, second];
-
-        await inSequence(made.length, async (at) => {
-          const b = free[at];
-          const handle = made[at];
-
-          if (b !== undefined && handle !== undefined) {
-            await dropOwner(p, false);
-
-            creators.set(b, p);
-
-            trace.step("begin_create", [p, b, true]);
-
-            created(p, b, handle, true);
-          }
-        });
-
-        await expect(
-          Promise.all([first, second].map(isLive))
-        ).resolves.toStrictEqual([false, true]);
-      },
-      destroy: async ({ abort, b, p }) => {
-        const id = ids.get(b);
-        const signal = signalFor(abort);
-        const handle = held.get(key(p, b));
-
-        if (id === undefined) {
-          return;
-        }
-
-        if (signal?.aborted === true) {
-          await expect(
-            rejects(providers[p].destroy({ id, signal }))
-          ).resolves.toBeTruthy();
-
-          if (handle !== undefined) {
-            trace.step("aborted_destroy", [p, b]);
+          if (b === undefined) {
+            return;
           }
 
-          return;
-        }
-
-        const before = await beforeDestroy(p, b);
-
-        if (handle === undefined) {
-          await destroyById(
-            p,
-            b,
-            before,
-            providers[p].destroy(withSignal({ id }, signal)),
-            signal
+          const stopWatching = yield* abortOnceFolderAppears(
+            `${root}/boxes`,
+            made
           );
 
-          return;
-        }
+          creators.set(b, p);
 
-        await destroyHandle(
-          p,
-          b,
-          before.cannot,
-          providers[p].destroy(withSignal({ id }, signal)),
-          { signal }
-        );
-      },
-      destroyThenResume: async ({ b, p }) => {
-        const id = ids.get(b) ?? "";
-        const handle = held.get(key(p, b));
+          trace.step("begin_create", [p, b, false]);
 
-        if (handle === undefined || (await cannotRemove(p, b))) {
-          return;
-        }
+          yield* Effect.promise(async () => {
+            await expect(
+              providers[p].create({ signal: made.signal })
+            ).rejects.toThrow("the sandbox folder appeared");
+          });
 
-        const [, again] = await Promise.all([
-          destroyHandle(p, b, false, handle.destroy(), { byHandle: true }),
-          providers[p].resume({ id }),
-        ]);
+          yield* stopWatching;
 
-        resumed(p, b, again);
-      },
-      destroyOld: async ({ b, p }) => {
-        const earlier = old.get(key(p, b));
-        const newer = held.get(key(p, b));
+          yield* failCreate(p, b);
 
-        if (earlier === undefined || newer === undefined) {
-          return;
-        }
+          expect(yield* strays()).toStrictEqual([]);
+        }),
+      createFailing: ({ p }) =>
+        Effect.gen(function* createFailing() {
+          const b = freeBox();
 
-        const wasLive = await isLive(newer);
+          if (b === undefined) {
+            return;
+          }
 
-        await expect(rejects(earlier.handle.destroy())).resolves.toBe(
-          earlier.failed
-        );
+          creators.set(b, p);
 
-        await expect(isLive(newer)).resolves.toBe(wasLive);
+          trace.step("begin_create", [p, b, false]);
 
-        trace.step("destroy_old_handle", [p, b]);
-      },
-      destroyGone: async ({ b, p }) => {
-        const earlier = old.get(key(p, b));
+          expect(
+            yield* Effect.promise(
+              async () => await rejects(failingTwins[p].create({}))
+            )
+          ).toBeTruthy();
 
-        if (
-          earlier === undefined ||
-          held.has(key(p, b)) ||
-          (await folderOf(b)) !== "Gone" ||
-          (await cannotRemoveRecord(b))
-        ) {
-          return;
-        }
+          trace.step("write_record", [p, b]);
 
-        await expect(earlier.handle.destroy()).resolves.toBeUndefined();
+          yield* failCreate(p, b);
+        }),
+      createInDir: ({ p }) =>
+        Effect.gen(function* createInDir() {
+          if (!mounts[p].startsWith("dir") || (yield* dirOf()) === "Removed") {
+            return;
+          }
 
-        trace.step("destroy_removed_handle", [p, b]);
-      },
-      destroyRestored: async ({ b, p }) => {
-        const id = ids.get(b) ?? "";
-        const handle = held.get(key(p, b));
+          if (mounts[p] === "dir-keep") {
+            const inDir = providerOf(mounts[p], {
+              baseDir: `${root}/d1/boxes`,
+            });
 
-        const removesDir = Option.exists(
-          await ownRecord(b),
-          ({ mount, removeOnDestroy }) => mount === "Direct" && removeOnDestroy
-        );
-
-        if (
-          handle === undefined ||
-          !removesDir ||
-          !(await opens(p, b)) ||
-          (await cannotRemove(p, b))
-        ) {
-          return;
-        }
-
-        const copy = `${root}/copy-${b}`;
-
-        await onBox(
-          b,
-          `mkdir -p "$2/d1/${"locked/".repeat(lockedFolders)}" && find "$2/d1/locked" -depth -exec chmod 500 {} + && cp -pR "$1" "$2/copy-$3" && echo theirs > "$2/copy-$3/restored"`
-        );
-
-        const restoring = onHost(
-          Effect.gen(function* restoreWhileDirGoes() {
-            const fs = yield* FileSystem.FileSystem;
-
-            yield* fs.stat(`${root}/d1/locked`).pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("1 millis"),
-                until: ({ mode }) => mode % 0o1000 === 0o700,
-              })
+            const box = yield* Effect.promise(
+              async () => await inDir.create({})
             );
 
-            yield* fs.rename(id, `${root}/aside-${b}`);
+            yield* Effect.promise(async () => {
+              await expect(box.destroy()).resolves.toBeUndefined();
+            });
 
-            yield* fs.rename(copy, id);
-          })
-        );
+            return;
+          }
 
-        await expect(
-          Promise.all([restoring, handle.destroy()])
-        ).resolves.toBeDefined();
+          const inDir = [`${root}/d1`, `${root}/d1/boxes`].map((baseDir) =>
+            providerOf(mounts[p], { baseDir })
+          );
 
-        await expect(exists(`${id}/restored`)).resolves.toBeTruthy();
+          yield* Effect.promise(async () => {
+            await allRefuse(inDir, "choose a baseDir outside dir");
+          });
 
-        closeHeld(p, b);
+          expect(
+            yield* onHost(
+              Effect.gen(function* listBoxesInDir() {
+                const fs = yield* FileSystem.FileSystem;
 
-        if (owners.get(p) === b) {
-          owners.delete(p);
-        }
+                return yield* fs.readDirectory(`${root}/d1/boxes`);
+              })
+            )
+          ).toStrictEqual([]);
 
-        trace.step("begin_destroy", [p, b]);
+          trace.step("refuse_in_dir", [p]);
+        }),
+      createNamed: ({ abort, p }) =>
+        Effect.gen(function* createNamed() {
+          const b = freeBox();
+          const signal = signalFor(abort);
+          const id = `name-${p}`;
 
-        trace.step("destroy_restored", [p, b]);
-      },
-      destroyWaiters: async ({ b, p }) => {
-        const id = ids.get(b) ?? "";
-        const handle = held.get(key(p, b));
+          if (b === undefined || signal?.aborted === true) {
+            if (signal?.aborted === true) {
+              expect(
+                yield* Effect.promise(
+                  async () => await rejects(providers[p].create({ id, signal }))
+                )
+              ).toBeTruthy();
+            }
 
-        if (handle === undefined) {
-          return;
-        }
+            return;
+          }
 
-        const cannot = await cannotRemove(p, b);
+          const { value: made } = yield* Effect.promise(
+            async () =>
+              await settle(providers[p].create(withSignal({ id }, signal)))
+          );
 
-        const [first, ...waiters] = [
-          handle.destroy(),
-          providers[p].destroy({ id }),
-          handle.destroy(),
-        ];
+          const handle = Option.getOrUndefined(made);
 
-        const outcomes = [
-          await destroyHandle(p, b, cannot, first ?? Promise.resolve(), {
-            byHandle: true,
-          }),
-        ];
+          if (!(yield* dropOwner(p, handle === undefined))) {
+            return;
+          }
 
-        const after = await beforeDestroy(p, b);
+          if (handle === undefined) {
+            return;
+          }
 
-        outcomes.push(
-          ...(await inSequence(
-            waiters.length,
-            async (at) =>
-              await destroyById(p, b, after, waiters[at] ?? Promise.resolve())
-          ))
-        );
+          creators.set(b, p);
 
-        expect(new Set(outcomes).size).toBe(1);
-      },
-      linkFile: async ({ b }) => {
-        if (!(await recorded(b))) {
-          return;
-        }
+          trace.step("begin_create", [p, b, true]);
 
-        await onBox(
-          b,
-          'mkdir -p "$1/home" && { [ -e "$1/home/linked-$3" ] || ln "$2/linked" "$1/home/linked-$3"; }'
-        );
+          created(p, b, handle, true);
+        }),
+      createNamedTwice: ({ p }) =>
+        Effect.gen(function* createNamedTwice() {
+          const free = boxes.filter((box) => !creators.has(box));
+          const id = `name-${p}`;
 
-        trace.step("link_file", [b]);
-      },
-      lock: async ({ b, p }) => {
-        const handle = held.get(key(p, b));
+          const firstStaysStuck = stuckDir && mounts[p] === "dir-remove";
 
-        if (handle === undefined || (await folderOf(b)) === "Gone") {
-          return;
-        }
+          if (free.length < 2 || owners.has(p) || firstStaysStuck) {
+            return;
+          }
 
-        const { exitCode } = await handle.process.exec(
-          'mkdir -p "$HOME/locked" && touch "$HOME/locked/file" && chmod 555 "$HOME/locked"'
-        );
+          const [first, second] = yield* Effect.promise(
+            async () =>
+              await Promise.all([
+                providers[p].create({ id }),
+                providers[p].create({ id }),
+              ])
+          );
 
-        expect(exitCode).toBe(0);
+          const made = [first, second];
 
-        trace.step("lock", [p, b]);
-      },
-      move: async ({ b }) => {
-        const id = ids.get(b) ?? "";
+          for (const [at, handle] of made.entries()) {
+            const b = free[at];
 
-        if ((await workspaceOf(b)) !== "Files" || !(await exists(id))) {
-          return;
-        }
+            if (b !== undefined) {
+              yield* dropOwner(p, false);
 
-        await onBox(b, 'mv "$1/workspace" "$2/moved-$3"');
+              creators.set(b, p);
 
-        moved.add(b);
+              trace.step("begin_create", [p, b, true]);
 
-        trace.step("move_workspace", [b]);
-      },
-      replaceDir: async () => {
-        if ((await dirOf()) !== "Kept") {
-          return;
-        }
+              created(p, b, handle, true);
+            }
+          }
 
-        replaced += 1;
+          expect(
+            yield* Effect.promise(
+              async () => await Promise.all([first, second].map(isLive))
+            )
+          ).toStrictEqual([false, true]);
+        }),
+      destroy: ({ abort, b, p }) =>
+        Effect.gen(function* destroy() {
+          const id = ids.get(b);
+          const signal = signalFor(abort);
+          const handle = held.get(key(p, b));
 
-        stuckDir = false;
+          if (id === undefined) {
+            return;
+          }
 
-        await onWorld(
-          'mv "$1/d1" "$1/d1-$2" && mkdir "$1/d1" && echo theirs > "$1/d1/other"',
-          [root, `${replaced}`]
-        );
+          if (signal?.aborted === true) {
+            expect(
+              yield* Effect.promise(
+                async () => await rejects(providers[p].destroy({ id, signal }))
+              )
+            ).toBeTruthy();
 
-        trace.step("replace_dir", ["d1"]);
-      },
-      recreateDir: async () => {
-        if ((await dirOf()) !== "Kept" || stuckDir) {
-          return;
-        }
+            if (handle !== undefined) {
+              trace.step("aborted_destroy", [p, b]);
+            }
 
-        const before = await deviceAndInode(`${root}/d1`);
+            return;
+          }
 
-        await onWorld(
-          'rm -rf "$1/d1" && mkdir "$1/d1" && echo theirs > "$1/d1/other"',
-          [root]
-        );
+          const before = yield* beforeDestroy(p, b);
 
-        trace.step("recreate_dir", [
-          "d1",
-          (await deviceAndInode(`${root}/d1`)) === before,
-        ]);
-      },
-      resume: async ({ abort, b, p }) => {
-        const id = ids.get(b);
-        const signal = signalFor(abort);
-        const handle = held.get(key(p, b));
+          if (handle === undefined) {
+            yield* destroyById(
+              p,
+              b,
+              before,
+              providers[p].destroy(withSignal({ id }, signal)),
+              signal
+            );
 
-        if (id === undefined) {
-          return;
-        }
+            return;
+          }
 
-        if (signal?.aborted === true) {
-          await expect(
-            rejects(providers[p].resume({ id, signal }))
-          ).resolves.toBeTruthy();
+          yield* Effect.promise(async () => {
+            await destroyHandle(
+              p,
+              b,
+              before.cannot,
+              providers[p].destroy(withSignal({ id }, signal)),
+              { signal }
+            );
+          });
+        }),
+      destroyThenResume: ({ b, p }) =>
+        Effect.gen(function* destroyThenResume() {
+          const id = ids.get(b) ?? "";
+          const handle = held.get(key(p, b));
 
-          if (handle !== undefined) {
+          if (handle === undefined || (yield* cannotRemove(p, b))) {
+            return;
+          }
+
+          const [, again] = yield* Effect.promise(
+            async () =>
+              await Promise.all([
+                destroyHandle(p, b, false, handle.destroy(), {
+                  byHandle: true,
+                }),
+                providers[p].resume({ id }),
+              ])
+          );
+
+          resumed(p, b, again);
+        }),
+      destroyOld: ({ b, p }) =>
+        Effect.promise(async () => {
+          const earlier = old.get(key(p, b));
+          const newer = held.get(key(p, b));
+
+          if (earlier === undefined || newer === undefined) {
+            return;
+          }
+
+          const wasLive = await isLive(newer);
+
+          await expect(rejects(earlier.handle.destroy())).resolves.toBe(
+            earlier.failed
+          );
+
+          await expect(isLive(newer)).resolves.toBe(wasLive);
+
+          trace.step("destroy_old_handle", [p, b]);
+        }),
+      destroyGone: ({ b, p }) =>
+        Effect.gen(function* destroyGone() {
+          const earlier = old.get(key(p, b));
+
+          if (
+            earlier === undefined ||
+            held.has(key(p, b)) ||
+            (yield* folderOf(b)) !== "Gone" ||
+            (yield* cannotRemoveRecord(b))
+          ) {
+            return;
+          }
+
+          yield* Effect.promise(async () => {
+            await expect(earlier.handle.destroy()).resolves.toBeUndefined();
+          });
+
+          trace.step("destroy_removed_handle", [p, b]);
+        }),
+      destroyRestored: ({ b, p }) =>
+        Effect.gen(function* destroyRestored() {
+          const id = ids.get(b) ?? "";
+          const handle = held.get(key(p, b));
+
+          const removesDir = Option.exists(
+            yield* ownRecord(b),
+            ({ mount, removeOnDestroy }) =>
+              mount === "Direct" && removeOnDestroy
+          );
+
+          if (
+            handle === undefined ||
+            !removesDir ||
+            !(yield* opens(p, b)) ||
+            (yield* cannotRemove(p, b))
+          ) {
+            return;
+          }
+
+          yield* onBox(
+            b,
+            `mkdir -p "$2/d1/${"locked/".repeat(lockedFolders)}" && find "$2/d1/locked" -depth -exec chmod 500 {} + && cp -pR "$1" "$2/copy-$3" && echo theirs > "$2/copy-$3/restored"`
+          );
+
+          const restoring = restoreWhileDirGoes(id, b);
+
+          expect(
+            yield* Effect.all(
+              [
+                restoring,
+                Effect.promise(async () => {
+                  await handle.destroy();
+                }),
+              ],
+              { concurrency: "unbounded" }
+            )
+          ).toBeDefined();
+
+          expect(yield* exists(`${id}/restored`)).toBeTruthy();
+
+          closeHeld(p, b);
+
+          if (owners.get(p) === b) {
+            owners.delete(p);
+          }
+
+          trace.step("begin_destroy", [p, b]);
+
+          trace.step("destroy_restored", [p, b]);
+        }),
+      destroyWaiters: ({ b, p }) =>
+        Effect.gen(function* destroyWaiters() {
+          const id = ids.get(b) ?? "";
+          const handle = held.get(key(p, b));
+
+          if (handle === undefined) {
+            return;
+          }
+
+          const cannot = yield* cannotRemove(p, b);
+
+          const [first, ...waiters] = [
+            handle.destroy(),
+            providers[p].destroy({ id }),
+            handle.destroy(),
+          ];
+
+          const outcomes = [
+            yield* Effect.promise(
+              async () =>
+                await destroyHandle(p, b, cannot, first ?? Promise.resolve(), {
+                  byHandle: true,
+                })
+            ),
+          ];
+
+          const after = yield* beforeDestroy(p, b);
+
+          for (const waiter of waiters) {
+            outcomes.push(yield* destroyById(p, b, after, waiter));
+          }
+
+          expect(new Set(outcomes).size).toBe(1);
+        }),
+      linkFile: ({ b }) =>
+        Effect.gen(function* linkFile() {
+          if (!(yield* recorded(b))) {
+            return;
+          }
+
+          yield* onBox(
+            b,
+            'mkdir -p "$1/home" && { [ -e "$1/home/linked-$3" ] || ln "$2/linked" "$1/home/linked-$3"; }'
+          );
+
+          trace.step("link_file", [b]);
+        }),
+      lock: ({ b, p }) =>
+        Effect.gen(function* lock() {
+          const handle = held.get(key(p, b));
+
+          if (handle === undefined || (yield* folderOf(b)) === "Gone") {
+            return;
+          }
+
+          const { exitCode } = yield* Effect.promise(
+            async () =>
+              await handle.process.exec(
+                'mkdir -p "$HOME/locked" && touch "$HOME/locked/file" && chmod 555 "$HOME/locked"'
+              )
+          );
+
+          expect(exitCode).toBe(0);
+
+          trace.step("lock", [p, b]);
+        }),
+      move: ({ b }) =>
+        Effect.gen(function* move() {
+          const id = ids.get(b) ?? "";
+
+          if ((yield* workspaceOf(b)) !== "Files" || !(yield* exists(id))) {
+            return;
+          }
+
+          yield* onBox(b, 'mv "$1/workspace" "$2/moved-$3"');
+
+          moved.add(b);
+
+          trace.step("move_workspace", [b]);
+        }),
+      replaceDir: () =>
+        Effect.gen(function* replaceDir() {
+          if ((yield* dirOf()) !== "Kept") {
+            return;
+          }
+
+          replaced += 1;
+
+          stuckDir = false;
+
+          yield* onWorld(
+            'mv "$1/d1" "$1/d1-$2" && mkdir "$1/d1" && echo theirs > "$1/d1/other"',
+            [root, `${replaced}`]
+          );
+
+          trace.step("replace_dir", ["d1"]);
+        }),
+      recreateDir: () =>
+        Effect.gen(function* recreateDir() {
+          if ((yield* dirOf()) !== "Kept" || stuckDir) {
+            return;
+          }
+
+          const before = yield* deviceAndInode(`${root}/d1`);
+
+          yield* onWorld(
+            'rm -rf "$1/d1" && mkdir "$1/d1" && echo theirs > "$1/d1/other"',
+            [root]
+          );
+
+          trace.step("recreate_dir", [
+            "d1",
+            (yield* deviceAndInode(`${root}/d1`)) === before,
+          ]);
+        }),
+      resume: ({ abort, b, p }) =>
+        Effect.gen(function* resume() {
+          const id = ids.get(b);
+          const signal = signalFor(abort);
+          const handle = held.get(key(p, b));
+
+          if (id === undefined) {
+            return;
+          }
+
+          if (signal?.aborted === true) {
+            expect(
+              yield* Effect.promise(
+                async () => await rejects(providers[p].resume({ id, signal }))
+              )
+            ).toBeTruthy();
+
+            if (handle !== undefined) {
+              trace.step("aborted_resume", [p, b]);
+            }
+
+            return;
+          }
+
+          const expected = (yield* opens(p, b)) ? handle : null;
+
+          const { aborted, value } = yield* Effect.promise(
+            async () =>
+              await settle(
+                providers[p].resume(withSignal({ id }, signal)),
+                signal
+              )
+          );
+
+          expect(Option.isNone(value)).toBe(aborted);
+
+          if (handle === undefined) {
+            if (Option.isSome(value)) {
+              resumed(p, b, value.value);
+            }
+
+            return;
+          }
+
+          if (Option.isNone(value)) {
             trace.step("aborted_resume", [p, b]);
+
+            return;
           }
 
-          return;
-        }
+          expect(value.value).toBe(expected);
 
-        const expected = (await opens(p, b)) ? handle : null;
+          trace.step(expected === null ? "resume_held_null" : "resume_held", [
+            p,
+            b,
+          ]);
+        }),
+      resumeFailing: ({ b, p }) =>
+        Effect.gen(function* resumeFailing() {
+          const id = ids.get(b);
 
-        const { aborted, value } = await settle(
-          providers[p].resume(withSignal({ id }, signal)),
-          signal
-        );
-
-        expect(Option.isNone(value)).toBe(aborted);
-
-        if (handle === undefined) {
-          if (Option.isSome(value)) {
-            resumed(p, b, value.value);
+          if (id === undefined || held.has(key(p, b))) {
+            return;
           }
 
-          return;
-        }
+          const willOpen = yield* opens(p, b);
 
-        if (Option.isNone(value)) {
-          trace.step("aborted_resume", [p, b]);
+          const failed = yield* Effect.promise(
+            async () => await rejects(failingTwins[p].resume({ id }))
+          );
 
-          return;
-        }
+          expect(failed).toBe(willOpen);
 
-        expect(value.value).toBe(expected);
+          for (const action of failed
+            ? ["begin_resume", "fail_resume"]
+            : ["resume_null"]) {
+            trace.step(action, [p, b]);
+          }
+        }),
+      stick: ({ b }) =>
+        Effect.gen(function* stick() {
+          if (!(yield* recorded(b)) || stuck.has(b)) {
+            return;
+          }
 
-        trace.step(expected === null ? "resume_held_null" : "resume_held", [
-          p,
-          b,
-        ]);
-      },
-      resumeFailing: async ({ b, p }) => {
-        const id = ids.get(b);
+          yield* onBox(
+            b,
+            `mkdir -p "$1/home" && : > "$1/home/stuck" && ${native.lock('"$1/home/stuck"')}`
+          );
 
-        if (id === undefined || held.has(key(p, b))) {
-          return;
-        }
+          stuck.add(b);
 
-        const willOpen = await opens(p, b);
+          trace.step("stick", [b]);
+        }),
+      stickRecord: ({ b }) =>
+        Effect.gen(function* stickRecord() {
+          if (!isLinux || !(yield* recorded(b)) || stuckRecords.has(b)) {
+            return;
+          }
 
-        const failed = await rejects(failingTwins[p].resume({ id }));
+          expect(
+            yield* onWorld(native.lock('"$1"'), [
+              recordFileOf(ids.get(b) ?? ""),
+            ])
+          ).toBe(0);
 
-        expect(failed).toBe(willOpen);
+          stuckRecords.add(b);
 
-        for (const action of failed
-          ? ["begin_resume", "fail_resume"]
-          : ["resume_null"]) {
-          trace.step(action, [p, b]);
-        }
-      },
-      stick: async ({ b }) => {
-        if (!(await recorded(b)) || stuck.has(b)) {
-          return;
-        }
+          trace.step("stick_record", [b]);
+        }),
+      unstickRecord: ({ b }) =>
+        Effect.gen(function* unstickRecord() {
+          if (!stuckRecords.has(b)) {
+            return;
+          }
 
-        await onBox(
-          b,
-          `mkdir -p "$1/home" && : > "$1/home/stuck" && ${native.lock('"$1/home/stuck"')}`
-        );
+          yield* freeRecord(b);
 
-        stuck.add(b);
+          stuckRecords.delete(b);
 
-        trace.step("stick", [b]);
-      },
-      stickRecord: async ({ b }) => {
-        if (!isLinux || !(await recorded(b)) || stuckRecords.has(b)) {
-          return;
-        }
+          trace.step("unstick_record", [b]);
+        }),
+      stickDir: () =>
+        Effect.gen(function* stickDir() {
+          if ((yield* dirOf()) === "Removed" || stuckDir) {
+            return;
+          }
 
-        await expect(
-          onWorld(native.lock('"$1"'), [recordFileOf(ids.get(b) ?? "")])
-        ).resolves.toBe(0);
+          yield* onWorld(
+            `: > "$1/d1/stuck" && ${native.lock('"$1/d1/stuck"')}`,
+            [root]
+          );
 
-        stuckRecords.add(b);
+          stuckDir = true;
 
-        trace.step("stick_record", [b]);
-      },
-      unstickRecord: async ({ b }) => {
-        if (!stuckRecords.has(b)) {
-          return;
-        }
+          trace.step("stick_dir", ["d1"]);
+        }),
+      unstick: ({ b }) =>
+        Effect.gen(function* unstick() {
+          if (!stuck.has(b)) {
+            return;
+          }
 
-        await freeRecord(b);
+          yield* onBox(b, native.unlock('"$1/home/stuck"'));
 
-        stuckRecords.delete(b);
+          stuck.delete(b);
 
-        trace.step("unstick_record", [b]);
-      },
-      stickDir: async () => {
-        if ((await dirOf()) === "Removed" || stuckDir) {
-          return;
-        }
+          trace.step("unstick", [b]);
+        }),
+      unstickDir: () =>
+        Effect.gen(function* unstickDir() {
+          if (!stuckDir) {
+            return;
+          }
 
-        await onWorld(`: > "$1/d1/stuck" && ${native.lock('"$1/d1/stuck"')}`, [
-          root,
-        ]);
+          yield* onWorld(native.unlock('"$1/d1/stuck"'), [root]);
 
-        stuckDir = true;
+          stuckDir = false;
 
-        trace.step("stick_dir", ["d1"]);
-      },
-      unstick: async ({ b }) => {
-        if (!stuck.has(b)) {
-          return;
-        }
-
-        await onBox(b, native.unlock('"$1/home/stuck"'));
-
-        stuck.delete(b);
-
-        trace.step("unstick", [b]);
-      },
-      unstickDir: async () => {
-        if (!stuckDir) {
-          return;
-        }
-
-        await onWorld(native.unlock('"$1/d1/stuck"'), [root]);
-
-        stuckDir = false;
-
-        trace.step("unstick_dir", ["d1"]);
-      },
+          trace.step("unstick_dir", ["d1"]);
+        }),
     })
   );
 
-  const run = async (op: typeof Op.Type) => {
-    await perform(op);
+  const run = Effect.fnUntraced(function* run(op: typeof Op.Type) {
+    yield* perform(op);
 
-    await saw();
-  };
+    yield* saw();
+  });
 
   return {
-    close: async () => {
-      await onWorld(native.unlock('"$1"'), [root]);
+    close: () =>
+      Effect.gen(function* close() {
+        yield* onWorld(native.unlock('"$1"'), [root]);
 
-      await Promise.all([...stuckRecords].map(freeRecord));
+        yield* Effect.forEach(stuckRecords, freeRecord, {
+          concurrency: "unbounded",
+          discard: true,
+        });
 
-      await Promise.all(
-        opened.map(async (handle) => {
-          await handle.destroy().catch(() => null);
-        })
-      );
-    },
+        yield* Effect.forEach(opened, destroyQuietly, {
+          concurrency: "unbounded",
+          discard: true,
+        });
+      }),
     run,
     trace,
   };
 };
 
-const runAgainstSpec = async ({ ops, options }: typeof Run.Type) => {
-  const root = await makeWorld();
+const runAgainstSpec = Effect.fnUntraced(function* runAgainstSpec({
+  ops,
+  options,
+}: typeof Run.Type) {
+  const root = yield* makeWorld();
 
   const world = observe(root, options);
 
-  try {
-    await inSequence(ops.length, async (at) => {
-      const op = ops[at];
+  yield* Effect.addFinalizer(() => world.close().pipe(Effect.orDie));
 
-      if (op !== undefined) {
-        await world.run(op);
-      }
-    });
+  yield* Effect.forEach(ops, world.run, { discard: true });
 
-    return await traceOutcome(world.trace);
-  } finally {
-    await world.close();
-
-    await removeWorld(root);
-  }
-};
+  return yield* traceOutcome(world.trace);
+}, Effect.scoped);
 
 const matches = { kind: "matches" };
 
@@ -1346,194 +1480,230 @@ describe.skipIf(!isSupported)(
       });
     });
 
-    it("keeps a sandbox whose call aborted, and removes a read-only folder", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.lock.make({ b: "b1", p: "p1" }),
-            Op.cases.resume.make({ abort: "before", b: "b1", p: "p1" }),
-            Op.cases.destroy.make({ abort: "before", b: "b1", p: "p1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
-          ],
-          options: { p1: "clone-keep", p2: "dir-remove" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "keeps a sandbox whose call aborted, and removes a read-only folder",
+      Effect.fnUntraced(function* keepsASandboxWhose() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.lock.make({ b: "b1", p: "p1" }),
+              Op.cases.resume.make({ abort: "before", b: "b1", p: "p1" }),
+              Op.cases.destroy.make({ abort: "before", b: "b1", p: "p1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+            ],
+            options: { p1: "clone-keep", p2: "dir-remove" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("leaves a resumed sandbox alone when its old handle is destroyed again", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.destroyThenResume.make({ b: "b1", p: "p1" }),
-            Op.cases.destroyOld.make({ b: "b1", p: "p1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
-          ],
-          options: { p1: "clone-keep", p2: "dir-remove" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "leaves a resumed sandbox alone when its old handle is destroyed again",
+      Effect.fnUntraced(function* leavesAResumedSandbox() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.destroyThenResume.make({ b: "b1", p: "p1" }),
+              Op.cases.destroyOld.make({ b: "b1", p: "p1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+            ],
+            options: { p1: "clone-keep", p2: "dir-remove" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("keeps another project and a workspace moved away", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.resumeFailing.make({ b: "b1", p: "p1" }),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.move.make({ b: "b1" }),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.createFailing.make({ p: "p2" }),
-          ],
-          options: { p1: "clone-keep", p2: "dir-remove" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "keeps another project and a workspace moved away",
+      Effect.fnUntraced(function* keepsAnotherProjectAnd() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.resumeFailing.make({ b: "b1", p: "p1" }),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.move.make({ b: "b1" }),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.createFailing.make({ p: "p2" }),
+            ],
+            options: { p1: "clone-keep", p2: "dir-remove" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("removes dir with removeOnDestroy only through destroy(), never through a create() that fails", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.createFailing.make({ p: "p1" }),
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.lock.make({ b: "b2", p: "p1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b2", p: "p1" }),
-          ],
-          options: { p1: "dir-remove", p2: "clone-keep" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "removes dir with removeOnDestroy only through destroy(), never through a create() that fails",
+      Effect.fnUntraced(function* removesDirWithRemoveondestroy() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.createFailing.make({ p: "p1" }),
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.lock.make({ b: "b2", p: "p1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b2", p: "p1" }),
+            ],
+            options: { p1: "dir-remove", p2: "clone-keep" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("rejects a create() whose signal aborts once the folder is there, and removes that folder", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.createAbortedOnceMade.make({ p: "p1" }),
-            Op.cases.createAbortedOnceMade.make({ p: "p2" }),
-          ],
-          options: { p1: "clone-remove", p2: "dir-keep" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "rejects a create() whose signal aborts once the folder is there, and removes that folder",
+      Effect.fnUntraced(function* rejectsACreateWhose() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.createAbortedOnceMade.make({ p: "p1" }),
+              Op.cases.createAbortedOnceMade.make({ p: "p2" }),
+            ],
+            options: { p1: "clone-remove", p2: "dir-keep" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("keeps another folder that the user put where dir was, removes its own sandbox folders, and ends a destroy() whose signal aborts on the way", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.replaceDir.make({}),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.destroy.make({ abort: "during", b: "b2", p: "p1" }),
-          ],
-          options: { p1: "dir-remove", p2: "dir-remove" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "keeps another folder that the user put where dir was, removes its own sandbox folders, and ends a destroy() whose signal aborts on the way",
+      Effect.fnUntraced(function* keepsAnotherFolderThat() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.replaceDir.make({}),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.destroy.make({ abort: "during", b: "b2", p: "p1" }),
+            ],
+            options: { p1: "dir-remove", p2: "dir-remove" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("keeps the folder that the user made again at the path of dir", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.recreateDir.make({}),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
-          ],
-          options: { p1: "dir-remove", p2: "dir-remove" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "keeps the folder that the user made again at the path of dir",
+      Effect.fnUntraced(function* keepsTheFolderThat() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.recreateDir.make({}),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+            ],
+            options: { p1: "dir-remove", p2: "dir-remove" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("gives every waiting destroy() the result of its own removal, also once resume() handed back a newer handle, and retries a removal that failed", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.createNamed.make({ abort: "none", p: "p1" }),
-            Op.cases.linkFile.make({ b: "b1" }),
-            Op.cases.stick.make({ b: "b1" }),
-            Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.destroyOld.make({ b: "b1", p: "p1" }),
-            Op.cases.createNamed.make({ abort: "none", p: "p1" }),
-            Op.cases.unstick.make({ b: "b1" }),
-            Op.cases.createNamed.make({ abort: "none", p: "p1" }),
-            Op.cases.destroyWaiters.make({ b: "b2", p: "p1" }),
-          ],
-          options: { p1: "clone-keep", p2: "dir-keep" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "gives every waiting destroy() the result of its own removal, also once resume() handed back a newer handle, and retries a removal that failed",
+      Effect.fnUntraced(function* givesEveryWaitingDestroy() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+              Op.cases.linkFile.make({ b: "b1" }),
+              Op.cases.stick.make({ b: "b1" }),
+              Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.destroyOld.make({ b: "b1", p: "p1" }),
+              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+              Op.cases.unstick.make({ b: "b1" }),
+              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+              Op.cases.destroyWaiters.make({ b: "b2", p: "p1" }),
+            ],
+            options: { p1: "clone-keep", p2: "dir-keep" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("resolves resume() with null for a held sandbox once the user replaced dir, as a resume() in a new process does", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.replaceDir.make({}),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
-          ],
-          options: { p1: "dir-keep", p2: "dir-keep" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "resolves resume() with null for a held sandbox once the user replaced dir, as a resume() in a new process does",
+      Effect.fnUntraced(function* resolvesResumeWithNull() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.replaceDir.make({}),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+            ],
+            options: { p1: "dir-keep", p2: "dir-keep" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("keeps the record while a file in dir stops destroy(), so every waiting destroy() fails alike and a later one removes dir", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.stickDir.make({}),
-            Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
-            Op.cases.unstickDir.make({}),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
-          ],
-          options: { p1: "dir-remove", p2: "dir-remove" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "keeps the record while a file in dir stops destroy(), so every waiting destroy() fails alike and a later one removes dir",
+      Effect.fnUntraced(function* keepsTheRecordWhile() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.stickDir.make({}),
+              Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+              Op.cases.unstickDir.make({}),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+            ],
+            options: { p1: "dir-remove", p2: "dir-remove" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("resolves a handle's destroy() that failed once a later destroy() removed the sandbox's folders", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.stick.make({ b: "b1" }),
-            Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
-            Op.cases.unstick.make({ b: "b1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
-          ],
-          options: { p1: "clone-remove", p2: "dir-keep" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "resolves a handle's destroy() that failed once a later destroy() removed the sandbox's folders",
+      Effect.fnUntraced(function* resolvesAHandleS() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.stick.make({ b: "b1" }),
+              Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+              Op.cases.unstick.make({ b: "b1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
+            ],
+            options: { p1: "clone-remove", p2: "dir-keep" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it("leaves a copy of the sandbox folder that the user puts at its path while destroy() removes dir", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.destroyRestored.make({ b: "b1", p: "p1" }),
-            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
-          ],
-          options: { p1: "dir-remove", p2: "dir-remove" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "leaves a copy of the sandbox folder that the user puts at its path while destroy() removes dir",
+      Effect.fnUntraced(function* leavesACopyOf() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.destroyRestored.make({ b: "b1", p: "p1" }),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
+            ],
+            options: { p1: "dir-remove", p2: "dir-remove" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
-    it.skipIf(!isLinux).each([
+    for (const { later, op } of [
       {
         later: "the handle",
         op: Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
@@ -1553,62 +1723,70 @@ describe.skipIf(!isSupported)(
     ] satisfies readonly {
       readonly later: string;
       readonly op: typeof Op.Type;
-    }[])(
-      "rejects every destroy() and create() of the id while the record outside the folder cannot be removed, and removes it later through $later",
-      async ({ op }) => {
-        await expect(
-          runAgainstSpec({
+    }[]) {
+      it.live.skipIf(!isLinux)(
+        `rejects every destroy() and create() of the id while the record outside the folder cannot be removed, and removes it later through ${later}`,
+        Effect.fnUntraced(function* rejectsWhileRecordIsStuck() {
+          expect(
+            yield* runAgainstSpec({
+              ops: [
+                Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+                Op.cases.stickRecord.make({ b: "b1" }),
+                Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+                Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+                Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+                Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+                Op.cases.unstickRecord.make({ b: "b1" }),
+                op,
+              ],
+              options: { p1: "dir-keep", p2: "clone-remove" },
+            })
+          ).toStrictEqual(matches);
+        })
+      );
+    }
+
+    it.live(
+      "refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, makes nothing there, and makes dir again once destroy() removed it",
+      Effect.fnUntraced(function* refusesACreateWhose() {
+        expect(
+          yield* runAgainstSpec({
             ops: [
-              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
-              Op.cases.stickRecord.make({ b: "b1" }),
-              Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
-              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
-              Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
-              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
-              Op.cases.unstickRecord.make({ b: "b1" }),
-              op,
+              Op.cases.createInDir.make({ p: "p1" }),
+              Op.cases.createInDir.make({ p: "p2" }),
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+              Op.cases.create.make({ abort: "none", p: "p1" }),
+              Op.cases.destroy.make({ abort: "none", b: "b2", p: "p1" }),
             ],
-            options: { p1: "dir-keep", p2: "clone-remove" },
+            options: { p1: "dir-remove", p2: "dir-keep" },
           })
-        ).resolves.toStrictEqual(matches);
-      }
+        ).toStrictEqual(matches);
+      })
     );
 
-    it("refuses a create() whose baseDir is dir or lies in it when destroy() removes dir, makes nothing there, and makes dir again once destroy() removed it", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.createInDir.make({ p: "p1" }),
-            Op.cases.createInDir.make({ p: "p2" }),
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
-            Op.cases.create.make({ abort: "none", p: "p1" }),
-            Op.cases.destroy.make({ abort: "none", b: "b2", p: "p1" }),
-          ],
-          options: { p1: "dir-remove", p2: "dir-keep" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
-
-    it("keeps one live sandbox per create() id when two calls race", async () => {
-      await expect(
-        runAgainstSpec({
-          ops: [
-            Op.cases.createNamedTwice.make({ p: "p2" }),
-            Op.cases.createNamed.make({ abort: "before", p: "p2" }),
-            Op.cases.destroy.make({ abort: "none", b: "b2", p: "p2" }),
-          ],
-          options: { p1: "clone-keep", p2: "clone-remove" },
-        })
-      ).resolves.toStrictEqual(matches);
-    });
+    it.live(
+      "keeps one live sandbox per create() id when two calls race",
+      Effect.fnUntraced(function* keepsOneLiveSandbox() {
+        expect(
+          yield* runAgainstSpec({
+            ops: [
+              Op.cases.createNamedTwice.make({ p: "p2" }),
+              Op.cases.createNamed.make({ abort: "before", p: "p2" }),
+              Op.cases.destroy.make({ abort: "none", b: "b2", p: "p2" }),
+            ],
+            options: { p1: "clone-keep", p2: "clone-remove" },
+          })
+        ).toStrictEqual(matches);
+      })
+    );
 
     for (const part of Array.from({ length: parts }, (_, index) => index + 1)) {
       it.live.prop(
         `keeps every run of create(), resume() and destroy() with aborts, failures and racing calls within the spec, part ${part} of ${parts}`,
         [Run],
         ([input]) =>
-          Effect.promise(async () => await runAgainstSpec(input)).pipe(
+          runAgainstSpec(input).pipe(
             Effect.map((outcome) => outcome.kind === "matches")
           ),
         { arbitrary: { runs: runsPerPart } }

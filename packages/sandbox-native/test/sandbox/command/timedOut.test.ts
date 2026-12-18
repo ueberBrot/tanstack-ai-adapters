@@ -28,26 +28,31 @@ describe.skipIf(pidFile === "")(
       box = await nativeSandbox().create({});
     });
 
-    beforeEach(async () => {
-      pids = await leaveTheGroup(box, "exec sleep 300");
+    beforeEach(
+      Effect.fnUntraced(function* setUpEach() {
+        pids = yield* leaveTheGroup(box, "exec sleep 300");
 
-      await onHost(
-        Effect.gen(function* writePid() {
-          const fs = yield* FileSystem.FileSystem;
+        yield* onHost(
+          Effect.gen(function* writePid() {
+            const fs = yield* FileSystem.FileSystem;
 
-          yield* fs.writeFileString(pidFile, pids.join(" "));
-        })
-      );
-    });
+            yield* fs.writeFileString(pidFile, pids.join(" "));
+          })
+        );
+      })
+    );
 
     afterAll(async () => {
       await box.destroy();
     });
 
-    it("runs past its time limit while the process that left its group runs, which on Linux ended with its command", async () => {
-      expect(pids.filter(isRunning)).toHaveLength(isLinux ? 0 : 1);
+    it.live(
+      "runs past its time limit while the process that left its group runs, which on Linux ended with its command",
+      Effect.fnUntraced(function* runsPastItsTime() {
+        expect(pids.filter(isRunning)).toHaveLength(isLinux ? 0 : 1);
 
-      await Effect.runPromise(Effect.never);
-    });
+        yield* Effect.never;
+      })
+    );
   }
 );

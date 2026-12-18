@@ -25,7 +25,11 @@ import { createProvider } from "../../src/sandbox/provider.ts";
 import { createFolderWatch } from "../../src/workspace/watch.ts";
 import { createWorkspacePaths } from "../../src/workspace/workspacePaths.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
-import { hostWithPlatform, inSequence } from "../sandbox.test-utils.ts";
+import {
+  destroyWhenScopeCloses,
+  eventually,
+  hostWithPlatform,
+} from "../sandbox.test-utils.ts";
 
 const { Create } = Data.taggedEnum<FileSystem.WatchEvent>();
 
@@ -77,9 +81,9 @@ interface Opened {
   stop?: (() => Promise<void>) | undefined;
 }
 
-const everyFiberRan = async () => {
-  await Effect.runPromise(Effect.repeat(Effect.yieldNow, { times: 100 }));
-};
+const everyFiberRan = Effect.fnUntraced(function* everyFiberRan() {
+  yield* Effect.repeat(Effect.yieldNow, { times: 100 });
+});
 
 class Watchers {
   readonly started: Watcher[] = [];
@@ -145,27 +149,36 @@ const controlledProvider = (watchers: Watchers) =>
     Result.getOrThrow(native.decodeOptions({}))
   );
 
-const endEvents = async (watcher: Watcher) => {
+const endEvents = Effect.fnUntraced(function* endEvents(watcher: Watcher) {
   watcher.hasEnded = true;
 
-  await Effect.runPromise(Queue.end(watcher.events));
-};
+  yield* Queue.end(watcher.events);
+});
 
-const explain = async (watcher: Watcher) => {
-  await Effect.runPromise(
-    Deferred.fail(watcher.reason, new RulesRefused({ message: "it ended" }))
+const explain = Effect.fnUntraced(function* explain(watcher: Watcher) {
+  yield* Deferred.fail(
+    watcher.reason,
+    new RulesRefused({ message: "it ended" })
   );
 
-  await expect.poll(() => watcher.isLive).toBe(false);
-};
+  yield* eventually(
+    Effect.sync(() => watcher.isLive),
+    (isLive) => !isLive,
+    "1 second"
+  );
+});
 
-const againstSpec = async (steps: readonly Step[]) => {
+const againstSpec = Effect.fnUntraced(function* againstSpec(
+  steps: readonly Step[]
+) {
   const watchers = new Watchers();
   const { started } = watchers;
 
   const provider: SandboxProvider = controlledProvider(watchers);
 
-  const box = await provider.create({});
+  const box = yield* destroyWhenScopeCloses(
+    async () => await provider.create({})
+  );
 
   const opened = new Map<Call, Opened>();
   const answers: Promise<void>[] = [];
@@ -174,7 +187,7 @@ const againstSpec = async (steps: readonly Step[]) => {
   let deaths = 0;
   let probes = 0;
 
-  const emitProbe = async () => {
+  const emitProbe = Effect.fnUntraced(function* emitProbe() {
     probes += 1;
 
     const probe = `sub/probe-${probes}`;
@@ -185,10 +198,10 @@ const againstSpec = async (steps: readonly Step[]) => {
       Queue.offerUnsafe(watcher.events, Create({ path: probe }));
     }
 
-    await everyFiberRan();
+    yield* everyFiberRan();
 
     return probe;
-  };
+  });
 
   const statusOf = (call: Call, probe: string) => {
     const open = opened.get(call);
@@ -204,8 +217,8 @@ const againstSpec = async (steps: readonly Step[]) => {
     return open.heard.has(probe) ? "Watching" : "Deaf";
   };
 
-  const observe = async () => {
-    const probe = await emitProbe();
+  const observe = Effect.fnUntraced(function* observe() {
+    const probe = yield* emitProbe();
 
     const running = isReady ? "Ready" : "Starting";
 
@@ -215,7 +228,7 @@ const againstSpec = async (steps: readonly Step[]) => {
       watcher: watchers.isRunning ? running : "Off",
       deaths,
     };
-  };
+  });
 
   const openWatch = async (call: Call, open: Opened) => {
     try {
@@ -230,7 +243,7 @@ const againstSpec = async (steps: readonly Step[]) => {
     }
   };
 
-  const watch = async (call: Call) => {
+  const watch = Effect.fnUntraced(function* watch(call: Call) {
     const before = started.length;
     const open: Opened = { heard: new Set<string>(), isPending: true };
 
@@ -238,15 +251,13 @@ const againstSpec = async (steps: readonly Step[]) => {
 
     answers.push(openWatch(call, open));
 
-    await Effect.runPromise(
-      Effect.sync(() => started.length > before || !open.isPending).pipe(
-        Effect.repeat({
-          schedule: Schedule.spaced("5 millis"),
-          until: (isOver) => isOver,
-        }),
-        Effect.timeoutOption(
-          watchers.isRunning ? Duration.millis(500) : Duration.infinity
-        )
+    yield* Effect.sync(() => started.length > before || !open.isPending).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("5 millis"),
+        until: (isOver) => isOver,
+      }),
+      Effect.timeoutOption(
+        watchers.isRunning ? Duration.millis(500) : Duration.infinity
       )
     );
 
@@ -257,15 +268,17 @@ const againstSpec = async (steps: readonly Step[]) => {
     isReady = false;
 
     return "start";
-  };
+  });
 
-  const take = async (step: Step) => {
+  const take = Effect.fnUntraced(function* take(step: Step) {
     if (step === "ready") {
       started.at(-1)?.onReady();
 
       isReady = true;
 
-      await Promise.all(answers);
+      yield* Effect.promise(async () => {
+        await Promise.all(answers);
+      });
 
       return [step, []] as const;
     }
@@ -274,7 +287,7 @@ const againstSpec = async (steps: readonly Step[]) => {
       const watcher = started.at(-1);
 
       if (watcher !== undefined) {
-        await endEvents(watcher);
+        yield* endEvents(watcher);
       }
 
       if (step === "die") {
@@ -284,10 +297,12 @@ const againstSpec = async (steps: readonly Step[]) => {
       }
 
       if (watcher !== undefined) {
-        await explain(watcher);
+        yield* explain(watcher);
       }
 
-      await Promise.all(answers);
+      yield* Effect.promise(async () => {
+        await Promise.all(answers);
+      });
 
       return [step, []] as const;
     }
@@ -296,7 +311,7 @@ const againstSpec = async (steps: readonly Step[]) => {
       const dying = started.find(({ hasEnded, isLive }) => hasEnded && isLive);
 
       if (dying !== undefined) {
-        await explain(dying);
+        yield* explain(dying);
       }
 
       return [step, []] as const;
@@ -305,51 +320,58 @@ const againstSpec = async (steps: readonly Step[]) => {
     const [kind, call] = step;
 
     if (kind === "watch") {
-      return [await watch(call), [call]] as const;
+      return [yield* watch(call), [call]] as const;
     }
 
-    await opened.get(call)?.stop?.();
+    yield* Effect.promise(async () => {
+      await opened.get(call)?.stop?.();
+    });
 
     opened.delete(call);
 
     return [kind, [call]] as const;
-  };
+  });
 
-  try {
+  yield* Effect.promise(async () => {
     await box.fs.mkdir("sub");
+  });
 
-    const trace = createTrace(await observe());
+  const trace = createTrace(yield* observe());
 
-    const actions: string[] = [];
+  const actions: string[] = [];
 
-    await inSequence(steps.length, async (at) => {
-      const [action, args] = await take(steps[at] ?? "ready");
+  yield* Effect.forEach(
+    steps,
+    Effect.fnUntraced(function* takeStep(step) {
+      const [action, args] = yield* take(step);
 
       actions.push(action);
 
-      trace.step(action, [...args], await observe());
-    });
+      trace.step(action, [...args], yield* observe());
+    }),
+    { discard: true }
+  );
 
-    const { outcome, ...report } = await runSpockTrace(
-      {
-        model: "watch",
-        ndjson: trace.toNdjson(),
-        spec: "spec/sandbox_native/watch.spock",
-      },
-      { rootDir: repository }
-    );
+  const { outcome, ...report } = yield* Effect.promise(
+    async () =>
+      await runSpockTrace(
+        {
+          model: "watch",
+          ndjson: trace.toNdjson(),
+          spec: "spec/sandbox_native/watch.spock",
+        },
+        { rootDir: repository }
+      )
+  );
 
-    coverage.record({ ...report, outcome }, trace.lines());
+  coverage.record({ ...report, outcome }, trace.lines());
 
-    if (outcome.kind === "matches") {
-      matchedRuns.push(actions);
-    }
-
-    return outcome;
-  } finally {
-    await box.destroy();
+  if (outcome.kind === "matches") {
+    matchedRuns.push(actions);
   }
-};
+
+  return outcome;
+});
 
 describe("the gate on a watch call between die and explain", () => {
   it.each<{
@@ -417,7 +439,7 @@ describe.skipIf(!isSupported)(
       }
     });
 
-    it.each<{ readonly name: string; readonly steps: readonly Step[] }>([
+    it.live.each<{ readonly name: string; readonly steps: readonly Step[] }>([
       {
         name: "share one watcher until the last of them stops",
         steps: [
@@ -466,11 +488,14 @@ describe.skipIf(!isSupported)(
           ["stop", "c1"],
         ],
       },
-    ])("$name", async ({ steps }) => {
-      await expect(againstSpec(steps)).resolves.toStrictEqual({
-        kind: "matches",
-      });
-    });
+    ])(
+      "$name",
+      Effect.fnUntraced(function* test({ steps }) {
+        expect(yield* againstSpec(steps)).toStrictEqual({
+          kind: "matches",
+        });
+      })
+    );
   }
 );
 
@@ -509,65 +534,72 @@ const firstWatcher = (watchers: Watchers) =>
     Effect.retry({ schedule: Schedule.spaced("1 millis") })
   );
 
-const inHost = async <A, E>(
+const inHost = Effect.fnUntraced(function* inHost<A, E>(
   program: Effect.Effect<
     A,
     E,
     Layer.Success<typeof hostWithPlatform> | Scope.Scope
   >
-) =>
-  await Effect.runPromise(
-    program.pipe(Effect.scoped, Effect.provide(hostWithPlatform))
-  );
+) {
+  return yield* program.pipe(Effect.scoped, Effect.provide(hostWithPlatform));
+});
 
 describe.skipIf(!isSupported)("the watcher of an fs.watch call", () => {
-  it("is not shared any more once it ended, also when it ends in the moment it is ready", async () => {
-    const watchers = new Watchers();
+  it.live(
+    "is not shared any more once it ended, also when it ends in the moment it is ready",
+    Effect.fnUntraced(function* isNotSharedAny() {
+      const watchers = new Watchers();
 
-    const isResolved = await inHost(
-      Effect.gen(function* watchAtDeath() {
-        const watch = yield* folderWatchOf(watchers);
+      const isResolved = yield* inHost(
+        Effect.gen(function* watchAtDeath() {
+          const watch = yield* folderWatchOf(watchers);
 
-        const first = yield* Effect.forkChild(watch);
-        const { events, onReady } = yield* firstWatcher(watchers);
+          const first = yield* Effect.forkChild(watch);
+          const { events, onReady } = yield* firstWatcher(watchers);
 
-        onReady();
+          onReady();
 
-        yield* Queue.fail(events, new RulesRefused({ message: "it ended" }));
+          yield* Queue.fail(events, new RulesRefused({ message: "it ended" }));
 
-        const late = yield* Effect.forkChild(watch, { startImmediately: true });
+          const late = yield* Effect.forkChild(watch, {
+            startImmediately: true,
+          });
 
-        yield* Fiber.join(first);
+          yield* Fiber.join(first);
 
-        yield* Effect.repeat(Effect.yieldNow, { times: 100 });
+          yield* Effect.repeat(Effect.yieldNow, { times: 100 });
 
-        return late.pollUnsafe() !== undefined;
-      })
-    );
+          return late.pollUnsafe() !== undefined;
+        })
+      );
 
-    expect({ isResolved, started: watchers.started.length }).toStrictEqual({
-      isResolved: false,
-      started: 2,
-    });
-  });
+      expect({ isResolved, started: watchers.started.length }).toStrictEqual({
+        isResolved: false,
+        started: 2,
+      });
+    })
+  );
 
-  it("rejects the call when its watcher ends before it is ready", async () => {
-    const exit = await inHost(
-      Effect.gen(function* endBeforeReady() {
-        const watchers = new Watchers();
-        const watch = yield* folderWatchOf(watchers);
+  it.live(
+    "rejects the call when its watcher ends before it is ready",
+    Effect.fnUntraced(function* rejectsTheCallWhen() {
+      const exit = yield* inHost(
+        Effect.gen(function* endBeforeReady() {
+          const watchers = new Watchers();
+          const watch = yield* folderWatchOf(watchers);
 
-        const call = yield* Effect.forkChild(watch);
-        const { events, reason } = yield* firstWatcher(watchers);
+          const call = yield* Effect.forkChild(watch);
+          const { events, reason } = yield* firstWatcher(watchers);
 
-        yield* Queue.end(events);
+          yield* Queue.end(events);
 
-        yield* Deferred.succeed(reason, undefined);
+          yield* Deferred.succeed(reason, undefined);
 
-        return yield* Fiber.await(call);
-      })
-    );
+          return yield* Fiber.await(call);
+        })
+      );
 
-    expect(exit._tag).toBe("Failure");
-  });
+      expect(exit._tag).toBe("Failure");
+    })
+  );
 });

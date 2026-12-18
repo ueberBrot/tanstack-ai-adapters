@@ -164,7 +164,7 @@ describe("the cover over a file against spec/sandbox_native/covers.spock", () =>
     });
   });
 
-  it.each<{
+  it.live.each<{
     readonly kind: keyof typeof kinds;
     readonly name: string;
     readonly stands: boolean;
@@ -206,11 +206,14 @@ describe("the cover over a file against spec/sandbox_native/covers.spock", () =>
       stands: false,
       steps: ["look", "remove", "fail"],
     },
-  ])("$name", async ({ kind, stands, steps }) => {
-    await expect(
-      Effect.runPromise(
-        againstSpec(kinds[kind], steps).pipe(Effect.provide(hostWithCommands))
-      )
-    ).resolves.toStrictEqual({ outcome: { kind: "matches" }, stands });
-  });
+  ])(
+    "$name",
+    Effect.fnUntraced(function* test({ kind, stands, steps }) {
+      expect(
+        yield* againstSpec(kinds[kind], steps).pipe(
+          Effect.provide(hostWithCommands)
+        )
+      ).toStrictEqual({ outcome: { kind: "matches" }, stands });
+    })
+  );
 });

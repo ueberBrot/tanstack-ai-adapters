@@ -1,15 +1,20 @@
 % Only `runWith` and `createHandle` in sandbox/ run an effect, where TanStack wants a Promise or a callback.
+% Tests in packages/*/test and lint/ run an effect through @effect/vitest: `it.effect`, `it.live`,
+% `it.layer`, `it.effect.each`, `it.effect.prop`, or a hook that returns the effect.
 %
 % Everywhere else return the effect and let the caller run it, so its scope, interruption and
-% errors stay in one fiber tree. `runWith` honors the caller's abort signal. A run is a
-% `run(Promise|Sync|Fork|Callback)*` read off any value, called or handed on uncalled
-% (`effect.pipe(runtime.runFork)`), one imported by name from `effect`, a runtime made by
-% `FiberSet`, `FiberHandle` or `FiberMap`, or `NodeRuntime.runMain`; no-namespace-aliases reports
-% such a module read as `Module["member"]`. The `runner` list is in .semguard/lib/allowlists.dl.
-member_run("", "^run(Promise|Sync|Fork|Callback)").
+% errors stay in one fiber tree. `runWith` honors the caller's abort signal. A run is one of
+% Effect's `run(Promise|Sync|Fork|Callback)` functions, also with `Exit` or `With`
+% (`runPromiseExit`), read off any value, called or handed on uncalled
+% (`effect.pipe(runtime.runFork)`), one imported by name from `effect`, one destructured out of a
+% value (`const { runPromise } = Effect`, also under another name, nested, or with each key on
+% its own line), a runtime made by `FiberSet`, `FiberHandle` or `FiberMap`, or
+% `NodeRuntime.runMain`; no-namespace-aliases reports such a module read as `Module["member"]`.
+% The `runner` list is in .semguard/lib/allowlists.dl.
+member_run("", "^run(Promise|Sync|Fork|Callback)(Exit)?(With)?$").
 member_run("^effect/(FiberSet|FiberHandle|FiberMap)$", "^(makeRuntime|runtime)").
 member_run("^@effect/platform-[a-z-]+/NodeRuntime$", "^runMain$").
-named_run("^effect/[A-Za-z]+#run(Promise|Sync|Fork|Callback)").
+named_run("^effect/[A-Za-z]+#run(Promise|Sync|Fork|Callback)(Exit)?(With)?$").
 named_run("^effect/(FiberSet|FiberHandle|FiberMap)#(makeRuntime|runtime)").
 named_run("^@effect/platform-[a-z-]+/NodeRuntime#runMain$").
 runs(E, File, Line) :- ts:expr(E, _, member, Name, File, Line), member_run("", NamePattern), matchesRegex(Name, NamePattern).
@@ -17,9 +22,24 @@ computed(E) :- ts:operand(E, 1, _).
 runs(E, File, Line) :- ts:expr(E, _, member, Name, File, Line), !computed(E), ts:operand(E, 0, Module), ts:names(Module, Target),
   member_run(ModulePattern, NamePattern), ModulePattern != "", matchesRegex(Target, ModulePattern), matchesRegex(Name, NamePattern).
 runs(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, Target), named_run(Pattern), matchesRegex(Target, Pattern).
+property(Property, Pattern) :- ts:node(Property, "BindingProperty", _, _, _), ts:parent(Property, Pattern), ts:node(Pattern, "ObjectPattern", _, _, _).
+pattern_of(Property, Pattern) :- property(Property, Pattern).
+pattern_of(Property, Top) :- property(Property, Pattern), ts:parent(Pattern, Outer), property(Outer, _), pattern_of(Outer, Top).
+key(Property, Key) :- property(Property, _), ts:parent(Key, Property), ts:node(Key, "IdentifierName", _, _, _).
+shorthand(Key, Name) :- key(_, Key), ts:node_span(Key, Start, End), ts:source_span("ts:binding", B, Start, End), ts:binding(B, _, _, Name, _, _).
+key_name(Key, Name, File, Line) :- shorthand(Key, Name), ts:node(Key, _, Line, _, _), ts:file(File).
+key_name(Key, Name, File, Line) :- key(_, Key), !shorthand(Key, _), ts:node(Key, _, Line, _, _), ts:file(File), ts:identifier(Name, name, File, Line).
+destructured(Source, Key, File, Line) :- ts:destructures(_, Source), ts:expr(Source, _, _, _, File, _), ts:expr_node(Source, Node),
+  ts:parent(Node, Declarator), ts:parent(Pattern, Declarator), pattern_of(Property, Pattern), key(Property, K), key_name(K, Key, File, Line).
+runs(Source, File, Line) :- destructured(Source, Key, File, Line), member_run("", NamePattern), matchesRegex(Key, NamePattern).
+runs(Source, File, Line) :- destructured(Source, Key, File, Line), ts:names(Source, Target),
+  member_run(ModulePattern, NamePattern), ModulePattern != "", matchesRegex(Target, ModulePattern), matchesRegex(Key, NamePattern).
 inside(Symbol, Symbol) :- symbol(Symbol, _, _).
 inside(Symbol, Ancestor) :- parent(Symbol, Parent), inside(Parent, Ancestor).
 holder(E, Symbol) :- runs(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
 inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
 may_run(E) :- holder(E, Symbol), !inner(E, Symbol), runner(Runner), inside(Symbol, Runner).
-runs(E, File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_run(E)
+checked(File) :- ts:file(File), startsWith(File, "packages/sandbox-native/src/").
+checked(File) :- ts:file(File), matchesRegex(File, "^packages/[^/]+/test/").
+checked(File) :- ts:file(File), startsWith(File, "lint/").
+runs(E, File, Line), checked(File), !may_run(E)

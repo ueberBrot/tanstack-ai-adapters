@@ -49,13 +49,11 @@ const decoded = (options: NativeSandboxOptions) =>
   Result.getOrThrow(native.decodeOptions(options));
 
 const expandedIn = (home: string, options: NativeSandboxOptions) =>
-  Effect.runSync(
-    expandPaths(decoded(options)).pipe(
-      Effect.provide([UserDirectories.layer, Path.layer]),
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.fromEnv({ env: { HOME: home } })
-      )
+  expandPaths(decoded(options)).pipe(
+    Effect.provide([UserDirectories.layer, Path.layer]),
+    Effect.provideService(
+      ConfigProvider.ConfigProvider,
+      ConfigProvider.fromEnv({ env: { HOME: home } })
     )
   );
 
@@ -117,52 +115,56 @@ describe("nativeSandbox() options", () => {
     }
   );
 
-  it.prop(
+  it.effect.prop(
     "expands ~/ to the home folder and leaves absolute paths alone",
     [Segments, Segments],
-    ([home, segments]) => {
-      const homeFolder = `/${home.join("/")}`;
-      const relative = segments.join("/");
+    ([home, segments]) =>
+      Effect.gen(function* expandsHome() {
+        const homeFolder = `/${home.join("/")}`;
+        const relative = segments.join("/");
 
-      const config = expandedIn(homeFolder, {
-        filesystem: { allowWrite: [`~/${relative}`, `/${relative}`] },
-        baseDir: `~/${relative}`,
-        dir: `~/${relative}`,
-      });
+        const config = yield* expandedIn(homeFolder, {
+          filesystem: { allowWrite: [`~/${relative}`, `/${relative}`] },
+          baseDir: `~/${relative}`,
+          dir: `~/${relative}`,
+        });
 
-      const expanded = `${homeFolder}/${relative}`;
+        const expanded = `${homeFolder}/${relative}`;
 
-      const writesExpanded =
-        config.allowWrite.join("\n") === `${expanded}\n/${relative}`;
+        const writesExpanded =
+          config.allowWrite.join("\n") === `${expanded}\n/${relative}`;
 
-      return (
-        writesExpanded &&
-        Option.getOrUndefined(config.dir) === expanded &&
-        Option.getOrUndefined(config.baseDir) === expanded &&
-        config.denyFiles.includes(`${homeFolder}/.ssh`)
-      );
-    }
+        return (
+          writesExpanded &&
+          Option.getOrUndefined(config.dir) === expanded &&
+          Option.getOrUndefined(config.baseDir) === expanded &&
+          config.denyFiles.includes(`${homeFolder}/.ssh`)
+        );
+      })
   );
 
-  it("keeps the filesystem.denyWrite patterns and expands its ~/ paths", () => {
-    const denyWrite = [
-      ".envrc",
-      ".vscode/*.json",
-      ".github/work*",
-      "~/x",
-      "/y",
-    ];
+  it.effect(
+    "keeps the filesystem.denyWrite patterns and expands its ~/ paths",
+    Effect.fnUntraced(function* keepsDenyWrite() {
+      const denyWrite = [
+        ".envrc",
+        ".vscode/*.json",
+        ".github/work*",
+        "~/x",
+        "/y",
+      ];
 
-    expect(
-      expandedIn("/home", { filesystem: { denyWrite } }).denyWrite
-    ).toStrictEqual([
-      ".envrc",
-      ".vscode/*.json",
-      ".github/work*",
-      "/home/x",
-      "/y",
-    ]);
-  });
+      expect(
+        (yield* expandedIn("/home", { filesystem: { denyWrite } })).denyWrite
+      ).toStrictEqual([
+        ".envrc",
+        ".vscode/*.json",
+        ".github/work*",
+        "/home/x",
+        "/y",
+      ]);
+    })
+  );
 
   it.each(["**/.envrc", ".husky/**", "src/**/key.pem", "a/b**"])(
     "refuses ** in the filesystem.denyWrite entry %j and says why",

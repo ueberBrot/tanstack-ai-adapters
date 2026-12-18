@@ -28,25 +28,31 @@ const launchWith = (env: Readonly<Record<string, string>>) =>
 const secretEnv = { LD_PRELOAD: "/workspace/evil.so", TOKEN: "a-secret" };
 
 describe("the start of bwrap", () => {
-  it("gives bwrap no variable of the command, and keeps their values out of its arguments, which every user can read", async () => {
-    const { argv, options } = await onHost(launchWith(secretEnv));
+  it.live(
+    "gives bwrap no variable of the command, and keeps their values out of its arguments, which every user can read",
+    Effect.fnUntraced(function* givesBwrapNoVariable() {
+      const { argv, options } = yield* onHost(launchWith(secretEnv));
 
-    const given = await Effect.runPromise(
-      Stream.mkString(Stream.decodeText(options.additionalFds.fd4.stream))
-    );
+      const given = yield* Stream.mkString(
+        Stream.decodeText(options.additionalFds.fd4.stream)
+      );
 
-    expect(options.env).toStrictEqual({});
-    expect(options.cwd).toBe("/");
-    expect(argv.join(" ")).not.toContain("a-secret");
-    expect(given).toContain("--setenv\0TOKEN\0a-secret\0");
-    expect(given).toContain("--chdir\0/usr\0");
-  });
+      expect(options.env).toStrictEqual({});
+      expect(options.cwd).toBe("/");
+      expect(argv.join(" ")).not.toContain("a-secret");
+      expect(given).toContain("--setenv\0TOKEN\0a-secret\0");
+      expect(given).toContain("--chdir\0/usr\0");
+    })
+  );
 
-  it("refuses a variable whose NUL character would start another option of bwrap", async () => {
-    const refused = await onHost(
-      Effect.flip(launchWith({ X: "1\0--bind\0/\0/" }))
-    );
+  it.live(
+    "refuses a variable whose NUL character would start another option of bwrap",
+    Effect.fnUntraced(function* refusesAVariableWhose() {
+      const refused = yield* onHost(
+        Effect.flip(launchWith({ X: "1\0--bind\0/\0/" }))
+      );
 
-    expect(refused.message).toContain("NUL");
-  });
+      expect(refused.message).toContain("NUL");
+    })
+  );
 });

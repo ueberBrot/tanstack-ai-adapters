@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -10,7 +9,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
@@ -31,16 +29,18 @@ import {
   recordOf,
 } from "../sandbox.test-utils.ts";
 
-const sh = async (script: string, args: readonly string[]) =>
-  await Effect.runPromise(
-    Effect.gen(function* runScript() {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+const sh = Effect.fnUntraced(function* sh(
+  script: string,
+  args: readonly string[]
+) {
+  return yield* Effect.gen(function* runScript() {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
-      return yield* spawner.string(
-        ChildProcess.make("/bin/sh", ["-c", script, "sh", ...args])
-      );
-    }).pipe(Effect.provide(hostWithCommands))
-  );
+    return yield* spawner.string(
+      ChildProcess.make("/bin/sh", ["-c", script, "sh", ...args])
+    );
+  }).pipe(Effect.provide(hostWithCommands));
+});
 
 interface World {
   readonly base: string;
@@ -49,8 +49,8 @@ interface World {
   readonly root: string;
 }
 
-const makeWorld = async () => {
-  const root = await onHost(
+const makeWorld = Effect.fnUntraced(function* makeWorld() {
+  const root = yield* onHost(
     Effect.gen(function* makeFolders() {
       const fs = yield* FileSystem.FileSystem;
 
@@ -60,7 +60,7 @@ const makeWorld = async () => {
     })
   );
 
-  await sh(
+  yield* sh(
     'mkdir "$1/boxes" "$1/d1" "$1/d2" && ln -s . "$1/up" && ln -s "$1/d1" "$1/link" && echo files > "$1/d1/keep"',
     [root]
   );
@@ -71,16 +71,18 @@ const makeWorld = async () => {
     d2: `${root}/d2`,
     root,
   } satisfies World;
-};
+});
 
-const existing = async (paths: readonly string[]) => {
-  const listed = await sh(
+const existing = Effect.fnUntraced(function* existing(
+  paths: readonly string[]
+) {
+  const listed = yield* sh(
     'for path in "$@"; do [ -e "$path" ] && echo "$path"; done; :',
     [...paths]
   );
 
   return listed.split("\n").filter((line) => line !== "");
-};
+});
 
 interface Restart {
   readonly change?: string;
@@ -92,51 +94,67 @@ interface Restart {
   readonly restart: (world: World, box: SandboxHandle) => NativeSandboxOptions;
 }
 
-const afterRestart = async (scenario: Restart) => {
-  const world = await makeWorld();
+const afterRestart = Effect.fnUntraced(function* afterRestart(
+  scenario: Restart
+) {
+  const world = yield* makeWorld();
 
-  const box = await nativeSandbox({
-    baseDir: world.base,
-    ...scenario.creator(world),
-  }).create({});
+  const box = yield* Effect.promise(
+    async () =>
+      await nativeSandbox({
+        baseDir: world.base,
+        ...scenario.creator(world),
+      }).create({})
+  );
 
-  try {
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(async () => {
+      await box.destroy().catch(() => null);
+    }).pipe(
+      Effect.andThen(sh('chmod -R u+rwx "$1"; rm -rf "$1"', [world.root])),
+      Effect.orDie
+    )
+  );
+
+  yield* Effect.promise(async () => {
     await box.fs.write("kept", "the user's files");
+  });
 
-    if (scenario.destroyFirst === true) {
+  if (scenario.destroyFirst === true) {
+    yield* Effect.promise(async () => {
       await box.destroy();
-    }
-
-    if (scenario.change !== undefined) {
-      await sh(scenario.change, [box.id, world.d1]);
-    }
-
-    const restarted = nativeSandbox({
-      baseDir: world.base,
-      ...scenario.restart(world, box),
     });
-
-    const id = scenario.id?.(world) ?? box.id;
-
-    const resumed = await restarted.resume({ id });
-
-    await restarted.destroy({ id });
-
-    const kept = scenario.kept(world, box);
-    const gone = scenario.gone(world, box);
-
-    return {
-      gone: await existing(gone),
-      kept: await existing(kept),
-      resumed: resumed !== null,
-      wanted: kept,
-    };
-  } finally {
-    await box.destroy().catch(() => null);
-
-    await sh('chmod -R u+rwx "$1"; rm -rf "$1"', [world.root]);
   }
-};
+
+  if (scenario.change !== undefined) {
+    yield* sh(scenario.change, [box.id, world.d1]);
+  }
+
+  const restarted = nativeSandbox({
+    baseDir: world.base,
+    ...scenario.restart(world, box),
+  });
+
+  const id = scenario.id?.(world) ?? box.id;
+
+  const resumed = yield* Effect.promise(
+    async () => await restarted.resume({ id })
+  );
+
+  yield* Effect.promise(async () => {
+    await restarted.destroy({ id });
+  });
+
+  const kept = scenario.kept(world, box);
+  const gone = scenario.gone(world, box);
+
+  return {
+    gone: yield* existing(gone),
+    kept: yield* existing(kept),
+    resumed: resumed !== null,
+    wanted: kept,
+  };
+}, Effect.scoped);
 
 const named = (name: string) => (world: World) => ({
   dir: `${world.root}/${name}`,
@@ -152,27 +170,30 @@ const keepFile = (world: World) => [`${world.d1}/keep`];
 describe.skipIf(!isSupported)(
   "resume() and destroy() by id after a restart decide from the sandbox's record",
   () => {
-    it("refuses a clone that keeps its workspace when dir is that workspace, and keeps the workspace", async () => {
-      const outcome = await afterRestart({
-        creator: () => ({ removeOnDestroy: false }),
-        destroyFirst: true,
-        gone: () => [],
-        kept: (_world, box) => [`${box.workspaceRoot}/kept`],
-        restart: (_world, box) => ({
-          dir: box.workspaceRoot ?? "",
-          removeOnDestroy: false,
-        }),
-      });
+    it.live(
+      "refuses a clone that keeps its workspace when dir is that workspace, and keeps the workspace",
+      Effect.fnUntraced(function* refusesACloneThat() {
+        const outcome = yield* afterRestart({
+          creator: () => ({ removeOnDestroy: false }),
+          destroyFirst: true,
+          gone: () => [],
+          kept: (_world, box) => [`${box.workspaceRoot}/kept`],
+          restart: (_world, box) => ({
+            dir: box.workspaceRoot ?? "",
+            removeOnDestroy: false,
+          }),
+        });
 
-      expect(outcome).toStrictEqual({
-        gone: [],
-        kept: outcome.wanted,
-        resumed: false,
-        wanted: outcome.wanted,
-      });
-    });
+        expect(outcome).toStrictEqual({
+          gone: [],
+          kept: outcome.wanted,
+          resumed: false,
+          wanted: outcome.wanted,
+        });
+      })
+    );
 
-    it.each([
+    it.live.each([
       {
         name: "without dir",
         restart: () => ({ removeOnDestroy: true }),
@@ -187,8 +208,8 @@ describe.skipIf(!isSupported)(
       },
     ])(
       "refuses dir with removeOnDestroy for a provider $name, keeps dir and removes the sandbox folder",
-      async ({ restart }) => {
-        const outcome = await afterRestart({
+      Effect.fnUntraced(function* refusesDirWithRemoveondestroy({ restart }) {
+        const outcome = yield* afterRestart({
           creator: direct,
           gone: (_world, box) => [box.id],
           kept: (world) => [...keepFile(world), world.d2],
@@ -201,10 +222,10 @@ describe.skipIf(!isSupported)(
           resumed: false,
           wanted: outcome.wanted,
         });
-      }
+      })
     );
 
-    it.each([
+    it.live.each([
       {
         change: 'mv "$1" "$1.old" && cp -Rp "$1.old" "$1"',
         copy: (_world: World, box: SandboxHandle) => [box.id, `${box.id}.old`],
@@ -221,8 +242,8 @@ describe.skipIf(!isSupported)(
       },
     ])(
       "refuses a copy of the sandbox folder $name with the record in it, and removes nothing",
-      async ({ change, copy, id }) => {
-        const outcome = await afterRestart({
+      Effect.fnUntraced(function* refusesACopyOf({ change, copy, id }) {
+        const outcome = yield* afterRestart({
           creator: direct,
           gone: () => [],
           kept: (world, box) => [...copy(world, box), ...keepFile(world)],
@@ -237,26 +258,29 @@ describe.skipIf(!isSupported)(
           resumed: false,
           wanted: outcome.wanted,
         });
-      }
+      })
     );
 
-    it("resumes and removes dir with removeOnDestroy when the provider and the folders match the record", async () => {
-      const outcome = await afterRestart({
-        creator: direct,
-        gone: (world, box) => [box.id, world.d1],
-        kept: () => [],
-        restart: direct,
-      });
+    it.live(
+      "resumes and removes dir with removeOnDestroy when the provider and the folders match the record",
+      Effect.fnUntraced(function* resumesAndRemovesDir() {
+        const outcome = yield* afterRestart({
+          creator: direct,
+          gone: (world, box) => [box.id, world.d1],
+          kept: () => [],
+          restart: direct,
+        });
 
-      expect(outcome).toStrictEqual({
-        gone: [],
-        kept: [],
-        resumed: true,
-        wanted: [],
-      });
-    });
+        expect(outcome).toStrictEqual({
+          gone: [],
+          kept: [],
+          resumed: true,
+          wanted: [],
+        });
+      })
+    );
 
-    it.each([
+    it.live.each([
       {
         creator: () => ({ removeOnDestroy: true }),
         folder: "the clone workspace",
@@ -265,8 +289,8 @@ describe.skipIf(!isSupported)(
       { creator: direct, folder: "dir", path: "$2" },
     ])(
       "resumes and removes a sandbox after a command moved the birth time of $folder back, as tar and rsync do on macOS",
-      async ({ creator, path }) => {
-        const outcome = await afterRestart({
+      Effect.fnUntraced(function* resumesAndRemovesA({ creator, path }) {
+        const outcome = yield* afterRestart({
           change: `touch -t 200001010000 "${path}"`,
           gone: (_world, box) => [box.id, box.workspaceRoot ?? ""],
           kept: () => [],
@@ -280,16 +304,16 @@ describe.skipIf(!isSupported)(
           resumed: true,
           wanted: [],
         });
-      }
+      })
     );
 
-    it.each([
+    it.live.each([
       { created: "link", restarted: "d1" },
       { created: "d1", restarted: "link" },
     ])(
       "keeps a linked dir and its folder when the sandbox was made with dir $created and the provider names it $restarted, resumes it and removes the sandbox folder",
-      async ({ created, restarted }) => {
-        const outcome = await afterRestart({
+      Effect.fnUntraced(function* keepsALinkedDir({ created, restarted }) {
+        const outcome = yield* afterRestart({
           creator: named(created),
           gone: (_world, box) => [box.id],
           kept: (world) => [...keepFile(world), `${world.root}/link`],
@@ -302,13 +326,13 @@ describe.skipIf(!isSupported)(
           resumed: true,
           wanted: outcome.wanted,
         });
-      }
+      })
     );
 
-    it.each(["", "/"])(
+    it.live.each(["", "/"])(
       "removes a dir that is a link, also with %j after it, keeps the folder it leads to, and makes dir again at the next create(), as localProcessSandbox does",
-      async (after) => {
-        const world = await makeWorld();
+      Effect.fnUntraced(function* removesADirThat(after) {
+        const world = yield* makeWorld();
 
         const link = `${world.root}/link`;
 
@@ -318,57 +342,76 @@ describe.skipIf(!isSupported)(
           removeOnDestroy: true,
         });
 
-        try {
-          const box = await provider.create({});
+        yield* Effect.addFinalizer(() =>
+          sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+        );
 
+        const box = yield* Effect.promise(
+          async () => await provider.create({})
+        );
+
+        yield* Effect.promise(async () => {
           await provider.destroy({ id: box.id });
+        });
 
-          await expect(
-            existing([link, box.id, ...keepFile(world)])
-          ).resolves.toStrictEqual(keepFile(world));
+        expect(
+          yield* existing([link, box.id, ...keepFile(world)])
+        ).toStrictEqual(keepFile(world));
 
-          const next = await provider.create({});
+        const next = yield* Effect.promise(
+          async () => await provider.create({})
+        );
 
+        yield* Effect.promise(async () => {
           await next.fs.write("new", "x");
+        });
 
-          await expect(existing([`${link}/new`])).resolves.toStrictEqual([
-            `${link}/new`,
-          ]);
+        expect(yield* existing([`${link}/new`])).toStrictEqual([`${link}/new`]);
 
+        yield* Effect.promise(async () => {
           await next.destroy();
-        } finally {
-          await sh('rm -rf "$1"', [world.root]);
-        }
-      }
+        });
+      })
     );
 
-    it("removes dir and the sandbox folder through the handle that create() returned, also when the record on disk is gone", async () => {
-      const world = await makeWorld();
+    it.live(
+      "removes dir and the sandbox folder through the handle that create() returned, also when the record on disk is gone",
+      Effect.fnUntraced(function* removesDirAndThe() {
+        const world = yield* makeWorld();
 
-      try {
-        const box = await nativeSandbox({
-          baseDir: world.base,
-          ...direct(world),
-        }).create({});
+        yield* Effect.addFinalizer(() =>
+          sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+        );
 
-        await sh(native.removeRecord('"$1"'), [box.id]);
+        const box = yield* Effect.promise(
+          async () =>
+            await nativeSandbox({
+              baseDir: world.base,
+              ...direct(world),
+            }).create({})
+        );
 
-        await box.destroy();
+        yield* sh(native.removeRecord('"$1"'), [box.id]);
 
-        await expect(existing([box.id, world.d1])).resolves.toStrictEqual([]);
-      } finally {
-        await sh('rm -rf "$1"', [world.root]);
-      }
-    });
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+
+        expect(yield* existing([box.id, world.d1])).toStrictEqual([]);
+      })
+    );
   }
 );
 
 const removalCoverage = createCoverageTracker();
 
-const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
-  const { base, root } = await makeWorld();
+const makeLinkedWorld = Effect.fnUntraced(function* makeLinkedWorld(
+  isLink: boolean,
+  removable: boolean
+) {
+  const { base, root } = yield* makeWorld();
 
-  await sh(
+  yield* sh(
     [
       'mkdir "$1/real" "$1/one" "$1/two" && echo files > "$1/real/keep"',
       'ln -s "$1/one" "$1/to"',
@@ -387,12 +430,13 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
 
   const provider = nativeSandbox(options);
 
-  const { id } = await provider.create({});
+  const { id } = yield* Effect.promise(async () => await provider.create({}));
 
-  const mode = async (bits: string) =>
-    await sh('chmod "$2" "$1/one"', [root, bits]);
+  const mode = Effect.fnUntraced(function* mode(bits: string) {
+    return yield* sh('chmod "$2" "$1/one"', [root, bits]);
+  });
 
-  await mode(removable ? "755" : "555");
+  yield* mode(removable ? "755" : "555");
 
   const trace = createTrace({
     is_link: isLink,
@@ -401,13 +445,13 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
     removable,
   });
 
-  const now = async () => {
-    const record = await recordOf(id).catch(() => "");
+  const now = Effect.fnUntraced(function* now() {
+    const record = yield* recordOf(id).pipe(Effect.orElseSucceed(() => ""));
 
     const one = `${root}/one/dir`;
     const two = `${root}/two/dir/keep`;
 
-    const there = await existing([id, one, two, `${root}/real/keep`]);
+    const there = yield* existing([id, one, two, `${root}/real/keep`]);
 
     return {
       sandbox: there.includes(id) || record !== "",
@@ -415,12 +459,14 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
       "there[d1]": there.includes(one),
       "there[d2]": there.includes(two),
     };
-  };
+  });
 
-  const destroy = async () => {
-    const before = await now();
+  const destroy = Effect.fnUntraced(function* destroy() {
+    const before = yield* now();
 
-    const [call] = await Promise.allSettled([provider.destroy({ id })]);
+    const [call] = yield* Effect.promise(
+      async () => await Promise.allSettled([provider.destroy({ id })])
+    );
 
     if (before.sandbox) {
       trace.step("check");
@@ -430,25 +476,27 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
 
     trace.step(before.sandbox ? ended : "destroy_gone", [], {
       call: call.status === "rejected" ? "Rejected" : "Resolved",
-      ...(await now()),
+      ...(yield* now()),
     });
 
     return call.status === "rejected" ? String(call.reason) : "";
-  };
+  });
 
-  const destroyByTarget = async () => {
-    await nativeSandbox({ ...options, dir: `${root}/real` }).destroy({ id });
+  const destroyByTarget = Effect.fnUntraced(function* destroyByTarget() {
+    yield* Effect.promise(async () => {
+      await nativeSandbox({ ...options, dir: `${root}/real` }).destroy({ id });
+    });
 
     trace.step("check_target");
 
-    trace.step("remove", [], { call: "Resolved", ...(await now()) });
-  };
+    trace.step("remove", [], { call: "Resolved", ...(yield* now()) });
+  });
 
-  const destroyWhileLinkMoves = async () => {
-    const config = Result.getOrThrow(native.decodeOptions(options));
+  const destroyWhileLinkMoves = Effect.fnUntraced(
+    function* destroyWhileLinkMoves() {
+      const config = Result.getOrThrow(native.decodeOptions(options));
 
-    const moved = await Effect.runPromise(
-      Effect.gen(function* removeWhileLinkMoves() {
+      const moved = yield* Effect.gen(function* removeWhileLinkMoves() {
         const fs = yield* FileSystem.FileSystem;
         const hasMoved = yield* Ref.make(false);
 
@@ -482,20 +530,20 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
       }).pipe(
         Effect.scoped,
         Effect.provide([hostWithPlatform, UserDirectories.layer])
-      )
-    );
+      );
 
-    trace.step("check");
+      trace.step("check");
 
-    trace.step("relink", ["d2"], { leads_to: "d2" });
+      trace.step("relink", ["d2"], { leads_to: "d2" });
 
-    trace.step("remove", [], { call: "Resolved", ...(await now()) });
+      trace.step("remove", [], { call: "Resolved", ...(yield* now()) });
 
-    return moved;
-  };
+      return moved;
+    }
+  );
 
-  const close = async () => {
-    const repository = await onHost(
+  const close = Effect.fnUntraced(function* close() {
+    const repository = yield* onHost(
       Path.Path.pipe(
         Effect.flatMap((path) =>
           path.fromFileUrl(new URL("../../../..", import.meta.url))
@@ -503,41 +551,47 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
       )
     );
 
-    const report = await runSpockTrace(
-      {
-        model: "removal",
-        ndjson: trace.toNdjson(),
-        spec: "spec/sandbox_native/folders.spock",
-      },
-      { rootDir: repository }
+    const report = yield* Effect.promise(
+      async () =>
+        await runSpockTrace(
+          {
+            model: "removal",
+            ndjson: trace.toNdjson(),
+            spec: "spec/sandbox_native/folders.spock",
+          },
+          { rootDir: repository }
+        )
     );
 
     removalCoverage.record(report, trace.lines());
 
-    const real = await existing([`${root}/real/keep`]);
+    const real = yield* existing([`${root}/real/keep`]);
 
-    await mode("755");
+    yield* mode("755");
 
-    await provider.destroy({ id });
+    yield* Effect.promise(async () => {
+      await provider.destroy({ id });
+    });
 
-    await sh('rm -rf "$1"', [root]);
+    yield* sh('rm -rf "$1"', [root]);
 
     return { kept: real.length > 0, outcome: report.outcome };
-  };
+  });
 
   return {
-    allow: async () => {
-      await mode("755");
+    allow: () =>
+      Effect.gen(function* allow() {
+        yield* mode("755");
 
-      trace.step("allow", [], { removable: true });
-    },
+        trace.step("allow", [], { removable: true });
+      }),
     close,
     destroy,
     destroyByTarget,
     destroyWhileLinkMoves,
     root,
   };
-};
+});
 
 const matchesAndKeeps = { kept: true, outcome: { kind: "matches" } };
 
@@ -552,148 +606,184 @@ describe.skipIf(!isSupported)(
       });
     });
 
-    it("removes the sandbox's own folders and rejects when dir is a link that it cannot remove, and resolves the next time", async () => {
-      const world = await makeLinkedWorld(true, false);
+    it.live(
+      "removes the sandbox's own folders and rejects when dir is a link that it cannot remove, and resolves the next time",
+      Effect.fnUntraced(function* removesTheSandboxS() {
+        const world = yield* makeLinkedWorld(true, false);
 
-      await expect(world.destroy()).resolves.toContain(`${world.root}/one/dir`);
+        expect(yield* world.destroy()).toContain(`${world.root}/one/dir`);
 
-      await expect(world.destroy()).resolves.toBe("");
+        expect(yield* world.destroy()).toBe("");
 
-      await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
-    });
+        expect(yield* world.close()).toStrictEqual(matchesAndKeeps);
+      })
+    );
 
-    it("keeps the record when it cannot remove a dir that is a folder, so the next destroy() removes the rest", async () => {
-      const world = await makeLinkedWorld(false, false);
+    it.live(
+      "keeps the record when it cannot remove a dir that is a folder, so the next destroy() removes the rest",
+      Effect.fnUntraced(function* keepsTheRecordWhen() {
+        const world = yield* makeLinkedWorld(false, false);
 
-      await expect(world.destroy()).resolves.toContain(`${world.root}/one/dir`);
+        expect(yield* world.destroy()).toContain(`${world.root}/one/dir`);
 
-      await world.allow();
+        yield* world.allow();
 
-      await expect(world.destroy()).resolves.toBe("");
+        expect(yield* world.destroy()).toBe("");
 
-      await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
-    });
+        expect(yield* world.close()).toStrictEqual(matchesAndKeeps);
+      })
+    );
 
-    it("keeps a linked dir and the folder behind it when the provider names that folder", async () => {
-      const world = await makeLinkedWorld(true, true);
+    it.live(
+      "keeps a linked dir and the folder behind it when the provider names that folder",
+      Effect.fnUntraced(function* keepsALinkedDir() {
+        const world = yield* makeLinkedWorld(true, true);
 
-      await world.destroyByTarget();
+        yield* world.destroyByTarget();
 
-      await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
-    });
+        expect(yield* world.close()).toStrictEqual(matchesAndKeeps);
+      })
+    );
 
-    it.each([{ isLink: false }, { isLink: true }])(
+    it.live.each([{ isLink: false }, { isLink: true }])(
       "removes the dir that it compared with the record, not the one that a link above dir leads to meanwhile (dir is a link itself: $isLink)",
-      async ({ isLink }) => {
-        const world = await makeLinkedWorld(isLink, true);
+      Effect.fnUntraced(function* removesTheDirThat({ isLink }) {
+        const world = yield* makeLinkedWorld(isLink, true);
 
-        await expect(world.destroyWhileLinkMoves()).resolves.toBeTruthy();
+        expect(yield* world.destroyWhileLinkMoves()).toBeTruthy();
 
-        await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
-      }
+        expect(yield* world.close()).toStrictEqual(matchesAndKeeps);
+      })
     );
   }
 );
 
 describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
-  const scope = Effect.runSync(Scope.make());
-
   let mount = "";
 
-  const remount = async () =>
-    await sh(
+  const remount = Effect.fnUntraced(function* remount() {
+    return yield* sh(
       `device="$(df "$1" | awk 'NR == 2 { print $1 }')" && /sbin/umount -f "$1" && /sbin/mount_exfat -o nobrowse "$device" "$1"`,
       [mount]
     );
-
-  beforeAll(async () => {
-    mount = await Effect.runPromise(exFatVolume.pipe(Scope.provide(scope)));
   });
 
-  afterAll(async () => {
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-  });
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      mount = yield* exFatVolume;
+    })
+  );
 
-  it("keeps the folder that the user made again at the path of dir, which got the device and inode of the old one", async () => {
-    const world = await makeWorld();
+  it.live(
+    "keeps the folder that the user made again at the path of dir, which got the device and inode of the old one",
+    Effect.fnUntraced(function* keepsTheFolderThat() {
+      const world = yield* makeWorld();
 
-    const dir = `${mount}/project`;
+      const dir = `${mount}/project`;
 
-    const options = { dir, baseDir: world.base, removeOnDestroy: true };
+      const options = { dir, baseDir: world.base, removeOnDestroy: true };
 
-    const identity = async () => await sh('stat -f "%d:%i" "$1"', [dir]);
+      const identity = Effect.fnUntraced(function* identity() {
+        return yield* sh('stat -f "%d:%i" "$1"', [dir]);
+      });
 
-    const secondOfBirth = async () =>
-      await sh('printf %s "$(stat -f %B "$1")"', [dir]);
+      const secondOfBirth = Effect.fnUntraced(function* secondOfBirth() {
+        return yield* sh('printf %s "$(stat -f %B "$1")"', [dir]);
+      });
 
-    try {
-      const box = await nativeSandbox(options).create({});
+      yield* Effect.addFinalizer(() =>
+        sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+      );
 
-      const before = await identity();
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
 
-      const born = await secondOfBirth();
+      const before = yield* identity();
 
-      await sh('rmdir "$1"', [dir]);
+      const born = yield* secondOfBirth();
 
-      await remount();
+      yield* sh('rmdir "$1"', [dir]);
 
-      await sh(
+      yield* remount();
+
+      yield* sh(
         'while [ "$(date +%s)" -le "$2" ]; do sleep 0.05; done; mkdir "$1" && echo mine > "$1/new-work"',
         [dir, born]
       );
 
-      await expect(identity()).resolves.toBe(before);
+      expect(yield* identity()).toBe(before);
 
       const later = nativeSandbox(options);
 
-      await expect(later.resume({ id: box.id })).resolves.toBeNull();
+      expect(
+        yield* Effect.promise(async () => await later.resume({ id: box.id }))
+      ).toBeNull();
 
-      await later.destroy({ id: box.id });
+      yield* Effect.promise(async () => {
+        await later.destroy({ id: box.id });
+      });
 
-      await expect(
-        existing([box.id, `${dir}/new-work`])
-      ).resolves.toStrictEqual([`${dir}/new-work`]);
-    } finally {
-      await sh('rm -rf "$1"', [world.root]);
-    }
-  });
+      expect(yield* existing([box.id, `${dir}/new-work`])).toStrictEqual([
+        `${dir}/new-work`,
+      ]);
+    })
+  );
 
-  it("resumes and removes dir after a remount that changed nothing", async () => {
-    const world = await makeWorld();
+  it.live(
+    "resumes and removes dir after a remount that changed nothing",
+    Effect.fnUntraced(function* resumesAndRemovesDir() {
+      const world = yield* makeWorld();
 
-    const dir = `${mount}/kept`;
+      const dir = `${mount}/kept`;
 
-    const options = { dir, baseDir: world.base, removeOnDestroy: true };
+      const options = { dir, baseDir: world.base, removeOnDestroy: true };
 
-    try {
-      const box = await nativeSandbox(options).create({});
+      yield* Effect.addFinalizer(() =>
+        sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+      );
 
-      await remount();
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
+
+      yield* remount();
 
       const later = nativeSandbox(options);
 
-      await expect(later.resume({ id: box.id })).resolves.not.toBeNull();
+      expect(
+        yield* Effect.promise(async () => await later.resume({ id: box.id }))
+      ).not.toBeNull();
 
-      await later.destroy({ id: box.id });
+      yield* Effect.promise(async () => {
+        await later.destroy({ id: box.id });
+      });
 
-      await expect(existing([box.id, dir])).resolves.toStrictEqual([]);
-    } finally {
-      await sh('rm -rf "$1"', [world.root]);
-    }
-  });
+      expect(yield* existing([box.id, dir])).toStrictEqual([]);
+    })
+  );
 
-  it("is not resumed, because a command could write the ._ file that holds its record there", async () => {
-    const options = {
-      baseDir: `${mount}/boxes`,
-      removeOnDestroy: false,
-    };
+  it.live(
+    "is not resumed, because a command could write the ._ file that holds its record there",
+    Effect.fnUntraced(function* isNotResumedBecause() {
+      const options = {
+        baseDir: `${mount}/boxes`,
+        removeOnDestroy: false,
+      };
 
-    const box = await nativeSandbox(options).create({});
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
 
-    await box.destroy();
+      yield* Effect.promise(async () => {
+        await box.destroy();
+      });
 
-    await expect(
-      nativeSandbox(options).resume({ id: box.id })
-    ).resolves.toBeNull();
-  });
+      expect(
+        yield* Effect.promise(
+          async () => await nativeSandbox(options).resume({ id: box.id })
+        )
+      ).toBeNull();
+    })
+  );
 });

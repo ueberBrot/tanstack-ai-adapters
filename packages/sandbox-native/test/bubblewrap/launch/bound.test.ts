@@ -13,7 +13,11 @@ import { launch } from "../../../src/bubblewrap/launch.ts";
 import { throughRelay } from "../../../src/bubblewrap/relay.ts";
 import { answerStart } from "../../../src/bubblewrap/start.ts";
 import { isLinux } from "../../platform.test-utils.ts";
-import { hostWithCommands, onHost } from "../../sandbox.test-utils.ts";
+import {
+  eventually,
+  hostWithCommands,
+  onHost,
+} from "../../sandbox.test-utils.ts";
 import { sh, visibleFolder } from "../linux.test-utils.ts";
 
 const repository = new URL("../../../../..", import.meta.url).pathname;
@@ -98,18 +102,21 @@ const slowLaunch = ({
     };
   }).pipe(Effect.scoped);
 
-const startUnder = async (host: string, place?: Place) => {
-  const { args, argv } = await onHost(slowLaunch(place));
+const startUnder = Effect.fnUntraced(function* startUnder(
+  host: string,
+  place?: Place
+) {
+  const { args, argv } = yield* onHost(slowLaunch(place));
 
-  const folder = await visibleFolder();
+  const folder = yield* visibleFolder;
 
-  await onHost(
+  yield* onHost(
     FileSystem.FileSystem.pipe(
       Effect.flatMap((fs) => fs.writeFileString(`${folder}/args`, args))
     )
   );
 
-  const output = await sh(
+  const output = yield* sh(
     `folder="$1"; out="$1/out"; shift\n${host}\ncat "$out"`,
     [folder, ...argv]
   );
@@ -117,7 +124,7 @@ const startUnder = async (host: string, place?: Place) => {
   return output
     .split("\n")
     .filter((line) => /^(?:answer|bound|closed|left|ok|ran)$/u.test(line));
-};
+});
 
 const startOfTrace = () =>
   createTrace({
@@ -223,12 +230,13 @@ const stopAfter = (line: string, command: string) =>
     yield* Scope.close(scope, Exit.void);
   }).pipe(Effect.provide(hostWithCommands));
 
-const isOnThisMachine = async (program: string) =>
-  isLinux && (await sh('command -v "$1"', [program])) !== "";
+const hasBash =
+  isLinux &&
+  (await Effect.runPromise(sh('command -v "$1"', ["/bin/bash"]))) !== "";
 
-const hasBash = await isOnThisMachine("/bin/bash");
-
-const hasBusybox = await isOnThisMachine("/bin/busybox");
+const hasBusybox =
+  isLinux &&
+  (await Effect.runPromise(sh('command -v "$1"', ["/bin/busybox"]))) !== "";
 
 describe.skipIf(!isLinux)(
   "the start of a command against spec/sandbox_native/start.spock",
@@ -243,7 +251,7 @@ describe.skipIf(!isLinux)(
       });
     });
 
-    it.each<{
+    it.live.each<{
       readonly host: Host;
       readonly name: string;
       readonly seen: readonly string[];
@@ -263,28 +271,35 @@ describe.skipIf(!isLinux)(
         name: "runs no command and leaves no relay when the host is gone",
         seen: ["bound"],
       },
-    ])("$name", async ({ host, seen }) => {
-      const lines = await startUnder(hosts[host]);
+    ])(
+      "$name",
+      Effect.fnUntraced(function* test({ host, seen }) {
+        const lines = yield* startUnder(hosts[host]);
 
-      expect(lines).toStrictEqual(seen);
+        expect(lines).toStrictEqual(seen);
 
-      await expect(againstSpec(host, lines)).resolves.toStrictEqual({
-        kind: "matches",
-      });
-    });
+        expect(
+          yield* Effect.promise(async () => await againstSpec(host, lines))
+        ).toStrictEqual({
+          kind: "matches",
+        });
+      })
+    );
 
-    it.each(["begun", "bound"])(
+    it.live.each(["begun", "bound"])(
       "leaves nothing when the host stops the start after init said %s",
-      async (line) => {
+      Effect.fnUntraced(function* leavesNothingWhenThe(line) {
         const marker = `stopped-${uuidV4Unsafe()}`;
 
-        await Effect.runPromise(stopAfter(line, `echo ${marker}`));
+        yield* stopAfter(line, `echo ${marker}`);
 
-        await expect
-          .poll(async () => await sh(`pgrep -fc "[s]${marker.slice(1)}"`), {
-            timeout: 4000,
-          })
-          .toBe("0\n");
+        expect(
+          yield* eventually(
+            sh(`pgrep -fc "[s]${marker.slice(1)}"`),
+            (count) => count === "0\n",
+            "4 seconds"
+          )
+        ).toBe("0\n");
 
         const trace = startOfTrace()
           .step("bind_outer")
@@ -299,37 +314,44 @@ describe.skipIf(!isLinux)(
 
         trace.saw({ init: "Gone", relay: false, script: "Ended" });
 
-        await expect(outcomeOf("stopped_start", trace)).resolves.toStrictEqual({
+        expect(
+          yield* Effect.promise(
+            async () => await outcomeOf("stopped_start", trace)
+          )
+        ).toStrictEqual({
           kind: "matches",
         });
-      }
+      })
     );
 
-    it.skipIf(!hasBash)(
+    it.live.skipIf(!hasBash)(
       "runs no command and leaves no relay when the host is gone and /bin/bash is the shell",
-      async () => {
-        await expect(
-          startUnder(hosts.closed, { shell: ["/bin/bash"] })
-        ).resolves.toStrictEqual(["bound"]);
-      }
+      Effect.fnUntraced(function* runsNoCommandAnd() {
+        expect(
+          yield* startUnder(hosts.closed, { shell: ["/bin/bash"] })
+        ).toStrictEqual(["bound"]);
+      })
     );
 
-    it.skipIf(!hasBusybox)(
+    it.live.skipIf(!hasBusybox)(
       "runs no command and leaves no relay when the host is gone and /bin/busybox is the shell",
-      async () => {
-        await expect(
-          startUnder(hosts.closed, { shell: ["/bin/busybox", "sh"] })
-        ).resolves.toStrictEqual(["bound"]);
-      }
+      Effect.fnUntraced(function* runsNoCommandAnd() {
+        expect(
+          yield* startUnder(hosts.closed, { shell: ["/bin/busybox", "sh"] })
+        ).toStrictEqual(["bound"]);
+      })
     );
 
-    it("runs no command when the script cannot see whether init ends with bwrap", async () => {
-      await expect(
-        startUnder(
-          '"$@" 3>/dev/null 4<"$folder/args" 5>>"$out" 6<"$folder/args" >>"$out" 2>&1',
-          { extra: ["--tmpfs", "/proc/1"] }
-        )
-      ).resolves.toStrictEqual(["bound"]);
-    });
+    it.live(
+      "runs no command when the script cannot see whether init ends with bwrap",
+      Effect.fnUntraced(function* runsNoCommandWhen() {
+        expect(
+          yield* startUnder(
+            '"$@" 3>/dev/null 4<"$folder/args" 5>>"$out" 6<"$folder/args" >>"$out" 2>&1',
+            { extra: ["--tmpfs", "/proc/1"] }
+          )
+        ).toStrictEqual(["bound"]);
+      })
+    );
   }
 );

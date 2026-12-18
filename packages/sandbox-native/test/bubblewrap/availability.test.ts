@@ -27,27 +27,28 @@ const pretendPlatform = (platform: string) => {
 
 const call = () => bubblewrapSandbox();
 
-const checkWithout = async (osRelease: string) =>
-  await Effect.runPromise(
-    Effect.gen(function* checkOnHost() {
-      const fs = yield* FileSystem.FileSystem;
+const checkWithout = Effect.fnUntraced(function* checkWithout(
+  osRelease: string
+) {
+  return yield* Effect.gen(function* checkOnHost() {
+    const fs = yield* FileSystem.FileSystem;
 
-      const host = Layer.succeed(FileSystem.FileSystem, {
-        ...fs,
-        access: (_path, options) => fs.access("/missing", options),
-        readFileString: () => Effect.succeed(osRelease),
-      });
+    const host = Layer.succeed(FileSystem.FileSystem, {
+      ...fs,
+      access: (_path, options) => fs.access("/missing", options),
+      readFileString: () => Effect.succeed(osRelease),
+    });
 
-      return yield* Platform.pipe(
-        Effect.flatMap(({ check }) => check),
-        Effect.provide(BubblewrapPlatform.layer.pipe(Layer.provide(host))),
-        Effect.flip
-      );
-    }).pipe(
-      Effect.provide(UserDirectories.layer),
-      Effect.provide(hostWithCommands)
-    )
+    return yield* Platform.pipe(
+      Effect.flatMap(({ check }) => check),
+      Effect.provide(BubblewrapPlatform.layer.pipe(Layer.provide(host))),
+      Effect.flip
+    );
+  }).pipe(
+    Effect.provide(UserDirectories.layer),
+    Effect.provide(hostWithCommands)
   );
+});
 
 describe("the host check of bubblewrapSandbox()", () => {
   afterEach(() => {
@@ -68,15 +69,22 @@ describe("the host check of bubblewrapSandbox()", () => {
     );
   });
 
-  it("refuses a host without bwrap and gives the command that installs it", async () => {
-    const refused = await checkWithout("ID=ubuntu\nID_LIKE=debian\n");
+  it.live(
+    "refuses a host without bwrap and gives the command that installs it",
+    Effect.fnUntraced(function* refusesAHostWithout() {
+      const refused = yield* checkWithout("ID=ubuntu\nID_LIKE=debian\n");
 
-    const fixCommand =
-      "sudo apt-get update && sudo apt-get install -y bubblewrap";
+      const fixCommand =
+        "sudo apt-get update && sudo apt-get install -y bubblewrap";
 
-    expect(refused).toMatchObject({ fixCommand, reason: "missing-bubblewrap" });
-    expect(refused.message).toContain(fixCommand);
-  });
+      expect(refused).toMatchObject({
+        fixCommand,
+        reason: "missing-bubblewrap",
+      });
+
+      expect(refused.message).toContain(fixCommand);
+    })
+  );
 
   it("refuses create() on a host without bwrap before it touches the state folder", async () => {
     const touched: string[] = [];
@@ -112,14 +120,17 @@ describe("the host check of bubblewrapSandbox()", () => {
     expect(touched).toStrictEqual([]);
   });
 
-  it("gives no command on a distribution it does not know", async () => {
-    const refused = await checkWithout(
-      'ID=void\nHOME_URL="https://search.example/"\n'
-    );
+  it.live(
+    "gives no command on a distribution it does not know",
+    Effect.fnUntraced(function* givesNoCommandOn() {
+      const refused = yield* checkWithout(
+        'ID=void\nHOME_URL="https://search.example/"\n'
+      );
 
-    expect(refused).toMatchObject({ reason: "missing-bubblewrap" });
-    expect(refused).not.toHaveProperty("fixCommand", expect.any(String));
-  });
+      expect(refused).toMatchObject({ reason: "missing-bubblewrap" });
+      expect(refused).not.toHaveProperty("fixCommand", expect.any(String));
+    })
+  );
 
   it.each([
     { installer: "apt-get", osRelease: 'NAME="Debian"\nID=debian\n' },

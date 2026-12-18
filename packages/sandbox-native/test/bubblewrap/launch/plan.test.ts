@@ -156,7 +156,7 @@ const namesSocket = (message: string, at: string) =>
     .some((named) => message.includes(JSON.stringify(named)));
 
 describe("the places of a command", () => {
-  it.each<{
+  it.live.each<{
     readonly denied: Denied;
     readonly name: string;
     readonly places: Record<string, string>;
@@ -273,19 +273,22 @@ describe("the places of a command", () => {
         secret: "Write",
       },
     },
-  ])("$name", async ({ denied, places }) => {
-    const planned = await onHost(
-      Effect.gen(function* plan() {
-        const root = yield* workspace;
+  ])(
+    "$name",
+    Effect.fnUntraced(function* test({ denied, places }) {
+      const planned = yield* onHost(
+        Effect.gen(function* plan() {
+          const root = yield* workspace;
 
-        return tagsIn(root, yield* planIn(root, denied));
-      }).pipe(Effect.scoped)
-    );
+          return tagsIn(root, yield* planIn(root, denied));
+        }).pipe(Effect.scoped)
+      );
 
-    expect(planned).toStrictEqual(places);
-  });
+      expect(planned).toStrictEqual(places);
+    })
+  );
 
-  it.each<{
+  it.live.each<{
     readonly denied: Denied;
     readonly link: string;
     readonly name: string;
@@ -309,205 +312,229 @@ describe("the places of a command", () => {
       name: "a secret that is a link in a writable folder",
       to: "gone",
     },
-  ])("refuses $name", async ({ denied, link, to }) => {
-    const refused = await onHost(
-      Effect.gen(function* plan() {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* workspace;
+  ])(
+    "refuses $name",
+    Effect.fnUntraced(function* refuses({ denied, link, to }) {
+      const refused = yield* onHost(
+        Effect.gen(function* plan() {
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* workspace;
 
-        yield* fs.symlink(`${root}/${to}`, `${root}/${link}`);
+          yield* fs.symlink(`${root}/${to}`, `${root}/${link}`);
 
-        return (yield* Effect.flip(planIn(root, denied))).message;
-      }).pipe(Effect.scoped)
-    );
+          return (yield* Effect.flip(planIn(root, denied))).message;
+        }).pipe(Effect.scoped)
+      );
 
-    expect(refused).toContain("leads through the symbolic link");
-  });
+      expect(refused).toContain("leads through the symbolic link");
+    })
+  );
 
-  it("refuses a writable folder that was replaced with a link", async () => {
-    const refused = await onHost(
-      Effect.gen(function* plan() {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* workspace;
+  it.live(
+    "refuses a writable folder that was replaced with a link",
+    Effect.fnUntraced(function* refusesAWritableFolder() {
+      const refused = yield* onHost(
+        Effect.gen(function* plan() {
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* workspace;
 
-        yield* fs.symlink(`${root}/src`, `${root}/moved`);
+          yield* fs.symlink(`${root}/src`, `${root}/moved`);
 
-        return (yield* Effect.flip(planIn(root, { allowWrite: ["moved"] })))
-          .message;
-      }).pipe(Effect.scoped)
-    );
+          return (yield* Effect.flip(planIn(root, { allowWrite: ["moved"] })))
+            .message;
+        }).pipe(Effect.scoped)
+      );
 
-    expect(refused).toContain("no longer leads");
-  });
+      expect(refused).toContain("no longer leads");
+    })
+  );
 
-  it("leaves a link in the folder of a * pattern to that folder, and seals only the missing path in an empty folder", async () => {
-    const planned = await onHost(
-      Effect.gen(function* plan() {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* workspace;
+  it.live(
+    "leaves a link in the folder of a * pattern to that folder, and seals only the missing path in an empty folder",
+    Effect.fnUntraced(function* leavesALinkIn() {
+      const planned = yield* onHost(
+        Effect.gen(function* plan() {
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* workspace;
 
-        yield* fs.symlink("pre-commit", `${root}/hooks/link`);
+          yield* fs.symlink("pre-commit", `${root}/hooks/link`);
 
-        yield* fs.makeDirectory(`${root}/empty`);
+          yield* fs.makeDirectory(`${root}/empty`);
 
-        return tagsIn(
-          root,
-          yield* planIn(root, { patterns: ["hooks/*.sh", "empty/deploy/key"] })
-        );
-      }).pipe(Effect.scoped)
-    );
+          return tagsIn(
+            root,
+            yield* planIn(root, {
+              patterns: ["hooks/*.sh", "empty/deploy/key"],
+            })
+          );
+        }).pipe(Effect.scoped)
+      );
 
-    expect(planned).toStrictEqual({
-      "": "Write",
-      empty: "Write",
-      "empty/deploy": "Absent",
-      hooks: "Read",
-      "hooks/pre-commit": "Write",
-    });
-  });
+      expect(planned).toStrictEqual({
+        "": "Write",
+        empty: "Write",
+        "empty/deploy": "Absent",
+        hooks: "Read",
+        "hooks/pre-commit": "Write",
+      });
+    })
+  );
 
-  it("follows a link outside the writable folders and refuses a loop of links", async () => {
-    const { loop, through } = await onHost(
-      Effect.gen(function* plan() {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* workspace;
-        const outside = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+  it.live(
+    "follows a link outside the writable folders and refuses a loop of links",
+    Effect.fnUntraced(function* followsALinkOutside() {
+      const { loop, through } = yield* onHost(
+        Effect.gen(function* plan() {
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* workspace;
 
-        yield* fs.symlink(root, `${outside}/to`);
+          const outside = yield* fs.realPath(
+            yield* fs.makeTempDirectoryScoped()
+          );
 
-        yield* fs.symlink("loop", `${outside}/loop`);
+          yield* fs.symlink(root, `${outside}/to`);
 
-        const denying = (path: string) => planIn(root, { outside: [path] });
+          yield* fs.symlink("loop", `${outside}/loop`);
 
-        return {
-          loop: (yield* Effect.flip(denying(`${outside}/loop/x`))).message,
-          through: tagsIn(root, yield* denying(`${outside}/to/src/app.ts`)),
-        };
-      }).pipe(Effect.scoped)
-    );
+          const denying = (path: string) => planIn(root, { outside: [path] });
 
-    expect(loop).toContain("leads through the symbolic link");
+          return {
+            loop: (yield* Effect.flip(denying(`${outside}/loop/x`))).message,
+            through: tagsIn(root, yield* denying(`${outside}/to/src/app.ts`)),
+          };
+        }).pipe(Effect.scoped)
+      );
 
-    expect(through).toStrictEqual({
-      "": "Write",
-      src: "Write",
-      "src/app.ts": "Read",
-    });
-  });
+      expect(loop).toContain("leads through the symbolic link");
 
-  it("keeps the placeholder of another command, the user's empty folders and the user's file", async () => {
-    const seen = await onHost(
-      Effect.gen(function* holdTwice() {
-        const fs = yield* FileSystem.FileSystem;
-        const root = yield* workspace;
+      expect(through).toStrictEqual({
+        "": "Write",
+        src: "Write",
+        "src/app.ts": "Read",
+      });
+    })
+  );
 
-        yield* fs.makeDirectory(`${root}/empty`);
+  it.live(
+    "keeps the placeholder of another command, the user's empty folders and the user's file",
+    Effect.fnUntraced(function* keepsThePlaceholderOf() {
+      const seen = yield* onHost(
+        Effect.gen(function* holdTwice() {
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* workspace;
 
-        const holdAll = planIn(root, {
-          patterns: ["deploy/prod", "empty"],
-        }).pipe(
-          Effect.tap((places) =>
-            Effect.forEach(placeholdersOf(places), hold, { discard: true })
-          )
-        );
+          yield* fs.makeDirectory(`${root}/empty`);
 
-        const afterSecond = yield* Effect.scoped(
-          holdAll.pipe(
-            Effect.andThen(Effect.scoped(holdAll)),
-            Effect.map((places) => tagsIn(root, places)),
-            Effect.zip(fs.exists(`${root}/deploy`))
-          )
-        );
-
-        const afterFirst = yield* fs.exists(`${root}/deploy`);
-
-        const first = yield* Scope.make();
-
-        yield* holdAll.pipe(Scope.provide(first));
-
-        yield* Effect.scoped(
-          holdAll.pipe(Effect.andThen(Scope.close(first, Exit.void)))
-        );
-
-        yield* Effect.scoped(
-          holdAll.pipe(
-            Effect.andThen(fs.remove(`${root}/deploy`, { recursive: true })),
-            Effect.andThen(fs.writeFileString(`${root}/deploy`, "mine"))
-          )
-        );
-
-        yield* Effect.scoped(
-          planIn(root, { patterns: ["made/prod"] }).pipe(
+          const holdAll = planIn(root, {
+            patterns: ["deploy/prod", "empty"],
+          }).pipe(
             Effect.tap((places) =>
               Effect.forEach(placeholdersOf(places), hold, { discard: true })
-            ),
-            Effect.andThen(fs.remove(`${root}/made`, { recursive: true })),
-            Effect.andThen(fs.makeDirectory(`${root}/made`))
-          )
-        );
+            )
+          );
 
-        return {
-          afterFirst,
-          afterSecond,
-          made: yield* fs.exists(`${root}/made`),
-          empty: yield* fs.readDirectory(`${root}/empty`),
-          file: yield* fs.readFileString(`${root}/deploy`),
-        };
-      }).pipe(Effect.scoped)
-    );
+          const afterSecond = yield* Effect.scoped(
+            holdAll.pipe(
+              Effect.andThen(Effect.scoped(holdAll)),
+              Effect.map((places) => tagsIn(root, places)),
+              Effect.zip(fs.exists(`${root}/deploy`))
+            )
+          );
 
-    expect(seen).toStrictEqual({
-      afterFirst: false,
-      afterSecond: [{ "": "Write", deploy: "Absent", empty: "Absent" }, true],
-      empty: [],
-      file: "mine",
-      made: true,
-    });
-  });
+          const afterFirst = yield* fs.exists(`${root}/deploy`);
 
-  it("hides a socket alone when its folder, which the user may not list, also holds dir", async () => {
-    const closed = {
-      digits: { group: 1, others: 1, owner: 3 },
-      isMine: false,
-      isOfMyGroup: false,
-    };
+          const first = yield* Scope.make();
 
-    const { layer } = hostWith([
-      {
-        allowed: Option.none(),
-        folders: [
-          { name: [], rights: closed },
-          { name: [], rights: { ...closed, isMine: true } },
-        ],
-        isInWritable: false,
-        onPath: Option.none(),
-        sockets: [
-          {
-            depth: 1,
-            name: [],
-            now: "Socket",
-            rights: { ...closed, digits: { group: 7, others: 7, owner: 7 } },
-          },
-        ],
-      },
-    ]);
+          yield* holdAll.pipe(Scope.provide(first));
 
-    await expect(
-      Effect.runPromise(hiddenBy({ allowWrite: ["/srv/0/0/1"] }, layer))
-    ).resolves.toStrictEqual(["/srv/0/0/s0"]);
-  });
+          yield* Effect.scoped(
+            holdAll.pipe(Effect.andThen(Scope.close(first, Exit.void)))
+          );
 
-  it("refuses when the host does not say which sockets are open", async () => {
-    const refused = await Effect.runPromise(
-      hiddenBy({}, everyPathAFolder).pipe(Effect.flip)
-    );
+          yield* Effect.scoped(
+            holdAll.pipe(
+              Effect.andThen(fs.remove(`${root}/deploy`, { recursive: true })),
+              Effect.andThen(fs.writeFileString(`${root}/deploy`, "mine"))
+            )
+          );
 
-    expect(refused).toBeInstanceOf(RulesRefused);
+          yield* Effect.scoped(
+            planIn(root, { patterns: ["made/prod"] }).pipe(
+              Effect.tap((places) =>
+                Effect.forEach(placeholdersOf(places), hold, { discard: true })
+              ),
+              Effect.andThen(fs.remove(`${root}/made`, { recursive: true })),
+              Effect.andThen(fs.makeDirectory(`${root}/made`))
+            )
+          );
 
-    expect(refused.message).toContain("/proc/net/unix");
-  });
+          return {
+            afterFirst,
+            afterSecond,
+            made: yield* fs.exists(`${root}/made`),
+            empty: yield* fs.readDirectory(`${root}/empty`),
+            file: yield* fs.readFileString(`${root}/deploy`),
+          };
+        }).pipe(Effect.scoped)
+      );
 
-  it.effect.prop(
+      expect(seen).toStrictEqual({
+        afterFirst: false,
+        afterSecond: [{ "": "Write", deploy: "Absent", empty: "Absent" }, true],
+        empty: [],
+        file: "mine",
+        made: true,
+      });
+    })
+  );
+
+  it.live(
+    "hides a socket alone when its folder, which the user may not list, also holds dir",
+    Effect.fnUntraced(function* hidesASocketAlone() {
+      const closed = {
+        digits: { group: 1, others: 1, owner: 3 },
+        isMine: false,
+        isOfMyGroup: false,
+      };
+
+      const { layer } = hostWith([
+        {
+          allowed: Option.none(),
+          folders: [
+            { name: [], rights: closed },
+            { name: [], rights: { ...closed, isMine: true } },
+          ],
+          isInWritable: false,
+          onPath: Option.none(),
+          sockets: [
+            {
+              depth: 1,
+              name: [],
+              now: "Socket",
+              rights: { ...closed, digits: { group: 7, others: 7, owner: 7 } },
+            },
+          ],
+        },
+      ]);
+
+      expect(
+        yield* hiddenBy({ allowWrite: ["/srv/0/0/1"] }, layer)
+      ).toStrictEqual(["/srv/0/0/s0"]);
+    })
+  );
+
+  it.live(
+    "refuses when the host does not say which sockets are open",
+    Effect.fnUntraced(function* refusesWhenTheHost() {
+      const refused = yield* hiddenBy({}, everyPathAFolder).pipe(Effect.flip);
+
+      expect(refused).toBeInstanceOf(RulesRefused);
+
+      expect(refused.message).toContain("/proc/net/unix");
+    })
+  );
+
+  it.live.prop(
     "hides every socket that a command could connect to and as little else as bubblewrap can, and refuses when that would hide a folder of the user, for every tree of folders",
     [Schema.Array(HostTree).check(Schema.isMaxLength(3))],
     ([trees]) => {

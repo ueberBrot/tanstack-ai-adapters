@@ -1,3 +1,4 @@
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import { chat, toolDefinition } from "@tanstack/ai";
 import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { codexText } from "@tanstack/ai-codex";
@@ -8,20 +9,17 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { createAgentOsCodeMode } from "../src/index.ts";
 import { toolSchema } from "./tool-schema.ts";
 
 const report = SecureRandom.uuidV4Unsafe();
 
-const reportHash = await Effect.runPromise(
-  Digest.Digest.pipe(
-    Effect.flatMap((digest) =>
-      digest.digestHex(Digest.sha256, new TextEncoder().encode(report))
-    ),
-    Effect.provide(Digest.layerWebCrypto)
-  )
+const reportHash = Digest.Digest.pipe(
+  Effect.flatMap((digest) =>
+    digest.digestHex(Digest.sha256, new TextEncoder().encode(report))
+  ),
+  Effect.provide(Digest.layerWebCrypto)
 );
 
 const pythonPlatformInTheVm = "emscripten";
@@ -93,8 +91,11 @@ describe.skipIf(live !== "1").each([
     answer = result.text;
   }, 180_000);
 
-  it("uses a tool, a file and Python in the VM", () => {
-    expect(answer).toContain(reportHash);
-    expect(answer).toContain(pythonPlatformInTheVm);
-  });
+  it.live(
+    "uses a tool, a file and Python in the VM",
+    Effect.fnUntraced(function* usesAToolAFile() {
+      expect(answer).toContain(yield* reportHash);
+      expect(answer).toContain(pythonPlatformInTheVm);
+    })
+  );
 });

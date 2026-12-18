@@ -141,7 +141,7 @@ export const withoutBirthTimes = Effect.gen(function* mountExt4() {
 export const fillInodes =
   'mkdir "$1/../fill" && i=0 && while touch "$1/../fill/$i" 2>/dev/null; do i=$((i + 1)); done';
 
-export const runTest = async <A, E>(
+export const runTest = <A, E>(
   program: Effect.Effect<
     A,
     E,
@@ -149,10 +149,7 @@ export const runTest = async <A, E>(
     | FileSystem.FileSystem
     | Scope.Scope
   >
-) =>
-  await Effect.runPromise(
-    program.pipe(Effect.scoped, Effect.provide(hostWithCommands))
-  );
+) => program.pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
 const hideWatchList = (code: string, log: string, passing: number) =>
   [

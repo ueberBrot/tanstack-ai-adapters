@@ -183,7 +183,7 @@ const parts = [1, 2, 3, 4, 5];
 
 describe.skipIf(!isLinux)("a denied path", () => {
   describe.each(parts)("in part %i", () => {
-    it.effect.prop(
+    it.live.prop(
       "stays unchanged, unread and without leftovers under every attack of a command, over generated rules and folders",
       [
         Schema.Array(Case).check(
@@ -200,9 +200,10 @@ describe.skipIf(!isLinux)("a denied path", () => {
     );
   });
 
-  it("is changed and read by the same attacks when no rule denies it", async () => {
-    const { changed, readSecret } = await Effect.runPromise(
-      attackWith(
+  it.live(
+    "is changed and read by the same attacks when no rule denies it",
+    Effect.fnUntraced(function* isChangedAndRead() {
+      const { changed, readSecret } = yield* attackWith(
         {
           secret: [["a"], "x1"],
           tree: [
@@ -212,12 +213,12 @@ describe.skipIf(!isLinux)("a denied path", () => {
           writeDenied: [["a"], "b"],
         },
         false
-      ).pipe(Effect.scoped, Effect.provide(hostWithPlatform))
-    );
+      ).pipe(Effect.scoped, Effect.provide(hostWithPlatform));
 
-    expect({ changed, readSecret }).toStrictEqual({
-      changed: true,
-      readSecret: true,
-    });
-  });
+      expect({ changed, readSecret }).toStrictEqual({
+        changed: true,
+        readSecret: true,
+      });
+    })
+  );
 });

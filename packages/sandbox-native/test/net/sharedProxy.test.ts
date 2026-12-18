@@ -66,12 +66,14 @@ const listenOn = (port: number) =>
 
 const established = "HTTP/1.1 200 Connection Established\r\n\r\n";
 
-const run = async <A, E>(
+const run = Effect.fnUntraced(function* run<A, E>(
   program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>
-) =>
-  await Effect.runPromise(
-    program.pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer))
+) {
+  return yield* program.pipe(
+    Effect.scoped,
+    Effect.provide(NodeFileSystem.layer)
   );
+});
 
 const longText = `HTTP/1.1 200 OK\r\nX-Fill: ${"a".repeat(20_000)}\r\n\r\n`;
 
@@ -211,50 +213,56 @@ describe("shared proxy", () => {
     { arbitrary: { runs: 40 } }
   );
 
-  it("passes the client's half-close through a tunnel and keeps the reply", async () => {
-    const received = await run(
-      Effect.gen(function* tunnelClientHalfClose() {
-        const echo = yield* echoServer;
-        const proxy = yield* proxyInScope;
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const client = yield* openClient(channel.address);
+  it.live(
+    "passes the client's half-close through a tunnel and keeps the reply",
+    Effect.fnUntraced(function* passesTheClientS() {
+      const received = yield* run(
+        Effect.gen(function* tunnelClientHalfClose() {
+          const echo = yield* echoServer;
+          const proxy = yield* proxyInScope;
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
 
-        const request = connectRequest(`127.0.0.1:${echo}`);
+          const request = connectRequest(`127.0.0.1:${echo}`);
 
-        yield* client.sendAndEnd(`${request}ping`);
+          yield* client.sendAndEnd(`${request}ping`);
 
-        return yield* client.readAll;
-      })
-    );
+          return yield* client.readAll;
+        })
+      );
 
-    expect(received).toBe(`${established}ping`);
-  });
+      expect(received).toBe(`${established}ping`);
+    })
+  );
 
-  it("passes the destination's half-close through a tunnel and keeps the client's bytes", async () => {
-    const { received, sent } = await run(
-      Effect.gen(function* tunnelDestinationHalfClose() {
-        const greeter = yield* greetingServer("hello");
-        const proxy = yield* proxyInScope;
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const client = yield* openClient(channel.address);
+  it.live(
+    "passes the destination's half-close through a tunnel and keeps the client's bytes",
+    Effect.fnUntraced(function* passesTheDestinationS() {
+      const { received, sent } = yield* run(
+        Effect.gen(function* tunnelDestinationHalfClose() {
+          const greeter = yield* greetingServer("hello");
+          const proxy = yield* proxyInScope;
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
 
-        yield* client.send(connectRequest(`127.0.0.1:${greeter.port}`));
+          yield* client.send(connectRequest(`127.0.0.1:${greeter.port}`));
 
-        const answer = yield* client.readAll;
+          const answer = yield* client.readAll;
 
-        yield* client.sendAndEnd("ping");
+          yield* client.sendAndEnd("ping");
 
-        return { received: answer, sent: yield* greeter.received };
-      })
-    );
+          return { received: answer, sent: yield* greeter.received };
+        })
+      );
 
-    expect({ received, sent }).toStrictEqual({
-      received: `${established}hello`,
-      sent: "ping",
-    });
-  });
+      expect({ received, sent }).toStrictEqual({
+        received: `${established}hello`,
+        sent: "ping",
+      });
+    })
+  );
 
-  it.each([
+  it.live.each([
     {
       expected: "403 Forbidden",
       name: "a host that is not on the allow-list",
@@ -318,264 +326,300 @@ describe("shared proxy", () => {
     expected: string;
     name: string;
     request: (ports: Ports) => string;
-  }[])("answers $name with $expected", async ({ expected, request }) => {
-    const answer = await run(
-      Effect.gen(function* refuseRequest() {
-        const silent = yield* recordingServer("");
-        const talkative = yield* recordingServer(longText);
+  }[])(
+    "answers $name with $expected",
+    Effect.fnUntraced(function* answersWith({ expected, request }) {
+      const answer = yield* run(
+        Effect.gen(function* refuseRequest() {
+          const silent = yield* recordingServer("");
+          const talkative = yield* recordingServer(longText);
 
-        yield* talkative.answer;
+          yield* talkative.answer;
 
-        const proxy = yield* proxyOf({
-          resolver: resolverOf({
-            "inside.test": ["127.0.0.1", "::1"],
-            "mixed.test": ["127.0.0.1", "2.5.0.1"],
-          }),
-        });
+          const proxy = yield* proxyOf({
+            resolver: resolverOf({
+              "inside.test": ["127.0.0.1", "::1"],
+              "mixed.test": ["127.0.0.1", "2.5.0.1"],
+            }),
+          });
 
-        const channel = yield* proxy.attach(
-          policyOf("*.test", "127.0.0.1"),
-          tcp
-        );
+          const channel = yield* proxy.attach(
+            policyOf("*.test", "127.0.0.1"),
+            tcp
+          );
 
-        const client = yield* openClient(channel.address);
+          const client = yield* openClient(channel.address);
 
-        yield* client.sendAndEnd(
-          request({
-            channel: portOf(channel.address),
-            closed: yield* closedPort,
-            silent: silent.port,
-            talkative: talkative.port,
-          })
-        );
+          yield* client.sendAndEnd(
+            request({
+              channel: portOf(channel.address),
+              closed: yield* closedPort,
+              silent: silent.port,
+              talkative: talkative.port,
+            })
+          );
 
-        return yield* client.readAll;
-      })
-    );
+          return yield* client.readAll;
+        })
+      );
 
-    const [head = "", body = ""] = answer.split("\r\n\r\n");
+      const [head = "", body = ""] = answer.split("\r\n\r\n");
 
-    expect(head.split("\r\n")).toStrictEqual([
-      `HTTP/1.1 ${expected}`,
-      "Content-Type: text/plain; charset=utf-8",
-      `Content-Length: ${body.length}`,
-      "Connection: close",
-    ]);
+      expect(head.split("\r\n")).toStrictEqual([
+        `HTTP/1.1 ${expected}`,
+        "Content-Type: text/plain; charset=utf-8",
+        `Content-Length: ${body.length}`,
+        "Connection: close",
+      ]);
 
-    expect(body).toMatch(/^\S.*\n$/u);
-  });
+      expect(body).toMatch(/^\S.*\n$/u);
+    })
+  );
 
-  it("finishes a response that started before the client ended its upload early, and writes no second one", async () => {
-    const received = await run(
-      Effect.gen(function* endUploadEarly() {
-        const upstream = yield* twoPieceServer(
-          "HTTP/1.1 413 Content Too Large\r\nContent-Length: 10\r\n\r\nfirst",
-          "final"
-        );
+  it.live(
+    "finishes a response that started before the client ended its upload early, and writes no second one",
+    Effect.fnUntraced(function* finishesAResponseThat() {
+      const received = yield* run(
+        Effect.gen(function* endUploadEarly() {
+          const upstream = yield* twoPieceServer(
+            "HTTP/1.1 413 Content Too Large\r\nContent-Length: 10\r\n\r\nfirst",
+            "final"
+          );
 
-        const proxy = yield* proxyInScope;
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const client = yield* openClient(channel.address);
+          const proxy = yield* proxyInScope;
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
 
-        yield* client.send(
-          `POST http://127.0.0.1:${upstream}/ HTTP/1.1\r\nContent-Length: 100\r\n\r\nbody`
-        );
+          yield* client.send(
+            `POST http://127.0.0.1:${upstream}/ HTTP/1.1\r\nContent-Length: 100\r\n\r\nbody`
+          );
 
-        yield* client.readUntil((text) => text.endsWith("first"));
+          yield* client.readUntil((text) => text.endsWith("first"));
 
-        yield* client.sendAndEnd("");
+          yield* client.sendAndEnd("");
 
-        return yield* client.readAll;
-      })
-    );
+          return yield* client.readAll;
+        })
+      );
 
-    expect(received).toBe(
-      "HTTP/1.1 413 Content Too Large\r\nContent-Length: 10\r\nConnection: close\r\n\r\nfirstfinal"
-    );
-  });
+      expect(received).toBe(
+        "HTTP/1.1 413 Content Too Large\r\nContent-Length: 10\r\nConnection: close\r\n\r\nfirstfinal"
+      );
+    })
+  );
 
-  it("ends a request whose client closed its side when the destination does not answer in time", async () => {
-    const { closed, received } = await run(
-      Effect.gen(function* leaveBeforeAnswer() {
-        const upstream = yield* recordingServer("");
+  it.live(
+    "ends a request whose client closed its side when the destination does not answer in time",
+    Effect.fnUntraced(function* endsARequestWhose() {
+      const { closed, received } = yield* run(
+        Effect.gen(function* leaveBeforeAnswer() {
+          const upstream = yield* recordingServer("");
 
-        const proxy = yield* proxyOf({
-          limits: { idleTimeout: "100 millis" },
-        });
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+          });
 
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const client = yield* openClient(channel.address);
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
 
-        yield* client.sendAndEnd(
-          `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
-        );
+          yield* client.sendAndEnd(
+            `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
+          );
 
-        return {
-          closed: yield* Effect.timeoutOption(upstream.received, "2 seconds"),
-          received: yield* client.readAll,
-        };
-      })
-    );
+          return {
+            closed: yield* Effect.timeoutOption(upstream.received, "2 seconds"),
+            received: yield* client.readAll,
+          };
+        })
+      );
 
-    expect(closed.pipe(Option.isSome)).toBeTruthy();
-    expect(received).toMatch(/^HTTP\/1\.1 504 Gateway Timeout\r\n/u);
-  });
+      expect(closed.pipe(Option.isSome)).toBeTruthy();
+      expect(received).toMatch(/^HTTP\/1\.1 504 Gateway Timeout\r\n/u);
+    })
+  );
 
-  it("keeps an answer whose client closed its side for as long as pieces arrive, and ends it once they stop", async () => {
-    const { ended, received } = await run(
-      Effect.gen(function* stopMidway() {
-        const upstream = yield* slowServer(
-          ["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n", "a", "b", "c", "d"],
-          "150 millis"
-        );
+  it.live(
+    "keeps an answer whose client closed its side for as long as pieces arrive, and ends it once they stop",
+    Effect.fnUntraced(function* keepsAnAnswerWhose() {
+      const { ended, received } = yield* run(
+        Effect.gen(function* stopMidway() {
+          const upstream = yield* slowServer(
+            [
+              "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n",
+              "a",
+              "b",
+              "c",
+              "d",
+            ],
+            "150 millis"
+          );
 
-        const proxy = yield* proxyOf({
-          limits: { idleTimeout: "400 millis" },
-        });
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "400 millis" },
+          });
 
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const client = yield* openClient(channel.address);
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
 
-        yield* client.sendAndEnd(
-          `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
-        );
+          yield* client.sendAndEnd(
+            `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
+          );
 
-        return {
-          received: yield* client.readAll,
-          ended: yield* Effect.timeoutOption(upstream.ended, "2 seconds"),
-        };
-      })
-    );
+          return {
+            received: yield* client.readAll,
+            ended: yield* Effect.timeoutOption(upstream.ended, "2 seconds"),
+          };
+        })
+      );
 
-    expect(ended).toStrictEqual(Option.some(true));
+      expect(ended).toStrictEqual(Option.some(true));
 
-    expect(received).toBe(
-      "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nabcd"
-    );
-  });
+      expect(received).toBe(
+        "HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nabcd"
+      );
+    })
+  );
 
-  it("waits longer than that for an answer while the client stays", async () => {
-    const received = await run(
-      Effect.gen(function* answerLate() {
-        const upstream = yield* slowServer(
-          ["HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate"],
-          "300 millis"
-        );
+  it.live(
+    "waits longer than that for an answer while the client stays",
+    Effect.fnUntraced(function* waitsLongerThanThat() {
+      const received = yield* run(
+        Effect.gen(function* answerLate() {
+          const upstream = yield* slowServer(
+            ["HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate"],
+            "300 millis"
+          );
 
-        const proxy = yield* proxyOf({
-          limits: { idleTimeout: "50 millis" },
-        });
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "50 millis" },
+          });
 
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const client = yield* openClient(channel.address);
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
 
-        yield* client.send(
-          `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
-        );
+          yield* client.send(
+            `GET http://127.0.0.1:${upstream.port}/ HTTP/1.1\r\n\r\n`
+          );
 
-        return yield* client.readUntil((text) => text.endsWith("late"));
-      })
-    );
+          return yield* client.readUntil((text) => text.endsWith("late"));
+        })
+      );
 
-    expect(received).toMatch(/^HTTP\/1\.1 200 OK\r\n/u);
-  });
+      expect(received).toMatch(/^HTTP\/1\.1 200 OK\r\n/u);
+    })
+  );
 
-  it("ends a connection whose refusal cannot be written, as Bun never finishes a write to a client that is gone", async () => {
-    const served = await run(
-      Effect.gen(function* refuseGoneClient() {
-        const dns = yield* resolverOf({});
+  it.live(
+    "ends a connection whose refusal cannot be written, as Bun never finishes a write to a client that is gone",
+    Effect.fnUntraced(function* endsAConnectionWhose() {
+      const served = yield* run(
+        Effect.gen(function* refuseGoneClient() {
+          const dns = yield* resolverOf({});
 
-        const limits = {
-          connectTimeout: "1 second",
-          headTimeout: "1 second",
-          idleTimeout: "1 second",
-          maxHeadBytes: 1000,
-        } as const;
+          const limits = {
+            connectTimeout: "1 second",
+            headTimeout: "1 second",
+            idleTimeout: "1 second",
+            maxHeadBytes: 1000,
+          } as const;
 
-        const gone = Socket.make({
-          reader: Effect.succeed({
-            pull: Effect.succeed([
-              new TextEncoder().encode("bad\r\n\r\n"),
-            ] as const).pipe(Effect.delay("10 millis")),
-            upgrade: () => Effect.never,
-          }),
-          writer: Effect.succeed({
-            write: () => Effect.never,
-            writeAll: () => Effect.never,
-          }),
-        });
+          const gone = Socket.make({
+            reader: Effect.succeed({
+              pull: Effect.succeed([
+                new TextEncoder().encode("bad\r\n\r\n"),
+              ] as const).pipe(Effect.delay("10 millis")),
+              upgrade: () => Effect.never,
+            }),
+            writer: Effect.succeed({
+              write: () => Effect.never,
+              writeAll: () => Effect.never,
+            }),
+          });
 
-        return yield* serveConnection({
-          blocked: Effect.succeed([]),
-          policy: policyOf(),
-          report: () => Effect.void,
-          dns,
-          limits,
-        })(gone).pipe(Effect.timeoutOption("4 seconds"));
-      })
-    );
+          return yield* serveConnection({
+            blocked: Effect.succeed([]),
+            policy: policyOf(),
+            report: () => Effect.void,
+            dns,
+            limits,
+          })(gone).pipe(Effect.timeoutOption("4 seconds"));
+        })
+      );
 
-    expect(Option.isSome(served)).toBeTruthy();
-  });
+      expect(Option.isSome(served)).toBeTruthy();
+    })
+  );
 
-  it("answers 408 to a client that never finishes its request head", async () => {
-    const status = await run(
-      Effect.gen(function* timeOutSlowClient() {
-        const proxy = yield* proxyOf({
-          limits: { headTimeout: "100 millis" },
-        });
+  it.live(
+    "answers 408 to a client that never finishes its request head",
+    Effect.fnUntraced(function* answersToAClient() {
+      const status = yield* run(
+        Effect.gen(function* timeOutSlowClient() {
+          const proxy = yield* proxyOf({
+            limits: { headTimeout: "100 millis" },
+          });
 
-        const channel = yield* proxy.attach(policyOf("example.com"), tcp);
+          const channel = yield* proxy.attach(policyOf("example.com"), tcp);
 
-        return yield* requestStatus(channel.address, "CONNECT example.com:443");
-      })
-    );
+          return yield* requestStatus(
+            channel.address,
+            "CONNECT example.com:443"
+          );
+        })
+      );
 
-    expect(status).toBe(408);
-  });
+      expect(status).toBe(408);
+    })
+  );
 
-  it("serves the next client after one that sends nothing", async () => {
-    const status = await run(
-      Effect.gen(function* connectTwice() {
-        const echo = yield* echoServer;
-        const proxy = yield* proxyInScope;
-        const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const silent = yield* openClient(channel.address);
+  it.live(
+    "serves the next client after one that sends nothing",
+    Effect.fnUntraced(function* servesTheNextClient() {
+      const status = yield* run(
+        Effect.gen(function* connectTwice() {
+          const echo = yield* echoServer;
+          const proxy = yield* proxyInScope;
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const silent = yield* openClient(channel.address);
 
-        yield* silent.sendAndEnd("");
+          yield* silent.sendAndEnd("");
 
-        yield* silent.readAll;
+          yield* silent.readAll;
 
-        return yield* requestStatus(
-          channel.address,
-          connectRequest(`127.0.0.1:${echo}`)
-        );
-      })
-    );
+          return yield* requestStatus(
+            channel.address,
+            connectRequest(`127.0.0.1:${echo}`)
+          );
+        })
+      );
 
-    expect(status).toBe(200);
-  });
+      expect(status).toBe(200);
+    })
+  );
 
-  it("applies the policy of the channel a request arrives on", async () => {
-    const statuses = await run(
-      Effect.gen(function* separateSandboxes() {
-        const echo = yield* echoServer;
-        const proxy = yield* proxyInScope;
-        const strict = yield* proxy.attach(policyOf("example.com"), tcp);
-        const open = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const request = connectRequest(`127.0.0.1:${echo}`);
+  it.live(
+    "applies the policy of the channel a request arrives on",
+    Effect.fnUntraced(function* appliesThePolicyOf() {
+      const statuses = yield* run(
+        Effect.gen(function* separateSandboxes() {
+          const echo = yield* echoServer;
+          const proxy = yield* proxyInScope;
+          const strict = yield* proxy.attach(policyOf("example.com"), tcp);
+          const open = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const request = connectRequest(`127.0.0.1:${echo}`);
 
-        return [
-          yield* requestStatus(strict.address, request),
-          yield* requestStatus(open.address, request),
-        ];
-      })
-    );
+          return [
+            yield* requestStatus(strict.address, request),
+            yield* requestStatus(open.address, request),
+          ];
+        })
+      );
 
-    expect(statuses).toStrictEqual([403, 200]);
-  });
+      expect(statuses).toStrictEqual([403, 200]);
+    })
+  );
 
-  it.each([
+  it.live.each([
     { listener: () => tcp, name: "TCP" },
     {
       listener: (directory: string) =>
@@ -584,8 +628,8 @@ describe("shared proxy", () => {
     },
   ])(
     "closes a $name channel and its tunnels when the sandbox is removed",
-    async ({ listener }) => {
-      const { reconnect, tunnel } = await run(
+    Effect.fnUntraced(function* closesAChannelAnd({ listener }) {
+      const { reconnect, tunnel } = yield* run(
         Effect.gen(function* removeSandbox() {
           const fs = yield* FileSystem.FileSystem;
           const directory = yield* fs.makeTempDirectoryScoped();
@@ -618,138 +662,105 @@ describe("shared proxy", () => {
 
       expect(tunnel).toBe(established);
       expect(reconnect).toBe("");
-    }
+    })
   );
 
-  it("closes a tunnel whose destination does not read when the sandbox is removed", async () => {
-    const closed = await run(
-      Effect.gen(function* removeStalledSandbox() {
-        const stalled = yield* stalledServer;
-        const proxy = yield* proxyInScope;
-        const sandbox = yield* Scope.make();
+  it.live(
+    "closes a tunnel whose destination does not read when the sandbox is removed",
+    Effect.fnUntraced(function* closesATunnelWhose() {
+      const closed = yield* run(
+        Effect.gen(function* removeStalledSandbox() {
+          const stalled = yield* stalledServer;
+          const proxy = yield* proxyInScope;
+          const sandbox = yield* Scope.make();
 
-        const channel = yield* Scope.provide(
-          proxy.attach(policyOf("127.0.0.1"), tcp),
-          sandbox
-        );
-
-        const client = yield* openClient(channel.address);
-
-        yield* client.send(connectRequest(`127.0.0.1:${stalled.port}`));
-
-        yield* client
-          .send("a".repeat(8_000_000))
-          .pipe(
-            Effect.timeoutOption("300 millis"),
-            Effect.repeat({ until: Option.isNone })
+          const channel = yield* Scope.provide(
+            proxy.attach(policyOf("127.0.0.1"), tcp),
+            sandbox
           );
 
-        yield* Scope.close(sandbox, Exit.void);
+          const client = yield* openClient(channel.address);
 
-        return yield* Effect.timeoutOption(stalled.closed, "2 seconds");
-      })
-    );
+          yield* client.send(connectRequest(`127.0.0.1:${stalled.port}`));
 
-    expect(closed).toStrictEqual(Option.some(true));
-  });
+          yield* client
+            .send("a".repeat(8_000_000))
+            .pipe(
+              Effect.timeoutOption("300 millis"),
+              Effect.repeat({ until: Option.isNone })
+            );
 
-  it("runs while any sandbox is attached and stops after the last", async () => {
-    const observed = await run(
-      Effect.gen(function* countUsers() {
-        const echo = yield* echoServer;
-        const lifecycle: string[] = [];
+          yield* Scope.close(sandbox, Exit.void);
 
-        const proxy = yield* proxyOf({
-          resolver: Effect.acquireRelease(
-            Effect.orDie(NodeDns.make()).pipe(
-              Effect.tap(() => Effect.sync(() => lifecycle.push("start")))
+          return yield* Effect.timeoutOption(stalled.closed, "2 seconds");
+        })
+      );
+
+      expect(closed).toStrictEqual(Option.some(true));
+    })
+  );
+
+  it.live(
+    "runs while any sandbox is attached and stops after the last",
+    Effect.fnUntraced(function* runsWhileAnySandbox() {
+      const observed = yield* run(
+        Effect.gen(function* countUsers() {
+          const echo = yield* echoServer;
+          const lifecycle: string[] = [];
+
+          const proxy = yield* proxyOf({
+            resolver: Effect.acquireRelease(
+              Effect.orDie(NodeDns.make()).pipe(
+                Effect.tap(() => Effect.sync(() => lifecycle.push("start")))
+              ),
+              () => Effect.sync(() => lifecycle.push("stop"))
             ),
-            () => Effect.sync(() => lifecycle.push("stop"))
-          ),
-        });
+          });
 
-        const first = yield* Scope.make();
-        const second = yield* Scope.make();
+          const first = yield* Scope.make();
+          const second = yield* Scope.make();
 
-        yield* Scope.provide(proxy.attach(policyOf("127.0.0.1"), tcp), first);
+          yield* Scope.provide(proxy.attach(policyOf("127.0.0.1"), tcp), first);
 
-        const remaining = yield* Scope.provide(
-          proxy.attach(policyOf("127.0.0.1"), tcp),
-          second
-        );
+          const remaining = yield* Scope.provide(
+            proxy.attach(policyOf("127.0.0.1"), tcp),
+            second
+          );
 
-        yield* Scope.close(first, Exit.void);
+          yield* Scope.close(first, Exit.void);
 
-        const afterFirst = [...lifecycle];
+          const afterFirst = [...lifecycle];
 
-        const status = yield* requestStatus(
-          remaining.address,
-          connectRequest(`127.0.0.1:${echo}`)
-        );
+          const status = yield* requestStatus(
+            remaining.address,
+            connectRequest(`127.0.0.1:${echo}`)
+          );
 
-        yield* Scope.close(second, Exit.void);
+          yield* Scope.close(second, Exit.void);
 
-        const afterLast = [...lifecycle];
+          const afterLast = [...lifecycle];
 
-        yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          yield* proxy.attach(policyOf("127.0.0.1"), tcp);
 
-        return { afterFirst, afterLast, status, again: [...lifecycle] };
-      })
-    );
+          return { afterFirst, afterLast, status, again: [...lifecycle] };
+        })
+      );
 
-    expect(observed).toStrictEqual({
-      afterFirst: ["start"],
-      afterLast: ["start", "stop"],
-      again: ["start", "stop", "start"],
-      status: 200,
-    });
-  });
+      expect(observed).toStrictEqual({
+        afterFirst: ["start"],
+        afterLast: ["start", "stop"],
+        again: ["start", "stop", "start"],
+        status: 200,
+      });
+    })
+  );
 
-  it("keeps the port of a closed channel, so no other listener takes it", async () => {
-    const taken = await run(
-      Effect.gen(function* takeClosedPort() {
-        const proxy = yield* proxyInScope;
-        const sandbox = yield* Scope.make();
-
-        const channel = yield* Scope.provide(
-          proxy.attach(policyOf("127.0.0.1"), tcp),
-          sandbox
-        );
-
-        yield* Scope.close(sandbox, Exit.void);
-
-        return yield* listenOn(portOf(channel.address));
-      })
-    );
-
-    expect(taken).toBe("refused");
-  });
-
-  it("keeps the ports of only the most recent closed channels, so another program may take an older one", async () => {
-    const result = await run(
-      Effect.gen(function* releaseOldPorts() {
-        const belowEphemeralPorts = yield* Random.nextIntBetween(
-          10_000,
-          30_000
-        ).pipe(
-          Effect.repeat({
-            until: (port) =>
-              Effect.map(listenOn(port), (outcome) => outcome === "taken"),
-          })
-        );
-
-        const wanted = [belowEphemeralPorts];
-
-        const proxy = yield* proxyOf({
-          listen: () =>
-            NodeSocketServer.make({
-              allowHalfOpen: true,
-              host: "127.0.0.1",
-              port: wanted.shift() ?? 0,
-            }),
-        });
-
-        const attachThenClose = Effect.gen(function* attachOnce() {
+  it.live(
+    "keeps the port of a closed channel, so no other listener takes it",
+    Effect.fnUntraced(function* keepsThePortOf() {
+      const taken = yield* run(
+        Effect.gen(function* takeClosedPort() {
+          const proxy = yield* proxyInScope;
           const sandbox = yield* Scope.make();
 
           const channel = yield* Scope.provide(
@@ -759,42 +770,90 @@ describe("shared proxy", () => {
 
           yield* Scope.close(sandbox, Exit.void);
 
-          return portOf(channel.address);
-        });
+          return yield* listenOn(portOf(channel.address));
+        })
+      );
 
-        const first = yield* attachThenClose;
+      expect(taken).toBe("refused");
+    })
+  );
 
-        let laterChannels = 0;
+  it.live(
+    "keeps the ports of only the most recent closed channels, so another program may take an older one",
+    Effect.fnUntraced(function* keepsThePortsOf() {
+      const result = yield* run(
+        Effect.gen(function* releaseOldPorts() {
+          const belowEphemeralPorts = yield* Random.nextIntBetween(
+            10_000,
+            30_000
+          ).pipe(
+            Effect.repeat({
+              until: (port) =>
+                Effect.map(listenOn(port), (outcome) => outcome === "taken"),
+            })
+          );
 
-        while (laterChannels < 1000 && (yield* listenOn(first)) === "refused") {
-          yield* attachThenClose;
+          const wanted = [belowEphemeralPorts];
 
-          laterChannels += 1;
-        }
+          const proxy = yield* proxyOf({
+            listen: () =>
+              NodeSocketServer.make({
+                allowHalfOpen: true,
+                host: "127.0.0.1",
+                port: wanted.shift() ?? 0,
+              }),
+          });
 
-        const open = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
-        const request = connectRequest(`127.0.0.1:${first}`);
-        const status = yield* requestStatus(open.address, request);
+          const attachThenClose = Effect.gen(function* attachOnce() {
+            const sandbox = yield* Scope.make();
 
-        wanted.push(first);
+            const channel = yield* Scope.provide(
+              proxy.attach(policyOf("127.0.0.1"), tcp),
+              sandbox
+            );
 
-        const later = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+            yield* Scope.close(sandbox, Exit.void);
 
-        return {
-          kept: laterChannels > 0 && laterChannels < 1000,
-          reused: portOf(later.address) === first,
-          status,
-        };
-      })
-    );
+            return portOf(channel.address);
+          });
 
-    expect(result).toStrictEqual({ kept: true, reused: true, status: 502 });
-  });
+          const first = yield* attachThenClose;
+
+          let laterChannels = 0;
+
+          while (
+            laterChannels < 1000 &&
+            (yield* listenOn(first)) === "refused"
+          ) {
+            yield* attachThenClose;
+
+            laterChannels += 1;
+          }
+
+          const open = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const request = connectRequest(`127.0.0.1:${first}`);
+          const status = yield* requestStatus(open.address, request);
+
+          wanted.push(first);
+
+          const later = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+          return {
+            kept: laterChannels > 0 && laterChannels < 1000,
+            reused: portOf(later.address) === first,
+            status,
+          };
+        })
+      );
+
+      expect(result).toStrictEqual({ kept: true, reused: true, status: 502 });
+    })
+  );
 });
 
-const runWarned = async <A, E>(
+const runWarned = Effect.fnUntraced(function* runWarned<A, E>(
   program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>
-) => {
+) {
   const warnings: string[] = [];
 
   const logger = Logger.make(({ cause, logLevel, message }) => {
@@ -803,17 +862,17 @@ const runWarned = async <A, E>(
     }
   });
 
-  const result = await run(
+  const result = yield* run(
     program.pipe(Effect.provide(Logger.layer([logger])))
   );
 
   return { result, warnings: warnings.join("\n") };
-};
+});
 
 const onLoopback = NodeSocketServer.make({ host: "127.0.0.1", port: 0 });
 
-const attachWith = async (listen: Listen) => {
-  const { result, warnings } = await runWarned(
+const attachWith = Effect.fnUntraced(function* attachWith(listen: Listen) {
+  const { result, warnings } = yield* runWarned(
     proxyOf({ listen }).pipe(
       Effect.flatMap((proxy) => proxy.attach(policyOf("127.0.0.1"), tcp)),
       Effect.as("attached")
@@ -821,7 +880,7 @@ const attachWith = async (listen: Listen) => {
   );
 
   return { attached: result, warnings };
-};
+});
 
 const runFirst = (
   server: SocketServer.SocketServer["Service"],
@@ -857,97 +916,117 @@ const answerAndEnd = (socket: Socket.Socket) =>
     Effect.scoped
   );
 
+const withoutTellingServer = onLoopback.pipe(
+  Effect.map((server) => ({
+    ...server,
+    run: <R, E, A>(
+      handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+    ) => server.run((socket) => withoutNetSocket(handler(socket))),
+  }))
+);
+
 describe("a channel whose server the proxy cannot unref", () => {
-  it("attaches and warns, when the connections of its server do not tell their server", async () => {
-    const { attached, warnings } = await attachWith(() =>
-      onLoopback.pipe(
-        Effect.map((server) => ({
-          ...server,
-          run: <R, E, A>(
-            handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
-          ) => server.run((socket) => withoutNetSocket(handler(socket))),
-        }))
-      )
-    );
+  it.live(
+    "attaches and warns, when the connections of its server do not tell their server",
+    Effect.fnUntraced(function* attachesAndWarnsWhen() {
+      const { attached, warnings } = yield* attachWith(
+        () => withoutTellingServer
+      );
 
-    expect(attached).toBe("attached");
-    expect(warnings).toContain("keeps your process");
-  });
+      expect(attached).toBe("attached");
+      expect(warnings).toContain("keeps your process");
+    })
+  );
 
-  it("attaches and warns with the reason, when the probe cannot connect to its server", async () => {
-    const port = await run(closedPort);
+  it.live(
+    "attaches and warns with the reason, when the probe cannot connect to its server",
+    Effect.fnUntraced(function* attachesAndWarnsWith() {
+      const port = yield* run(closedPort);
 
-    const { attached, warnings } = await attachWith(() =>
-      onLoopback.pipe(
-        Effect.map((server) => ({
-          ...server,
-          address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", port),
-        }))
-      )
-    );
+      const { attached, warnings } = yield* attachWith(() =>
+        onLoopback.pipe(
+          Effect.map((server) => ({
+            ...server,
+            address: NetAddress.inetAddressFromIpStringUnsafe(
+              "127.0.0.1",
+              port
+            ),
+          }))
+        )
+      );
 
-    expect(attached).toBe("attached");
-    expect(warnings).toContain("ECONNREFUSED");
-  });
+      expect(attached).toBe("attached");
+      expect(warnings).toContain("ECONNREFUSED");
+    })
+  );
 
-  it("attaches and warns, when its server answers the probe and ends its connection before a handler runs", async () => {
-    const { attached, warnings } = await attachWith(() =>
-      onLoopback.pipe(
-        Effect.map((server) => ({
-          ...server,
-          run: () => server.run(answerAndEnd),
-        }))
-      )
-    );
+  it.live(
+    "attaches and warns, when its server answers the probe and ends its connection before a handler runs",
+    Effect.fnUntraced(function* attachesAndWarnsWhen() {
+      const { attached, warnings } = yield* attachWith(() =>
+        onLoopback.pipe(
+          Effect.map((server) => ({
+            ...server,
+            run: () => server.run(answerAndEnd),
+          }))
+        )
+      );
 
-    expect(attached).toBe("attached");
-    expect(warnings).toContain("keeps your process");
-  });
+      expect(attached).toBe("attached");
+      expect(warnings).toContain("keeps your process");
+    })
+  );
 });
 
 describe("the probe of a channel", () => {
-  it("connects to a port that the proxy already holds, so no other channel can tunnel to it", async () => {
-    const held: boolean[] = [];
+  it.live(
+    "connects to a port that the proxy already holds, so no other channel can tunnel to it",
+    Effect.fnUntraced(function* connectsToAPort() {
+      const held: boolean[] = [];
 
-    const { attached } = await attachWith(
-      withHandler((server) =>
-        Effect.sync(() => {
-          held.push(reservedPorts.has(portOf(server.address)));
+      const { attached } = yield* attachWith(
+        withHandler((server) =>
+          Effect.sync(() => {
+            held.push(reservedPorts.has(portOf(server.address)));
+          })
+        )
+      );
+
+      expect([attached, held[0]]).toStrictEqual(["attached", true]);
+    })
+  );
+
+  it.live(
+    "warns of nothing, when the attach is interrupted during the probe",
+    Effect.fnUntraced(function* warnsOfNothingWhen() {
+      const probing = Deferred.makeUnsafe<boolean>();
+
+      const { result, warnings } = yield* runWarned(
+        Effect.gen(function* interruptDuringProbe() {
+          const proxy = yield* proxyOf({
+            listen: withHandler(() =>
+              Deferred.succeed(probing, true).pipe(Effect.andThen(Effect.never))
+            ),
+          });
+
+          const attaching = yield* Effect.forkChild(
+            Effect.scoped(proxy.attach(policyOf("127.0.0.1"), tcp))
+          );
+
+          yield* Deferred.await(probing);
+
+          yield* Fiber.interrupt(attaching);
+
+          return Exit.hasInterrupts(yield* Fiber.await(attaching));
         })
-      )
-    );
+      );
 
-    expect([attached, held[0]]).toStrictEqual(["attached", true]);
-  });
-
-  it("warns of nothing, when the attach is interrupted during the probe", async () => {
-    const probing = Deferred.makeUnsafe<boolean>();
-
-    const { result, warnings } = await runWarned(
-      Effect.gen(function* interruptDuringProbe() {
-        const proxy = yield* proxyOf({
-          listen: withHandler(() =>
-            Deferred.succeed(probing, true).pipe(Effect.andThen(Effect.never))
-          ),
-        });
-
-        const attaching = yield* Effect.forkChild(
-          Effect.scoped(proxy.attach(policyOf("127.0.0.1"), tcp))
-        );
-
-        yield* Deferred.await(probing);
-
-        yield* Fiber.interrupt(attaching);
-
-        return Exit.hasInterrupts(yield* Fiber.await(attaching));
-      })
-    );
-
-    expect({ interrupted: result, warnings }).toStrictEqual({
-      interrupted: true,
-      warnings: "",
-    });
-  });
+      expect({ interrupted: result, warnings }).toStrictEqual({
+        interrupted: true,
+        warnings: "",
+      });
+    })
+  );
 });
 
 const repository = new URL("../../../..", import.meta.url).pathname;
@@ -1151,7 +1230,7 @@ describe("the attach of a channel against spec/sandbox_native/proxy_probe.spock"
     }
   });
 
-  it.each<{
+  it.live.each<{
     readonly change: (
       server: Server,
       around: {
@@ -1202,18 +1281,23 @@ describe("the attach of a channel against spec/sandbox_native/proxy_probe.spock"
       interrupts: true,
       name: "warns of nothing when it is interrupted during the probe",
     },
-  ])("$name", async ({ change, interrupts }) => {
-    const closed = await run(closedPort);
+  ])(
+    "$name",
+    Effect.fnUntraced(function* test({ change, interrupts }) {
+      const closed = yield* run(closedPort);
 
-    const trace = await run(
-      traceAttach(
-        (server, probing) => change(server, { closed, probing }),
-        interrupts
-      )
-    );
+      const trace = yield* run(
+        traceAttach(
+          (server, probing) => change(server, { closed, probing }),
+          interrupts
+        )
+      );
 
-    await expect(checkAgainstProbeSpec(trace)).resolves.toStrictEqual({
-      kind: "matches",
-    });
-  });
+      expect(
+        yield* Effect.promise(async () => await checkAgainstProbeSpec(trace))
+      ).toStrictEqual({
+        kind: "matches",
+      });
+    })
+  );
 });

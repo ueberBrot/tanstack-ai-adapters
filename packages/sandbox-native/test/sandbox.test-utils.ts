@@ -2,14 +2,17 @@ import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChild
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
-import { onTestFinished } from "@effect/vitest";
+import { vi } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Formatter from "effect/Formatter";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Dns from "effect/net/Dns";
@@ -21,6 +24,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -84,12 +88,16 @@ const serve =
       })
     ).pipe(Effect.ignore);
 
-export const startUpstream = async (
+export const startUpstream = Effect.fnUntraced(function* startUpstream(
   host: string,
   body: string,
-  wantedPort = 0
-) => {
-  const scope = Effect.runSync(Scope.make());
+  wantedPort?: number
+) {
+  const scope = yield* Scope.make();
+
+  const close = Scope.close(scope, Exit.void);
+
+  yield* Effect.addFinalizer(() => close);
 
   const started = Effect.gen(function* listen() {
     const events = yield* Queue.unbounded<UpstreamEvent>();
@@ -97,7 +105,7 @@ export const startUpstream = async (
     const server = yield* NodeSocketServer.make(
       host.startsWith("/")
         ? { allowHalfOpen: true, path: host }
-        : { allowHalfOpen: true, port: wantedPort, host }
+        : { allowHalfOpen: true, port: wantedPort ?? 0, host }
     );
 
     yield* Effect.forkScoped(server.run(serve(body, events)));
@@ -110,19 +118,10 @@ export const startUpstream = async (
     };
   });
 
-  const { events, port } = await Effect.runPromise(
-    started.pipe(Scope.provide(scope))
-  );
+  const { events, port } = yield* started.pipe(Scope.provide(scope));
 
-  return {
-    close: async () => {
-      await Effect.runPromise(Scope.close(scope, Exit.void));
-    },
-    next: async () => await Effect.runPromise(Queue.take(events)),
-    seen: () => Effect.runSync(Queue.size(events)),
-    port,
-  };
-};
+  return { close, port, next: Queue.take(events), seen: Queue.size(events) };
+});
 
 const plainHttp = "http";
 
@@ -187,26 +186,24 @@ export const sandboxResolving = (
     Result.getOrThrow(native.decodeOptions(options))
   );
 
-export const recordOf = async (root: string) =>
-  await Effect.runPromise(
-    ChildProcessSpawner.ChildProcessSpawner.pipe(
-      Effect.flatMap((spawner) =>
-        spawner.string(
-          ChildProcess.make("/bin/sh", [
-            "-c",
-            native.readRecord('"$1"'),
-            "sh",
-            root,
-          ])
-        )
-      ),
-      Effect.provide(hostWithCommands)
-    )
+export const recordOf = (root: string) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.string(
+        ChildProcess.make("/bin/sh", [
+          "-c",
+          native.readRecord('"$1"'),
+          "sh",
+          root,
+        ])
+      )
+    ),
+    Effect.provide(hostWithCommands)
   );
 
-export const onHost = async <A, E>(
+export const onHost = <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Platform>
-) => await Effect.runPromise(effect.pipe(Effect.provide(hostWithPlatform)));
+) => effect.pipe(Effect.provide(hostWithPlatform));
 
 export const chainOfLinks = Effect.fnUntraced(function* chain(
   target: string,
@@ -268,9 +265,14 @@ const diskImage = (format: string) =>
       image,
     ]);
 
+    const detach = Effect.ignore(hdiutil(["detach", "-force", mount]));
+
     yield* Effect.acquireRelease(
-      hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
-      () => Effect.ignore(hdiutil(["detach", "-force", mount]))
+      hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]).pipe(
+        Effect.onInterrupt(() => detach)
+      ),
+      () => detach,
+      { interruptible: true }
     );
 
     return mount;
@@ -290,11 +292,9 @@ export const caseSensitiveVolume = isLinux
   : diskImage("Case-sensitive APFS");
 
 export const fileOf = (url: URL) =>
-  Effect.runSync(
-    Path.Path.pipe(
-      Effect.flatMap((path) => path.fromFileUrl(url)),
-      Effect.provide(NodePath.layer)
-    )
+  Path.Path.pipe(
+    Effect.flatMap((path) => path.fromFileUrl(url)),
+    Effect.provide(NodePath.layer)
   );
 
 export const isRunning = (pid: number) => {
@@ -313,19 +313,9 @@ export const stopProcess = (pid: number) => {
   }
 };
 
-export const untilTestEnds = async <A, E>(
-  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Scope.Scope>
-) => {
-  const scope = Effect.runSync(Scope.make());
-
-  onTestFinished(async () => {
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-  });
-
-  return await Effect.runPromise(
-    effect.pipe(Scope.provide(scope), Effect.provide(hostLayer))
-  );
-};
+export const withHostFileSystem = <A, E, R>(
+  effect: Effect.Effect<A, E, R | FileSystem.FileSystem | Path.Path>
+) => effect.pipe(Effect.provide(hostLayer));
 
 export const processId = (text: string) => {
   const pid = Number(text.trim());
@@ -359,57 +349,87 @@ const processesWithIdInNamespace = [
   "done 2>/dev/null; :",
 ].join("\n");
 
-export const hostPidsOf = async (box: SandboxHandle, text: string) => {
+export const hostPidsOf = Effect.fnUntraced(function* hostPidsOf(
+  box: SandboxHandle,
+  text: string
+) {
   const pid = processId(text);
 
   if (!isLinux) {
     return [pid];
   }
 
-  const found = await Effect.runPromise(
-    ChildProcessSpawner.ChildProcessSpawner.pipe(
-      Effect.flatMap((spawner) =>
-        spawner.string(
-          ChildProcess.make("/bin/sh", [
-            "-c",
-            processesWithIdInNamespace,
-            "sh",
-            box.id,
-            String(pid),
-          ])
-        )
-      ),
-      Effect.provide(hostWithCommands)
-    )
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+  const found = yield* spawner.string(
+    ChildProcess.make("/bin/sh", [
+      "-c",
+      processesWithIdInNamespace,
+      "sh",
+      box.id,
+      String(pid),
+    ])
   );
 
   return found.split("\n").filter(Boolean).map(processId);
-};
+}, Effect.provide(hostWithCommands));
 
-export const stopWhenTestEnds = async (started: Promise<readonly number[]>) =>
-  await untilTestEnds(
-    Effect.acquireRelease(
-      Effect.promise(async () => await started),
-      (pids) =>
-        Effect.forEach(
-          pids,
-          (pid) =>
-            Effect.sync(() => {
-              stopProcess(pid);
-            }),
-          { discard: true }
-        )
+export const stopWhenScopeCloses = <E, R>(
+  started: Effect.Effect<readonly number[], E, R>
+) =>
+  Effect.acquireRelease(started, (pids) =>
+    Effect.forEach(
+      pids,
+      (pid) =>
+        Effect.sync(() => {
+          stopProcess(pid);
+        }),
+      { discard: true }
     )
   );
+
+export const destroyWhenScopeCloses = <
+  A extends { readonly destroy: () => Promise<void> } | null | undefined,
+>(
+  made: () => Promise<A>
+) =>
+  Effect.acquireRelease(Effect.promise(made), (box) =>
+    Effect.promise(async () => {
+      await box?.destroy();
+    })
+  );
+
+export const destroyAll = (
+  boxes: readonly (
+    | { readonly destroy: () => Promise<void> }
+    | null
+    | undefined
+  )[]
+) =>
+  Effect.promise(async () => {
+    await Promise.all(
+      boxes.map(async (box) => {
+        await box?.destroy();
+      })
+    );
+  });
+
+export const spyOnConsoleLog = Effect.acquireRelease(
+  Effect.sync(() => vi.spyOn(console, "log")),
+  (spy) =>
+    Effect.sync(() => {
+      spy.mockRestore();
+    })
+);
 
 const leaveTheGroupCommand = (script: string) =>
   `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); my $g = fork; if ($g) { print $g; exit } open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null`;
 
-export const leaveTheGroup = async (box: SandboxHandle, script: string) =>
-  await stopWhenTestEnds(
-    box.process
-      .exec(leaveTheGroupCommand(script))
-      .then(async ({ stdout }) => await hostPidsOf(box, stdout))
+export const leaveTheGroup = (box: SandboxHandle, script: string) =>
+  stopWhenScopeCloses(
+    Effect.promise(
+      async () => await box.process.exec(leaveTheGroupCommand(script))
+    ).pipe(Effect.flatMap(({ stdout }) => hostPidsOf(box, stdout)))
   );
 
 export const median = (values: readonly number[]) => {
@@ -423,22 +443,20 @@ export const median = (values: readonly number[]) => {
 export const plainHttpUrl = (authority: string, path = "/") =>
   `${plainHttp}://${authority}${path}`;
 
-export const readAll = async (chunks: AsyncIterable<string>) =>
-  await Effect.runPromise(
-    Stream.mkString(Stream.fromAsyncIterable(chunks, identity))
-  );
+export const readAll = (chunks: AsyncIterable<string>) =>
+  Stream.mkString(Stream.fromAsyncIterable(chunks, identity));
 
-export const abortOnceFolderAppears = async (
+export const abortOnceFolderAppears = Effect.fnUntraced(function* watchBase(
   base: string,
   controller: AbortController
-) => {
+) {
   const listBase = FileSystem.FileSystem.pipe(
     Effect.flatMap((fs) => fs.readDirectory(base))
   );
 
-  const before = new Set(await onHost(listBase));
+  const before = new Set(yield* onHost(listBase));
 
-  const polling = Effect.runFork(
+  const polling = yield* Effect.forkScoped(
     listBase.pipe(
       Effect.repeat({
         schedule: Schedule.spaced("1 millis"),
@@ -453,10 +471,60 @@ export const abortOnceFolderAppears = async (
     )
   );
 
-  return async () => {
-    await Effect.runPromise(Fiber.interrupt(polling));
-  };
-};
+  return Fiber.interrupt(polling);
+});
+
+const lastSeen = <A>(seen: Option.Option<A>) =>
+  Option.match(seen, {
+    onNone: () => "none",
+    onSome: (value) => Formatter.format(value),
+  });
+
+const lastFailure = <E>(failure: Option.Option<Cause.Cause<E>>) =>
+  Option.match(failure, {
+    onNone: () => "none",
+    onSome: Cause.pretty,
+  });
+
+interface Polled<A, E> {
+  readonly failure: Option.Option<Cause.Cause<E>>;
+  readonly value: Option.Option<A>;
+}
+
+export const eventually = Effect.fnUntraced(function* eventually<A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  done: (value: A) => boolean,
+  timeout: Duration.Input
+) {
+  const last = yield* Ref.make<Polled<A, E>>({
+    failure: Option.none(),
+    value: Option.none(),
+  });
+
+  return yield* effect.pipe(
+    Effect.tap((value) =>
+      Ref.update(last, (polled) => ({ ...polled, value: Option.some(value) }))
+    ),
+    Effect.tapCause((cause) =>
+      Ref.update(last, (polled) => ({ ...polled, failure: Option.some(cause) }))
+    ),
+    Effect.retry(Schedule.spaced("50 millis")),
+    Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: done }),
+    Effect.timeoutOrElse({
+      duration: timeout,
+      orElse: () =>
+        Ref.get(last).pipe(
+          Effect.flatMap(({ failure, value }) =>
+            Effect.die(
+              new Error(
+                `no value met the condition within ${Duration.format(Duration.fromInputUnsafe(timeout))}; the last value was ${lastSeen(value)}; the last failure was ${lastFailure(failure)}`
+              )
+            )
+          )
+        ),
+    })
+  );
+});
 
 export const inSequence = async <A>(
   times: number,

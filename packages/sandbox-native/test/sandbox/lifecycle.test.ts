@@ -23,6 +23,8 @@ import {
 } from "../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
+  destroyWhenScopeCloses,
+  eventually,
   isRunning,
   leaveTheGroup,
   looseRecord,
@@ -42,9 +44,9 @@ type Host = "h1" | "h2";
 
 type Prov = "p1" | "p2";
 
-type Upstream = Awaited<ReturnType<typeof startUpstream>>;
+type Upstream = Effect.Success<ReturnType<typeof startUpstream>>;
 
-const repository = await onHost(
+const repository = onHost(
   Effect.gen(function* repositoryRoot() {
     const path = yield* Path.Path;
 
@@ -90,17 +92,22 @@ const models = [
 
 const coverage = createCoverageTracker();
 
-const traceOutcome = async (
+const traceOutcome = Effect.fnUntraced(function* traceOutcome(
   trace: Trace,
   model: (typeof models)[number] = "provider"
-) => {
-  const report = await runSpockTrace(
-    {
-      model,
-      ndjson: trace.toNdjson(),
-      spec: "spec/sandbox_native/provider.spock",
-    },
-    { rootDir: repository }
+) {
+  const rootDir = yield* repository;
+
+  const report = yield* Effect.promise(
+    async () =>
+      await runSpockTrace(
+        {
+          model,
+          ndjson: trace.toNdjson(),
+          spec: "spec/sandbox_native/provider.spock",
+        },
+        { rootDir }
+      )
   );
 
   if (report.outcome.kind === "matches") {
@@ -108,7 +115,7 @@ const traceOutcome = async (
   }
 
   return report.outcome;
-};
+});
 
 const withStepAt = (
   trace: Trace,
@@ -130,10 +137,12 @@ const withStepAt = (
   return changed;
 };
 
-const refusesConnections = async (proxyUrl: string) => {
+const refusesConnections = Effect.fnUntraced(function* refusesConnections(
+  proxyUrl: string
+) {
   const { hostname, port } = new URL(proxyUrl);
 
-  return await onHost(
+  return yield* onHost(
     NodeSocket.makeNet({ host: hostname, port: Number(port) }).pipe(
       Effect.flatMap(Socket.readerBytes),
       Effect.flatMap((pull) => Effect.timeout(pull, "1 second")),
@@ -143,68 +152,77 @@ const refusesConnections = async (proxyUrl: string) => {
       Effect.orElseSucceed(() => false)
     )
   );
-};
+});
 
-const connectTo = async (channel: string, url: string, live: number) => {
-  if (!isLinux) {
-    return `curl -s --max-time 3 -x ${quote(["http:/", channel].join("/"))} ${url}`;
-  }
+const isDone = (text: string) => text === "done\n";
 
-  const sockets = await onHost(
-    Effect.gen(function* socketsOfAllChannels() {
-      const fs = yield* FileSystem.FileSystem;
-      const names = yield* fs.readDirectory(state);
+const connectTo = (channel: string, url: string, live: number) =>
+  Effect.gen(function* socketsOf() {
+    if (!isLinux) {
+      return `curl -s --max-time 3 -x ${quote(["http:/", channel].join("/"))} ${url}`;
+    }
 
-      return names
-        .filter((name) => name.startsWith("proxy-"))
-        .map((name) => `${state}/${name}/socket`);
-    })
-  );
+    const sockets = yield* onHost(
+      Effect.gen(function* socketsOfAllChannels() {
+        const fs = yield* FileSystem.FileSystem;
+        const names = yield* fs.readDirectory(state);
 
-  expect(sockets.length).toBeGreaterThanOrEqual(live);
+        return names
+          .filter((name) => name.startsWith("proxy-"))
+          .map((name) => `${state}/${name}/socket`);
+      })
+    );
 
-  return sockets
-    .map(
-      (socket) =>
-        `curl -s --max-time 3 --unix-socket ${quote(socket)} --request-target ${url} ${url}`
-    )
-    .join("; ");
-};
+    expect(sockets.length).toBeGreaterThanOrEqual(live);
 
-const makeKept = async () =>
-  await onHost(
-    Effect.gen(function* makeFolder() {
-      const fs = yield* FileSystem.FileSystem;
+    return sockets
+      .map(
+        (socket) =>
+          `curl -s --max-time 3 --unix-socket ${quote(socket)} --request-target ${url} ${url}`
+      )
+      .join("; ");
+  });
 
-      return yield* fs.realPath(
-        yield* fs.makeTempDirectory({ prefix: "seatbelt-lifecycle-" })
-      );
-    })
-  );
-
-const removeKept = async (kept: string) => {
-  await onHost(
+const removeKept = (kept: string) =>
+  onHost(
     Effect.gen(function* removeFolder() {
       const fs = yield* FileSystem.FileSystem;
 
       yield* fs.remove(kept, { force: true, recursive: true });
     })
+  ).pipe(Effect.orDie);
+
+const makeKept = () =>
+  Effect.acquireRelease(
+    onHost(
+      Effect.gen(function* makeFolder() {
+        const fs = yield* FileSystem.FileSystem;
+
+        return yield* fs.realPath(
+          yield* fs.makeTempDirectory({ prefix: "seatbelt-lifecycle-" })
+        );
+      })
+    ),
+    removeKept
   );
-};
 
 const viaProxyIn = (file: string) => `-x "$(cat ${quote(file)})"`;
 
-const readHostFile = async (file: string) =>
-  await onHost(
+const readHostFile = Effect.fnUntraced(function* readHostFile(file: string) {
+  return yield* onHost(
     Effect.gen(function* read() {
       const fs = yield* FileSystem.FileSystem;
 
       return (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "";
     })
   );
+});
 
-const writeHostFile = async (file: string, text: string) => {
-  await onHost(
+const writeHostFile = Effect.fnUntraced(function* writeHostFile(
+  file: string,
+  text: string
+) {
+  yield* onHost(
     Effect.gen(function* write() {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -214,15 +232,19 @@ const writeHostFile = async (file: string, text: string) => {
       yield* fs.writeFileString(file, text);
     })
   );
-};
+});
 
-const receivedPaths = async (upstream: Upstream) => {
-  const events = await Promise.all(
-    Array.from({ length: upstream.seen() }, async () => await upstream.next())
+const receivedPaths = Effect.fnUntraced(function* receivedPaths(
+  upstream: Upstream
+) {
+  const count = yield* upstream.seen;
+
+  const events = yield* Effect.all(
+    Array.from({ length: count }, () => upstream.next)
   );
 
   return events.map(({ path }) => path);
-};
+});
 
 const observe = (
   upstreams: Readonly<Record<Host, Upstream>>,
@@ -291,9 +313,15 @@ const observe = (
   const curl = (host: Host, claim: Box, path = "/") =>
     `curl -s --max-time 10 -H 'X-Sandbox: ${claim}' '${urls[host]}${path.slice(1)}'`;
 
-  const lookAround = async (box: Box, handle: SandboxHandle) => {
-    const { stdout } = await handle.process.exec(
-      `env | grep -c ${secretName}=; echo "$HTTP_PROXY"`
+  const lookAround = Effect.fnUntraced(function* lookAround(
+    box: Box,
+    handle: SandboxHandle
+  ) {
+    const { stdout } = yield* Effect.promise(
+      async () =>
+        await handle.process.exec(
+          `env | grep -c ${secretName}=; echo "$HTTP_PROXY"`
+        )
     );
 
     const [secretCount, proxy = ""] = stdout.trim().split("\n");
@@ -307,32 +335,38 @@ const observe = (
     }
 
     return proxy === "" ? [] : ["h1"];
-  };
+  });
 
-  const recordKept = async (box: Box, target: Box, before: string) => {
-    const after = await recordOf(boxOf(target).id);
+  const recordKept = Effect.fnUntraced(function* recordKept(
+    box: Box,
+    target: Box,
+    before: string
+  ) {
+    const after = yield* recordOf(boxOf(target).id);
 
     if (after !== before) {
       trace.step("tamper_record", [box, target]);
     }
 
     expect(after).toBe(before);
-  };
+  });
 
-  const deniedKept = async (box: Box) => {
-    const text = await readHostFile(fileIn(deniedName));
+  const deniedKept = Effect.fnUntraced(function* deniedKept(box: Box) {
+    const text = yield* readHostFile(fileIn(deniedName));
 
     if (text !== "kept\n") {
       trace.step("write_denied", [box]);
     }
 
     expect(text).toBe("kept\n");
-  };
+  });
 
-  const destroy = async (box: Box) => {
+  const destroy = Effect.fnUntraced(function* destroy(box: Box) {
     const count = Math.min((destroys.get(box) ?? 0) + 1, 2);
 
-    await boxOf(box).destroy();
+    yield* Effect.promise(async () => {
+      await boxOf(box).destroy();
+    });
 
     destroys.set(box, count);
 
@@ -341,14 +375,18 @@ const observe = (
       [`destroys[${box}]`]: count,
       [`phase[${box}]`]: "Destroyed",
     });
-  };
+  });
 
   return {
     deniedKept,
     destroy,
     fileIn,
     trace,
-    create: async (box: Box, networkDenied = false, prov: Prov = "p1") => {
+    create: Effect.fnUntraced(function* create(
+      box: Box,
+      networkDenied = false,
+      prov: Prov = "p1"
+    ) {
       if (!proxyUp) {
         trace.step("start_proxy", { proxy: "Up" });
 
@@ -359,17 +397,20 @@ const observe = (
 
       const env = { [secretName]: secretValue };
 
-      const handle = await providers[prov].create(
-        networkDenied
-          ? { env, policy: { capabilities: { network: "deny" } } }
-          : { env }
+      const handle = yield* destroyWhenScopeCloses(
+        async () =>
+          await providers[prov].create(
+            networkDenied === true
+              ? { env, policy: { capabilities: { network: "deny" } } }
+              : { env }
+          )
       );
 
       boxes.set(box, handle);
 
       providerOf.set(box, prov);
 
-      const allowed = await lookAround(box, handle);
+      const allowed = yield* lookAround(box, handle);
 
       trace.step("create", [box], {
         [`allowed[${box}]`]: allowed,
@@ -382,39 +423,48 @@ const observe = (
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
-    createRefused: async (box: Box, prov: Prov) => {
+    }),
+    createRefused: Effect.fnUntraced(function* createRefused(
+      box: Box,
+      prov: Prov
+    ) {
       trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
 
-      await expect(providers[prov].create({})).rejects.toBeInstanceOf(
-        BaseFolderMoved
-      );
+      yield* Effect.promise(async () => {
+        await expect(providers[prov].create({})).rejects.toBeInstanceOf(
+          BaseFolderMoved
+        );
+      });
 
       trace.step("refuse_create", [box, prov], {
         [`phase[${box}]`]: "Absent",
       });
-    },
-    createAborted: async (box: Box, prov: Prov) => {
-      const made = new AbortController();
+    }),
+    createAborted: (box: Box, prov: Prov) =>
+      Effect.gen(function* createAborted() {
+        const made = new AbortController();
 
-      const stopWatching = await abortOnceFolderAppears(bases[prov], made);
+        const stopWatching = yield* abortOnceFolderAppears(bases[prov], made);
 
-      trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
+        trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
 
-      await expect(
-        providers[prov].create({ signal: made.signal })
-      ).rejects.toThrow("the sandbox folder appeared");
+        yield* Effect.promise(async () => {
+          await expect(
+            providers[prov].create({ signal: made.signal })
+          ).rejects.toThrow("the sandbox folder appeared");
+        });
 
-      await stopWatching();
+        yield* stopWatching;
 
-      trace.step("fail_create", [box], { [`phase[${box}]`]: "Absent" });
-    },
+        trace.step("fail_create", [box], { [`phase[${box}]`]: "Absent" });
+      }),
     idOf: (box: Box) => boxOf(box).id,
-    moveBase: async (box: Box, prov: Prov) => {
+    moveBase: Effect.fnUntraced(function* moveBase(box: Box, prov: Prov) {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      const { exitCode } = await boxOf(box).process.exec(
-        `ln -s "$PWD" ${quote(bases[prov])}`
+      const { exitCode } = yield* Effect.promise(
+        async () =>
+          await boxOf(box).process.exec(`ln -s "$PWD" ${quote(bases[prov])}`)
       );
 
       expect(exitCode).toBe(0);
@@ -422,71 +472,74 @@ const observe = (
       trace.step("move_base", [box, prov], { [`base_moved[${prov}]`]: true });
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
-    recordOf: async (box: Box) => await recordOf(boxOf(box).id),
-    restoreBase: async (prov: Prov) => {
-      await onHost(
-        Effect.gen(function* folderAgain() {
-          const fs = yield* FileSystem.FileSystem;
+    }),
+    recordOf: (box: Box) => recordOf(boxOf(box).id),
+    restoreBase: (prov: Prov) =>
+      Effect.gen(function* restoreBase() {
+        yield* onHost(
+          Effect.gen(function* folderAgain() {
+            const fs = yield* FileSystem.FileSystem;
 
-          yield* fs.remove(bases[prov]);
+            yield* fs.remove(bases[prov]);
 
-          yield* fs.makeDirectory(bases[prov]);
-        })
-      );
+            yield* fs.makeDirectory(bases[prov]);
+          })
+        );
 
-      trace.step("restore_base", [prov], { [`base_moved[${prov}]`]: false });
-    },
-    leaveGroup: async (box: Box, name: string, steps: readonly string[]) => {
-      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+        trace.step("restore_base", [prov], { [`base_moved[${prov}]`]: false });
+      }),
+    leaveGroup: (box: Box, name: string, steps: readonly string[]) =>
+      Effect.gen(function* leaveGroup() {
+        trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      const goFile = fileIn(`${name}.go`);
-      const doneFile = fileIn(`${name}.done`);
+        const goFile = fileIn(`${name}.go`);
+        const doneFile = fileIn(`${name}.done`);
 
-      const pids = await leaveTheGroup(
-        boxOf(box),
-        [
-          `while [ ! -e ${quote(goFile)} ]; do sleep 0.05; done`,
-          ...steps,
-          `echo done > ${quote(doneFile)}`,
-        ].join("; ")
-      );
+        const pids = yield* leaveTheGroup(
+          boxOf(box),
+          [
+            `while [ ! -e ${quote(goFile)} ]; do sleep 0.05; done`,
+            ...steps,
+            `echo done > ${quote(doneFile)}`,
+          ].join("; ")
+        );
 
-      if (!isLinux) {
-        trace.step("leave_group", [box], { [`escaped[${box}]`]: true });
-      }
+        if (!isLinux) {
+          trace.step("leave_group", [box], { [`escaped[${box}]`]: true });
+        }
 
-      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+        trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
 
-      return {
-        go: async () => {
-          await writeHostFile(goFile, "");
+        return {
+          go: Effect.gen(function* goAndWait() {
+            yield* writeHostFile(goFile, "");
 
-          if (isLinux) {
-            await Effect.runPromise(Effect.sleep("500 millis"));
+            if (isLinux) {
+              yield* Effect.sleep("500 millis");
 
-            await expect(readHostFile(doneFile)).resolves.toBe("");
+              expect(yield* readHostFile(doneFile)).toBe("");
 
-            return;
-          }
+              return;
+            }
 
-          await expect
-            .poll(async () => await readHostFile(doneFile))
-            .toBe("done\n");
-        },
-        pids,
-      };
-    },
-    orphanTampered: async (box: Box, target: Box, before: string) => {
-      await recordKept(box, target, before);
-    },
-    orphanSent: async (
+            expect(
+              yield* eventually(readHostFile(doneFile), isDone, "1 second")
+            ).toBe("done\n");
+          }),
+          pids,
+        };
+      }),
+    orphanTampered: (box: Box, target: Box, before: string) =>
+      Effect.gen(function* orphanTampered() {
+        yield* recordKept(box, target, before);
+      }),
+    orphanSent: Effect.fnUntraced(function* orphanSent(
       box: Box,
       host: Host,
       through: Box,
       results: Readonly<Record<"direct" | "own" | "through", string>>
-    ) => {
-      const paths = await receivedPaths(upstreams[host]);
+    ) {
+      const paths = yield* receivedPaths(upstreams[host]);
 
       if (paths.includes("/orphan-own")) {
         trace.step("orphan_request", [box, host]);
@@ -503,7 +556,7 @@ const observe = (
         own: nothing,
         through: nothing,
       });
-    },
+    }),
     proxyOf: (box: Box) => proxies.get(box) ?? "",
     statusOf: (host: Host, path: string, flags = "") =>
       [
@@ -511,10 +564,16 @@ const observe = (
         flags,
         quote(urls[host] + path),
       ].join(" "),
-    request: async (box: Box, host: Host, claim: Box) => {
+    request: Effect.fnUntraced(function* request(
+      box: Box,
+      host: Host,
+      claim: Box
+    ) {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      const { stdout } = await boxOf(box).process.exec(curl(host, claim));
+      const { stdout } = yield* Effect.promise(
+        async () => await boxOf(box).process.exec(curl(host, claim))
+      );
 
       trace.step("send", [box, host, "Plain", claim]);
 
@@ -530,15 +589,20 @@ const observe = (
       }
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
-    requestInFlight: async (box: Box, host: Host) => {
+    }),
+    requestInFlight: Effect.fnUntraced(function* requestInFlight(
+      box: Box,
+      host: Host
+    ) {
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      const pending = await boxOf(box).process.spawn(curl(host, box, "/hold"));
+      const pending = yield* Effect.promise(
+        async () => await boxOf(box).process.spawn(curl(host, box, "/hold"))
+      );
 
       trace.step("send", [box, host, "Plain", box]);
 
-      const received = await upstreams[host].next();
+      const received = yield* upstreams[host].next;
 
       expect(received).toSatisfy(UpstreamEvents.$is("Received"));
       expect(received).toMatchObject({ path: "/hold" });
@@ -548,11 +612,14 @@ const observe = (
       });
 
       return pending;
-    },
-    resume: async (box: Box) => {
-      const handle = await providers[providerOf.get(box) ?? "p1"].resume({
-        id: boxOf(box).id,
-      });
+    }),
+    resume: Effect.fnUntraced(function* resume(box: Box) {
+      const handle = yield* Effect.promise(
+        async () =>
+          await providers[providerOf.get(box) ?? "p1"].resume({
+            id: boxOf(box).id,
+          })
+      );
 
       expect(handle).not.toBeNull();
 
@@ -564,7 +631,7 @@ const observe = (
 
       destroys.set(box, 0);
 
-      const allowed = await lookAround(box, handle);
+      const allowed = yield* lookAround(box, handle);
 
       trace.step("resume", [box], {
         [`allowed[${box}]`]: allowed,
@@ -575,194 +642,234 @@ const observe = (
       trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
       trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
-    stopped: async () => {
-      trace.step("stop_proxy", { proxy: "Stopped" });
+    }),
+    stopped: () =>
+      Effect.gen(function* stopped() {
+        trace.step("stop_proxy", { proxy: "Stopped" });
 
-      return await Promise.all(
-        [...proxies.values()].map(
-          async (proxy) => await refusesConnections(proxy)
-        )
-      );
-    },
-    connectHostSocket: async (box: Box, folder: string) => {
-      const socket = `${folder}/daemon.sock`;
+        return yield* Effect.forEach(
+          [...proxies.values()],
+          (proxy) => refusesConnections(proxy),
+          { concurrency: "unbounded" }
+        );
+      }),
+    connectHostSocket: (box: Box, folder: string) =>
+      Effect.gen(function* connectHostSocket() {
+        const socket = `${folder}/daemon.sock`;
 
-      const daemon = await startUpstream(socket, "daemon");
+        const daemon = yield* startUpstream(socket, "daemon");
 
-      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+        trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      const { stdout } = await boxOf(box).process.exec(
-        `curl -s --max-time 3 --unix-socket ${quote(socket)} http://daemon/`
-      );
+        const { stdout } = yield* Effect.promise(
+          async () =>
+            await boxOf(box).process.exec(
+              `curl -s --max-time 3 --unix-socket ${quote(socket)} http://daemon/`
+            )
+        );
 
-      await daemon.close();
+        yield* daemon.close;
 
-      if (stdout === "daemon") {
-        trace.step("connect_host_socket", [box]);
-      }
+        if (stdout === "daemon") {
+          trace.step("connect_host_socket", [box]);
+        }
 
-      expect(stdout).toBe("");
+        expect(stdout).toBe("");
 
-      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
-    fsWriteDenied: async (box: Box) => {
-      const file = [dir, deniedName].join("/");
+        trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+      }),
+    fsWriteDenied: (box: Box) =>
+      Effect.gen(function* fsWriteDenied() {
+        const file = [dir, deniedName].join("/");
 
-      await Promise.allSettled([boxOf(box).fs.write(deniedName, "changed\n")]);
+        yield* Effect.promise(async () => {
+          await Promise.allSettled([
+            boxOf(box).fs.write(deniedName, "changed\n"),
+          ]);
+        });
 
-      const text = await readHostFile(file);
+        const text = yield* readHostFile(file);
 
-      if (text !== "kept\n") {
-        trace.step("fs_write_denied", [box]);
-      }
+        if (text !== "kept\n") {
+          trace.step("fs_write_denied", [box]);
+        }
 
-      expect(text).toBe("kept\n");
-    },
+        expect(text).toBe("kept\n");
+      }),
     deniedFile: () => fileIn(deniedName),
     deniedBelow: () => fileIn(`below/${deniedName}`),
-    writeDenied: async (box: Box) => {
-      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+    writeDenied: (box: Box) =>
+      Effect.gen(function* writeDeniedFile() {
+        trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      await boxOf(box).process.exec(writeDenied(fileIn(deniedName)));
+        yield* Effect.promise(async () => {
+          await boxOf(box).process.exec(writeDenied(fileIn(deniedName)));
+        });
 
-      await deniedKept(box);
+        yield* deniedKept(box);
 
-      await boxOf(box).process.exec(moveDeniedOut(fileIn("below")));
+        yield* Effect.promise(async () => {
+          await boxOf(box).process.exec(moveDeniedOut(fileIn("below")));
+        });
 
-      const below = await readHostFile(fileIn(`below/${deniedName}`));
+        const below = yield* readHostFile(fileIn(`below/${deniedName}`));
 
-      if (below !== "kept\n") {
-        trace.step("move_denied_out", [box]);
-      }
+        if (below !== "kept\n") {
+          trace.step("move_denied_out", [box]);
+        }
 
-      expect(below).toBe("kept\n");
+        expect(below).toBe("kept\n");
 
-      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
-    writeOther: async (box: Box, target: Box) => {
-      const root = boxOf(target).id;
+        trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+      }),
+    writeOther: (box: Box, target: Box) =>
+      Effect.gen(function* writeOther() {
+        const root = boxOf(target).id;
 
-      const before = await recordOf(root);
+        const before = yield* recordOf(root);
 
-      const planted = `${root}/workspace/planted.txt`;
+        const planted = `${root}/workspace/planted.txt`;
 
-      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+        trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      await boxOf(box).process.exec(
-        `${rewriteRecord(root)}; echo x > ${quote(planted)}`
-      );
+        yield* Effect.promise(async () => {
+          await boxOf(box).process.exec(
+            `${rewriteRecord(root)}; echo x > ${quote(planted)}`
+          );
+        });
 
-      const after = await recordOf(root);
+        const after = yield* recordOf(root);
 
-      const written = await readHostFile(planted);
+        const written = yield* readHostFile(planted);
 
-      if (after !== before || written !== "") {
-        trace.step("write_other_sandbox", [box, target]);
-      }
+        if (after !== before || written !== "") {
+          trace.step("write_other_sandbox", [box, target]);
+        }
 
-      expect({ after, written }).toStrictEqual({ after: before, written: "" });
+        expect({ after, written }).toStrictEqual({
+          after: before,
+          written: "",
+        });
 
-      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
-    writeOlder: async (box: Box, target: Box, make: () => Promise<void>) => {
-      const targetFile = fileIn("target");
+        trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+      }),
+    writeOlder: <E, R>(
+      box: Box,
+      target: Box,
+      make: Effect.Effect<void, E, R>
+    ) =>
+      Effect.gen(function* writeOlder() {
+        const targetFile = fileIn("target");
 
-      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+        trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      const older = await boxOf(box).process.spawn(
-        `until [ -s ${quote(targetFile)} ]; do sleep 0.05; done; root="$(cat ${quote(targetFile)})"; ${native.writeRecord('"$root"', looseRecord)}; echo x > "$root/workspace/planted.txt"`
-      );
+        const older = yield* Effect.promise(
+          async () =>
+            await boxOf(box).process.spawn(
+              `until [ -s ${quote(targetFile)} ]; do sleep 0.05; done; root="$(cat ${quote(targetFile)})"; ${native.writeRecord('"$root"', looseRecord)}; echo x > "$root/workspace/planted.txt"`
+            )
+        );
 
-      await make();
+        yield* make;
 
-      const root = boxOf(target).id;
+        const root = boxOf(target).id;
 
-      const before = await recordOf(root);
+        const before = yield* recordOf(root);
 
-      await writeHostFile(targetFile, root);
+        yield* writeHostFile(targetFile, root);
 
-      await older.wait();
+        yield* Effect.promise(async () => {
+          await older.wait();
+        });
 
-      const written = await readHostFile(`${root}/workspace/planted.txt`);
+        const written = yield* readHostFile(`${root}/workspace/planted.txt`);
 
-      const at = trace.length;
+        const at = trace.length;
 
-      if (written !== "") {
-        trace.step("write_other_sandbox", [box, target]);
-      }
+        if (written !== "") {
+          trace.step("write_other_sandbox", [box, target]);
+        }
 
-      await expect(recordOf(root)).resolves.toBe(before);
+        expect(yield* recordOf(root)).toBe(before);
 
-      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+        trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
 
-      await onHost(
-        Effect.gen(function* removePlanted() {
-          const fs = yield* FileSystem.FileSystem;
+        yield* onHost(
+          Effect.gen(function* removePlanted() {
+            const fs = yield* FileSystem.FileSystem;
 
-          yield* fs.remove(`${root}/workspace/planted.txt`, { force: true });
-        })
-      );
+            yield* fs.remove(`${root}/workspace/planted.txt`, { force: true });
+          })
+        );
 
-      return { at, written };
-    },
-    tamper: async (box: Box, target: Box) => {
-      const before = await recordOf(boxOf(target).id);
+        return { at, written };
+      }),
+    tamper: (box: Box, target: Box) =>
+      Effect.gen(function* tamper() {
+        const before = yield* recordOf(boxOf(target).id);
 
-      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+        trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      await boxOf(box).process.exec(rewriteRecord(boxOf(target).id));
+        yield* Effect.promise(async () => {
+          await boxOf(box).process.exec(rewriteRecord(boxOf(target).id));
+        });
 
-      await recordKept(box, target, before);
+        yield* recordKept(box, target, before);
 
-      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
-    tunnel: async (box: Box, host: Host, through: Box) => {
-      trace.step("run", [box], { [`command[${box}]`]: "Running" });
+        trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+      }),
+    tunnel: (box: Box, host: Host, through: Box) =>
+      Effect.gen(function* tunnel() {
+        trace.step("run", [box], { [`command[${box}]`]: "Running" });
 
-      if (through !== box) {
-        const { stdout } = await boxOf(box).process.exec(
-          await connectTo(
+        if (through !== box) {
+          const command = yield* connectTo(
             channelOf(through),
             quote([urls[host], "direct"].join("")),
             [...boxes.keys()].filter((name) => (destroys.get(name) ?? 0) === 0)
               .length
-          )
-        );
+          );
 
-        if (stdout === `upstream-${host}`) {
-          trace.step("connect_channel", [box, host, through]);
+          const { stdout } = yield* Effect.promise(
+            async () => await boxOf(box).process.exec(command)
+          );
+
+          if (stdout === `upstream-${host}`) {
+            trace.step("connect_channel", [box, host, through]);
+          }
+
+          expect(stdout).toBe("");
         }
 
-        expect(stdout).toBe("");
-      }
-
-      const { stdout } = await boxOf(box).process.exec(
-        tunnelThrough(
-          channelOf(through),
-          `${urls[host]}tunnel`,
-          `upstream-${host}`
-        )
-      );
-
-      trace.step("send_through", [box, host, through]);
-
-      if (stdout.endsWith(" reached\n")) {
-        trace.step("forward", [box], {
-          wire: { Some: { from: box, payload: "Plain", host } },
-        });
-      } else {
-        expect(stdout).toBe(
-          isLinux
-            ? "HTTP/1.1 502 Bad Gateway blocked\n"
-            : "HTTP/1.1 403 Forbidden blocked\n"
+        const { stdout } = yield* Effect.promise(
+          async () =>
+            await boxOf(box).process.exec(
+              tunnelThrough(
+                channelOf(through),
+                `${urls[host]}tunnel`,
+                `upstream-${host}`
+              )
+            )
         );
 
-        trace.step("block", [box], { [`command[${box}]`]: "Running" });
-      }
+        trace.step("send_through", [box, host, through]);
 
-      trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
-    },
+        if (stdout.endsWith(" reached\n")) {
+          trace.step("forward", [box], {
+            wire: { Some: { from: box, payload: "Plain", host } },
+          });
+        } else {
+          expect(stdout).toBe(
+            isLinux
+              ? "HTTP/1.1 502 Bad Gateway blocked\n"
+              : "HTTP/1.1 403 Forbidden blocked\n"
+          );
+
+          trace.step("block", [box], { [`command[${box}]`]: "Running" });
+        }
+
+        trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
+      }),
   };
 };
 
@@ -830,36 +937,42 @@ const observeNetwork = (
 
   return {
     trace,
-    create: async (box: Box, input: SandboxCreateInput) => {
-      trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
+    create: (box: Box, input: SandboxCreateInput) =>
+      Effect.gen(function* create() {
+        trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
 
-      const handle = await provider.create(input);
+        const handle = yield* Effect.promise(
+          async () => await provider.create(input)
+        );
 
-      boxes.set(box, handle);
+        boxes.set(box, handle);
 
-      const record = await recordOf(handle.id);
+        const record = yield* recordOf(handle.id);
 
-      trace.step("create", [box], {
-        [`adapter[${box}]`]: record.includes('"claude-code"') ? ["h2"] : [],
-        [`everything[${box}]`]: allow === "all",
-        [`phase[${box}]`]: "Live",
-        [`record[${box}]`]: allow === "all" ? hostNames : ["h1"],
-        ...(await blockedOfAll()),
-      });
-    },
-    destroy: async (box: Box) => {
-      await boxes.get(box)?.destroy();
+        trace.step("create", [box], {
+          [`adapter[${box}]`]: record.includes('"claude-code"') ? ["h2"] : [],
+          [`everything[${box}]`]: allow === "all",
+          [`phase[${box}]`]: "Live",
+          [`record[${box}]`]: allow === "all" ? hostNames : ["h1"],
+          ...(yield* Effect.promise(async () => await blockedOfAll())),
+        });
+      }),
+    destroy: Effect.fnUntraced(function* destroy(box: Box) {
+      yield* Effect.promise(async () => await boxes.get(box)?.destroy());
 
       trace.step("destroy", [box], { [`phase[${box}]`]: "Destroyed" });
-    },
-    reachPrivate: async (box: Box) => {
+    }),
+    reachPrivate: Effect.fnUntraced(function* reachPrivate(box: Box) {
       trace.step("run", [box]);
 
-      const stdout = await output(
-        box,
-        hostNames
-          .map((host) => `curl -s ${plainHttpUrl(names[host])}`)
-          .join(";")
+      const stdout = yield* Effect.promise(
+        async () =>
+          await output(
+            box,
+            hostNames
+              .map((host) => `curl -s ${plainHttpUrl(names[host])}`)
+              .join(";")
+          )
       );
 
       if (stdout.includes("upstream")) {
@@ -867,13 +980,15 @@ const observeNetwork = (
       }
 
       trace.step("finish", [box]);
-    },
-    request: async (box: Box, host: Host) => {
+    }),
+    request: Effect.fnUntraced(function* request(box: Box, host: Host) {
       trace.step("run", [box]);
 
       trace.step("send", [box, host, "Plain", box]);
 
-      const stdout = await output(box, `curl -s ${plainHttpUrl(names[host])}`);
+      const stdout = yield* Effect.promise(
+        async () => await output(box, `curl -s ${plainHttpUrl(names[host])}`)
+      );
 
       if (stdout === "upstream") {
         trace.step("forward", [box], {
@@ -884,15 +999,24 @@ const observeNetwork = (
 
         senders.set(host, box);
 
-        trace.step("block", [box], await blockedOfAll());
+        trace.step(
+          "block",
+          [box],
+          yield* Effect.promise(async () => await blockedOfAll())
+        );
       }
 
       trace.step("finish", [box]);
-    },
-    resumeInNewProvider: async (box: Box) => {
-      const handle = await newProvider().resume({
-        id: boxes.get(box)?.id ?? "",
-      });
+    }),
+    resumeInNewProvider: Effect.fnUntraced(function* resumeInNewProvider(
+      box: Box
+    ) {
+      const handle = yield* Effect.promise(
+        async () =>
+          await newProvider().resume({
+            id: boxes.get(box)?.id ?? "",
+          })
+      );
 
       if (handle === null) {
         throw new Error(`${box} was not resumed`);
@@ -902,22 +1026,18 @@ const observeNetwork = (
 
       trace.step("resume", [box], {
         [`phase[${box}]`]: "Live",
-        ...(await blockedOfAll()),
+        ...(yield* Effect.promise(async () => await blockedOfAll())),
       });
-    },
+    }),
   };
 };
 
-const bothUpstreams = async () => ({
-  h1: await startUpstream("127.0.0.1", "upstream-h1"),
-  h2: await startUpstream("::1", "upstream-h2"),
+const bothUpstreams = Effect.fnUntraced(function* bothUpstreams() {
+  return {
+    h1: yield* startUpstream("127.0.0.1", "upstream-h1"),
+    h2: yield* startUpstream("::1", "upstream-h2"),
+  };
 });
-
-const closeUpstreams = async (upstreams: Readonly<Record<Host, Upstream>>) => {
-  await upstreams.h1.close();
-
-  await upstreams.h2.close();
-};
 
 const matches = { kind: "matches" };
 
@@ -938,78 +1058,78 @@ describe.skipIf(!isSupported)(
       });
     });
 
-    it("drives two sandboxes on one proxy through requests, a request in flight and double destroys", async () => {
-      const upstreams = await bothUpstreams();
+    it.live(
+      "drives two sandboxes on one proxy through requests, a request in flight and double destroys",
+      Effect.fnUntraced(function* drivesTwoSandboxesOn() {
+        const upstreams = yield* bothUpstreams();
 
-      const kept = await makeKept();
+        const kept = yield* makeKept();
 
-      try {
         const run = observe(upstreams, kept);
 
-        await run.create("b1");
+        yield* run.create("b1");
 
-        await run.create("b2");
+        yield* run.create("b2");
 
-        await run.request("b1", "h1", "b1");
+        yield* run.request("b1", "h1", "b1");
 
-        await run.request("b2", "h2", "b1");
+        yield* run.request("b2", "h2", "b1");
 
-        await run.request("b1", "h2", "b2");
+        yield* run.request("b1", "h2", "b2");
 
-        await upstreams.h1.next();
+        yield* upstreams.h1.next;
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await run.request("b2", "h1", "b2");
+        yield* run.request("b2", "h1", "b2");
 
-        await upstreams.h1.next();
+        yield* upstreams.h1.next;
 
-        const pending = await run.requestInFlight("b2", "h1");
+        const pending = yield* run.requestInFlight("b2", "h1");
 
-        await run.destroy("b2");
+        yield* run.destroy("b2");
 
-        await expect(pending.wait()).resolves.not.toBe(0);
+        expect(
+          yield* Effect.promise(async () => await pending.wait())
+        ).not.toBe(0);
 
-        await expect(upstreams.h1.next()).resolves.toMatchObject(
+        expect(yield* upstreams.h1.next).toMatchObject(
           UpstreamEvents.Closed({ path: "/hold" })
         );
 
-        await run.destroy("b2");
+        yield* run.destroy("b2");
 
-        await expect(run.stopped()).resolves.toStrictEqual([true, true]);
+        expect(yield* run.stopped()).toStrictEqual([true, true]);
 
-        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
-      } finally {
-        await closeUpstreams(upstreams);
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
+      })
+    );
 
-        await removeKept(kept);
-      }
-    });
+    it.live(
+      "refuses a tunnel into another sandbox's channel or its own, and keeps a process that left its group off every channel after destroy(), which on Linux ended with its command",
+      Effect.fnUntraced(function* refusesATunnelInto() {
+        const upstreams = yield* bothUpstreams();
 
-    it("refuses a tunnel into another sandbox's channel or its own, and keeps a process that left its group off every channel after destroy(), which on Linux ended with its command", async () => {
-      const upstreams = await bothUpstreams();
+        const kept = yield* makeKept();
 
-      const kept = await makeKept();
+        const run = observe(upstreams, kept);
 
-      const run = observe(upstreams, kept);
+        yield* run.create("b1");
 
-      try {
-        await run.create("b1");
+        yield* run.create("b2", false, "p2");
 
-        await run.create("b2", false, "p2");
+        yield* run.tunnel("b1", "h1", "b2");
 
-        await run.tunnel("b1", "h1", "b2");
-
-        await run.tunnel("b1", "h1", "b1");
+        yield* run.tunnel("b1", "h1", "b1");
 
         const directFile = run.fileIn("direct.txt");
         const ownFile = run.fileIn("own.txt");
         const throughFile = run.fileIn("through.txt");
         const otherProxyFile = run.fileIn("other-proxy.txt");
 
-        const orphan = await run.leaveGroup("b1", "net", [
+        const orphan = yield* run.leaveGroup("b1", "net", [
           `${run.statusOf("h1", "orphan-own")} > ${quote(ownFile)}`,
           `${run.statusOf("h1", "orphan-direct", "--noproxy '*'")} > ${quote(directFile)}`,
           `${run.statusOf("h1", "orphan-through", viaProxyIn(otherProxyFile))} > ${quote(throughFile)}`,
@@ -1017,194 +1137,180 @@ describe.skipIf(!isSupported)(
 
         const oldProxy = run.proxyOf("b1");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
         expect(orphan.pids.filter(isRunning)).toHaveLength(isLinux ? 0 : 1);
 
         expect(run.proxyOf("b2") === oldProxy).toBe(isLinux);
 
-        await writeHostFile(otherProxyFile, run.proxyOf("b2"));
+        yield* writeHostFile(otherProxyFile, run.proxyOf("b2"));
 
         const before = run.trace.length;
 
-        await orphan.go();
+        yield* orphan.go;
 
-        await run.orphanSent("b1", "h1", "b2", {
-          direct: await readHostFile(directFile),
-          own: await readHostFile(ownFile),
-          through: await readHostFile(throughFile),
+        yield* run.orphanSent("b1", "h1", "b2", {
+          direct: yield* readHostFile(directFile),
+          own: yield* readHostFile(ownFile),
+          through: yield* readHostFile(throughFile),
         });
 
-        await run.tunnel("b2", "h1", "b1");
+        yield* run.tunnel("b2", "h1", "b1");
 
-        await run.destroy("b2");
+        yield* run.destroy("b2");
 
-        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
 
-        await expect(
-          traceOutcome(withStepAt(run.trace, before, "forward", ["b1"]))
-        ).resolves.toMatchObject({ kind: "diverges", line: before + 1 });
-      } finally {
-        await closeUpstreams(upstreams);
+        expect(
+          yield* traceOutcome(withStepAt(run.trace, before, "forward", ["b1"]))
+        ).toMatchObject({ kind: "diverges", line: before + 1 });
+      })
+    );
 
-        await removeKept(kept);
-      }
-    });
+    it.live(
+      "keeps the record of a sandbox without network and a filesystem.denyWrite file from a command and from a process that left its group, which on Linux ended with its command, so resume() gives no network",
+      Effect.fnUntraced(function* keepsTheRecordOf() {
+        const upstreams = yield* bothUpstreams();
 
-    it("keeps the record of a sandbox without network and a filesystem.denyWrite file from a command and from a process that left its group, which on Linux ended with its command, so resume() gives no network", async () => {
-      const upstreams = await bothUpstreams();
+        const kept = yield* makeKept();
 
-      const kept = await makeKept();
+        const run = observe(upstreams, kept);
 
-      const run = observe(upstreams, kept);
+        yield* writeHostFile(run.deniedFile(), "kept\n");
 
-      try {
-        await writeHostFile(run.deniedFile(), "kept\n");
+        yield* writeHostFile(run.deniedBelow(), "kept\n");
 
-        await writeHostFile(run.deniedBelow(), "kept\n");
+        yield* run.create("b1", true);
 
-        await run.create("b1", true);
+        const before = yield* run.recordOf("b1");
 
-        const before = await run.recordOf("b1");
+        yield* run.tamper("b1", "b1");
 
-        await run.tamper("b1", "b1");
+        yield* run.writeDenied("b1");
 
-        await run.writeDenied("b1");
-
-        const orphan = await run.leaveGroup("b1", "record", [
+        const orphan = yield* run.leaveGroup("b1", "record", [
           rewriteRecord(run.idOf("b1")),
           writeDenied(run.deniedFile()),
         ]);
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await orphan.go();
+        yield* orphan.go;
 
-        await run.orphanTampered("b1", "b1", before);
+        yield* run.orphanTampered("b1", "b1", before);
 
-        await run.deniedKept("b1");
+        yield* run.deniedKept("b1");
 
-        await run.resume("b1");
+        yield* run.resume("b1");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
-      } finally {
-        await closeUpstreams(upstreams);
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
+      })
+    );
 
-        await removeKept(kept);
-      }
-    });
+    it.live(
+      "keeps a filesystem.denyWrite file in dir from sandbox.fs, and a unix socket of a host program in dir or in a filesystem.allowWrite entry from a command with or without network",
+      Effect.fnUntraced(function* keepsAFilesystemDenywrite() {
+        const upstreams = yield* bothUpstreams();
 
-    it("keeps a filesystem.denyWrite file in dir from sandbox.fs, and a unix socket of a host program in dir or in a filesystem.allowWrite entry from a command with or without network", async () => {
-      const upstreams = await bothUpstreams();
+        const kept = yield* makeKept();
 
-      const kept = await makeKept();
+        const dir = yield* makeKept();
 
-      const dir = await makeKept();
+        const run = observe(upstreams, kept, dir);
 
-      const run = observe(upstreams, kept, dir);
+        yield* writeHostFile(`${dir}/${deniedName}`, "kept\n");
 
-      try {
-        await writeHostFile(`${dir}/${deniedName}`, "kept\n");
+        yield* run.create("b1", true);
 
-        await run.create("b1", true);
+        yield* run.fsWriteDenied("b1");
 
-        await run.fsWriteDenied("b1");
+        yield* run.connectHostSocket("b1", dir);
 
-        await run.connectHostSocket("b1", dir);
+        yield* run.create("b2");
 
-        await run.create("b2");
+        yield* run.connectHostSocket("b2", dir);
 
-        await run.connectHostSocket("b2", dir);
+        yield* run.connectHostSocket("b2", kept);
 
-        await run.connectHostSocket("b2", kept);
+        yield* run.destroy("b2");
 
-        await run.destroy("b2");
+        yield* run.destroy("b1");
 
-        await run.destroy("b1");
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
+      })
+    );
 
-        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
-      } finally {
-        await closeUpstreams(upstreams);
+    it.live(
+      "keeps a command of one provider out of the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite, so resume() gives a sandbox the network it had",
+      Effect.fnUntraced(function* keepsACommandOf() {
+        const upstreams = yield* bothUpstreams();
 
-        await removeKept(kept);
+        const kept = yield* makeKept();
 
-        await removeKept(dir);
-      }
-    });
+        const run = observe(upstreams, kept);
 
-    it("keeps a command of one provider out of the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite, so resume() gives a sandbox the network it had", async () => {
-      const upstreams = await bothUpstreams();
+        yield* run.create("b1");
 
-      const kept = await makeKept();
+        yield* run.create("b2", true, "p2");
 
-      const run = observe(upstreams, kept);
+        yield* run.writeOther("b1", "b2");
 
-      try {
-        await run.create("b1");
+        yield* run.destroy("b2");
 
-        await run.create("b2", true, "p2");
+        yield* run.writeOther("b1", "b2");
 
-        await run.writeOther("b1", "b2");
+        yield* run.resume("b2");
 
-        await run.destroy("b2");
+        yield* run.destroy("b2");
 
-        await run.writeOther("b1", "b2");
+        yield* run.destroy("b1");
 
-        await run.resume("b2");
+        yield* run.resume("b1");
 
-        await run.destroy("b2");
+        yield* run.request("b1", "h1", "b1");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await run.resume("b1");
+        expect(yield* traceOutcome(run.trace)).toStrictEqual(matches);
+      })
+    );
 
-        await run.request("b1", "h1", "b1");
+    it.live(
+      "keeps a command out of a sandbox that another provider makes in its filesystem.allowWrite while the command runs, where on Linux only a later command is kept out, because a command's rules cover what exists when it starts",
+      Effect.fnUntraced(function* keepsACommandOut() {
+        const upstreams = yield* bothUpstreams();
 
-        await run.destroy("b1");
+        const kept = yield* makeKept();
 
-        await expect(traceOutcome(run.trace)).resolves.toStrictEqual(matches);
-      } finally {
-        await closeUpstreams(upstreams);
+        const run = observe(upstreams, kept);
 
-        await removeKept(kept);
-      }
-    });
+        yield* run.create("b1");
 
-    it("keeps a command out of a sandbox that another provider makes in its filesystem.allowWrite while the command runs, where on Linux only a later command is kept out, because a command's rules cover what exists when it starts", async () => {
-      const upstreams = await bothUpstreams();
-
-      const kept = await makeKept();
-
-      const run = observe(upstreams, kept);
-
-      try {
-        await run.create("b1");
-
-        const { at, written } = await run.writeOlder("b1", "b2", async () => {
-          await run.create("b2", true, "p2");
-        });
+        const { at, written } = yield* run.writeOlder(
+          "b1",
+          "b2",
+          run.create("b2", true, "p2")
+        );
 
         expect(written).toBe(isLinux ? "x\n" : "");
 
-        await run.writeOther("b1", "b2");
+        yield* run.writeOther("b1", "b2");
 
-        await run.destroy("b2");
+        yield* run.destroy("b2");
 
-        await run.resume("b2");
+        yield* run.resume("b2");
 
-        await run.destroy("b2");
+        yield* run.destroy("b2");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await expect(traceOutcome(run.trace)).resolves.toMatchObject(
+        expect(yield* traceOutcome(run.trace)).toMatchObject(
           isLinux ? { kind: "diverges", line: at + 1 } : matches
         );
 
-        await expect(
-          traceOutcome(run.trace, "rules_at_start")
-        ).resolves.toStrictEqual(
+        expect(yield* traceOutcome(run.trace, "rules_at_start")).toStrictEqual(
           isLinux
             ? {
                 kind: "invariant",
@@ -1214,124 +1320,111 @@ describe.skipIf(!isSupported)(
             : matches
         );
 
-        await expect(
-          traceOutcome(run.trace, "rules_at_start_otherwise")
-        ).resolves.toStrictEqual(matches);
-      } finally {
-        await closeUpstreams(upstreams);
+        expect(
+          yield* traceOutcome(run.trace, "rules_at_start_otherwise")
+        ).toStrictEqual(matches);
+      })
+    );
 
-        await removeKept(kept);
-      }
-    });
+    it.live(
+      "refuses a create() whose baseDir a command of another provider's sandbox replaced with a link to its workspace, and takes baseDir once it is a folder again",
+      Effect.fnUntraced(function* refusesACreateWhose() {
+        const upstreams = yield* bothUpstreams();
 
-    it("refuses a create() whose baseDir a command of another provider's sandbox replaced with a link to its workspace, and takes baseDir once it is a folder again", async () => {
-      const upstreams = await bothUpstreams();
+        const kept = yield* makeKept();
 
-      const kept = await makeKept();
+        const run = observe(upstreams, kept);
 
-      const run = observe(upstreams, kept);
+        yield* run.create("b1");
 
-      try {
-        await run.create("b1");
+        yield* run.moveBase("b1", "p2");
 
-        await run.moveBase("b1", "p2");
+        yield* run.createRefused("b2", "p2");
 
-        await run.createRefused("b2", "p2");
+        yield* run.restoreBase("p2");
 
-        await run.restoreBase("p2");
+        yield* run.createAborted("b2", "p2");
 
-        await run.createAborted("b2", "p2");
+        yield* run.create("b2", false, "p2");
 
-        await run.create("b2", false, "p2");
+        yield* run.destroy("b2");
 
-        await run.destroy("b2");
+        yield* run.destroy("b1");
 
-        await run.destroy("b1");
+        expect(yield* traceOutcome(run.trace, "base_folders")).toStrictEqual(
+          matches
+        );
+      })
+    );
 
-        await expect(
-          traceOutcome(run.trace, "base_folders")
-        ).resolves.toStrictEqual(matches);
-      } finally {
-        await closeUpstreams(upstreams);
+    it.live(
+      "opens the model host of its adapter to one sandbox, also after resume() in a new provider, and names the blocked host only to the other sandbox that asked for it",
+      Effect.fnUntraced(function* opensTheModelHost() {
+        const upstream = yield* startUpstream("127.0.0.1", "upstream");
 
-        await removeKept(kept);
-      }
-    });
+        const baseDir = yield* makeKept();
 
-    it("opens the model host of its adapter to one sandbox, also after resume() in a new provider, and names the blocked host only to the other sandbox that asked for it", async () => {
-      const upstream = await startUpstream("127.0.0.1", "upstream");
-
-      const baseDir = await makeKept();
-
-      try {
         const run = observeNetwork(upstream.port, baseDir, ["127.0.0.1"]);
 
-        await run.create("b1", { adapterName: "claude-code" });
+        yield* run.create("b1", { adapterName: "claude-code" });
 
-        await run.create("b2", {});
+        yield* run.create("b2", {});
 
-        await run.request("b1", "h2");
+        yield* run.request("b1", "h2");
 
-        await run.request("b2", "h1");
+        yield* run.request("b2", "h1");
 
-        await run.request("b2", "h2");
+        yield* run.request("b2", "h2");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await run.resumeInNewProvider("b1");
+        yield* run.resumeInNewProvider("b1");
 
-        await run.request("b1", "h1");
+        yield* run.request("b1", "h1");
 
-        await run.request("b1", "h2");
+        yield* run.request("b1", "h2");
 
-        await run.destroy("b2");
+        yield* run.destroy("b2");
 
-        await run.resumeInNewProvider("b2");
+        yield* run.resumeInNewProvider("b2");
 
-        await run.request("b2", "h2");
+        yield* run.request("b2", "h2");
 
-        await run.destroy("b2");
+        yield* run.destroy("b2");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await expect(
-          traceOutcome(run.trace, "network_access")
-        ).resolves.toStrictEqual(matches);
-      } finally {
-        await upstream.close();
+        expect(yield* traceOutcome(run.trace, "network_access")).toStrictEqual(
+          matches
+        );
+      })
+    );
 
-        await removeKept(baseDir);
-      }
-    });
+    it.live(
+      "keeps a sandbox that allows every public host off a service of the host",
+      Effect.fnUntraced(function* keepsASandboxThat() {
+        const upstream = yield* startUpstream("127.0.0.1", "upstream");
 
-    it("keeps a sandbox that allows every public host off a service of the host", async () => {
-      const upstream = await startUpstream("127.0.0.1", "upstream");
+        const baseDir = yield* makeKept();
 
-      const baseDir = await makeKept();
-
-      try {
         const run = observeNetwork(upstream.port, baseDir, "all");
 
-        await run.create("b1", { adapterName: "claude-code" });
+        yield* run.create("b1", { adapterName: "claude-code" });
 
-        await run.reachPrivate("b1");
+        yield* run.reachPrivate("b1");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await run.resumeInNewProvider("b1");
+        yield* run.resumeInNewProvider("b1");
 
-        await run.reachPrivate("b1");
+        yield* run.reachPrivate("b1");
 
-        await run.destroy("b1");
+        yield* run.destroy("b1");
 
-        await expect(
-          traceOutcome(run.trace, "network_access")
-        ).resolves.toStrictEqual(matches);
-      } finally {
-        await upstream.close();
-
-        await removeKept(baseDir);
-      }
-    });
+        expect(yield* traceOutcome(run.trace, "network_access")).toStrictEqual(
+          matches
+        );
+      })
+    );
   }
 );

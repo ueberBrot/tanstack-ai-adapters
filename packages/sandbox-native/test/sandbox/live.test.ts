@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import { chat, toolDefinition } from "@tanstack/ai";
 import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { codexText } from "@tanstack/ai-codex";
@@ -66,61 +66,71 @@ Then reply with the output of: cat marker.txt`;
     let answer = "";
     let written = "";
 
-    beforeAll(async () => {
-      workspace = await onHost(
-        Effect.gen(function* makeWorkspace() {
-          const fs = yield* FileSystem.FileSystem;
+    beforeAll(
+      Effect.fnUntraced(function* setUp() {
+        workspace = yield* onHost(
+          Effect.gen(function* makeWorkspace() {
+            const fs = yield* FileSystem.FileSystem;
 
-          return yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-live-" })
-          );
-        })
-      );
+            return yield* fs.realPath(
+              yield* fs.makeTempDirectory({ prefix: "seatbelt-live-" })
+            );
+          })
+        );
 
-      const options = {
-        network: { allow },
-        passEnv: ["USER"],
-        dir: workspace,
-      };
+        yield* Effect.addFinalizer(() =>
+          onHost(
+            Effect.gen(function* removeWorkspace() {
+              const fs = yield* FileSystem.FileSystem;
 
-      const sandbox = defineSandbox({
-        fileEvents: false,
-        id: "seatbelt-live",
-        lifecycle: { destroyOnComplete: true, reuse: "none", snapshot: "none" },
-        provider: nativeSandbox(isLinux ? options : { ...options, keychain }),
-        workspace: { source: { type: "none" } },
-      });
+              yield* fs.remove(workspace, { force: true, recursive: true });
+            })
+          ).pipe(Effect.orDie)
+        );
 
-      const result = await chat({
-        adapter,
-        messages: [{ content: task, role: "user" }],
-        middleware: [withSandbox(sandbox), native.bridge],
-        stream: false,
-        threadId: uuidV4Unsafe(),
-        tools: [markerTool],
-      });
+        const options = {
+          network: { allow },
+          passEnv: ["USER"],
+          dir: workspace,
+        };
 
-      answer = result.text;
+        const sandbox = defineSandbox({
+          fileEvents: false,
+          id: "seatbelt-live",
+          lifecycle: {
+            destroyOnComplete: true,
+            reuse: "none",
+            snapshot: "none",
+          },
+          provider: nativeSandbox(isLinux ? options : { ...options, keychain }),
+          workspace: { source: { type: "none" } },
+        });
 
-      written = await onHost(
-        Effect.gen(function* readMarker() {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
+        const result = yield* Effect.promise(
+          async () =>
+            await chat({
+              adapter,
+              messages: [{ content: task, role: "user" }],
+              middleware: [withSandbox(sandbox), native.bridge],
+              stream: false,
+              threadId: uuidV4Unsafe(),
+              tools: [markerTool],
+            })
+        );
 
-          return yield* fs.readFileString(path.join(workspace, "marker.txt"));
-        })
-      );
-    }, 180_000);
+        answer = result.text;
 
-    afterAll(async () => {
-      await onHost(
-        Effect.gen(function* removeWorkspace() {
-          const fs = yield* FileSystem.FileSystem;
+        written = yield* onHost(
+          Effect.gen(function* readMarker() {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
 
-          yield* fs.remove(workspace, { force: true, recursive: true });
-        })
-      );
-    });
+            return yield* fs.readFileString(path.join(workspace, "marker.txt"));
+          })
+        );
+      }),
+      180_000
+    );
 
     it("gets the marker from a host tool, writes it into the workspace and answers", () => {
       expect(written).toBe(marker);

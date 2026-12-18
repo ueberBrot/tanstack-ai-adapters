@@ -267,31 +267,33 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
   let dir = "";
   let cases = 0;
 
-  beforeAll(async () => {
-    dir = await Effect.runPromise(
-      Effect.gen(function* makeDir() {
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      dir = yield* Effect.gen(function* makeDir() {
         const fs = yield* FileSystem.FileSystem;
 
         return yield* fs.realPath(
           yield* fs.makeTempDirectory({ prefix: "seatbelt-fs-" })
         );
-      }).pipe(Effect.provide(hostWithCommands))
-    );
+      }).pipe(Effect.provide(hostWithCommands));
 
-    box = await nativeSandbox({ dir }).create({});
-  });
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* removeDir() {
+          const fs = yield* FileSystem.FileSystem;
 
-  afterAll(async () => {
-    await box.destroy();
+          yield* fs.remove(dir, { force: true, recursive: true });
+        }).pipe(Effect.provide(hostWithCommands), Effect.orDie)
+      );
 
-    await Effect.runPromise(
-      Effect.gen(function* removeDir() {
-        const fs = yield* FileSystem.FileSystem;
-
-        yield* fs.remove(dir, { force: true, recursive: true });
-      }).pipe(Effect.provide(hostWithCommands))
-    );
-  });
+      box = yield* Effect.acquireRelease(
+        Effect.promise(async () => await nativeSandbox({ dir }).create({})),
+        (made) =>
+          Effect.promise(async () => {
+            await made.destroy();
+          })
+      );
+    })
+  );
 
   const nextCase = () => {
     cases += 1;
@@ -434,7 +436,7 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
       return Equal.equals(expected, got);
     });
 
-  it.effect.prop(
+  it.live.prop(
     "renames, removes and makes folders like the host: rename fails for a missing source and never removes the destination before it renames",
     [
       Schema.Array(Changed).check(
@@ -450,7 +452,7 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
     { arbitrary: { runs: 5 } }
   );
 
-  it.effect.prop(
+  it.live.prop(
     "lists every entry of a folder once, a folder as dir and a file or link as file",
     [
       Schema.Array(Listing).check(
@@ -466,7 +468,7 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
     { arbitrary: { runs: 5 } }
   );
 
-  it.effect.prop(
+  it.live.prop(
     "writes the given bytes into a folder that exists or that it makes",
     [
       Schema.Array(Written).check(
@@ -482,7 +484,7 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
     { arbitrary: { runs: 5 } }
   );
 
-  it.effect.prop(
+  it.live.prop(
     "reads the same text that it wrote, with a byte order mark anywhere in it",
     [
       Schema.Array(Text).check(

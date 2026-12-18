@@ -33,7 +33,7 @@ const walked = Effect.fnUntraced(function* walkedTo(link: string) {
 });
 
 describe("a symbolic link whose target names something below a file, or goes up from one", () => {
-  it.each([
+  it.live.each([
     "file/../folder",
     "file/folder",
     "file/",
@@ -44,9 +44,9 @@ describe("a symbolic link whose target names something below a file, or goes up 
     "folder//inner",
   ])(
     "leads pathOnDisk and walkTo where realpath leads, for the target %s",
-    async (target) => {
-      const { real, reached } = await Effect.runPromise(
-        Effect.gen(function* resolveLikeRealpath() {
+    Effect.fnUntraced(function* leadsPathondiskAndWalkto(target) {
+      const { real, reached } = yield* Effect.gen(
+        function* resolveLikeRealpath() {
           const fs = yield* FileSystem.FileSystem;
           const world = yield* fs.makeTempDirectoryScoped({ prefix: "links-" });
 
@@ -63,10 +63,10 @@ describe("a symbolic link whose target names something below a file, or goes up 
               yield* walked(`${world}/link`),
             ],
           };
-        }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
-      );
+        }
+      ).pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
       expect(reached).toStrictEqual([real, real]);
-    }
+    })
   );
 });

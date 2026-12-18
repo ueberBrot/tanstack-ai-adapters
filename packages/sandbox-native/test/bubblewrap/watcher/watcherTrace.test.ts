@@ -354,7 +354,7 @@ describe.skipIf(!isLinux)(
         model: runtime.name === "Bun" ? "on_bun" : "watcher",
       }))
     )("run by $name", ({ command, model }) => {
-      it.each<{
+      it.live.each<{
         readonly changes: readonly SpecChange[];
         readonly name: string;
         readonly paused?: number;
@@ -474,19 +474,24 @@ describe.skipIf(!isLinux)(
           paused: 3,
           start: [],
         },
-      ])("$name", async ({ changes, paused = 0, start }) => {
-        const trace = await runTest(
-          againstWatcherSpec(command, start, changes, paused)
-        );
+      ])(
+        "$name",
+        Effect.fnUntraced(function* test({ changes, paused = 0, start }) {
+          const trace = yield* runTest(
+            againstWatcherSpec(command, start, changes, paused)
+          );
 
-        const outcome = await checkAgainstWatcherSpec(model, trace);
+          const outcome = yield* Effect.promise(
+            async () => await checkAgainstWatcherSpec(model, trace)
+          );
 
-        if (outcome.kind === "matches") {
-          matchedChanges.push(changes);
-        }
+          if (outcome.kind === "matches") {
+            matchedChanges.push(changes);
+          }
 
-        expect(outcome).toStrictEqual({ kind: "matches" });
-      });
+          expect(outcome).toStrictEqual({ kind: "matches" });
+        })
+      );
     });
   }
 );
