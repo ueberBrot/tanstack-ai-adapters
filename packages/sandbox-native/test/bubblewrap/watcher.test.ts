@@ -139,6 +139,27 @@ const inotifyLimits = (limit: string, value: number, command: string) =>
     command,
   ] as const;
 
+const canLimitInotify =
+  isLinux &&
+  (await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.exitCode(
+          ChildProcess.make("sudo", [
+            "-n",
+            "unshare",
+            "--user",
+            "--map-root-user",
+            "true",
+          ])
+        )
+      ),
+      Effect.map((code) => code === 0),
+      Effect.orElseSucceed(() => false),
+      Effect.provide(hostWithCommands)
+    )
+  ));
+
 const runTest = async <A, E>(
   program: Effect.Effect<
     A,
@@ -283,7 +304,7 @@ describe.skipIf(!isLinux).each(runtimes)(
       ).toStrictEqual([]);
     });
 
-    it.each([
+    it.skipIf(!canLimitInotify).each([
       { limit: "max_inotify_instances", text: "EMFILE", value: 0 },
       { limit: "max_inotify_watches", text: "ENOSPC", value: 1 },
     ])(
@@ -311,28 +332,31 @@ describe.skipIf(!isLinux).each(runtimes)(
       }
     );
 
-    it("ends with ENOSPC when the system refuses to watch a folder that appears later", async () => {
-      const error = await runTest(
-        Effect.gen(function* watchNewFolder() {
-          const fs = yield* FileSystem.FileSystem;
-          const folder = yield* fs.makeTempDirectoryScoped();
+    it.skipIf(!canLimitInotify)(
+      "ends with ENOSPC when the system refuses to watch a folder that appears later",
+      async () => {
+        const error = await runTest(
+          Effect.gen(function* watchNewFolder() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
 
-          yield* run('chmod 755 "$1"', folder);
+            yield* run('chmod 755 "$1"', folder);
 
-          const watching = yield* watchWith(
-            inotifyLimits("max_inotify_watches", 1, command),
-            folder
-          );
+            const watching = yield* watchWith(
+              inotifyLimits("max_inotify_watches", 1, command),
+              folder
+            );
 
-          yield* watching.until(ready);
+            yield* watching.until(ready);
 
-          yield* fs.makeDirectory(`${folder}/folder`);
+            yield* fs.makeDirectory(`${folder}/folder`);
 
-          return yield* watching.error;
-        })
-      );
+            return yield* watching.error;
+          })
+        );
 
-      expect(error).toContain("ENOSPC");
-    });
+        expect(error).toContain("ENOSPC");
+      }
+    );
   }
 );
