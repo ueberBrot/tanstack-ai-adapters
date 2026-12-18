@@ -1,10 +1,10 @@
 % Only platform/exitStatus.ts maps signal names to numbers, and `process.kill` in sandbox-native's src gets a number.
 %
-% Signal numbers differ between macOS and Linux, and Node and Bun know names that the other does
-% not. Before #39 the provider had a table of its own, and `kill()` handed a name on to the
-% runtime: an unknown one such as `SIGEMT` threw there, and `Effect.ignore` hid the error, so the
-% command never got its signal. Now exitStatus.ts holds the only tables, and `kill()` turns a name
-% into a number there or rejects. So outside it no object or array of src pairs a `SIG` name with
+% Signal numbers differ between macOS and Linux, and Node does not know every name the system
+% has. Before #39 the provider had a table of its own and handed a name on to the runtime. In a
+% round of #39, `kill(7)` on macOS became the name `SIGEMT`, which Node does not know: it threw
+% there, `Effect.ignore` hid the error, and the command never got its signal. Now exitStatus.ts
+% holds the only tables, and `kill()` turns a name or number into a number there or rejects. So outside it no object or array of src pairs a `SIG` name with
 % a number. `process.kill` gets a second argument that is a number: a number written in place, a
 % name declared as `number`, or a value exitStatus.ts exports. With none, Node sends `"SIGTERM"`
 % by name. A `killSignal` option gets a name written in place, never a value handed in.
