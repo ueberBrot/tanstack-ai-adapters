@@ -404,12 +404,9 @@ describe.skipIf(!isLinux).each(runtimes)(
 
           yield* until("a/b/new");
 
-          yield* run(
-            'cd "$1" && chmod 755 a && touch a/b/new/file && touch end',
-            folder
-          );
+          yield* run('cd "$1" && chmod 755 a && touch a/b/new/file', folder);
 
-          return yield* until("end");
+          return yield* until("a/b/new/file");
         })
       );
 
@@ -440,12 +437,9 @@ describe.skipIf(!isLinux).each(runtimes)(
 
           yield* until("a/b");
 
-          yield* run(
-            'cd "$1" && chmod 755 a && touch a/b/file && touch end',
-            folder
-          );
+          yield* run('cd "$1" && chmod 755 a && touch a/b/file', folder);
 
-          return yield* until("end");
+          return yield* until("a/b/file");
         })
       );
 
@@ -487,11 +481,11 @@ describe.skipIf(!isLinux).each(runtimes)(
           yield* until("a/x/s0", "a/x/s1");
 
           yield* run(
-            'cd "$1/root" && chmod 755 . && touch a/x/s0/c/file a/x/s1/c/file && touch end',
+            'cd "$1/root" && chmod 755 . && touch a/x/s0/c/file a/x/s1/c/file',
             folder
           );
 
-          return yield* until("end");
+          return yield* until("a/x/s0/c/file", "a/x/s1/c/file");
         })
       );
 
@@ -533,12 +527,9 @@ describe.skipIf(!isLinux).each(runtimes)(
 
           const before = yield* until(...files, "a/late");
 
-          yield* run(
-            'cd "$1" && chmod 755 . && touch a/late/file && touch end',
-            folder
-          );
+          yield* run('cd "$1" && chmod 755 . && touch a/late/file', folder);
 
-          return [...before, ...(yield* until("end"))];
+          return [...before, ...(yield* until("a/late/file"))];
         })
       );
 
