@@ -156,12 +156,11 @@ const makeAllowedFolders = Effect.fnUntraced(function* makeMissing(
 
 const nowhere = { cwd: "/", env: {} };
 
-const tryCommand = Effect.fnUntraced(function* runOnce({
-  argv: [program, ...args],
-  options,
-}: Launch) {
+const tryCommand = Effect.fnUntraced(function* runOnce(prepared: Launch) {
+  const [program, ...args] = prepared.argv;
+
   const handle = yield* ChildProcess.make(program, args, {
-    ...options,
+    ...prepared.options,
     extendEnv: false,
     stdin: "ignore",
   });
