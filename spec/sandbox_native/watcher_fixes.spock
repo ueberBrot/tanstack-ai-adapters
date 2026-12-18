@@ -1,0 +1,175 @@
+// The fixes of the watcher program (watcher.spock) that a file system with birth times shows on
+// Node.js. Each model reverts one of them. follows_links runs as the model watcher does, and the
+// others start from it.
+// lint/spec-copies.test.ts fails when its settings drift.
+
+use sandbox_native::watcher {
+    const GENS = GENS;
+    const CHANGES = CHANGES;
+    const BIRTH = BIRTH;
+    const ATTRIB_AS_RENAME = ATTRIB_AS_RENAME;
+    const FD_LIMIT = FD_LIMIT;
+    const STACK = STACK;
+    const NAMESAKE_SCANNED = NAMESAKE_SCANNED;
+    const REMAKES = REMAKES;
+    const REVERTED = REVERTED;
+}
+
+const GENS: Nat;
+const CHANGES: Nat;
+const BIRTH: Bool;
+const ATTRIB_AS_RENAME: Bool;
+const FD_LIMIT: Nat;
+const STACK: Nat;
+const NAMESAKE_SCANNED: Bool;
+const REMAKES: Bool;
+const REVERTED: Set<watcher::Fix>;
+
+// Round 1 of #39: opening a folder follows a link, so a command that swaps a new folder for a link
+// makes the program follow a folder outside the root.
+model follows_links {
+    const GENS = 2;
+    const CHANGES = 4;
+    const BIRTH = true;
+    const ATTRIB_AS_RENAME = true;
+    const REVERTED = {watcher::NoFollow};
+    const FD_LIMIT = 1;
+    const STACK = 1;
+    const NAMESAKE_SCANNED = false;
+    const REMAKES = false;
+    init = watcher::Watcher::init;
+    next = watcher::Watcher::next;
+    hidden = [watcher::Watcher::handle];
+    deadlock = false;
+    expect = invariant(watcher::Watcher::never_outside);
+    invariants = [watcher::Watcher::never_outside];
+    step_properties = [];
+}
+
+// Round 2: one descriptor stays open for each folder, and a large tree runs out of them.
+model one_descriptor_per_folder {
+    ..follows_links;
+    const REVERTED = {watcher::Evicts};
+    expect = invariant(watcher::Watcher::ends_only_without_its_root);
+    invariants = [watcher::Watcher::ends_only_without_its_root];
+    step_properties = [];
+}
+
+// Round 2: a call per level of the tree overflows the stack of a deep tree.
+model recursion {
+    ..follows_links;
+    const REVERTED = {watcher::Loops};
+    expect = invariant(watcher::Watcher::ends_only_without_its_root);
+    invariants = [watcher::Watcher::ends_only_without_its_root];
+    step_properties = [];
+}
+
+// Round 3: on Node.js the entry "out" of the folder "out" is taken for the folder itself.
+model namesake_on_node {
+    ..follows_links;
+    const REVERTED = {watcher::NamesakeIsEntry};
+    expect = invariant(watcher::Watcher::follows_what_it_can_reach);
+    invariants = [watcher::Watcher::follows_what_it_can_reach];
+    step_properties = [];
+}
+
+// Round 3: a root that cannot be read for a moment ends the program.
+model eacces_ends {
+    ..follows_links;
+    const REVERTED = {watcher::EaccesSkipped};
+    expect = invariant(watcher::Watcher::ends_only_without_its_root);
+    invariants = [watcher::Watcher::ends_only_without_its_root];
+    step_properties = [];
+}
+
+// Round 4: an event about a folder while its parent cannot be reached drops the folder.
+model drops_unreached {
+    ..follows_links;
+    const REVERTED = {watcher::KeepsUnreached};
+    expect = step_property(watcher::Watcher::keeps_what_it_cannot_reach);
+    invariants = [];
+    step_properties = [watcher::Watcher::keeps_what_it_cannot_reach];
+}
+
+// The program goes on after its root is gone.
+model outlives_its_root {
+    ..follows_links;
+    const REVERTED = {watcher::EndsWhenGone};
+    expect = invariant(watcher::Watcher::ends_with_its_root);
+    invariants = [watcher::Watcher::ends_with_its_root];
+    step_properties = [];
+}
+
+// A folder made or replaced while the root could not be read is never followed: on Node.js the
+// event of the root itself names no entry, and nothing looks at a skipped entry again.
+model misses_after_closed_root {
+    ..follows_links;
+    const REVERTED = {watcher::Rechecks};
+    expect = invariant(watcher::Watcher::follows_what_it_can_reach);
+    invariants = [watcher::Watcher::follows_what_it_can_reach];
+    step_properties = [];
+}
+
+// A recheck that keeps a folder calls the recheck of that folder, a call per level of a tree whose
+// every level was noted, so a deep tree overflows the stack when the root can be read again.
+model recheck_recursion {
+    ..follows_links;
+    const REVERTED = {watcher::RecheckLoops};
+    const STACK = 0;
+    expect = invariant(watcher::Watcher::ends_only_without_its_root);
+    invariants = [watcher::Watcher::ends_only_without_its_root];
+    step_properties = [];
+}
+
+// An event that keeps a folder makes the program look again only at that folder. A folder noted
+// below it, while a folder in between could not be read, is never looked at again.
+model misses_below_kept {
+    ..follows_links;
+    const REVERTED = {watcher::RechecksBelow};
+    expect = invariant(watcher::Watcher::follows_what_it_can_reach);
+    invariants = [watcher::Watcher::follows_what_it_can_reach];
+    step_properties = [];
+}
+
+// An event about an entry of a folder that the program can open but not pass through drops the
+// folder it follows there, and nothing follows it again once the folder above can be passed.
+model drops_below_barred {
+    ..follows_links;
+    const REVERTED = {watcher::NotesBarred};
+    expect = invariant(watcher::Watcher::follows_what_it_can_reach);
+    invariants = [watcher::Watcher::follows_what_it_can_reach];
+    step_properties = [];
+}
+
+// An event about a folder that cannot be passed through drops the folder and the folders below it,
+// though the program could keep them. The program follows them again once the folder can be
+// passed, so only the step property sees it.
+model drops_barred {
+    ..follows_links;
+    const REVERTED = {watcher::KeepsBarred};
+    expect = step_property(watcher::Watcher::keeps_what_it_cannot_reach);
+    invariants = [];
+    step_properties = [watcher::Watcher::keeps_what_it_cannot_reach];
+}
+
+// An event about a folder that cannot be read drops the folder and the folders below it. The
+// program follows them again at the event of the chmod that gives the right back, which Bun may
+// drop, so only the step property sees it here. The Bun flake of "keeps following a folder when a
+// folder above cannot be read for a moment" came from it.
+model drops_unreadable {
+    ..follows_links;
+    const REVERTED = {watcher::KeepsUnreadable};
+    expect = step_property(watcher::Watcher::keeps_what_it_cannot_reach);
+    invariants = [];
+    step_properties = [watcher::Watcher::keeps_what_it_cannot_reach];
+}
+
+// Round 6 of #45: a folder the program follows and may not read is kept whatever folder is there
+// now, so a folder that another one replaced and locked before the program looks keeps its watch.
+model keeps_swapped_unreadable {
+    ..follows_links;
+    const REVERTED = {watcher::KeepsOnlySameKey};
+    expect = invariant(watcher::Watcher::follows_only_what_is_there);
+    invariants = [watcher::Watcher::follows_only_what_is_there];
+    step_properties = [];
+}

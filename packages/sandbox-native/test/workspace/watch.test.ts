@@ -334,7 +334,7 @@ const againstSpec = async (steps: readonly Step[]) => {
       {
         model: "watch",
         ndjson: trace.toNdjson(),
-        spec: "spec/sandbox-native-watch.spock",
+        spec: "spec/sandbox_native/watch.spock",
       },
       { rootDir: repository }
     );
@@ -403,7 +403,7 @@ describe("the gate on a watch call between die and explain", () => {
 });
 
 describe.skipIf(!isSupported)(
-  "the fs.watch calls of one sandbox against spec/sandbox-native-watch.spock",
+  "the fs.watch calls of one sandbox against spec/sandbox_native/watch.spock",
   () => {
     afterAll(() => {
       coverage.assertCoverage({

@@ -140,7 +140,7 @@ const outcomeOf = async (
     {
       model,
       ndjson: trace.toNdjson(),
-      spec: "spec/sandbox-native-start.spock",
+      spec: "spec/sandbox_native/start.spock",
     },
     { rootDir: repository }
   );
@@ -231,7 +231,7 @@ const hasBash = await isOnThisMachine("/bin/bash");
 const hasBusybox = await isOnThisMachine("/bin/busybox");
 
 describe.skipIf(!isLinux)(
-  "the start of a command against spec/sandbox-native-start.spock",
+  "the start of a command against spec/sandbox_native/start.spock",
   () => {
     afterAll(() => {
       const { leafActions } = coverage.snapshot();

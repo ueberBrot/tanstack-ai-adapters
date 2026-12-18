@@ -4,7 +4,7 @@
 % each watcher, which runs once, from the step in which its events end. In #39 a dead watcher was
 % forgotten only after its error output was read, and each `fs.watch()` in between shared it and
 % got no events. A second `invalidate` of the same root, anywhere or later, can also take the next
-% watcher, a living one, out of the map. spec/sandbox-native-watch.spock models the one place.
+% watcher, a living one, out of the map. spec/sandbox_native/watch.spock models the one place.
 % `invalidate` counts as a member of the `effect/RcMap` namespace, called or passed on, or as a
 % name imported from it. subpath-imports and no-namespace-aliases keep it under its own name. Two
 % of them count as two, also on one line: the rule compares the expressions, not their lines.

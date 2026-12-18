@@ -146,7 +146,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
         {
           model: "covers",
           ndjson: trace.toNdjson(),
-          spec: "spec/sandbox-native-covers.spock",
+          spec: "spec/sandbox_native/covers.spock",
         },
         { rootDir: repository }
       )
@@ -157,7 +157,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
   return { outcome, stands: yield* fs.exists(at) };
 }, Effect.scoped);
 
-describe("the cover over a file against spec/sandbox-native-covers.spock", () => {
+describe("the cover over a file against spec/sandbox_native/covers.spock", () => {
   afterAll(() => {
     coverage.assertCoverage({
       requireActions: coverage.snapshot().leafActions,

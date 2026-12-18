@@ -23,7 +23,7 @@ import {
   onHost,
 } from "../sandbox.test-utils.ts";
 
-const spec = "spec/sandbox-native-allow-write.spock";
+const spec = "spec/sandbox_native/allow_write.spock";
 
 const repository = await onHost(
   Effect.gen(function* repositoryRoot() {
@@ -208,7 +208,7 @@ const syscallsOf = (world: string) => {
 };
 
 describe("a path that leads through as many links as the provider follows", () => {
-  it("is found by pathOnDisk with at most one link in each system call, as the model link_steps of spec/sandbox-native-allow-write.spock says", async () => {
+  it("is found by pathOnDisk with at most one link in each system call, as the model link_steps of spec/sandbox_native/allow_write.spock says", async () => {
     const { counts, reached, world } = await Effect.runPromise(
       Effect.gen(function* followOneByOne() {
         const fs = yield* FileSystem.FileSystem;
@@ -303,7 +303,7 @@ describe.skipIf(!isLinux || !(canMount || isCi))(
       }
     });
 
-    it("lets create() work in it as dir, as the model link_chain of spec/sandbox-native-allow-write.spock says", async ({
+    it("lets create() work in it as dir, as the model link_chain of spec/sandbox_native/allow_write.spock says", async ({
       signal,
     }) => {
       const { first, result, stillRemounting } = await Effect.runPromise(

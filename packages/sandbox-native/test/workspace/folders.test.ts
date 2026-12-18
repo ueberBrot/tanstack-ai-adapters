@@ -211,7 +211,7 @@ const traceOutcome = async (trace: Trace) => {
     {
       model: "folders",
       ndjson: trace.toNdjson(),
-      spec: "spec/sandbox-native-folders.spock",
+      spec: "spec/sandbox_native/folders.spock",
     },
     { rootDir: repository }
   );
@@ -1330,7 +1330,7 @@ const onlyWithRecordOutsideTheFolder = [
 ];
 
 describe.skipIf(!isSupported)(
-  "the folders of sandboxes against spec/sandbox-native-folders.spock",
+  "the folders of sandboxes against spec/sandbox_native/folders.spock",
   () => {
     afterAll(() => {
       const { leafActions } = coverage.snapshot();

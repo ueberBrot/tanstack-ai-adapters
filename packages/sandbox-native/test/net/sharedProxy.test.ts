@@ -1113,7 +1113,7 @@ const checkAgainstProbeSpec = async (
     {
       model: "attach",
       ndjson: trace.toNdjson(),
-      spec: "spec/sandbox-native-proxy-probe.spock",
+      spec: "spec/sandbox_native/proxy_probe.spock",
     },
     { rootDir: repository }
   );
@@ -1127,7 +1127,7 @@ const checkAgainstProbeSpec = async (
   return outcome;
 };
 
-describe("the attach of a channel against spec/sandbox-native-proxy-probe.spock", () => {
+describe("the attach of a channel against spec/sandbox_native/proxy_probe.spock", () => {
   afterAll(() => {
     probeCoverage.assertCoverage({
       requireActions: [

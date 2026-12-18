@@ -314,7 +314,7 @@ const checkAgainstWatcherSpec = async (
     {
       model,
       ndjson: trace.toNdjson(),
-      spec: "spec/sandbox-native-watcher.spock",
+      spec: "spec/sandbox_native/watcher.spock",
     },
     { rootDir: repository }
   );
@@ -325,7 +325,7 @@ const checkAgainstWatcherSpec = async (
 };
 
 describe.skipIf(!isLinux)(
-  "the watcher program against spec/sandbox-native-watcher.spock",
+  "the watcher program against spec/sandbox_native/watcher.spock",
   () => {
     afterAll(() => {
       coverage.assertCoverage({

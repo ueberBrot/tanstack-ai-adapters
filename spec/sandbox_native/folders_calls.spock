@@ -1,0 +1,150 @@
+// How create(), resume() and destroy() of the folders spec (folders.spock) fail, abort, overlap and
+// keep their records. Each model breaks one of them. roll_back_like_destroy runs as the model
+// folders does, and the others start from it.
+// lint/spec-copies.test.ts fails when its settings drift.
+
+use sandbox_native::folders {
+    type Box = Box;
+    type Dir = Dir;
+    type Prov = Prov;
+    const BUGS = BUGS;
+}
+
+type Box;
+
+type Dir;
+
+type Prov;
+
+const BUGS: Set<folders::Bug>;
+
+// A failed create() of a sandbox on an existing dir with removeOnDestroy removes that dir.
+model roll_back_like_destroy {
+    type Box = {b1, b2};
+    type Dir = {d1};
+    type Prov = {p1, p2};
+    const BUGS = {folders::RollBackLikeDestroy};
+    init = folders::Life::init;
+    next = folders::Life::next;
+    invariants = [
+        folders::Life::user_files_kept,
+        folders::Life::clone_files_kept,
+        folders::Life::no_stray_folder,
+        folders::Life::record_lives_with_its_folder,
+        folders::Life::no_recreated_workspace,
+        folders::Life::no_dead_handle,
+        folders::Life::old_handles_act_on_nothing,
+        folders::Life::removed_handles_resolve,
+        folders::Life::copies_kept,
+        folders::Life::resume_opens_its_record,
+        folders::Life::aborted_calls_act_on_nothing,
+        folders::Life::destroy_removes_its_folders,
+        folders::Life::outside_modes_kept,
+        folders::Life::fails_only_for_a_cause,
+        folders::Life::one_live_per_id,
+        folders::Life::record_kept_until_removed,
+    ];
+    hidden = [folders::Life::write_record];
+    symmetry = [
+        Box,
+        Prov,
+    ];
+    expect = invariant(folders::Life::user_files_kept);
+}
+
+// An abort between making the sandbox folder and writing its record leaves the folder.
+model late_rollback {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::LateRollback};
+    expect = invariant(folders::Life::no_stray_folder);
+}
+
+// resume() makes an empty workspace where the user moved the old one away.
+model recreate_workspace {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::RecreateWorkspace};
+    expect = invariant(folders::Life::no_recreated_workspace);
+}
+
+// resume() runs while destroy() of the same sandbox closes it or removes its folders (R4).
+model hand_back_closing {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::HandBackClosing};
+    expect = invariant(folders::Life::no_dead_handle);
+}
+
+model ignore_abort {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::IgnoreAbort};
+    expect = invariant(folders::Life::aborted_calls_act_on_nothing);
+}
+
+// A create() with an id, queued behind one that aborted, leaves the live sandbox of the id
+// running next to its own (R6).
+model owner_from_queue {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::OwnerFromQueue};
+    expect = invariant(folders::Life::one_live_per_id);
+}
+
+// A destroy() that failed keeps failing after the user removed the cause, so the id can never
+// name a new sandbox (R6).
+model cache_failure {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::CacheFailure};
+    expect = invariant(folders::Life::fails_only_for_a_cause);
+}
+
+// provider.destroy() resolves while the handle.destroy() it waited for rejects (R7).
+model join_without_result {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::JoinWithoutResult};
+    expect = invariant(folders::Life::destroy_removes_its_folders);
+}
+
+// A second destroy() of a handle that a destroy() closed closes the handle that resume() handed
+// back since, and destroys its sandbox.
+model old_handle_acts {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::OldHandleActs};
+    expect = invariant(folders::Life::old_handles_act_on_nothing);
+}
+
+// resume() hands back the handle that this process holds after the user replaced dir, where a
+// resume() in a new process resolves with null.
+model held_without_check {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::HeldWithoutCheck};
+    expect = invariant(folders::Life::resume_opens_its_record);
+}
+
+// destroy() of a handle whose destroy() failed rejects again after a later destroy() removed the
+// sandbox's folders, so the calls disagree on the end state.
+model replay_failure {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::ReplayFailure};
+    expect = invariant(folders::Life::removed_handles_resolve);
+}
+
+// A create() that fails after it wrote the record outside the sandbox folder leaves that record.
+model keep_record {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::KeepRecord};
+    expect = invariant(folders::Life::record_lives_with_its_folder);
+}
+
+// destroy() removes the record first and then fails on a file in the sandbox folder, so the
+// folder stays and no later destroy() removes it.
+model record_before_folder {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::RecordBeforeFolder};
+    expect = invariant(folders::Life::record_lives_with_its_folder);
+}
+
+// destroy() removes the sandbox folder but not its record, and rejects. A later destroy() finds no
+// folder, resolves, and leaves the record.
+model forget_record {
+    ..roll_back_like_destroy;
+    const BUGS = {folders::ForgetRecord};
+    expect = invariant(folders::Life::record_lives_with_its_folder);
+}

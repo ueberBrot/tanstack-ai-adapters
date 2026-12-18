@@ -238,7 +238,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
         {
           model: "stand_ins",
           ndjson: trace.toNdjson(),
-          spec: "spec/sandbox-native-stand-ins.spock",
+          spec: "spec/sandbox_native/stand_ins.spock",
         },
         { rootDir: repository }
       )
@@ -264,7 +264,7 @@ const crash = (command: Command) => [command, "crash"] as const;
 const user = ["c1", "user"] as const;
 
 describe.skipIf(!isLinux)(
-  "the stand-in folders of commands against spec/sandbox-native-stand-ins.spock",
+  "the stand-in folders of commands against spec/sandbox_native/stand_ins.spock",
   () => {
     afterAll(() => {
       const { leafActions } = coverage.snapshot();

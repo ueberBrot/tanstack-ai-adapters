@@ -679,7 +679,7 @@ describe.skipIf(!isSupported)(
       expect(result.stdout).toBe("done\n");
     });
 
-    it("grants the folder that the lookup reached at create, also after a link on the entry's path points elsewhere, as spec/sandbox-native-allow-write.spock says", async () => {
+    it("grants the folder that the lookup reached at create, also after a link on the entry's path points elsewhere, as spec/sandbox_native/allow_write.spock says", async () => {
       const folders = {
         f1: `${root}/relink/one/target`,
         f2: `${root}/relink/two/target`,
@@ -764,7 +764,7 @@ describe.skipIf(!isSupported)(
           {
             model: "allow_write",
             ndjson: trace.toNdjson(),
-            spec: "spec/sandbox-native-allow-write.spock",
+            spec: "spec/sandbox_native/allow_write.spock",
           },
           { rootDir: repository }
         );
@@ -788,7 +788,7 @@ describe.skipIf(!isSupported)(
       { name: "a link above it", spelling: "via/link" },
       { name: "a link that leads to it", spelling: "hop" },
     ])(
-      "works in the user's project after a command tried to remove the link that dir names and to point it at another one, with $name, as spec/sandbox-native-allow-write.spock says",
+      "works in the user's project after a command tried to remove the link that dir names and to point it at another one, with $name, as spec/sandbox_native/allow_write.spock says",
       async ({ spelling }) => {
         const world = `${root}/linked-${uuidV4Unsafe()}`;
         const folders = { f1: `${world}/project`, f2: `${world}/other` };
@@ -860,7 +860,7 @@ describe.skipIf(!isSupported)(
           {
             model: "linked_dir",
             ndjson: trace.toNdjson(),
-            spec: "spec/sandbox-native-allow-write.spock",
+            spec: "spec/sandbox_native/allow_write.spock",
           },
           { rootDir: repository }
         );
@@ -893,7 +893,7 @@ describe.skipIf(!isSupported)(
         name: "a link whose target passes a folder that commands may write and ..",
       },
     ])(
-      "hands out no sandbox that can read the file of a secrets.deny.files entry that leads through $name, also once a command tried to lead it elsewhere, as spec/sandbox-native-allow-write.spock says",
+      "hands out no sandbox that can read the file of a secrets.deny.files entry that leads through $name, also once a command tried to lead it elsewhere, as spec/sandbox_native/allow_write.spock says",
       async ({ entry, moves }) => {
         const world = `${root}/denied-${uuidV4Unsafe()}`;
         const folders = { f1: `${world}/named`, f2: `${world}/other` };
@@ -1007,7 +1007,7 @@ describe.skipIf(!isSupported)(
           {
             model: "denied_path",
             ndjson: trace.toNdjson(),
-            spec: "spec/sandbox-native-allow-write.spock",
+            spec: "spec/sandbox_native/allow_write.spock",
           },
           { rootDir: repository }
         );
