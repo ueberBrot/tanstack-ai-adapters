@@ -122,6 +122,10 @@ const KEEPS_BARRED: Bool;
 // the right back follows them again. Bun drops that event when it repeats the last event of the same
 // watch within a few milliseconds, so the folders below were never followed again.
 const KEEPS_UNREADABLE: Bool;
+// Such a folder is kept only while lstat gives the device, inode and birth time of the folder the
+// program follows there. False: it is kept whatever folder is there now, so a folder that another
+// one replaced keeps its watch while the new one cannot be read.
+const KEEPS_ONLY_SAME_KEY: Bool;
 // An event about an entry counts as a "rename" when the program noted one for it. False: without
 // birth times, a folder made again with the same inode while the program could not read it keeps
 // the watch of the old folder, since the event of the chmod that gives the right back is a "change".
@@ -410,7 +414,7 @@ impl Watcher {
         || (
             KEEPS_UNREADABLE && self.passable[up] && !self.readable[p]
             && match (self.watched[p], self.current(p)) {
-                (Some(k), Some(n)) => same_key(k, n),
+                (Some(k), Some(n)) => !KEEPS_ONLY_SAME_KEY || same_key(k, n),
                 _ => false,
             }
         )
@@ -459,7 +463,8 @@ impl Watcher {
                         (Watcher {
                             ..t,
                             watched: t.watched.update(p, Some(n)),
-                            anew: if known != None && kind == Rename { t.anew | {p} } else { t.anew },
+                            anew:
+                                if known != None && kind == Rename { t.anew | {p} } else { t.anew },
                         },
                         true)
                     }
@@ -824,6 +829,29 @@ impl Watcher {
         }
     }
 
+    // Once the events are handled, each folder the program follows is the folder now at its place,
+    // or the program noted the entry and the folder now there has the key of the one it follows. A
+    // place whose parent the program follows a gone folder at, or cannot reach, is not checked: the
+    // program looks at it again once it can.
+    fn follows_only_what_is_there(self) -> Bool {
+        self.settled()
+        ==> all p in {Mid, Low, Bot} {
+            match self.watched[p] {
+                None => true,
+                Some(k) => self.watched[p] == self.current(p)
+                || self.watched[parent(p)] != self.current(parent(p))
+                || !self.reachable(parent(p))
+                || (
+                    self.skipped[parent(p)] != None
+                    && match self.current(p) {
+                        Some(n) => same_key(k, n),
+                        None => false,
+                    }
+                ),
+            }
+        }
+    }
+
     // A "rename" the program noted for an entry makes it follow the folder there at one "change"
     // at most. Without birth times it cannot tell whether that "rename" was about the folder it
     // follows, so it may follow that folder anew once.
@@ -897,6 +925,7 @@ model watcher {
     const NOTES_BARRED = true;
     const KEEPS_BARRED = true;
     const KEEPS_UNREADABLE = true;
+    const KEEPS_ONLY_SAME_KEY = true;
     const NOTED_RENAME_COUNTS = true;
     const NOTE_CLEARED = true;
     const READS_WATCHES = true;
@@ -907,6 +936,7 @@ model watcher {
     invariants = [
         Watcher::never_outside,
         Watcher::follows_what_it_can_reach,
+        Watcher::follows_only_what_is_there,
         Watcher::ends_with_its_root,
         Watcher::ends_only_without_its_root,
         Watcher::renews_once_per_rename,
@@ -1147,5 +1177,15 @@ model stale_rename_note {
     const NOTE_CLEARED = false;
     expect = invariant(Watcher::renews_once_per_rename);
     invariants = [Watcher::renews_once_per_rename];
+    step_properties = [];
+}
+
+// Round 6 of #45: a folder the program follows and may not read is kept whatever folder is there
+// now, so a folder that another one replaced and locked before the program looks keeps its watch.
+model keeps_swapped_unreadable {
+    ..watcher;
+    const KEEPS_ONLY_SAME_KEY = false;
+    expect = invariant(Watcher::follows_only_what_is_there);
+    invariants = [Watcher::follows_only_what_is_there];
     step_properties = [];
 }
