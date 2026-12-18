@@ -11,8 +11,8 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { isLinux, nativeSandbox } from "../platform.test-utils.ts";
-import { isRunning, leaveTheGroup, onHost } from "../sandbox.test-utils.ts";
+import { isLinux, nativeSandbox } from "../../platform.test-utils.ts";
+import { isRunning, leaveTheGroup, onHost } from "../../sandbox.test-utils.ts";
 
 const pidFile = Effect.runSync(
   Config.String("LEFT_GROUP_PID_FILE").pipe(Config.withDefault(""))

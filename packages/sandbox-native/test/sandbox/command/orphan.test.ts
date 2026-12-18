@@ -5,7 +5,11 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  nativeSandbox,
+} from "../../platform.test-utils.ts";
 import {
   hostWithCommands,
   isRunning,
@@ -14,7 +18,7 @@ import {
   processId,
   startUpstream,
   stopWhenTestEnds,
-} from "../sandbox.test-utils.ts";
+} from "../../sandbox.test-utils.ts";
 
 const throughProxy = (host: string, port: string) =>
   `curl -s -o /dev/null -w '%{http_code}' --max-time 3 -x http://${host}:${port} http://example.invalid/`;
@@ -35,7 +39,7 @@ const runTimedOutFixture = async (pidFile: string) =>
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
       const here = yield* path.fromFileUrl(new URL(".", import.meta.url));
-      const repository = path.resolve(here, "../../../..");
+      const repository = path.resolve(here, "../../../../..");
 
       return yield* spawner.string(
         ChildProcess.make(

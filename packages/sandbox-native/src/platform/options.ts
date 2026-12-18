@@ -9,8 +9,8 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaIssue from "effect/SchemaIssue";
 
 import type { BlockedRequest } from "../net/BlockedRequest.ts";
-import { parseHostPattern } from "../net/policy.ts";
-import type { HostPattern, Policy } from "../net/policy.ts";
+import { parseHostPattern } from "../net/policy/policy.ts";
+import type { HostPattern, Policy } from "../net/policy/policy.ts";
 
 export const isRelativePattern = (entry: string) =>
   !entry.startsWith("/") && !entry.startsWith("~/");

@@ -12,13 +12,13 @@ import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { Framings } from "../../src/net/body.ts";
+import { Framings } from "../../../src/net/http/body.ts";
 import {
   clientResponseHead,
   forwardHead,
   parseRequestHead,
-} from "../../src/net/request.ts";
-import { encodeLatin1, readHead } from "../../src/net/stream.ts";
+} from "../../../src/net/http/request.ts";
+import { encodeLatin1, readHead } from "../../../src/net/http/stream.ts";
 
 const Octet = Schema.Int.check(Schema.isBetween({ maximum: 255, minimum: 0 }));
 

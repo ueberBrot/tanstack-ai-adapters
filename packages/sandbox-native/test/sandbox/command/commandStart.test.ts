@@ -2,9 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
-import { Platform } from "../../src/platform/platform.ts";
-import { createProvider } from "../../src/sandbox/provider.ts";
-import { isSupported, native } from "../platform.test-utils.ts";
+import { Platform } from "../../../src/platform/platform.ts";
+import { createProvider } from "../../../src/sandbox/provider.ts";
+import { isSupported, native } from "../../platform.test-utils.ts";
 
 const tooLarge = "x".repeat(1_500_000);
 

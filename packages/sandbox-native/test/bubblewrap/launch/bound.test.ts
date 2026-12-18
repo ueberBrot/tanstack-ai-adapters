@@ -9,14 +9,14 @@ import * as Stream from "effect/Stream";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { launch } from "../../src/bubblewrap/launch.ts";
-import { throughRelay } from "../../src/bubblewrap/relay.ts";
-import { answerStart } from "../../src/bubblewrap/start.ts";
-import { isLinux } from "../platform.test-utils.ts";
-import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
-import { sh, visibleFolder } from "./linux.test-utils.ts";
+import { launch } from "../../../src/bubblewrap/launch.ts";
+import { throughRelay } from "../../../src/bubblewrap/relay.ts";
+import { answerStart } from "../../../src/bubblewrap/start.ts";
+import { isLinux } from "../../platform.test-utils.ts";
+import { hostWithCommands, onHost } from "../../sandbox.test-utils.ts";
+import { sh, visibleFolder } from "../linux.test-utils.ts";
 
-const repository = new URL("../../../..", import.meta.url).pathname;
+const repository = new URL("../../../../..", import.meta.url).pathname;
 
 const coverage = createCoverageTracker();
 

@@ -4,11 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 
-import { canonicalAddress } from "./address.ts";
 import { Blocked } from "./blocked.ts";
-import { allowsHost } from "./policy.ts";
-import type { Policy } from "./policy.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal } from "./http/refusal.ts";
+import { canonicalAddress } from "./policy/address.ts";
+import { allowsHost } from "./policy/policy.ts";
+import type { Policy } from "./policy/policy.ts";
 
 const isOwnAddress = (address: NetAddress.IpAddress) =>
   NodeDatagramSocket.make({ bind: { address } }).pipe(

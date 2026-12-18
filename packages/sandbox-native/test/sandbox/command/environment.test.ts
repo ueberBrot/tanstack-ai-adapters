@@ -3,8 +3,8 @@ import * as Equal from "effect/Equal";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
-import { Networks } from "../../src/platform/network.ts";
-import { commandEnvironment } from "../../src/sandbox/environment.ts";
+import { Networks } from "../../../src/platform/network.ts";
+import { commandEnvironment } from "../../../src/sandbox/environment.ts";
 
 const names = [
   "PATH",

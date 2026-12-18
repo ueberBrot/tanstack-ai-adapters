@@ -27,8 +27,8 @@ import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 
+import { discardAll, readHead, untilClosed } from "../src/net/http/stream.ts";
 import { SharedProxy } from "../src/net/sharedProxy.ts";
-import { discardAll, readHead, untilClosed } from "../src/net/stream.ts";
 import type { Platform } from "../src/platform/platform.ts";
 import { createProvider } from "../src/sandbox/provider.ts";
 import { linkLimit } from "../src/workspace/disk.ts";

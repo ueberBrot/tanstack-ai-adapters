@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import { systemError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
-import { isBelow, isIn } from "../../src/bubblewrap/walk.ts";
+import { isBelow, isIn } from "../../../src/bubblewrap/walk.ts";
 
 export const forgedRow =
   "\n0000000000000000: 00000002 00000000 00010000 0001 01 1 ";

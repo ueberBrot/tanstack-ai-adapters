@@ -14,11 +14,11 @@ import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 
-import { parseHostPattern } from "../../src/net/policy.ts";
+import { copyAll, untilClosed } from "../../src/net/http/stream.ts";
+import type { BytePull } from "../../src/net/http/stream.ts";
+import { parseHostPattern } from "../../src/net/policy/policy.ts";
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import type { SharedProxyOptions } from "../../src/net/sharedProxy.ts";
-import { copyAll, untilClosed } from "../../src/net/stream.ts";
-import type { BytePull } from "../../src/net/stream.ts";
 
 export const proxyOf = (options: SharedProxyOptions) =>
   Layer.build(SharedProxy.layerWith(options)).pipe(

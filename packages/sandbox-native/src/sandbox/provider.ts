@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
-import { Adapter } from "../net/modelHosts.ts";
+import { Adapter } from "../net/policy/modelHosts.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { pinnedBaseFolder } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";

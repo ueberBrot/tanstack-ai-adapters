@@ -22,7 +22,7 @@ import { addBlocked } from "./blocked.ts";
 import type { Blocked } from "./blocked.ts";
 import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
-import type { Policy } from "./policy.ts";
+import type { Policy } from "./policy/policy.ts";
 import { ProbeUnanswered } from "./ProbeUnanswered.ts";
 import { reservedPorts } from "./reservedPorts.ts";
 
