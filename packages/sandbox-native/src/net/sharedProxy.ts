@@ -118,10 +118,12 @@ const letProcessExit = Effect.fnUntraced(
     }
   },
   Effect.catchCause((cause) =>
-    Effect.logWarning(
-      "The proxy keeps your process from exiting until you destroy the sandbox, because it could not connect to its own server",
-      Cause.squash(cause)
-    )
+    Cause.hasInterrupts(cause)
+      ? Effect.interrupt
+      : Effect.logWarning(
+          "The proxy keeps your process from exiting until you destroy the sandbox, because it could not connect to its own server",
+          Cause.squash(cause)
+        )
   ),
   Effect.scoped
 );
@@ -190,7 +192,6 @@ const attachChannel = Effect.fnUntraced(function* attach(
   const socket = yield* Scope.fork(proxyScope, "sequential");
 
   const server = yield* listen(listener).pipe(
-    Effect.tap(letProcessExit),
     Scope.provide(socket),
     Effect.onError(() => closeScope(socket))
   );
@@ -206,6 +207,8 @@ const attachChannel = Effect.fnUntraced(function* attach(
       keepPortAfterClose(keptOpen, server, socket)
     );
   }
+
+  yield* letProcessExit(server);
 
   const { blocked, report } = yield* blockedList(policy);
 
