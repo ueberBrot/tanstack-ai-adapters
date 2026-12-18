@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxProvider } from "@tanstack/ai-sandbox";
 import type * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,8 @@ import { makeWorkspacePaths } from "../../src/workspace/paths.ts";
 import { makeFolderWatch } from "../../src/workspace/watch.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
 import { hostWithPlatform, inSequence } from "../sandbox.test-utils.ts";
+
+const { Create } = Data.taggedEnum<FileSystem.WatchEvent>();
 
 const repository = new URL("../../../..", import.meta.url).pathname;
 
@@ -179,7 +182,7 @@ const againstSpec = async (steps: readonly Step[]) => {
     const watcher = started.at(-1);
 
     if (watcher !== undefined) {
-      Queue.offerUnsafe(watcher.events, { _tag: "Create", path: probe });
+      Queue.offerUnsafe(watcher.events, Create({ path: probe }));
     }
 
     await everyFiberRan();

@@ -25,6 +25,7 @@ import type { PlatformLayer, Runtime } from "./runtime.ts";
 import {
   isResumable,
   makeSandbox,
+  Places,
   removeSandbox,
   resumeSandbox,
 } from "./sandbox.ts";
@@ -53,16 +54,19 @@ const createSandbox = Effect.fnUntraced(function* createWithSharedProxy(
 ) {
   const proxy = yield* SharedProxy;
 
-  return yield* makeSandbox(config, proxy, {
-    _tag: "New",
-    access: {
-      adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
-      network: !isDenied(provider, input.policy, "network"),
-      workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
-      writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
-    },
-    base,
-  });
+  return yield* makeSandbox(
+    config,
+    proxy,
+    Places.New({
+      access: {
+        adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
+        network: !isDenied(provider, input.policy, "network"),
+        workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
+        writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
+      },
+      base,
+    })
+  );
 });
 
 const reopenSandbox = Effect.fnUntraced(function* reopenWithSharedProxy(

@@ -172,7 +172,7 @@ const proxyNetwork = (
       })
     : Networks.Proxy({ localBinding, port: address.port });
 
-export type Place =
+type Place =
   | {
       readonly _tag: "New";
       readonly access: SandboxAccess;
@@ -182,6 +182,8 @@ export type Place =
       readonly _tag: "Existing";
       readonly record: SandboxRecord;
     };
+
+export const Places = Data.taggedEnum<Place>();
 
 const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit)
@@ -218,7 +220,7 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
   access: SandboxAccess,
   place: Place
 ) {
-  if (place._tag === "Existing") {
+  if (Places.$is("Existing")(place)) {
     const { record } = place;
 
     const prepared = yield* prepareFolders(
@@ -283,7 +285,7 @@ export const makeSandbox = Effect.fnUntraced(function* createSandbox(
       Effect.transposeOption
     );
 
-    const access = place._tag === "New" ? place.access : place.record;
+    const access = Places.$is("New")(place) ? place.access : place.record;
 
     const network = access.network
       ? yield* proxy
@@ -449,10 +451,11 @@ export const resumeSandbox = Effect.fnUntraced(function* resume(
   }
 
   return Option.some(
-    yield* makeSandbox(options, proxy, {
-      _tag: "Existing",
-      record: record.value,
-    })
+    yield* makeSandbox(
+      options,
+      proxy,
+      Places.Existing({ record: record.value })
+    )
   );
 });
 

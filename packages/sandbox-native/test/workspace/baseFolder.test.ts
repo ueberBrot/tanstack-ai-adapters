@@ -9,7 +9,7 @@ import * as Result from "effect/Result";
 
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
-import { makeSandbox } from "../../src/sandbox/sandbox.ts";
+import { makeSandbox, Places } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../../src/workspace/baseInDir.ts";
 import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
@@ -226,16 +226,19 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
       Effect.gen(function* makeInLinkedBase() {
         const proxy = yield* SharedProxy;
 
-        return yield* makeSandbox(config, proxy, {
-          _tag: "New",
-          access: {
-            adapter: Option.none(),
-            network: false,
-            workspaceRoot: "/workspace",
-            writeWorkspace: true,
-          },
-          base: () => Effect.succeed(linked),
-        });
+        return yield* makeSandbox(
+          config,
+          proxy,
+          Places.New({
+            access: {
+              adapter: Option.none(),
+              network: false,
+              workspaceRoot: "/workspace",
+              writeWorkspace: true,
+            },
+            base: () => Effect.succeed(linked),
+          })
+        );
       }).pipe(Effect.as("made"), Effect.catchTag("BaseFolderMoved", refused))
     );
 

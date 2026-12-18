@@ -5,6 +5,7 @@ import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer
 import { onTestFinished } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -39,6 +40,8 @@ type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }
   | { readonly _tag: "Received"; readonly head: string; readonly path: string };
 
+export const UpstreamEvents = Data.taggedEnum<UpstreamEvent>();
+
 const response = (body: string) =>
   [
     "HTTP/1.1 200 OK",
@@ -64,12 +67,12 @@ const serve =
         const { head } = received.value;
         const path = head.split(" ").at(1) ?? "/";
 
-        yield* Queue.offer(events, { _tag: "Received", head, path });
+        yield* Queue.offer(events, UpstreamEvents.Received({ head, path }));
 
         if (path.endsWith("/hold")) {
           yield* discardAll(pull);
 
-          yield* Queue.offer(events, { _tag: "Closed", path });
+          yield* Queue.offer(events, UpstreamEvents.Closed({ path }));
 
           return;
         }

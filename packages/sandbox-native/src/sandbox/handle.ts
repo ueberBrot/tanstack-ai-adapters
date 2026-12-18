@@ -195,7 +195,7 @@ export const makeHandle = ({
     const report: OnChange = (event) => {
       onEvent({
         path: `${base}/${event.path}`,
-        type: event._tag === "Update" ? "change" : "rename",
+        type: Predicate.isTagged(event, "Update") ? "change" : "rename",
       });
     };
 

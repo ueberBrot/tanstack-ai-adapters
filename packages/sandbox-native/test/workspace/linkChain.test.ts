@@ -6,6 +6,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
@@ -129,7 +130,7 @@ const firstLoop = Effect.fnUntraced(function* statUntilLoop(chain: string) {
 
     if (
       Exit.findErrorOption(exit).pipe(
-        Option.exists(({ reason }) => reason._tag === "BadResource")
+        Option.exists(({ reason }) => Predicate.isTagged(reason, "BadResource"))
       )
     ) {
       return Option.some(tried);
