@@ -58,6 +58,7 @@ const startWatcher = Effect.fnUntraced(function* startInBubblewrap(
       env: { BUN_BE_BUN: "1", ELECTRON_RUN_AS_NODE: "1" },
     },
   });
+
   const [program, ...args] = prepared.argv;
 
   const handle = yield* ChildProcess.make(program, args, {

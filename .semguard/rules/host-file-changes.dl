@@ -8,9 +8,11 @@
 % `FileSystem` on counts as a changer too: it declares a callback type that takes a `FileSystem`,
 % passes an `fs` as an argument, or uses the `FileSystem` tag, by its module or imported by name,
 % other than by `yield*` or by `.use` with a function written in place. A type alias or interface
-% that holds `FileSystem` (in a union, an intersection, a member, a return or a type argument) or
-% extends it hands it on too: a binding typed with it names neither. Only the type arguments of
-% `Effect`, `Layer` and `Stream` stay free, where `FileSystem` is a requirement, not a value.
+% that holds `FileSystem` (in an intersection, a member, a return, a type argument, or a union
+% with no other named type, such as `| undefined`) or extends it hands it on too: a binding typed
+% with it names neither. The type arguments of `Effect`, `Layer` and `Stream` stay free, where
+% `FileSystem` is a requirement, not a value, and so does a union of services such as
+% `FileSystem | Path`, whose value must be narrowed before a method is called.
 changing(Name) :- ts:expr(_, _, _, Name, _, _),
   matchesRegex(Name, "^(remove|rename|symlink|link|chmod|chown|utimes|truncate|copy|copyFile|writeFile|writeFileString|makeDirectory|makeTemp[A-Za-z]*|open|sink)$").
 fs_type(Type) :- ts:type(Type, _, Text, _, _), contains(Text, "FileSystem").
@@ -34,7 +36,8 @@ handed(Argument) :- ts:argument(_, _, Argument), ts:names(Argument, Binding), fs
 handed(Param) :- ts:function(Signature, _, signature, _, _), ts:param(Signature, _, Param), ts:binding_type(Param, Type), fs_service(Type).
 requires(Type) :- ts:type(Type, reference, Text, _, _), matchesRegex(Text, "^(Effect|Layer|Stream)\.(Effect|Layer|Stream)$").
 holds(Type) :- fs_service(Type).
-holds(Type) :- ts:type_part(Type, _, Part), holds(Part), !requires(Type).
+mixed(Union) :- ts:type(Union, union, _, _, _), ts:type_part(Union, _, Part), ts:type(Part, reference, _, _, _), !fs_service(Part).
+holds(Type) :- ts:type_part(Type, _, Part), holds(Part), !requires(Type), !mixed(Type).
 holds(Type) :- ts:type_member(Type, _, Member, _), holds(Member).
 holds(Type) :- ts:returns(Type, Result), holds(Result).
 handed(Alias) :- ts:alias(Alias, Type), holds(Type).
