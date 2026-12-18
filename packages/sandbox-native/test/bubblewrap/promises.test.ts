@@ -3,9 +3,8 @@ import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 
 import { isLinux } from "../platform.test-utils.ts";
 import { startUpstream } from "../sandbox.test-utils.ts";
+import { mayFail } from "../shell.test-utils.ts";
 import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
-
-const mayFail = (step: string) => `${step} 2>/dev/null`;
 
 const names = (text: string) => text.split("\n").filter(Boolean);
 

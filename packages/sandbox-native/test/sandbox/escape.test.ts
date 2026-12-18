@@ -31,14 +31,13 @@ import {
   startUpstream,
   stopWhenTestEnds,
 } from "../sandbox.test-utils.ts";
+import { mayFail } from "../shell.test-utils.ts";
 
 type Upstream = Awaited<ReturnType<typeof startUpstream>>;
 
 const privateNetwork = [10, 0, 0, 1].join(".");
 
 const cloudMetadata = [169, 254, 169, 254].join(".");
-
-const mayFail = (step: string) => `${step} 2>/dev/null`;
 
 const inBackground = (step: string) => `${step} > /dev/null 2>&1 &`;
 

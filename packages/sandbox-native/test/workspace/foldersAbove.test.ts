@@ -32,6 +32,7 @@ import {
   onHost,
   rewriteRecord,
 } from "../sandbox.test-utils.ts";
+import { mayFail } from "../shell.test-utils.ts";
 
 const repository = await onHost(
   Effect.gen(function* repositoryRoot() {
@@ -42,8 +43,6 @@ const repository = await onHost(
     );
   })
 );
-
-const mayFail = (step: string) => `${step} 2>/dev/null`;
 
 const writeThenSay = (file: string, word: string) =>
   [mayFail(`echo x > ${quote(file)}`), `echo ${word}`].join(" && ");

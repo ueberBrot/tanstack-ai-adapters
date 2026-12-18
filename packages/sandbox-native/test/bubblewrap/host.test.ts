@@ -12,6 +12,7 @@ import {
   startUpstream,
   untilTestEnds,
 } from "../sandbox.test-utils.ts";
+import { mayFail } from "../shell.test-utils.ts";
 import {
   connectTo,
   listenOn,
@@ -81,8 +82,6 @@ const ownUrls = ["8.8.4.4:8080", "8.8.4.5:8080", "[2606:4700::1]:8080"].map(
 
 const ownWebServer =
   'require("node:http").createServer((_, answer) => answer.end("reached")).listen(8080); setTimeout(process.exit, 4000)';
-
-const mayFail = (step: string) => `${step} 2>/dev/null`;
 
 const inBackground = (step: string) => `(${step} >/dev/null 2>&1 &)`;
 

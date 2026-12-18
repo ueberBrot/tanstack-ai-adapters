@@ -79,22 +79,19 @@ quiet("packages/sandbox-native/test/sandbox.test-utils.ts#processesWithIdInNames
 quiet("packages/sandbox-native/test/sandbox.test-utils.ts#leaveTheGroupCommand").
 % Starts the host's listener in the background, which must let go of the pipes of exec().
 quiet("packages/sandbox-native/test/bubblewrap/linux.test-utils.ts#listener").
+% A step that the sandbox must refuse: the tests of foldersAbove, writeDeny, escape, host and
+% promises each read the word a step echoes when it worked, or git's own stderr alone.
+quiet("packages/sandbox-native/test/shell.test-utils.ts#mayFail").
 % Writes that the sandbox must refuse. Each test reads the word a step echoes when it worked.
-quiet("packages/sandbox-native/test/workspace/foldersAbove.test.ts#mayFail").
-quiet("packages/sandbox-native/test/workspace/writeDeny.test.ts#mayFail").
 quiet("packages/sandbox-native/test/workspace/spelling.test.ts#script").
-quiet("packages/sandbox-native/test/sandbox/escape.test.ts#mayFail").
 % A child in the background that the test stops, which must let go of the pipes of exec().
 quiet("packages/sandbox-native/test/sandbox/escape.test.ts#inBackground").
 % Builds a tree in which some paths already exist, then attacks it: most steps must fail. The test
 % compares the tree after the attack.
 quiet("packages/sandbox-native/test/bubblewrap/denied.test.ts#build").
 quiet("packages/sandbox-native/test/bubblewrap/denied.test.ts#attack").
-% Reads and writes that the sandbox must refuse, and the host's server in the background.
-quiet("packages/sandbox-native/test/bubblewrap/host.test.ts#mayFail").
+% The host's server in the background.
 quiet("packages/sandbox-native/test/bubblewrap/host.test.ts#inBackground").
-% Attacks that must fail, so that the test can read git's own stderr alone.
-quiet("packages/sandbox-native/test/bubblewrap/promises.test.ts#mayFail").
 % Random changes to folder trees: a change to a path that an earlier one removed fails by design.
 quiet("packages/sandbox-native/test/bubblewrap/watcher.test.ts#scriptOf").
 % Fills the file system until no inode is left, so the last `touch` must fail.

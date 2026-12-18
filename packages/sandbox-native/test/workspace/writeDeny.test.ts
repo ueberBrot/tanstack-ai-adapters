@@ -17,8 +17,7 @@ import {
 } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import { hostWithPlatform, inSequence, onHost } from "../sandbox.test-utils.ts";
-
-const mayFail = (step: string) => `${step} 2>/dev/null`;
+import { mayFail } from "../shell.test-utils.ts";
 
 const writeHost = async (files: Readonly<Record<string, string>>) => {
   await onHost(
