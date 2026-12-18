@@ -13,7 +13,7 @@ const launchWith = (env: Readonly<Record<string, string>>) =>
       allowWrite: [],
       everything: true,
       hostPath: "/usr/bin",
-      linkFree: [],
+      waypoints: [],
       otherSandboxes: [],
       readable: [],
       sockets: [],

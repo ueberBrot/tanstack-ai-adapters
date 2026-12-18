@@ -28,6 +28,12 @@
 // dir or a filesystem.allowWrite entry, and models only the direct connect. The README names that
 // limit.
 //
+// On macOS, programs of the host also serve commands over Mach. One of them, trustd, checks
+// certificates and fetches the URL that a certificate names, outside the sandbox and the proxy.
+// A command makes such a certificate itself, so with trustd it sends what it wants to any host,
+// also in a sandbox without network. So the profile opens trustd only with the option trustd in
+// a sandbox with network, and a model below shows what it costs.
+//
 // A process can leave its command's process group with setsid() and outlive destroy(). macOS
 // offers no way to find the processes of one Seatbelt sandbox without native code, so the
 // provider cannot stop such a process. It keeps its Seatbelt rights. destroy() closes the
@@ -137,6 +143,8 @@ const FILES_IGNORE_DENY: Bool;
 // Commands may connect to unix sockets in dir and the filesystem.allowWrite entries, not only in
 // the sandbox's own folders. True only in a bug model.
 const SOCKETS_IN_HOST_FOLDERS: Bool;
+// Commands may ask trustd to check a certificate. True only in a bug model.
+const TRUSTD_OPEN: Bool;
 // A provider denies writes only to the sandbox folders in its own baseDir, so a command
 // writes the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
 // True only in a bug model.
@@ -258,7 +266,8 @@ struct State {
     pinned_moved: Map<Prov, Bool>,
     // create() refused a baseDir that leads to its own folder.
     #refused_own_base: Bool,
-    // A command of the sandbox connected to a unix socket of a program of the host.
+    // A command of the sandbox had a program of the host act for it, through its unix socket or as
+    // trustd does.
     #reached_host_program: Map<Box, Bool>,
     // The model hosts of the adapter that the record in the sandbox's folder names.
     adapter: Map<Box, Set<Host>>,
@@ -651,6 +660,17 @@ impl State {
         }
     }
 
+    // A command, or a process that left its group, has trustd fetch a URL. Possible only in a bug
+    // model.
+    action fetch_through_trustd(self, b: Box) -> State {
+        require TRUSTD_OPEN;
+        require self.command[b] == Running || (self.phase[b] == Destroyed && self.escaped[b]);
+        Self {
+            ..self,
+            #reached_host_program: self.#reached_host_program.update(b, true),
+        }
+    }
+
     // A command, or a process that left its group, writes the folder of sandbox `t` of another
     // provider through a filesystem.allowWrite entry that holds that provider's baseDir.
     // Possible only in a bug model, or where the command's rules are older than `t`.
@@ -740,6 +760,7 @@ impl State {
                 self.move_denied_out(b),
                 self.fs_write_denied(b),
                 self.connect_host_socket(b),
+                self.fetch_through_trustd(b),
                 self.reach_private(b),
             },
             any b: Box,
@@ -879,7 +900,7 @@ impl State {
         }
     }
 
-    // No command connects to a unix socket of a program of the host where it lies.
+    // No command has a program of the host act for it outside the sandbox.
     fn no_host_program_reached(self) -> Bool {
         all b: Box {
             !self.#reached_host_program[b]
@@ -983,6 +1004,7 @@ model provider {
     const ABOVE_MATCH_FREE = false;
     const FILES_IGNORE_DENY = false;
     const SOCKETS_IN_HOST_FOLDERS = false;
+    const TRUSTD_OPEN = false;
     const LOCAL_BINDING = false;
     const OWN_BASE_ONLY = false;
     const BASE_FOLLOWS_LINK = false;
@@ -1167,6 +1189,15 @@ model files_ignore_deny {
 model sockets_in_host_folders {
     ..provider;
     const SOCKETS_IN_HOST_FOLDERS = true;
+    invariants = [State::no_host_program_reached];
+    step_properties = [];
+    expect = invariant(State::no_host_program_reached);
+}
+
+// A command has trustd fetch a URL that holds what the command read.
+model trustd_open {
+    ..provider;
+    const TRUSTD_OPEN = true;
     invariants = [State::no_host_program_reached];
     step_properties = [];
     expect = invariant(State::no_host_program_reached);

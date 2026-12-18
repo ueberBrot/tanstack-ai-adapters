@@ -2,6 +2,7 @@ import type { BlockedRequest } from "../net/BlockedRequest.ts";
 
 /**
  * Options for `seatbeltSandbox()`. A path is absolute or starts with `~/`.
+ * A `/` at the end, `//` and `.` in it change nothing.
  */
 export interface SeatbeltSandboxOptions {
   /**
@@ -19,7 +20,9 @@ export interface SeatbeltSandboxOptions {
   /**
    * Whether `destroy()` removes the workspace folder, as in
    * `localProcessSandbox`. Defaults to `true` without `dir` and `false` with
-   * it.
+   * it. When `dir` is a symbolic link, `destroy()` removes the link and keeps
+   * the folder it leads to. When it cannot remove the link, it still removes
+   * the sandbox's own folders, and then rejects.
    */
   readonly removeOnDestroy?: boolean;
   /**
@@ -99,7 +102,8 @@ export interface SeatbeltSandboxOptions {
        * of the defaults: `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`,
        * `~/.config/gh`, `~/.docker`, `~/.git-credentials`, `~/.gnupg`,
        * `~/.kube`, `~/.netrc` and, unless `keychain` is `true`,
-       * `~/Library/Keychains`.
+       * `~/Library/Keychains`. A path that leads through more than 32 symbolic
+       * links is refused.
        */
       readonly files?: readonly string[];
     };
@@ -115,6 +119,19 @@ export interface SeatbeltSandboxOptions {
    * example `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
    */
   readonly keychain?: boolean;
+  /**
+   * Lets commands check certificates with `trustd`, the service of macOS.
+   * Defaults to `false`: commands get `SSL_CERT_FILE`, which names a file with
+   * the root certificates of macOS. Set it for a program that ignores the
+   * file and fails with `OSStatus -26276`. Has no effect when the policy
+   * denies network.
+   *
+   * @remarks
+   * `trustd` fetches the URLs in a certificate outside the sandbox and the
+   * proxy. With `true`, a command can put what it read into such a URL and so
+   * send it to any host, also to one that `network.allow` does not list.
+   */
+  readonly trustd?: boolean;
   readonly filesystem?: {
     /**
      * Folders and files that commands may write besides the workspace and
@@ -135,7 +152,8 @@ export interface SeatbeltSandboxOptions {
      * entry. Its last name may hold `*` for any part of that name, as in
      * `.github/workflows/*.yml`. `*` never matches `/`, and is refused in a
      * folder name, because a command could move a folder of a new name into
-     * place. `?` is refused too. Matching ignores case, as macOS does.
+     * place. `?` is refused too, and so is a path that leads through more
+     * than 32 symbolic links. Matching ignores case, as macOS does.
      */
     readonly denyWrite?: readonly string[];
   };

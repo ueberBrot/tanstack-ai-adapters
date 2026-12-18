@@ -2,7 +2,7 @@
 "@ueberbrot/tanstack-ai-sandbox-native": minor
 ---
 
-First release. `seatbeltSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/seatbelt` runs TanStack AI sandbox commands, such as Claude Code, under macOS Seatbelt. `bubblewrapSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/bubblewrap` runs them in bubblewrap on Linux. Both take the same options, except `keychain`, which only macOS has.
+First release. `seatbeltSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/seatbelt` runs TanStack AI sandbox commands, such as Claude Code, under macOS Seatbelt. `bubblewrapSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/bubblewrap` runs them in bubblewrap on Linux. Both take the same options, except `keychain` and `trustd`, which only macOS has.
 
 - Commands write only to the workspace and their own home and temp folders, and cannot read `~/.ssh`, `~/.aws` and other secret files.
 - A host login that TanStack lends to a run, such as Codex's, goes into the sandbox's own home, never over your file.

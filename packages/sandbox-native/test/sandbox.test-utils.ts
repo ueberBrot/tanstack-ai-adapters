@@ -29,6 +29,7 @@ import { makeSharedProxy, SharedProxy } from "../src/net/sharedProxy.ts";
 import { discardAll, readHead, untilClosed } from "../src/net/stream.ts";
 import type { Platform } from "../src/platform/platform.ts";
 import { makeProvider } from "../src/sandbox/provider.ts";
+import { linkLimit } from "../src/workspace/disk.ts";
 import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
 import type { NativeSandboxOptions } from "./platform.test-utils.ts";
@@ -204,50 +205,86 @@ export const onHost = async <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Platform>
 ) => await Effect.runPromise(effect.pipe(Effect.provide(hostWithPlatform)));
 
-const hdiutil = (args: readonly string[]) =>
-  ChildProcessSpawner.ChildProcessSpawner.pipe(
-    Effect.flatMap((spawner) =>
-      spawner.exitCode(ChildProcess.make("/usr/bin/hdiutil", args))
-    ),
-    Effect.filterOrFail(
-      (code) => code === 0,
-      (code) => new Error(`hdiutil ${args.join(" ")} exited with ${code}`)
-    )
-  );
-
-export const caseSensitiveVolume = Effect.gen(function* attachVolume() {
+export const chainOfLinks = Effect.fnUntraced(function* chain(
+  target: string,
+  link: string,
+  count = linkLimit + 1
+) {
   const fs = yield* FileSystem.FileSystem;
 
-  const folder = yield* fs.realPath(
-    yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
+  const links = [...Arr.makeBy(count - 1, (index) => `${link}${index}`), link];
+
+  yield* Effect.forEach(
+    Arr.zip([target, ...links], links),
+    ([to, at]) => fs.symlink(to, at),
+    { discard: true }
+  );
+});
+
+const hdiutil = (args: readonly string[]) =>
+  ChildProcess.make("/usr/bin/hdiutil", args).pipe(
+    Effect.flatMap((handle) =>
+      Effect.all(
+        {
+          code: handle.exitCode,
+          output: Stream.mkString(Stream.decodeText(handle.all)),
+        },
+        { concurrency: "unbounded" }
+      )
+    ),
+    Effect.filterOrFail(
+      ({ code }) => code === 0,
+      ({ code, output }) =>
+        new Error(`hdiutil ${args.join(" ")} exited with ${code}: ${output}`)
+    ),
+    Effect.scoped
   );
 
-  if (isLinux) {
-    return folder;
-  }
+const diskImage = (format: string) =>
+  Effect.gen(function* attachVolume() {
+    const fs = yield* FileSystem.FileSystem;
 
-  const image = `${folder}/volume.dmg`;
-  const mount = `${folder}/mount`;
+    const folder = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
+    );
 
-  yield* hdiutil([
-    "create",
-    "-size",
-    "16m",
-    "-fs",
-    "Case-sensitive APFS",
-    "-volname",
-    "seatbelt",
-    "-o",
-    image,
-  ]);
+    const image = `${folder}/volume.dmg`;
+    const mount = `${folder}/mount`;
 
-  yield* Effect.acquireRelease(
-    hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
-    () => Effect.ignore(hdiutil(["detach", "-force", mount]))
-  );
+    yield* fs.makeDirectory(mount);
 
-  return mount;
-}).pipe(Effect.provide(hostWithCommands));
+    yield* hdiutil([
+      "create",
+      "-size",
+      "16m",
+      "-fs",
+      format,
+      "-volname",
+      "seatbelt",
+      "-o",
+      image,
+    ]);
+
+    yield* Effect.acquireRelease(
+      hdiutil(["attach", "-nobrowse", "-mountpoint", mount, image]),
+      () => Effect.ignore(hdiutil(["detach", "-force", mount]))
+    );
+
+    return mount;
+  }).pipe(Effect.provide(hostWithCommands));
+
+export const exFatVolume = diskImage("ExFAT");
+
+export const caseSensitiveVolume = isLinux
+  ? FileSystem.FileSystem.pipe(
+      Effect.flatMap((fs) =>
+        fs
+          .makeTempDirectoryScoped({ prefix: "seatbelt-volume-" })
+          .pipe(Effect.flatMap(fs.realPath))
+      ),
+      Effect.provide(hostLayer)
+    )
+  : diskImage("Case-sensitive APFS");
 
 export const fileOf = (url: URL) =>
   Effect.runSync(

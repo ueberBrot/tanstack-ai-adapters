@@ -4,6 +4,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 
+export const linkLimit = 32;
+
 export const canonicalPath: (
   path: string
 ) => Effect.Effect<string, PlatformError, FileSystem.FileSystem | Path.Path> =

@@ -29,12 +29,12 @@ export interface PlanInput {
   readonly allowWrite: readonly string[];
   readonly everything: boolean;
   readonly hostPath: string;
-  readonly linkFree: readonly string[];
   readonly otherSandboxes: readonly string[];
   readonly readOnly?: boolean;
   readonly readable: readonly string[];
   readonly sockets: readonly string[];
   readonly unreadable: readonly string[];
+  readonly waypoints: FileProfileInput["waypoints"];
   readonly writable: readonly string[];
   readonly writeDenied: NonNullable<FileProfileInput["writeDenied"]>;
 }
@@ -312,7 +312,7 @@ const denyWrites = Effect.fnUntraced(function* denyWritesOf(planner: Planner) {
 });
 
 const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
-  input: { linkFree },
+  input: { waypoints },
   places,
   roots,
   typeOf,
@@ -323,14 +323,17 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
     return Option.contains(yield* typeOf(at), "Directory");
   });
 
-  const free = yield* pipe(
-    linkFree,
-    Effect.forEach((at) => walkTo(typeOf, roots, at))
+  const passed = yield* pipe(
+    waypoints,
+    Effect.forEach(({ at, written }) => walkTo(typeOf, roots, at, written))
   );
 
-  for (const at of [...places.keys(), ...free.map((found) => found.at)]) {
+  for (const at of [
+    ...[...places.keys()].map((place) => path.dirname(place)),
+    ...passed.map((found) => found.at),
+  ]) {
     for (
-      let folder = path.dirname(at);
+      let folder = at;
       roots.some((root) => isBelow(root, folder));
       folder = path.dirname(folder)
     ) {

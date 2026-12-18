@@ -13,6 +13,7 @@ const Options = Schema.Struct({
   keychain: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false))
   ),
+  trustd: Schema.optionalKey(Schema.Boolean),
 });
 
 export const decodeOptions = (input: SeatbeltSandboxOptions) =>

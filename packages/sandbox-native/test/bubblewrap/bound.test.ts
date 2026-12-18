@@ -68,7 +68,7 @@ const slowLaunch = ({
         allowWrite: [],
         everything: true,
         hostPath: "/usr/bin",
-        linkFree: [],
+        waypoints: [],
         otherSandboxes: [],
         readable: [],
         sockets: ["/"],
