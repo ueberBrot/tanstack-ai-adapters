@@ -3,8 +3,10 @@ const fs = require("node:fs");
 const { basename } = require("node:path");
 const root = process.argv[1];
 const { O_DIRECTORY, O_NOFOLLOW, O_RDONLY } = fs.constants;
-const skipped = ["EACCES", "ELOOP", "ENAMETOOLONG", "ENOENT", "ENOTDIR"];
+const gone = ["ELOOP", "ENOENT", "ENOTDIR"];
+const skipped = [...gone, "EACCES", "ENAMETOOLONG"];
 const keptOpen = 32;
+const isBun = process.versions.bun !== undefined;
 let isReady = false;
 const say = (...line) => {
   if (isReady) fs.writeSync(1, JSON.stringify(line) + "\n");
@@ -13,15 +15,31 @@ const end = (error) => {
   fs.writeSync(2, String(error));
   process.exit(1);
 };
+const skip = (error) => {
+  if (!skipped.includes(error.code)) end(error);
+};
 const unlessSkipped = (act) => {
   try {
     return act();
   } catch (error) {
-    if (!skipped.includes(error.code)) end(error);
+    skip(error);
   }
 };
-const identityOf = (stats) => [stats.dev, stats.ino, stats.birthtimeNs].join();
+const unlessGone = (act) => {
+  try {
+    return act();
+  } catch (error) {
+    if (gone.includes(error.code)) end("the folder is gone");
+    skip(error);
+  }
+};
+const identityOf = ({ birthtimeNs, dev, ino }) => ({
+  isProof: birthtimeNs !== 0n,
+  key: [dev, ino, birthtimeNs].join(),
+});
 const identityAt = (fd) => identityOf(fs.fstatSync(fd, { bigint: true }));
+const isSame = (known, now, type) =>
+  known.key === now.key && (now.isProof || type === "change");
 const openFolder = (at) => fs.openSync(at, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
 const inFd = (fd, name = ".") => "/proc/self/fd/" + fd + "/" + name;
 const below = (path, name) => (path === "" ? name : path + "/" + name);
@@ -43,14 +61,14 @@ const touch = (folder) => {
   open.set(folder, fd);
   return fd;
 };
-const isGone = () => {
-  const now = unlessSkipped(() => fs.statSync(root, { bigint: true }));
-  return !now || now.birthtimeNs === 0n || identityOf(now) !== top.identity;
+const checkTop = (type) => {
+  const now = unlessGone(() => fs.statSync(root, { bigint: true }));
+  if (now && !isSame(top.identity, identityOf(now), type)) end("the folder is gone");
 };
 const openTop = () => {
-  const fd = unlessSkipped(() => openFolder(root));
-  if (fd === undefined || identityAt(fd) !== top.identity) end("the folder is gone");
-  return fd;
+  const fd = unlessGone(() => openFolder(root));
+  if (fd === undefined || identityAt(fd).key === top.identity.key) return fd;
+  end("the folder is gone");
 };
 const reach = (folder) => {
   const chain = [];
@@ -60,12 +78,13 @@ const reach = (folder) => {
     at = at.parent;
   }
   let fd = at === top ? openTop() : touch(at);
+  if (fd === undefined) return;
   for (const step of chain.reverse()) {
     const from = fd;
     fd = unlessSkipped(() => openFolder(inFd(from, step.name)));
     if (step.parent === top) fs.closeSync(from);
     if (fd === undefined) return;
-    if (identityAt(fd) !== step.identity) {
+    if (identityAt(fd).key !== step.identity.key) {
       fs.closeSync(fd);
       return;
     }
@@ -97,12 +116,13 @@ const watch = (folder, fd) => {
   folder.watcher.on("error", end);
   return folder.watcher;
 };
-const refresh = (parent, name) => {
+const refresh = (parent, name, type) => {
   const fd = within(parent, (at) => unlessSkipped(() => openFolder(inFd(at, name))));
   const identity = fd === undefined ? undefined : identityAt(fd);
   const known = parent.folders.get(name);
-  if (known?.identity === identity) {
-    if (fd !== undefined) fs.closeSync(fd);
+  if (known === undefined && fd === undefined) return;
+  if (known && identity && isSame(known.identity, identity, type)) {
+    fs.closeSync(fd);
     return;
   }
   if (known) unfollow(known);
@@ -142,7 +162,7 @@ const scan = (start, reportsAll) => {
 };
 const isItself = (folder, name) => {
   if (name === ".") return true;
-  if (name !== folder.ownName) return false;
+  if (!isBun || name !== folder.ownName) return false;
   const hadNamesake = folder.hasNamesake;
   scan(folder, false);
   return !hadNamesake && !folder.hasNamesake;
@@ -151,11 +171,11 @@ const changed = (folder, type, name) => {
   if (folder.isClosed) return;
   if (name === null) return scan(folder, false);
   if (isItself(folder, name)) {
-    if (folder === top && isGone()) end("the folder is gone");
+    if (folder === top) checkTop(type);
     return;
   }
   say(type, below(folder.path, name));
-  const found = refresh(folder, name);
+  const found = refresh(folder, name, type);
   if (found) scan(found, true);
 };
 try {
