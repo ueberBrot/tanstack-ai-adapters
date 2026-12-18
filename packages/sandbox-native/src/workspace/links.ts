@@ -2,10 +2,11 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 
 import type { ProfileInput } from "../platform/rules.ts";
+import { systemFailure } from "../platform/systemFailure.ts";
 import { linkLimit, typeIfThere } from "./disk.ts";
 import { isLastName, stepFrom } from "./linkStep.ts";
 import type { Step, Walker } from "./linkStep.ts";
@@ -24,8 +25,7 @@ class TooManyLinks extends Data.TaggedError("TooManyLinks")<{
 }> {}
 
 const notAFolder = (at: string) =>
-  PlatformError.systemError({
-    _tag: "BadResource",
+  systemFailure("BadResource", {
     module: "FileSystem",
     method: "lstat",
     pathOrDescriptor: at,
@@ -110,8 +110,7 @@ const failedRealPath = (
   path: string,
   description?: string
 ) =>
-  PlatformError.systemError({
-    _tag: reason,
+  systemFailure(reason, {
     module: "FileSystem",
     method: "realPath",
     pathOrDescriptor: path,
