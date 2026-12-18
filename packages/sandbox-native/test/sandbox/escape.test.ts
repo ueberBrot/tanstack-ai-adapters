@@ -317,7 +317,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     expect(result.stdout).toBe("200\n200\n200 upstream-body\n");
   });
 
-  it.skipIf(!isLiveRun || !reachesExampleCom)(
+  it.skipIf(!reachesExampleCom)(
     "reaches a real allowed host over HTTPS in a live run (LIVE=1)",
     async () => {
       const box = await nativeSandbox({

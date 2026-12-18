@@ -180,19 +180,17 @@ const memoryWhileWaiting = Effect.fnUntraced(function* measureWaiting(
   return yield* Deferred.await(measured);
 });
 
-const benchmark = Effect.gen(function* measureDriver() {
-  const stdio = yield* Stdio.Stdio;
-  const [name = ""] = yield* stdio.args;
-
-  if (!isDriverName(name)) {
-    return yield* Effect.die(new Error(`Unknown driver: ${name}`));
-  }
-
-  const memoryBefore = yield* readMemory;
-
+const measure = Effect.fnUntraced(function* measure(
+  name: DriverName,
+  memoryBefore: number
+) {
   const [loaded, { driver }] = yield* Effect.timed(
     Effect.acquireRelease(Effect.promise(drivers[name]), ({ release }) =>
-      Effect.promise(release)
+      release.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("releasing the driver failed", cause)
+        )
+      )
     )
   );
 
@@ -219,7 +217,7 @@ const benchmark = Effect.gen(function* measureDriver() {
 
   const memory = yield* memoryWhileWaiting(run);
 
-  const results = Record.fromEntries([
+  return Record.fromEntries([
     [
       "First program, with loading the driver",
       [Duration.toMillis(loaded) + first],
@@ -228,6 +226,19 @@ const benchmark = Effect.gen(function* measureDriver() {
     ["20 small programs at once", [together]],
     ["Memory with 20 running programs", [memory - memoryBefore]],
   ]);
+});
+
+const benchmark = Effect.gen(function* measureDriver() {
+  const stdio = yield* Stdio.Stdio;
+  const [name = ""] = yield* stdio.args;
+
+  if (!isDriverName(name)) {
+    return yield* Effect.die(new Error(`Unknown driver: ${name}`));
+  }
+
+  const memoryBefore = yield* readMemory;
+
+  const results = yield* Effect.scoped(measure(name, memoryBefore));
 
   return yield* Stream.run(
     Stream.make(`${JSON.stringify(results)}\n`),
@@ -235,6 +246,4 @@ const benchmark = Effect.gen(function* measureDriver() {
   );
 });
 
-await Effect.runPromise(
-  benchmark.pipe(Effect.scoped, Effect.provide(NodeStdio.layer))
-);
+await Effect.runPromise(benchmark.pipe(Effect.provide(NodeStdio.layer)));
