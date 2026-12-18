@@ -2,9 +2,11 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
+import type * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 
 import type { ProfileInput } from "../platform/rules.ts";
+import { systemFailure } from "../platform/systemFailure.ts";
 import { linkLimit, typeIfThere } from "./disk.ts";
 import { isLastName, stepFrom } from "./linkStep.ts";
 import type { Step, Walker } from "./linkStep.ts";
@@ -23,8 +25,7 @@ class TooManyLinks extends Data.TaggedError("TooManyLinks")<{
 }> {}
 
 const notAFolder = (at: string) =>
-  PlatformError.systemError({
-    _tag: "BadResource",
+  systemFailure("BadResource", {
     module: "FileSystem",
     method: "lstat",
     pathOrDescriptor: at,
@@ -43,11 +44,13 @@ const track = (
   here: Walker,
   step: Exclude<Step, { readonly _tag: "NotFolder" | "TooManyLinks" }>
 ) => {
-  if (step._tag === "Up") {
+  const isUp = Predicate.isTagged(step, "Up");
+
+  if (isUp) {
     trail.waypoints.push(here.at);
   }
 
-  if (step._tag === "Followed") {
+  if (Predicate.isTagged(step, "Followed")) {
     trail.waypoints.push(step.link);
 
     if (isLastName(here.names.slice(1))) {
@@ -55,11 +58,11 @@ const track = (
     }
   }
 
-  if (step._tag !== "Stayed" && step._tag !== "Up") {
+  if (!Predicate.isTagged(step, "Stayed") && !isUp) {
     trail.folders.push(here.at);
   }
 
-  trail.reachedAll &&= step._tag !== "Missing";
+  trail.reachedAll &&= !Predicate.isTagged(step, "Missing");
 };
 
 export const followLinks = Effect.fnUntraced(function* lookup(written: string) {
@@ -79,11 +82,11 @@ export const followLinks = Effect.fnUntraced(function* lookup(written: string) {
   while (here.names.length > 0) {
     const step = yield* stepFrom(typeIfThere, here);
 
-    if (step._tag === "NotFolder") {
+    if (Predicate.isTagged(step, "NotFolder")) {
       return yield* notAFolder(step.at);
     }
 
-    if (step._tag === "TooManyLinks") {
+    if (Predicate.isTagged(step, "TooManyLinks")) {
       return yield* new TooManyLinks({ written });
     }
 
@@ -107,8 +110,7 @@ const failedRealPath = (
   path: string,
   description?: string
 ) =>
-  PlatformError.systemError({
-    _tag: reason,
+  systemFailure(reason, {
     module: "FileSystem",
     method: "realPath",
     pathOrDescriptor: path,

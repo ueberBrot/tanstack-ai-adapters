@@ -101,7 +101,7 @@ export const signalNumberOf = (signal: number | string) =>
     : Record.get(signalNumbers, signal);
 
 export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
-  if (status._tag === "Exited") {
+  if (Predicate.isTagged(status, "Exited")) {
     return Number(status.code);
   }
 

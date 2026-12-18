@@ -13,6 +13,7 @@ import { createCoverageTracker, createTrace } from "vitest-spock";
 import type { Trace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
+import { BaseFolderMoved } from "../../src/workspace/baseFolder.ts";
 import { state, quote } from "../native.test-utils.ts";
 import {
   isLinux,
@@ -32,6 +33,7 @@ import {
   sandboxResolving,
   startUpstream,
   tunnelThrough,
+  UpstreamEvents,
 } from "../sandbox.test-utils.ts";
 
 type Box = "b1" | "b2";
@@ -384,9 +386,9 @@ const observe = (
     createRefused: async (box: Box, prov: Prov) => {
       trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
 
-      await expect(providers[prov].create({})).rejects.toMatchObject({
-        _tag: "BaseFolderMoved",
-      });
+      await expect(providers[prov].create({})).rejects.toBeInstanceOf(
+        BaseFolderMoved
+      );
 
       trace.step("refuse_create", [box, prov], {
         [`phase[${box}]`]: "Absent",
@@ -536,10 +538,10 @@ const observe = (
 
       trace.step("send", [box, host, "Plain", box]);
 
-      await expect(upstreams[host].next()).resolves.toMatchObject({
-        _tag: "Received",
-        path: "/hold",
-      });
+      const received = await upstreams[host].next();
+
+      expect(received).toSatisfy(UpstreamEvents.$is("Received"));
+      expect(received).toMatchObject({ path: "/hold" });
 
       trace.step("forward", [box], {
         wire: { Some: { from: box, payload: "Plain", host } },
@@ -970,10 +972,9 @@ describe.skipIf(!isSupported)(
 
         await expect(pending.wait()).resolves.not.toBe(0);
 
-        await expect(upstreams.h1.next()).resolves.toMatchObject({
-          _tag: "Closed",
-          path: "/hold",
-        });
+        await expect(upstreams.h1.next()).resolves.toMatchObject(
+          UpstreamEvents.Closed({ path: "/hold" })
+        );
 
         await run.destroy("b2");
 

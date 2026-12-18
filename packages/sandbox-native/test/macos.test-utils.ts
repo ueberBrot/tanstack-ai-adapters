@@ -1,3 +1,4 @@
+import { Networks } from "../src/platform/network.ts";
 import { seatbeltSandbox, withSeatbeltBridge } from "../src/Seatbelt.ts";
 import { decodeOptions } from "../src/seatbelt/options.ts";
 import { layer, name, underProfile } from "../src/seatbelt/platform.ts";
@@ -40,7 +41,7 @@ export const onMacos: NativePlatform = {
         allowWrite: [],
         keychain: false,
         waypoints: [],
-        network: { _tag: "Offline" },
+        network: Networks.Offline(),
         pinned: [],
         sockets: [],
         trustd: false,

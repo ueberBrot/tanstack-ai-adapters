@@ -1,11 +1,9 @@
 import * as Arr from "effect/Array";
 
+import { Networks } from "../platform/network.ts";
+import type { Network } from "../platform/network.ts";
 import { patternRegex, prefixesOf } from "../platform/rules.ts";
-import type {
-  FileProfileInput,
-  Network,
-  ProfileInput,
-} from "../platform/rules.ts";
+import type { FileProfileInput, ProfileInput } from "../platform/rules.ts";
 import { sandboxFolderName } from "../workspace/folders.ts";
 import { recordAttribute } from "./record.ts";
 
@@ -233,7 +231,7 @@ const unixSockets = (folders: readonly string[]) => [
 ];
 
 const networkRules = (network: Network) => {
-  if (network._tag === "Offline") {
+  if (Networks.$is("Offline")(network)) {
     return [];
   }
 
@@ -250,7 +248,7 @@ const reachesTrustd = ({
   network,
   trustd,
 }: Pick<ProfileInput, "network" | "trustd">) =>
-  trustd && network._tag === "Proxy";
+  trustd && Networks.$is("Proxy")(network);
 
 export const certificateVariables = (rules: ProfileInput) =>
   reachesTrustd(rules) ? {} : { SSL_CERT_FILE: "/etc/ssl/cert.pem" };

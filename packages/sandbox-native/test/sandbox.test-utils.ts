@@ -5,6 +5,7 @@ import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer
 import { onTestFinished } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Dns from "effect/net/Dns";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
@@ -25,18 +27,20 @@ import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 
-import { makeSharedProxy, SharedProxy } from "../src/net/sharedProxy.ts";
+import { SharedProxy } from "../src/net/sharedProxy.ts";
 import { discardAll, readHead, untilClosed } from "../src/net/stream.ts";
 import type { Platform } from "../src/platform/platform.ts";
-import { makeProvider } from "../src/sandbox/provider.ts";
+import { createProvider } from "../src/sandbox/provider.ts";
 import { linkLimit } from "../src/workspace/disk.ts";
 import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
 import type { NativeSandboxOptions } from "./platform.test-utils.ts";
 
-type UpstreamEvent =
+export type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }
   | { readonly _tag: "Received"; readonly head: string; readonly path: string };
+
+export const UpstreamEvents = Data.taggedEnum<UpstreamEvent>();
 
 const response = (body: string) =>
   [
@@ -63,12 +67,12 @@ const serve =
         const { head } = received.value;
         const path = head.split(" ").at(1) ?? "/";
 
-        yield* Queue.offer(events, { _tag: "Received", head, path });
+        yield* Queue.offer(events, UpstreamEvents.Received({ head, path }));
 
         if (path.endsWith("/hold")) {
           yield* discardAll(pull);
 
-          yield* Queue.offer(events, { _tag: "Closed", path });
+          yield* Queue.offer(events, UpstreamEvents.Closed({ path }));
 
           return;
         }
@@ -100,7 +104,9 @@ export const startUpstream = async (
 
     return {
       events,
-      port: server.address._tag === "UnixPathAddress" ? 0 : server.address.port,
+      port: NetAddress.isUnixPathAddress(server.address)
+        ? 0
+        : server.address.port,
     };
   });
 
@@ -168,18 +174,15 @@ export const sandboxResolving = (
   hosts: Readonly<Record<string, readonly string[]>>,
   options: NativeSandboxOptions
 ) =>
-  makeProvider(
+  createProvider(
     native.name,
     Layer.mergeAll(
       native.layer,
-      Layer.effect(
-        SharedProxy,
-        makeSharedProxy({
-          resolver: Effect.fromResult(Dns.makeStatic({ hosts })).pipe(
-            Effect.orDie
-          ),
-        })
-      )
+      SharedProxy.layerWith({
+        resolver: Effect.fromResult(Dns.makeStatic({ hosts })).pipe(
+          Effect.orDie
+        ),
+      })
     ),
     Result.getOrThrow(native.decodeOptions(options))
   );

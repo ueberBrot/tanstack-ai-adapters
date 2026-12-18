@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -121,7 +122,9 @@ const hiddenBy = (
 ) =>
   placesOf({ ...socketPlan, ...input }).pipe(
     Effect.map((places) =>
-      places.filter(([, { _tag }]) => _tag === "Hidden").map(([at]) => at)
+      places
+        .filter(([, place]) => Predicate.isTagged(place, "Hidden"))
+        .map(([at]) => at)
     ),
     Effect.provide([layer, NodePath.layer])
   );

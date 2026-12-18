@@ -83,7 +83,7 @@ const Op = Schema.Union([
   Schema.TaggedStruct("stickDir", {}),
   Schema.TaggedStruct("unstickDir", {}),
   Schema.TaggedStruct("linkFile", { b: BoxName }),
-]);
+]).pipe(Schema.toTaggedUnion("_tag"));
 
 const Run = Schema.Struct({
   ops: Schema.Array(Op).check(Schema.isMinLength(3), Schema.isMaxLength(10)),
@@ -1350,11 +1350,11 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "lock", b: "b1", p: "p1" },
-            { _tag: "resume", abort: "before", b: "b1", p: "p1" },
-            { _tag: "destroy", abort: "before", b: "b1", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.lock.make({ b: "b1", p: "p1" }),
+            Op.cases.resume.make({ abort: "before", b: "b1", p: "p1" }),
+            Op.cases.destroy.make({ abort: "before", b: "b1", p: "p1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
           ],
           options: { p1: "clone-keep", p2: "dir-remove" },
         })
@@ -1365,10 +1365,10 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "destroyThenResume", b: "b1", p: "p1" },
-            { _tag: "destroyOld", b: "b1", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.destroyThenResume.make({ b: "b1", p: "p1" }),
+            Op.cases.destroyOld.make({ b: "b1", p: "p1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
           ],
           options: { p1: "clone-keep", p2: "dir-remove" },
         })
@@ -1379,16 +1379,16 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p2" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
-            { _tag: "resumeFailing", b: "b1", p: "p1" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
-            { _tag: "move", b: "b1" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
-            { _tag: "createFailing", p: "p2" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.resumeFailing.make({ b: "b1", p: "p1" }),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.move.make({ b: "b1" }),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.createFailing.make({ p: "p2" }),
           ],
           options: { p1: "clone-keep", p2: "dir-remove" },
         })
@@ -1399,10 +1399,10 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "createFailing", p: "p1" },
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "lock", b: "b2", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b2", p: "p1" },
+            Op.cases.createFailing.make({ p: "p1" }),
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.lock.make({ b: "b2", p: "p1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b2", p: "p1" }),
           ],
           options: { p1: "dir-remove", p2: "clone-keep" },
         })
@@ -1413,8 +1413,8 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "createAbortedOnceMade", p: "p1" },
-            { _tag: "createAbortedOnceMade", p: "p2" },
+            Op.cases.createAbortedOnceMade.make({ p: "p1" }),
+            Op.cases.createAbortedOnceMade.make({ p: "p2" }),
           ],
           options: { p1: "clone-remove", p2: "dir-keep" },
         })
@@ -1425,12 +1425,12 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "replaceDir" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p2" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "destroy", abort: "during", b: "b2", p: "p1" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.replaceDir.make({}),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.destroy.make({ abort: "during", b: "b2", p: "p1" }),
           ],
           options: { p1: "dir-remove", p2: "dir-remove" },
         })
@@ -1441,10 +1441,10 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "recreateDir" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p2" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.recreateDir.make({}),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
           ],
           options: { p1: "dir-remove", p2: "dir-remove" },
         })
@@ -1455,16 +1455,16 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "createNamed", abort: "none", p: "p1" },
-            { _tag: "linkFile", b: "b1" },
-            { _tag: "stick", b: "b1" },
-            { _tag: "destroyWaiters", b: "b1", p: "p1" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
-            { _tag: "destroyOld", b: "b1", p: "p1" },
-            { _tag: "createNamed", abort: "none", p: "p1" },
-            { _tag: "unstick", b: "b1" },
-            { _tag: "createNamed", abort: "none", p: "p1" },
-            { _tag: "destroyWaiters", b: "b2", p: "p1" },
+            Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+            Op.cases.linkFile.make({ b: "b1" }),
+            Op.cases.stick.make({ b: "b1" }),
+            Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.destroyOld.make({ b: "b1", p: "p1" }),
+            Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+            Op.cases.unstick.make({ b: "b1" }),
+            Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+            Op.cases.destroyWaiters.make({ b: "b2", p: "p1" }),
           ],
           options: { p1: "clone-keep", p2: "dir-keep" },
         })
@@ -1475,11 +1475,11 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
-            { _tag: "replaceDir" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p2" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.replaceDir.make({}),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
           ],
           options: { p1: "dir-keep", p2: "dir-keep" },
         })
@@ -1490,12 +1490,12 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "stickDir" },
-            { _tag: "destroyWaiters", b: "b1", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
-            { _tag: "unstickDir" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.stickDir.make({}),
+            Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+            Op.cases.unstickDir.make({}),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
           ],
           options: { p1: "dir-remove", p2: "dir-remove" },
         })
@@ -1506,12 +1506,12 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "stick", b: "b1" },
-            { _tag: "destroyWaiters", b: "b1", p: "p1" },
-            { _tag: "unstick", b: "b1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
-            { _tag: "destroyGone", b: "b1", p: "p1" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.stick.make({ b: "b1" }),
+            Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+            Op.cases.unstick.make({ b: "b1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
           ],
           options: { p1: "clone-remove", p2: "dir-keep" },
         })
@@ -1522,11 +1522,11 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "destroyRestored", b: "b1", p: "p1" },
-            { _tag: "resume", abort: "none", b: "b1", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
-            { _tag: "destroyGone", b: "b1", p: "p1" },
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.destroyRestored.make({ b: "b1", p: "p1" }),
+            Op.cases.resume.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
           ],
           options: { p1: "dir-remove", p2: "dir-remove" },
         })
@@ -1534,18 +1534,21 @@ describe.skipIf(!isSupported)(
     });
 
     it.skipIf(!isLinux).each([
-      { later: "the handle", op: { _tag: "destroyGone", b: "b1", p: "p1" } },
+      {
+        later: "the handle",
+        op: Op.cases.destroyGone.make({ b: "b1", p: "p1" }),
+      },
       {
         later: "the id",
-        op: { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
+        op: Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
       },
       {
         later: "another provider",
-        op: { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
+        op: Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
       },
       {
         later: "a new create()",
-        op: { _tag: "createNamed", abort: "none", p: "p1" },
+        op: Op.cases.createNamed.make({ abort: "none", p: "p1" }),
       },
     ] satisfies readonly {
       readonly later: string;
@@ -1556,13 +1559,13 @@ describe.skipIf(!isSupported)(
         await expect(
           runAgainstSpec({
             ops: [
-              { _tag: "createNamed", abort: "none", p: "p1" },
-              { _tag: "stickRecord", b: "b1" },
-              { _tag: "destroyWaiters", b: "b1", p: "p1" },
-              { _tag: "createNamed", abort: "none", p: "p1" },
-              { _tag: "resume", abort: "none", b: "b1", p: "p2" },
-              { _tag: "destroy", abort: "none", b: "b1", p: "p2" },
-              { _tag: "unstickRecord", b: "b1" },
+              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+              Op.cases.stickRecord.make({ b: "b1" }),
+              Op.cases.destroyWaiters.make({ b: "b1", p: "p1" }),
+              Op.cases.createNamed.make({ abort: "none", p: "p1" }),
+              Op.cases.resume.make({ abort: "none", b: "b1", p: "p2" }),
+              Op.cases.destroy.make({ abort: "none", b: "b1", p: "p2" }),
+              Op.cases.unstickRecord.make({ b: "b1" }),
               op,
             ],
             options: { p1: "dir-keep", p2: "clone-remove" },
@@ -1575,12 +1578,12 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "createInDir", p: "p1" },
-            { _tag: "createInDir", p: "p2" },
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b1", p: "p1" },
-            { _tag: "create", abort: "none", p: "p1" },
-            { _tag: "destroy", abort: "none", b: "b2", p: "p1" },
+            Op.cases.createInDir.make({ p: "p1" }),
+            Op.cases.createInDir.make({ p: "p2" }),
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b1", p: "p1" }),
+            Op.cases.create.make({ abort: "none", p: "p1" }),
+            Op.cases.destroy.make({ abort: "none", b: "b2", p: "p1" }),
           ],
           options: { p1: "dir-remove", p2: "dir-keep" },
         })
@@ -1591,9 +1594,9 @@ describe.skipIf(!isSupported)(
       await expect(
         runAgainstSpec({
           ops: [
-            { _tag: "createNamedTwice", p: "p2" },
-            { _tag: "createNamed", abort: "before", p: "p2" },
-            { _tag: "destroy", abort: "none", b: "b2", p: "p2" },
+            Op.cases.createNamedTwice.make({ p: "p2" }),
+            Op.cases.createNamed.make({ abort: "before", p: "p2" }),
+            Op.cases.destroy.make({ abort: "none", b: "b2", p: "p2" }),
           ],
           options: { p1: "clone-keep", p2: "clone-remove" },
         })

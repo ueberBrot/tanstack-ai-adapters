@@ -140,8 +140,8 @@ const disposedError = {
   name: "DisposedError",
 };
 
-export const makeAgentOsIsolateContext = Effect.fnUntraced(
-  function* makeAgentOsIsolateContext({
+export const createAgentOsIsolateContext = Effect.fnUntraced(
+  function* createAgentOsIsolateContext({
     createVm,
     names,
     runtime,

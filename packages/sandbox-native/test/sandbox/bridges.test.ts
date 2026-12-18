@@ -3,6 +3,7 @@ import { CapabilityRegistry } from "@tanstack/ai";
 import { provideSandbox } from "@tanstack/ai-sandbox";
 
 import { reservedPorts } from "../../src/net/reservedPorts.ts";
+import { Networks } from "../../src/platform/network.ts";
 import {
   acceptBridges,
   runBridgeProvisioner,
@@ -30,7 +31,7 @@ describe("the tool bridge of a run", () => {
 
         acceptBridges(sandbox, {
           bridgePorts: ports,
-          network: { _tag: "Offline" },
+          network: Networks.Offline(),
         });
 
         const bridge = await runBridgeProvisioner(run).provision([], options);

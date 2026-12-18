@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -8,9 +10,12 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import type { HostPattern } from "../../src/net/policy.ts";
 import { expandPaths } from "../../src/platform/options.ts";
 import { isLinux, native, nativeSandbox } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
+
+const { Exact, Subdomains } = Data.taggedEnum<HostPattern>();
 
 const EnvName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,12}$/u)
@@ -220,9 +225,9 @@ describe("nativeSandbox() options", () => {
         network: { allow: ["api.github.com", "*.npmjs.org", "::1"] },
       }).policy.allow
     ).toStrictEqual([
-      { _tag: "Exact", host: "api.github.com" },
-      { _tag: "Subdomains", parent: "npmjs.org" },
-      { _tag: "Exact", host: NetAddress.ipv6Loopback },
+      Exact({ host: Host.domainNameFromStringUnsafe("api.github.com") }),
+      Subdomains({ parent: Host.domainNameFromStringUnsafe("npmjs.org") }),
+      Exact({ host: NetAddress.ipv6Loopback }),
     ]);
   });
 

@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { isPlatformError, systemError } from "effect/PlatformError";
+import { isPlatformError } from "effect/PlatformError";
 import type { PlatformError } from "effect/PlatformError";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 
 import { collectText } from "../platform/exitStatus.ts";
 import type { RulesRefused } from "../platform/rules.ts";
+import { systemFailure } from "../platform/systemFailure.ts";
 
 const endAll = "{ kill -9 -1; exit 125; } 2>/dev/null";
 
@@ -62,8 +63,7 @@ export const awaitStart = Effect.fnUntraced(function* untilStarted(
   handle: ChildProcessHandle
 ) {
   if (!(yield* answerStart(handle))) {
-    yield* systemError({
-      _tag: "Unknown",
+    yield* systemFailure("Unknown", {
       description: yield* collectText(handle.stderr),
       method: "start",
       module: "bubblewrap",

@@ -8,6 +8,7 @@ import type * as Dns from "effect/net/Dns";
 import * as Host from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Pull from "effect/Pull";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
@@ -287,7 +288,7 @@ const sendBody = Effect.fnUntraced(function* sendBody(
 
     ({ state } = advanced);
 
-    if (state._tag === "Done") {
+    if (Predicate.isTagged(state, "Done")) {
       return;
     }
 
@@ -340,7 +341,7 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
 });
 
 const reportPage = ({ blocked }: ConnectionContext, request: ProxyRequest) =>
-  request._tag === "Forward" && request.path === reportPath
+  Predicate.isTagged(request, "Forward") && request.path === reportPath
     ? blocked.pipe(Effect.map(blockedReport))
     : Effect.fail(
         new Refusal({
@@ -375,7 +376,7 @@ const handle = Effect.fnUntraced(function* handle(
 
   const upstream = yield* connect(context, request.destination);
 
-  if (request._tag === "Connect") {
+  if (Predicate.isTagged(request, "Connect")) {
     yield* Effect.all(
       [
         relay(pull, upstream.socket, rest),

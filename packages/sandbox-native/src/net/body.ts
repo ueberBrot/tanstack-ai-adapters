@@ -1,3 +1,5 @@
+import * as Data from "effect/Data";
+import * as Match from "effect/Match";
 import * as Result from "effect/Result";
 
 import { Refusal } from "./refusal.ts";
@@ -29,9 +31,22 @@ export interface BodyProgress {
   readonly state: BodyState;
 }
 
+export const Framings = Data.taggedEnum<BodyFraming>();
+
+const State = Data.taggedEnum<BodyState>();
+
+const isChunked = Framings.$is("Chunked");
+
+const isDone = State.$is("Done");
+
+interface Cursor {
+  readonly bytes: Uint8Array;
+  index: number;
+}
+
 type Step = BodyState | undefined;
 
-type LineState = Exclude<BodyState, { readonly _tag: "Data" | "Done" }>;
+type SizeState = Extract<BodyState, { readonly _tag: "Size" }>;
 
 const carriageReturn = 13;
 
@@ -56,118 +71,228 @@ const hexValue = (byte: number) => {
   return lower >= 97 && lower <= 102 ? lower - 87 : undefined;
 };
 
-const lineEnd: (next: BodyState) => BodyState = (next) => ({
-  _tag: "Literal",
-  byte: lineFeed,
-  next,
+const skipWhile = (
+  bytes: Uint8Array,
+  from: number,
+  keep: (byte: number) => boolean
+) => {
+  let index = from;
+
+  while (index < bytes.length && keep(bytes[index] ?? 0)) {
+    index += 1;
+  }
+
+  return index;
+};
+
+const lineEnd: (next: BodyState) => BodyState = (next) =>
+  State.Literal({ byte: lineFeed, next });
+
+const done: BodyState = State.Done();
+
+const lineStart: BodyState = State.LineStart();
+
+const trailer: BodyState = State.Trailer();
+
+const chunkStart: BodyState = State.Size({ digits: 0, size: 0 });
+
+const chunkLineEnd: BodyState = lineEnd(chunkStart);
+
+const afterChunk: BodyState = State.Literal({
+  byte: carriageReturn,
+  next: chunkLineEnd,
 });
 
-const chunkStart: BodyState = { _tag: "Size", digits: 0, size: 0 };
+const trailerLineEnd: BodyState = lineEnd(lineStart);
 
-const afterChunk: BodyState = {
-  _tag: "Literal",
-  byte: carriageReturn,
-  next: lineEnd(chunkStart),
-};
+const lastLineEnd: BodyState = lineEnd(done);
 
 const afterSizeLine: (size: number) => BodyState = (size) =>
   lineEnd(
-    size === 0
-      ? { _tag: "LineStart" }
-      : { _tag: "Data", chunked: true, remaining: size }
+    size === 0 ? lineStart : State.Data({ chunked: true, remaining: size })
   );
 
-const lineByte: (byte: number, stay: BodyState, onCr: BodyState) => Step = (
+const endExtension: (cursor: Cursor, size: number) => Step = (cursor, size) => {
+  const { bytes } = cursor;
+  const end = skipWhile(bytes, cursor.index, isFieldByte);
+
+  if (end === bytes.length) {
+    cursor.index = end;
+
+    return State.Extension({ size });
+  }
+
+  cursor.index = end + 1;
+
+  return bytes[end] === carriageReturn ? afterSizeLine(size) : undefined;
+};
+
+const endWhitespace: (cursor: Cursor, size: number) => Step = (
+  cursor,
+  size
+) => {
+  const { bytes } = cursor;
+  const end = skipWhile(bytes, cursor.index, isWhitespace);
+
+  if (end === bytes.length) {
+    cursor.index = end;
+
+    return State.Whitespace({ size });
+  }
+
+  cursor.index = end + 1;
+
+  return bytes[end] === semicolon ? endExtension(cursor, size) : undefined;
+};
+
+const endTrailer: (cursor: Cursor) => Step = (cursor) => {
+  const { bytes } = cursor;
+  const end = skipWhile(bytes, cursor.index, isFieldByte);
+
+  if (end === bytes.length) {
+    cursor.index = end;
+
+    return trailer;
+  }
+
+  cursor.index = end + 1;
+
+  return bytes[end] === carriageReturn ? trailerLineEnd : undefined;
+};
+
+const startLine: (cursor: Cursor) => Step = (cursor) => {
+  if (cursor.bytes[cursor.index] === carriageReturn) {
+    cursor.index += 1;
+
+    return lastLineEnd;
+  }
+
+  return endTrailer(cursor);
+};
+
+const takeData = (cursor: Cursor, chunked: boolean, remaining: number) => {
+  const available = cursor.bytes.length - cursor.index;
+
+  if (available < remaining) {
+    cursor.index = cursor.bytes.length;
+
+    return State.Data({ chunked, remaining: remaining - available });
+  }
+
+  cursor.index += remaining;
+
+  return chunked ? afterChunk : done;
+};
+
+const takeLiteral: (cursor: Cursor, byte: number, next: BodyState) => Step = (
+  cursor,
   byte,
-  stay,
-  onCr
+  next
 ) => {
-  if (byte === carriageReturn) {
-    return onCr;
-  }
+  const matches = cursor.bytes[cursor.index] === byte;
 
-  return isFieldByte(byte) ? stay : undefined;
+  cursor.index += 1;
+
+  return matches ? next : undefined;
 };
 
-const afterSize: (size: number, byte: number) => Step = (size, byte) => {
-  if (byte === semicolon) {
-    return { _tag: "Extension", size };
+const readSize = (cursor: Cursor, from: number) => {
+  const { bytes } = cursor;
+  let size = from;
+  let digit = hexValue(bytes[cursor.index] ?? 0);
+
+  while (
+    cursor.index < bytes.length &&
+    digit !== undefined &&
+    size < largestSize
+  ) {
+    size = size * 16 + digit;
+
+    cursor.index += 1;
+
+    digit = hexValue(bytes[cursor.index] ?? 0);
   }
 
-  if (isWhitespace(byte)) {
-    return { _tag: "Whitespace", size };
-  }
-
-  return byte === carriageReturn ? afterSizeLine(size) : undefined;
+  return size;
 };
 
-const readSize: (digits: number, size: number, byte: number) => Step = (
+const endSizeLine: (cursor: Cursor, digits: number, size: number) => Step = (
+  cursor,
   digits,
-  size,
-  byte
+  size
 ) => {
-  const digit = hexValue(byte);
+  const byte = cursor.bytes[cursor.index] ?? 0;
 
-  if (digit === undefined) {
-    return digits === 0 ? undefined : afterSize(size, byte);
+  if (digits > 0 && byte === carriageReturn) {
+    return takeLiteral(cursor, carriageReturn, afterSizeLine(size));
   }
 
-  return size >= largestSize
-    ? undefined
-    : { _tag: "Size", digits: digits + 1, size: size * 16 + digit };
+  return digits > 0 && hexValue(byte) === undefined
+    ? endWhitespace(cursor, size)
+    : undefined;
 };
 
-const afterWhitespace: (size: number, byte: number) => Step = (size, byte) => {
-  if (byte === semicolon) {
-    return { _tag: "Extension", size };
+const isLineEnd = (bytes: Uint8Array, at: number) =>
+  bytes[at] === carriageReturn && bytes[at + 1] === lineFeed;
+
+const readChunks: (cursor: Cursor, from: SizeState) => Step = (
+  cursor,
+  from
+) => {
+  const { bytes } = cursor;
+  let { digits, size } = from;
+
+  for (;;) {
+    const start = cursor.index;
+
+    size = readSize(cursor, size);
+
+    digits += cursor.index - start;
+
+    if (cursor.index === bytes.length) {
+      return State.Size({ digits, size });
+    }
+
+    if (digits === 0 || !isLineEnd(bytes, cursor.index)) {
+      return endSizeLine(cursor, digits, size);
+    }
+
+    cursor.index += 2;
+
+    if (size === 0) {
+      return lineStart;
+    }
+
+    const next = takeData(cursor, true, size);
+
+    if (!isLineEnd(bytes, cursor.index)) {
+      return next;
+    }
+
+    cursor.index += 2;
+
+    digits = 0;
+
+    size = 0;
   }
-
-  return isWhitespace(byte) ? { _tag: "Whitespace", size } : undefined;
 };
 
-const step: (state: LineState, byte: number) => Step = (state, byte) => {
-  switch (state._tag) {
-    case "Size": {
-      return readSize(state.digits, state.size, byte);
-    }
-
-    case "Whitespace": {
-      return afterWhitespace(state.size, byte);
-    }
-
-    case "Extension": {
-      return lineByte(byte, state, afterSizeLine(state.size));
-    }
-
-    case "LineStart": {
-      return lineByte(byte, { _tag: "Trailer" }, lineEnd({ _tag: "Done" }));
-    }
-
-    case "Trailer": {
-      return lineByte(byte, state, lineEnd({ _tag: "LineStart" }));
-    }
-
-    case "Literal": {
-      return byte === state.byte ? state.next : undefined;
-    }
-
-    default: {
-      return state satisfies never;
-    }
-  }
-};
-
-const takeData = (chunked: boolean, remaining: number, available: number) => {
-  const taken = Math.min(remaining, available);
-  const left = remaining - taken;
-  const done: BodyState = { _tag: "Done" };
-
-  if (left > 0) {
-    return { taken, next: { _tag: "Data", remaining: left, chunked } as const };
-  }
-
-  return { next: chunked ? afterChunk : done, taken };
-};
+const resume = Match.fn((_cursor: Cursor, state: BodyState) => state).pipe(
+  Match.withReturnType<Step>(),
+  Match.tag("Data", ({ chunked, remaining }, cursor) =>
+    takeData(cursor, chunked, remaining)
+  ),
+  Match.tag("Done", (state) => state),
+  Match.tag("Extension", ({ size }, cursor) => endExtension(cursor, size)),
+  Match.tag("LineStart", (_state, cursor) => startLine(cursor)),
+  Match.tag("Literal", ({ byte, next }, cursor) =>
+    takeLiteral(cursor, byte, next)
+  ),
+  Match.tag("Size", (state, cursor) => readChunks(cursor, state)),
+  Match.tag("Trailer", (_state, cursor) => endTrailer(cursor)),
+  Match.tag("Whitespace", ({ size }, cursor) => endWhitespace(cursor, size)),
+  Match.exhaustive
+);
 
 const malformed = new Refusal({
   reason: "The chunked request body is malformed",
@@ -175,45 +300,31 @@ const malformed = new Refusal({
 });
 
 export const startBody: (framing: BodyFraming) => BodyState = (framing) => {
-  if (framing._tag === "Chunked") {
+  if (isChunked(framing)) {
     return chunkStart;
   }
 
   return framing.length === 0
-    ? { _tag: "Done" }
-    : { _tag: "Data", chunked: false, remaining: framing.length };
+    ? done
+    : State.Data({ chunked: false, remaining: framing.length });
 };
 
 export const advanceBody: (
   state: BodyState,
   bytes: Uint8Array
 ) => Result.Result<BodyProgress, Refusal> = (state, bytes) => {
-  let current = state;
-  let index = 0;
+  const cursor: Cursor = { bytes, index: 0 };
+  let current: Step = state;
 
-  while (current._tag !== "Done" && index < bytes.length) {
-    if (current._tag === "Data") {
-      const { next, taken } = takeData(
-        current.chunked,
-        current.remaining,
-        bytes.length - index
-      );
-
-      current = next;
-
-      index += taken;
-    } else {
-      const next = step(current, bytes[index] ?? 0);
-
-      if (next === undefined) {
-        return Result.fail(malformed);
-      }
-
-      current = next;
-
-      index += 1;
-    }
+  while (
+    current !== undefined &&
+    !isDone(current) &&
+    cursor.index < bytes.length
+  ) {
+    current = resume(cursor, current);
   }
 
-  return Result.succeed({ length: index, state: current });
+  return current === undefined
+    ? Result.fail(malformed)
+    : Result.succeed({ length: cursor.index, state: current });
 };
