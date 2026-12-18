@@ -196,31 +196,34 @@ const noDisabled = modifierRule(
   "Remove `.skip` from this Effect test, or delete the test: a skipped test proves nothing."
 );
 
+const isSingleTest = (call: ESTree.CallExpression) =>
+  (isEffectTest(call) || isPlainTest(call)) &&
+  !modifiersOf(call).some((name) => tables.has(name));
+
+const singleTestTitle = (call: ESTree.CallExpression) =>
+  isSingleTest(call) ? staticTitle(call) : undefined;
+
 const noIdenticalTitle = defineRule({
   create: (context) => {
     const seen = new Map<ESTree.Node, Map<string, boolean>>();
 
     const check = (call: ESTree.CallExpression) => {
-      const isEffect = isEffectTest(call);
-      const isTest = isEffect || isPlainTest(call);
-      const title = isTest ? staticTitle(call) : undefined;
+      const title = singleTestTitle(call);
 
-      if (
-        title === undefined ||
-        modifiersOf(call).some((name) => tables.has(name))
-      ) {
+      if (title === undefined) {
         return;
       }
 
       const block = blockOf(call);
       const titles = seen.get(block) ?? new Map<string, boolean>();
       const earlier = titles.get(title);
+      const anEffectTest = earlier === true || isEffectTest(call);
 
-      if (earlier === true || (earlier === false && isEffect)) {
+      if (earlier !== undefined && anEffectTest) {
         report(context, call, "identical");
       }
 
-      titles.set(title, earlier === true || isEffect);
+      titles.set(title, anEffectTest);
 
       seen.set(block, titles);
     };
