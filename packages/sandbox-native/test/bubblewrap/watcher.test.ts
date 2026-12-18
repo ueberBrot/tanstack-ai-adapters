@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
-import { watcher } from "../../src/bubblewrap/watcher.ts";
+import { keptOpen, watcher } from "../../src/bubblewrap/watcher.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { runtimes } from "../runtimes.test-utils.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
@@ -26,13 +26,14 @@ const ready = "ready";
 
 const watchWith = Effect.fnUntraced(function* startWatcher(
   [program, ...args]: readonly [string, ...string[]],
-  folder: string
+  folder: string,
+  kept = keptOpen
 ) {
   const paths = yield* Queue.unbounded<string, Cause.Done>();
 
   const handle = yield* ChildProcess.make(
     program,
-    [...args, "-e", watcher, folder],
+    [...args, "-e", watcher, folder, String(kept)],
     { stdin: "ignore" }
   );
 
@@ -64,6 +65,7 @@ const watchWith = Effect.fnUntraced(function* startWatcher(
 
   return {
     error: Stream.mkString(Stream.decodeText(handle.stderr)),
+    exitCode: handle.exitCode,
     pid: handle.pid,
     until,
   };
@@ -329,6 +331,137 @@ describe.skipIf(!isLinux).each(runtimes)(
       expect(seen).toContain("end");
     });
 
+    it("goes on when it looks again at each level of a deep tree it skipped while it could not read its folder", async () => {
+      const depth = 5000;
+
+      const seen = await runTest(
+        Effect.gen(function* skipDeepTree() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod 755 "$1" && rm -rf "$1/d"', folder))
+          );
+
+          yield* run(
+            `cd "$1" && perl -e 'for (1..${depth}) { mkdir "d" or die $!; chdir "d" or die $! }'`,
+            folder
+          );
+
+          const { pid, until } = yield* watchWith([command], folder);
+
+          yield* until(ready);
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run(
+            `cd "$1" && perl -e 'for (1..${depth}) { chdir "d" or die $!; utime undef, undef, "." or die $! }' && chmod 311 "$1" && touch "$1/skipped"`,
+            folder
+          );
+
+          process.kill(pid, "SIGCONT");
+
+          yield* until("skipped");
+
+          yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+          return yield* until("end");
+        })
+      );
+
+      expect(seen).toContain("end");
+    });
+
+    it("follows a folder made below a folder that could not be read for a moment, when an event about that folder comes late", async () => {
+      const seen = await runTest(
+        Effect.gen(function* blockMiddle() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* run(
+            'cd "$1" && mkdir -p root/a/b slow && cd slow && seq 4000 | sed "s/^/s/" | xargs mkdir',
+            folder
+          );
+
+          const { pid, until } = yield* watchWith([command], `${folder}/root`);
+
+          yield* until(ready);
+
+          const others = Array.from({ length: 40 }, (_, at) => `f${at}`);
+
+          yield* run(`cd "$1/root" && mkdir ${others.join(" ")}`, folder);
+
+          yield* until(...others);
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run(
+            'cd "$1" && mkdir root/a/b/new && mv slow root/slow && chmod 311 root/a',
+            folder
+          );
+
+          process.kill(pid, "SIGCONT");
+
+          yield* until("a/b/new", "slow");
+
+          yield* run(
+            'cd "$1/root" && chmod 755 a && touch a/b/new/file',
+            folder
+          );
+
+          return yield* until("a/b/new/file");
+        })
+      );
+
+      expect(seen).toContain("a/b/new/file");
+    });
+
+    it("follows a folder named like its folder, made while it could not read the folders above", async () => {
+      const seen = await runTest(
+        Effect.gen(function* namesakeInClosedFolder() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/out`);
+
+          const { pid, until } = yield* watchWith([command], folder);
+
+          yield* until(ready);
+
+          const others = Array.from({ length: 40 }, (_, at) => `f${at}`);
+
+          yield* run(`cd "$1" && mkdir ${others.join(" ")}`, folder);
+
+          yield* until(...others);
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run(
+            'cd "$1" && chmod 311 . && mkdir out/out && touch skipped',
+            folder
+          );
+
+          process.kill(pid, "SIGCONT");
+
+          yield* until("skipped");
+
+          yield* run('chmod 755 "$1" && touch "$1/out/out/file"', folder);
+
+          return yield* until("out/out/file");
+        })
+      );
+
+      expect(seen).toContain("out/out/file");
+    });
+
     it("reports a file in a folder that it could not look at when the folder appeared", async () => {
       const seen = await runTest(
         Effect.gen(function* appearInClosedFolder() {
@@ -458,6 +591,10 @@ describe.skipIf(!isLinux).each(runtimes)(
           const fs = yield* FileSystem.FileSystem;
           const folder = yield* fs.makeTempDirectoryScoped();
 
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
           const { until } = yield* watchWith([command], folder);
 
           yield* until(ready);
@@ -556,6 +693,40 @@ describe.skipIf(!isLinux).each(runtimes)(
           inodes: 1,
           last: "a/file",
         });
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "reports no folder it follows again after it could not read its folder, on a file system without birth times, on Bun",
+      async () => {
+        const seen = await runTest(
+          Effect.gen(function* recheckWithoutBirthTimes() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/a/b"', folder);
+
+            const { until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            yield* run('chmod 311 "$1" && mkdir "$1/new"', folder);
+
+            yield* until("new");
+
+            yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+            return yield* until("end");
+          })
+        );
+
+        expect({
+          again: seen.filter((path) => path.startsWith("a")),
+          last: seen.at(-1),
+        }).toStrictEqual({ again: [], last: "end" });
       }
     );
 

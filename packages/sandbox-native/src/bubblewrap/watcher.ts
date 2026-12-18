@@ -1,11 +1,13 @@
+export const keptOpen = 32;
+
 export const watcher = String.raw`
 const fs = require("node:fs");
 const { basename } = require("node:path");
 const root = process.argv[1];
+const keptOpen = Number(process.argv[2]);
 const { O_DIRECTORY, O_NOFOLLOW, O_RDONLY } = fs.constants;
 const gone = ["ELOOP", "ENOENT", "ENOTDIR"];
 const skipped = [...gone, "EACCES", "ENAMETOOLONG"];
-const keptOpen = 32;
 const isBun = process.versions.bun !== undefined;
 let isReady = false;
 const say = (...line) => {
