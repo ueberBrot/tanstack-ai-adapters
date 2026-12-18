@@ -9,6 +9,7 @@ import * as Ref from "effect/Ref";
 import { expandPaths } from "../platform/options.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
+import { canonicalPath, pathOnDisk, withCanonicalParent } from "./links.ts";
 
 export class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
   readonly base: string;
@@ -44,15 +45,17 @@ export const pinnedBaseFolder = (config: SandboxConfig) => {
     const platform = yield* Platform;
     const base = yield* writtenBaseFolder(yield* expandPaths(config));
 
-    yield* fs.makeDirectory(base, { recursive: true });
+    yield* fs.makeDirectory(yield* canonicalPath(base), { recursive: true });
 
-    const info = yield* fs.lstat(base);
-    const real = yield* fs.realPath(base);
+    const info = yield* fs.lstat(yield* withCanonicalParent(base));
+    const real = yield* pathOnDisk(base);
 
     const movableLink =
       info.type === "SymbolicLink" &&
       (yield* Effect.isSuccess(
-        fs.access(path.dirname(base), { writable: true })
+        Effect.flatMap(pathOnDisk(path.dirname(base)), (parent) =>
+          fs.access(parent, { writable: true })
+        )
       ));
 
     if (movableLink) {

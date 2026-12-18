@@ -32,6 +32,7 @@ import {
   removeFolders,
 } from "../workspace/folders.ts";
 import type { SandboxAccess } from "../workspace/folders.ts";
+import { canonicalPath, pathOnDisk } from "../workspace/links.ts";
 import {
   addedWriteFolders,
   deniedPaths,
@@ -134,13 +135,15 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
   }
 
   if (!inRoot && isNew) {
-    yield* fs.makeDirectory(workspace, { recursive: true });
+    yield* fs.makeDirectory(yield* canonicalPath(workspace), {
+      recursive: true,
+    });
   }
 
   return {
     home,
     temp,
-    workspace: inRoot ? workspace : yield* fs.realPath(workspace),
+    workspace: inRoot ? workspace : yield* pathOnDisk(workspace),
   };
 });
 

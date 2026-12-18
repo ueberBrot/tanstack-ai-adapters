@@ -1,5 +1,4 @@
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
@@ -7,13 +6,14 @@ import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
 import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
 import type { BaseFolder } from "./baseFolder.ts";
-import { typeIfThere, withCanonicalParent } from "./disk.ts";
+import { typeIfThere } from "./disk.ts";
 import {
   folderIdentity,
   foldersOf,
   removeFolders,
   sandboxFolderName,
 } from "./folders.ts";
+import { pathOnDisk, withCanonicalParent } from "./links.ts";
 
 const ownName = new RegExp(
   `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
@@ -62,8 +62,6 @@ const assess = Effect.fnUntraced(function* matchRecord(
   config: SandboxConfig,
   record: SandboxRecord
 ) {
-  const fs = yield* FileSystem.FileSystem;
-
   const [own, sameWorkspace] = yield* Effect.all([
     isSameFolder(record.root, record.rootFolder),
     isSameFolder(record.workspace, record.workspaceFolder),
@@ -72,7 +70,7 @@ const assess = Effect.fnUntraced(function* matchRecord(
   const dir = Option.flatten(yield* Effect.option(pathOfDir(config)));
 
   const leadsTo = yield* Effect.fromOption(dir).pipe(
-    Effect.flatMap(fs.realPath),
+    Effect.flatMap(pathOnDisk),
     Effect.option
   );
 
