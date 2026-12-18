@@ -488,7 +488,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   });
 
   it.skipIf(!isLinux)(
-    "ends a command on kill() with the number 40, a real-time signal of Linux without a name, with the exit code 0 as in localProcessSandbox",
+    "ends a command on kill() with the number 40, a real-time signal of Linux without a name, with the exit code 168 that bubblewrap gives as a shell does",
     async () => {
       const box = await nativeSandbox().create({});
 
@@ -499,7 +499,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
 
         await child.kill(40);
 
-        await expect(child.wait()).resolves.toBe(0);
+        await expect(child.wait()).resolves.toBe(168);
       } finally {
         await box.destroy();
       }
