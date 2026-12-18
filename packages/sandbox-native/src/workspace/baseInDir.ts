@@ -5,8 +5,9 @@ import * as Path from "effect/Path";
 
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
+import { writtenBaseFolder } from "./baseFolder.ts";
 import { canonicalPath } from "./disk.ts";
-import { isWithinOnDisk } from "./paths.ts";
+import { isWithinOnDisk, lookupOf } from "./paths.ts";
 
 class BaseFolderInDir extends Data.TaggedError("BaseFolderInDir")<{
   readonly base: string;
@@ -14,7 +15,7 @@ class BaseFolderInDir extends Data.TaggedError("BaseFolderInDir")<{
   readonly provider: string;
 }> {
   override get message() {
-    return `${this.provider}: baseDir ${JSON.stringify(this.base)} is dir ${JSON.stringify(this.dir)} or lies in it, and destroy() removes dir with removeOnDestroy: choose a baseDir outside dir`;
+    return `${this.provider}: baseDir ${JSON.stringify(this.base)} is dir ${JSON.stringify(this.dir)} or lies in it, and with removeOnDestroy destroy() removes that folder or the link to it: choose a baseDir outside dir`;
   }
 }
 
@@ -31,8 +32,15 @@ export const outsideRemovedDir = Effect.fnUntraced(function* checkBase(
 
   const dir = removed.value;
   const platform = yield* Platform;
+  const real = yield* canonicalPath(dir);
 
-  if (isWithinOnDisk(platform, path, yield* canonicalPath(dir), base)) {
+  const { folders, waypoints } = yield* lookupOf(
+    yield* writtenBaseFolder(config)
+  );
+
+  const needed = [base, ...folders, ...waypoints.map(({ at }) => at)];
+
+  if (needed.some((at) => isWithinOnDisk(platform, path, real, at))) {
     return yield* new BaseFolderInDir({
       provider: platform.name,
       base,

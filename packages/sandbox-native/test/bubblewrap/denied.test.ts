@@ -121,7 +121,7 @@ const attackWith = Effect.fnUntraced(function* attackCase(
           allowWrite: [],
           everything: false,
           hostPath: "",
-          linkFree: [],
+          waypoints: [],
           otherSandboxes: [],
           readable: [],
           sockets: [],

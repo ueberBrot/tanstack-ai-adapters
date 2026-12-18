@@ -39,6 +39,7 @@ export const onLinux: NativePlatform = {
   linkMode: 0o12_0777,
   lock: (word) => `sudo -n chattr +i ${word}`,
   readRecord: (word) => `cat ${recordFile(word)}`,
+  removeRecord: (word) => `rm ${recordFile(word)}`,
   sandbox: bubblewrapSandbox,
   protect: (word) => `chmod 444 ${word}`,
   refused: {
@@ -52,7 +53,7 @@ export const onLinux: NativePlatform = {
         allowWrite: [],
         everything: false,
         hostPath: "",
-        linkFree: [],
+        waypoints: [],
         otherSandboxes: [],
         readable: [],
         sockets: [],

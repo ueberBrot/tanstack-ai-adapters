@@ -4,10 +4,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Ref from "effect/Ref";
 
-import { expandHome } from "../platform/options.ts";
+import { expandPaths } from "../platform/options.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
 
@@ -20,20 +19,21 @@ export class BaseFolderMoved extends Data.TaggedError("BaseFolderMoved")<{
   }
 }
 
-const systemTemp = Config.String("TMPDIR").pipe(
-  Config.orElse(() => Config.String("TMP")),
-  Config.orElse(() => Config.String("TEMP")),
-  Config.withDefault("/tmp"),
-  Config.map((folder) =>
-    folder.length > 1 && folder.endsWith("/") ? folder.slice(0, -1) : folder
-  )
+const systemTemp = Config.NonEmptyString("TMPDIR").pipe(
+  Config.orElse(() => Config.NonEmptyString("TMP")),
+  Config.orElse(() => Config.NonEmptyString("TEMP")),
+  Config.orElse(() => Config.succeed("/tmp"))
 );
 
-const baseFolder = (config: SandboxConfig) =>
-  Option.match(config.baseDir, {
-    onNone: () => systemTemp,
-    onSome: Effect.succeed,
-  });
+export const writtenBaseFolder = Effect.fnUntraced(function* writtenBase({
+  baseDir,
+}: SandboxConfig) {
+  const path = yield* Path.Path;
+
+  return Option.isSome(baseDir)
+    ? baseDir.value
+    : path.resolve(yield* systemTemp);
+});
 
 export const pinnedBaseFolder = (config: SandboxConfig) => {
   const first = Ref.makeUnsafe(Option.none<string>());
@@ -42,8 +42,7 @@ export const pinnedBaseFolder = (config: SandboxConfig) => {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const platform = yield* Platform;
-    const directories = yield* UserDirectories.UserDirectories;
-    const base = yield* baseFolder(expandHome(config, yield* directories.home));
+    const base = yield* writtenBaseFolder(yield* expandPaths(config));
 
     yield* fs.makeDirectory(base, { recursive: true });
 

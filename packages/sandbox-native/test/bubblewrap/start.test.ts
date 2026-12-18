@@ -68,7 +68,7 @@ const startAfter = async ({ change, rules = () => ({}) }: ChangedStart) =>
               allowWrite: [world.folder],
               everything: false,
               hostPath: "",
-              linkFree: [],
+              waypoints: [],
               otherSandboxes: [],
               readable: [],
               sockets: [],

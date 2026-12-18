@@ -1,10 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { expandHome } from "../../src/platform/options.ts";
+import { expandPaths } from "../../src/platform/options.ts";
 import { isLinux, native, nativeSandbox } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 
@@ -12,7 +16,10 @@ const EnvName = Schema.String.check(
   Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,12}$/u)
 );
 
-const Segment = Schema.String.check(Schema.isPattern(/^[a-z0-9._-]{1,8}$/u));
+const Segment = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9._-]{1,8}$/u),
+  Schema.makeFilter((name) => name !== "." && name !== "..")
+);
 
 const Segments = Schema.Array(Segment).check(Schema.isMinLength(1));
 
@@ -35,6 +42,17 @@ const documentedDenyFiles = [
 
 const decoded = (options: NativeSandboxOptions) =>
   Result.getOrThrow(native.decodeOptions(options));
+
+const expandedIn = (home: string, options: NativeSandboxOptions) =>
+  Effect.runSync(
+    expandPaths(decoded(options)).pipe(
+      Effect.provide([UserDirectories.layer, Path.layer]),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv({ env: { HOME: home } })
+      )
+    )
+  );
 
 describe("nativeSandbox() options", () => {
   it.prop(
@@ -101,14 +119,11 @@ describe("nativeSandbox() options", () => {
       const homeFolder = `/${home.join("/")}`;
       const relative = segments.join("/");
 
-      const config = expandHome(
-        decoded({
-          filesystem: { allowWrite: [`~/${relative}`, `/${relative}`] },
-          baseDir: `~/${relative}`,
-          dir: `~/${relative}`,
-        }),
-        homeFolder
-      );
+      const config = expandedIn(homeFolder, {
+        filesystem: { allowWrite: [`~/${relative}`, `/${relative}`] },
+        baseDir: `~/${relative}`,
+        dir: `~/${relative}`,
+      });
 
       const expanded = `${homeFolder}/${relative}`;
 
@@ -134,7 +149,7 @@ describe("nativeSandbox() options", () => {
     ];
 
     expect(
-      expandHome(decoded({ filesystem: { denyWrite } }), "/home").denyWrite
+      expandedIn("/home", { filesystem: { denyWrite } }).denyWrite
     ).toStrictEqual([
       ".envrc",
       ".vscode/*.json",

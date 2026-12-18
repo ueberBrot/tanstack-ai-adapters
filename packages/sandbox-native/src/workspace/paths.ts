@@ -4,11 +4,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 
 import { Platform } from "../platform/platform.ts";
-import { canonicalPath, lstatIfThere, withCanonicalParent } from "./disk.ts";
+import { RulesRefused } from "../platform/rules.ts";
+import type { ProfileInput } from "../platform/rules.ts";
+import {
+  canonicalPath,
+  linkLimit,
+  lstatIfThere,
+  withCanonicalParent,
+} from "./disk.ts";
 
 class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
   readonly path: string;
@@ -32,62 +40,85 @@ export const isWithinOnDisk = (
   child: string
 ) => isWithin(path, nameOnDisk(platform, parent), nameOnDisk(platform, child));
 
-const linkLimit = 32;
-
 interface Lookup {
   readonly end: string;
+  readonly endLinks: readonly string[];
   readonly folders: readonly string[];
+  readonly waypoints: ProfileInput["waypoints"];
+  readonly written: string;
 }
 
+const namesOf = (path: string) =>
+  path.split("/").filter((name) => name !== "" && name !== ".");
+
+const tooManyLinks = (provider: string, written: string) =>
+  new RulesRefused({
+    message: `${provider}: ${JSON.stringify(written)} leads through more than ${linkLimit} symbolic links: name the path that they lead to`,
+  });
+
 const lookupFrom: (
-  current: string,
+  passed: Lookup,
   names: readonly string[],
-  links: number,
-  folders: readonly string[]
+  links: number
 ) => Effect.Effect<
-  Option.Option<Lookup>,
-  PlatformError,
-  FileSystem.FileSystem | Path.Path
-> = Effect.fnUntraced(function* lookup(current, names, links, folders) {
+  Lookup,
+  PlatformError | RulesRefused,
+  FileSystem.FileSystem | Path.Path | Platform
+> = Effect.fnUntraced(function* lookup(passed, names, links) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
+  const { end, endLinks, waypoints, written } = passed;
   const [name, ...rest] = names;
 
   if (name === undefined) {
-    return Option.some({ end: current, folders });
-  }
-
-  if (name === "" || name === ".") {
-    return yield* lookupFrom(current, rest, links, folders);
+    return passed;
   }
 
   if (name === "..") {
-    return yield* lookupFrom(paths.dirname(current), rest, links, folders);
+    return yield* lookupFrom(
+      {
+        ...passed,
+        end: paths.dirname(end),
+        waypoints: [...waypoints, { at: end, written }],
+      },
+      rest,
+      links
+    );
   }
 
-  const next = paths.join(current, name);
-  const seen = [...folders, current];
+  const next = paths.join(end, name);
+  const folders = [...passed.folders, end];
   const info = yield* lstatIfThere(next);
 
   if (Option.isNone(info) || info.value.type !== "SymbolicLink") {
-    return yield* lookupFrom(next, rest, links, seen);
+    return yield* lookupFrom({ ...passed, end: next, folders }, rest, links);
   }
 
   if (links >= linkLimit) {
-    return Option.none();
+    return yield* tooManyLinks((yield* Platform).name, written);
   }
 
   const target = yield* fs.readLink(next);
 
   return yield* lookupFrom(
-    target.startsWith("/") ? "/" : current,
-    [...target.split("/"), ...rest],
-    links + 1,
-    seen
+    {
+      end: target.startsWith("/") ? "/" : end,
+      endLinks: rest.length === 0 ? [...endLinks, next] : endLinks,
+      waypoints: [...waypoints, { at: next, written }],
+      folders,
+      written,
+    },
+    [...namesOf(target), ...rest],
+    links + 1
   );
 });
 
-const lookupOf = (path: string) => lookupFrom("/", path.split("/"), 0, []);
+export const lookupOf = (written: string) =>
+  lookupFrom(
+    { end: "/", endLinks: [], folders: [], waypoints: [], written },
+    namesOf(written),
+    0
+  );
 
 const isInAnyOnDisk = (
   platform: Platform["Service"],
@@ -95,11 +126,6 @@ const isInAnyOnDisk = (
   areas: readonly string[],
   child: string
 ) => areas.some((area) => isWithinOnDisk(platform, path, area, child));
-
-const writeFolderOf = (entry: string) =>
-  lookupOf(entry).pipe(
-    Effect.map(Option.map((lookup) => ({ ...lookup, entry })))
-  );
 
 const endsOfOthers = (lookups: readonly Lookup[], lookup: Lookup) =>
   lookups.flatMap((other) => (other === lookup ? [] : [other.end]));
@@ -114,34 +140,56 @@ const reaches = (
     isInAnyOnDisk(platform, path, areas, folder)
   );
 
+const fewerWaypoints = Order.mapInput(
+  Order.Number,
+  ({ waypoints }: Lookup) => waypoints.length
+);
+
 export const addedWriteFolders = Effect.fnUntraced(function* added(
   entries: readonly string[],
   own: readonly string[]
 ) {
   const path = yield* Path.Path;
   const platform = yield* Platform;
-
-  const found = Arr.getSomes(
-    yield* pipe(entries, Effect.forEach(writeFolderOf))
-  );
+  const found = yield* pipe(entries, Effect.forEach(lookupOf));
 
   const unique = Arr.dedupeWith(
-    found,
+    found.toSorted(fewerWaypoints),
     (one, other) =>
       nameOnDisk(platform, one.end) === nameOnDisk(platform, other.end)
   );
 
-  return unique
-    .filter(
-      (lookup) =>
-        !reaches(
-          platform,
-          path,
-          [...own, ...endsOfOthers(unique, lookup)],
-          lookup
-        )
-    )
-    .map(({ end, entry }) => ({ resolved: end, written: entry }));
+  return unique.filter(
+    (lookup) =>
+      !reaches(
+        platform,
+        path,
+        [...own, ...endsOfOthers(unique, lookup)],
+        lookup
+      )
+  );
+});
+
+export const deniedPaths = Effect.fnUntraced(function* denied(
+  entries: readonly string[]
+) {
+  const path = yield* Path.Path;
+
+  const lookups = yield* pipe(
+    Arr.dedupe(entries.flatMap((entry) => [path.resolve(entry), entry])),
+    Effect.forEach(lookupOf)
+  );
+
+  return {
+    paths: Arr.dedupe(
+      lookups.flatMap(({ end, endLinks, written }) => [
+        written,
+        ...endLinks,
+        end,
+      ])
+    ),
+    waypoints: lookups.flatMap(({ waypoints }) => waypoints),
+  };
 });
 
 export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
@@ -153,6 +201,7 @@ export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
   const path = yield* Path.Path;
   const platform = yield* Platform;
   const { name: provider } = platform;
+  const virtualRoots = [virtualRoot, path.resolve("/", virtualRoot)];
 
   const inSandbox = (host: string) =>
     isWithin(path, root, host) || isWithin(path, home, host);
@@ -165,10 +214,11 @@ export const makeWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
       return Effect.succeed(path.resolve(input));
     }
 
-    const below =
-      input === virtualRoot || input.startsWith(`${virtualRoot}/`)
-        ? input.slice(virtualRoot.length)
-        : input;
+    const named = virtualRoots.find(
+      (at) => input === at || input.startsWith(`${at}/`)
+    );
+
+    const below = input.slice(named?.length ?? 0);
 
     return Effect.fromOption(
       path.resolveWithin(root, below.replace(/^\/+/u, "")),
