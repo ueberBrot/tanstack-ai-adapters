@@ -1,0 +1,21 @@
+% A test's `go` file is only a signal: a test writes it empty, and no script reads it.
+%
+% `fs.write` runs `exec cat > "$1"`, so the file exists before its content does. A command that waits
+% for `go` to exist and then reads it can read an empty file on a slow runner, as `$(cat go)` did in
+% limits.test.ts. Write the data to a file of its own first, and write `go` empty after it: the
+% write returns only once `cat` has exited. A path counts as a `go` file when its last name is `go`
+% or ends in `.go` or `-go`. A write with any second argument but `""` counts, and so does a `cat`
+% or `<` of such a path in a string or a template. A file that makes `go` a FIFO with `mkfifo`
+% passes the read check: reading a FIFO blocks until its writer opens it. Gap: a path held in a
+% variable, such as `path.join(kept, "steal-go")`, passes the write check.
+signal(E) :- ts:expr(E, _, string, Path, _, _), matchesRegex(Path, "(^|[/.-])go$").
+empty(D) :- ts:expr(D, _, string, "", _, _).
+written(File, Line) :- ts:expr(Call, _, call, Callee, File, Line),
+  matchesRegex(Callee, "(^|[.])(write|writeFile|writeFileString|writeHostFile)$"),
+  ts:argument(Call, 0, P), signal(P), ts:argument(Call, 1, D), !empty(D).
+script(E, Text, File, Line) :- ts:expr(E, _, string, Text, File, Line).
+script(E, Text, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, _, Text, _).
+fifo(File) :- script(_, Text, File, _), matchesRegex(Text, "mkfifo .*go([^a-zA-Z0-9_]|$)").
+read(File, Line) :- script(_, Text, File, Line), matchesRegex(Text, "(cat|<)[ ]*[^|;&<>]*go([^a-zA-Z0-9_]|$)").
+written(File, Line);
+read(File, Line), !fifo(File)
