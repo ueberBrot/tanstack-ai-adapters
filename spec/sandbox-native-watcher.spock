@@ -16,6 +16,14 @@
 // read a folder (chmod 311) or only the right to pass through it (chmod 644), and gives it back. A
 // command reaches a place only through folders it may pass through.
 //
+// A folder above the root is outside the model. While one of them cannot be passed through, the
+// program cannot open its root and notes what it could not look at. No event reaches the root when
+// that folder can be passed through again, so the program looks at those notes again at the next
+// event of any of its watches after it can open its root. Until then, a folder made in that time
+// is not followed. On Bun, a folder that can be read but not passed through cannot be looked into
+// to tell an event of the folder about itself from one about an entry of the folder's own name, so
+// the program reports such an event as an entry.
+//
 // The program keeps 32 descriptors open, or as many as its second argument says. The model keeps
 // one, as the trace tests tell the program to, so that the tree of folders below the root already
 // needs the program to close one.
@@ -694,14 +702,17 @@ impl Watcher {
     }
 
     // A folder is never dropped only because its parent could not be reached: it is dropped when
-    // it is gone or another folder, when it cannot be read or passed through, or with the folder
-    // above it.
+    // it is gone or another folder, when it cannot be read, or with the folder above it. One that
+    // cannot be passed through may be dropped only without birth times, where an event of the
+    // wrong kind cannot prove it is the same folder.
     fn keeps_what_it_cannot_reach(self, next: Watcher) -> Bool {
         next.ended
         || all p in {Mid, Low, Bot} {
             (self.watched[p] != None && next.watched[p] == None)
             ==> (
-                self.watched[p] != next.current(p) || !next.readable[p] || !next.passable[p]
+                self.watched[p] != next.current(p)
+                || !next.readable[p]
+                || (!next.passable[p] && !BIRTH)
                 || next.watched[parent(p)] == None
             )
         }
