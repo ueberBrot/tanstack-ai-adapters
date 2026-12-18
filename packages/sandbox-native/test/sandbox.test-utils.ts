@@ -6,11 +6,12 @@ import { vi } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Formatter from "effect/Formatter";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Dns from "effect/net/Dns";
@@ -22,6 +23,7 @@ import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -466,16 +468,38 @@ export const abortOnceFolderAppears = Effect.fnUntraced(function* watchBase(
   return Fiber.interrupt(polling);
 });
 
-export const eventually = <A, E, R>(
+const lastSeen = <A>(seen: Option.Option<A>) =>
+  Option.match(seen, {
+    onNone: () => "none, because every try failed",
+    onSome: (value) => Formatter.format(value),
+  });
+
+export const eventually = Effect.fnUntraced(function* eventually<A, E, R>(
   effect: Effect.Effect<A, E, R>,
   done: (value: A) => boolean,
   timeout: Duration.Input
-) =>
-  effect.pipe(
+) {
+  const last = yield* Ref.make(Option.none<A>());
+
+  return yield* effect.pipe(
+    Effect.tap((value) => Ref.set(last, Option.some(value))),
     Effect.retry(Schedule.spaced("50 millis")),
     Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: done }),
-    Effect.timeout(timeout)
+    Effect.timeoutOrElse({
+      duration: timeout,
+      orElse: () =>
+        Ref.get(last).pipe(
+          Effect.flatMap((seen) =>
+            Effect.die(
+              new Error(
+                `no value met the condition within ${Duration.format(Duration.fromInputUnsafe(timeout))}; the last value was ${lastSeen(seen)}`
+              )
+            )
+          )
+        ),
+    })
   );
+});
 
 export const inSequence = async <A>(
   times: number,
