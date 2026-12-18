@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 
 import { collectText } from "../platform/exitStatus.ts";
 import { startRetries } from "../platform/platform.ts";
-import type { Launch } from "../platform/platform.ts";
+import type { Launch, WatchHooks } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import { launch } from "./launch.ts";
 import { awaitStart, canStartAgain } from "./start.ts";
@@ -68,7 +68,7 @@ export const watchFolder = Effect.fnUntraced(function* watchInBubblewrap(
   root: string,
   hostPath: string,
   hidden: readonly string[],
-  onReady: () => void
+  { onEnd, onReady }: WatchHooks
 ) {
   const handle = yield* Effect.retry(startWatcher(root, hostPath, hidden), {
     times: startRetries,
@@ -102,6 +102,6 @@ export const watchFolder = Effect.fnUntraced(function* watchInBubblewrap(
         });
       })
     ),
-    Stream.concat(Stream.fromEffect(ended))
+    Stream.concat(Stream.fromEffect(Effect.andThen(onEnd, ended)))
   );
 });

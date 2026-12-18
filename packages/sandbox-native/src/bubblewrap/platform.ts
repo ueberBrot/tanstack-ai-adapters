@@ -278,7 +278,7 @@ export const layer = Layer.effect(
         write: (record) => onHost(writeRecord(record)),
       },
       variables: () => ({}),
-      watch: (root, onReady) =>
+      watch: (root, hooks) =>
         Stream.unwrap(
           onHost(
             Effect.gen(function* watchFromHost() {
@@ -286,7 +286,7 @@ export const layer = Layer.effect(
                 root,
                 yield* hostPath,
                 [yield* stateFolder],
-                onReady
+                hooks
               );
             })
           )

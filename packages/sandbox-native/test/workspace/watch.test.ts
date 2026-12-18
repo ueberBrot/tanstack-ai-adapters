@@ -18,6 +18,7 @@ import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { Platform } from "../../src/platform/platform.ts";
+import type { WatchHooks } from "../../src/platform/platform.ts";
 import { RulesRefused } from "../../src/platform/rules.ts";
 import { makeProvider } from "../../src/sandbox/provider.ts";
 import { makeWorkspacePaths } from "../../src/workspace/paths.ts";
@@ -77,7 +78,7 @@ class Watchers {
 
 const watchUnderControl = Effect.fnUntraced(function* watchUntilEnd(
   watchers: Watchers,
-  onReady: () => void
+  { onEnd, onReady }: WatchHooks
 ) {
   const watcher: Watcher = {
     events: yield* Queue.unbounded<
@@ -99,7 +100,11 @@ const watchUnderControl = Effect.fnUntraced(function* watchUntilEnd(
   watchers.started.push(watcher);
 
   return Stream.fromQueue(watcher.events).pipe(
-    Stream.concat(Stream.fromEffectDrain(Deferred.await(watcher.reason)))
+    Stream.concat(
+      Stream.fromEffectDrain(
+        Effect.andThen(onEnd, Deferred.await(watcher.reason))
+      )
+    )
   );
 });
 
@@ -111,8 +116,8 @@ const controlledProvider = (watchers: Watchers) =>
       Platform.useSync((platform) =>
         Platform.of({
           ...platform,
-          watch: (_root, onReady) =>
-            Stream.unwrap(watchUnderControl(watchers, onReady)),
+          watch: (_root, hooks) =>
+            Stream.unwrap(watchUnderControl(watchers, hooks)),
         })
       )
     ).pipe(
@@ -401,8 +406,8 @@ const folderWatchOf = Effect.fnUntraced(
         Platform.useSync((platform) =>
           Platform.of({
             ...platform,
-            watch: (_root, onReady) =>
-              Stream.unwrap(watchUnderControl(watchers, onReady)),
+            watch: (_root, hooks) =>
+              Stream.unwrap(watchUnderControl(watchers, hooks)),
           })
         )
       )

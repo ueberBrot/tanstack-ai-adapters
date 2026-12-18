@@ -19,6 +19,11 @@ export interface Launch {
   readonly options: ChildProcess.CommandOptions & Pick<Surroundings, "env">;
 }
 
+export interface WatchHooks {
+  readonly onEnd: Effect.Effect<void>;
+  readonly onReady: () => void;
+}
+
 export interface Surroundings {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
@@ -82,7 +87,7 @@ export class Platform extends Context.Service<
     ) => Readonly<Record<string, string>>;
     readonly watch: (
       root: string,
-      onReady: () => void
+      hooks: WatchHooks
     ) => Stream.Stream<FileSystem.WatchEvent, PlatformError | RulesRefused>;
   }
 >()("@ueberbrot/tanstack-ai-sandbox-native/platform/Platform") {}

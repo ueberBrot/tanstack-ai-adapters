@@ -269,8 +269,11 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const ready = yield* Deferred.make<boolean>();
 
-        const watching = watchFolder(folder, "", [], () => {
-          Deferred.doneUnsafe(ready, Effect.succeed(true));
+        const watching = watchFolder(folder, "", [], {
+          onEnd: Effect.void,
+          onReady: () => {
+            Deferred.doneUnsafe(ready, Effect.succeed(true));
+          },
         }).pipe(
           Stream.unwrap,
           Stream.runDrain,

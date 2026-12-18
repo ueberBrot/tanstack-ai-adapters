@@ -32,13 +32,14 @@ const watchRecursively = Effect.fnUntraced(function* startWatching(
   const platform = yield* Platform;
   const events = yield* PubSub.unbounded<FileSystem.WatchEvent>();
   const ready = yield* Deferred.make<boolean, WatchError>();
+  const forgetOnce = yield* Effect.cached(forget);
 
   const ended = (cause: Cause.Cause<WatchError>) =>
     Deferred.failCause(ready, cause).pipe(
       Effect.flatMap((isEarly) =>
         isEarly
           ? Effect.void
-          : forget.pipe(
+          : forgetOnce.pipe(
               Effect.andThen(
                 Effect.logWarning(
                   `fs.watch of ${JSON.stringify(root)} gets no more events, because its watcher ended. Call fs.watch again to get new ones`,
@@ -50,8 +51,11 @@ const watchRecursively = Effect.fnUntraced(function* startWatching(
     );
 
   yield* platform
-    .watch(root, () => {
-      Deferred.doneUnsafe(ready, Exit.succeed(true));
+    .watch(root, {
+      onEnd: Effect.asVoid(Effect.when(forgetOnce, Deferred.isDone(ready))),
+      onReady: () => {
+        Deferred.doneUnsafe(ready, Exit.succeed(true));
+      },
     })
     .pipe(
       Stream.runIntoPubSub(events),
