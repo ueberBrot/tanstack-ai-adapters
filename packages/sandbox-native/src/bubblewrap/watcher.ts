@@ -123,25 +123,28 @@ const orElse = (act, otherwise) => {
   }
 };
 const watches = () =>
-  orElse(() => fs.readdirSync("/proc/self/fd"), []).flatMap((fd) =>
-    orElse(() => fs.readlinkSync("/proc/self/fd/" + fd)) === "anon_inode:inotify"
-      ? orElse(() => fs.readFileSync("/proc/self/fdinfo/" + fd, "latin1"), "")
-          .split("\n")
-          .filter((line) => line.startsWith("inotify wd:"))
-          .map((line) => line.split(" mask:")[0])
-      : []
+  orElse(() =>
+    fs.readdirSync("/proc/self/fd").flatMap((fd) =>
+      orElse(() => fs.readlinkSync("/proc/self/fd/" + fd)) === "anon_inode:inotify"
+        ? fs
+            .readFileSync("/proc/self/fdinfo/" + fd, "latin1")
+            .split("\n")
+            .filter((line) => line.startsWith("inotify wd:"))
+            .map((line) => line.split(" mask:")[0])
+        : []
+    )
   );
-const isWatched = () => top.watch !== undefined && watches().includes(top.watch);
+const isWatched = () => (top.watch === undefined ? undefined : watches()?.includes(top.watch));
 const checkTop = (type, isMaybeEntry = false) => {
   const now = unlessGone(() => fs.statSync(root, { bigint: true }));
   if (now === undefined) {
-    if (top.watch !== undefined && !isWatched()) end("the folder is gone");
+    if (isWatched() === false) end("the folder is gone");
     return;
   }
   const identity = identityOf(now);
   if (isSame(top.identity, identity, type)) return;
   if (identity.key !== top.identity.key) end("the folder is gone");
-  if (top.watch === undefined ? !isMaybeEntry : !isWatched()) end("the folder is gone");
+  if (!(isWatched() ?? isMaybeEntry)) end("the folder is gone");
 };
 const openTop = () => {
   const fd = unlessGone(() => openFolder(root));
@@ -209,7 +212,9 @@ const refresh = (parent, name, type) => {
     const isLocked = fd === undefined && isRefused;
     const isNoted =
       isLocked &&
-      (parent.folders.has(name) || unlessSkipped(() => fs.lstatSync(inFd(at, name))) === undefined);
+      [undefined, parent.folders.get(name)?.identity.key].includes(
+        unlessSkipped(() => identityOf(fs.lstatSync(inFd(at, name), { bigint: true })).key)
+      );
     return { fd, isLocked, isNoted };
   });
   if (opened === undefined || opened.isNoted) return note(parent, name, type);
@@ -334,7 +339,7 @@ const kindOf = (folder, name, type) => {
   say(type, below(folder.path, name));
   if (type === "rename") folder.hasNamesake = isOwn ?? !hadNamesake;
   else if (isOwn === true) folder.hasNamesake = true;
-  return "noted";
+  return hadNamesake || isOwn === true ? "noted" : "unshown";
 };
 const changed = (folder, type, name) => {
   if (folder.isClosed) return;
@@ -353,12 +358,13 @@ const changed = (folder, type, name) => {
     left.push(["recheck", top]);
   } else if (kind === "entry" || kind === "gone") {
     if (kind === "entry") say(type, below(folder.path, name));
+    else if (folder === top) checkTop(type, true);
     const { found, kept } = refresh(folder, name, type) ?? {};
     if (found) left.push(["scan", found, "all"]);
     if (kept) left.push(["recheck", kept]);
     if (folder === top && name === top.ownName) left.push(["recheck", top]);
   } else if (folder === top) {
-    checkTop(type, true);
+    checkTop(type, kind === "noted");
   }
   drain();
 };
@@ -380,7 +386,7 @@ try {
   const fd = openFolder(root);
   top.identity = identityAt(fd);
   watch(top, fd);
-  const own = watches().filter((line) => line.includes(" ino:" + top.identity.ino.toString(16) + " "));
+  const own = (watches() ?? []).filter((line) => line.includes(" ino:" + top.identity.ino.toString(16) + " "));
   if (own.length === 1) top.watch = own[0];
   fs.closeSync(fd);
   left.push(["scan", top, "all"]);

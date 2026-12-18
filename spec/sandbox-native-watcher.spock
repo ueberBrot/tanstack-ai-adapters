@@ -37,12 +37,15 @@
 // Bun the program cannot tell an event of the root about itself from one about an entry of the
 // root's own name. When it cannot look into the root, it reports such an event as an entry at once,
 // and checks the root as at an event of the root itself, so that a root made again unreadable ends
-// it. A "rename" of that name that finds no such entry may be a namesake made and removed, so the
-// program reports it and checks the root in the same way. When a scan finds the namesake of the
-// root gone first, it reports the removal, and the "rename" of that removal, still queued, reports
-// it again: Bun may drop that "rename", so nothing can wait for it to clear a mark. One case stays:
-// on Bun, an entry named like a folder below the root that is made and removed before the program
-// looks is not reported. The Bun tests check the rest.
+// it. Without the line, only a namesake it saw before, or one lstat finds, lets it go on there. A
+// "rename" of that name that finds no such entry may be a namesake made and removed, so the program
+// reports it and checks the root in the same way. Without birth times and without the line, that
+// check ends the program: it cannot tell such a namesake from the root made again with the same
+// inode. When a scan finds the namesake of the root gone first, it reports the removal and checks
+// the root in the same way, and the "rename" of that removal, still queued, reports it again: Bun
+// may drop that "rename", so nothing can wait for it to clear a mark. One case stays: on Bun, an
+// entry named like a folder below the root that is made and removed before the program looks is not
+// reported. The Bun tests check the rest.
 //
 // The program keeps 32 descriptors open, or as many as its second argument says. The model keeps
 // one, as the trace tests tell the program to, so that the tree of folders below the root already
@@ -400,12 +403,16 @@ impl Watcher {
     // through the folder above (chmod 644), or it may not read the folder at p (chmod 311 or 000).
     // A folder it does not follow and may not read is skipped, as one that is gone: the event of
     // the chmod that gives the right back follows it, and a folder that is never readable is not
-    // looked at again at each recheck.
+    // looked at again at each recheck. So is one whose device, inode and birth time, which lstat
+    // gives without reading it, are not those of the folder it follows there.
     fn refuses(self, up: Place, p: Place) -> Bool {
         (NOTES_BARRED && !self.passable[up])
         || (
-            KEEPS_UNREADABLE && self.passable[up] && self.current(p) != None && !self.readable[p]
-            && self.watched[p] != None
+            KEEPS_UNREADABLE && self.passable[up] && !self.readable[p]
+            && match (self.watched[p], self.current(p)) {
+                (Some(k), Some(n)) => same_key(k, n),
+                _ => false,
+            }
         )
     }
 
