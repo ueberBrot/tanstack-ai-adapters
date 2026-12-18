@@ -5,15 +5,19 @@
 % the generator, so its `finally` and `catch` blocks never run. After an `await` they always
 % ran, so a test moved from `async` to `Effect.gen` silently stops cleaning up. A generator is
 % handed to Effect when it is an argument of a call whose callee starts at a name imported from
-% `effect` or `@effect/vitest`: `Effect.gen`, `Effect.fn("name")`, `Effect.fnUntraced` and the
-% `it.*` runners. A function inside the generator, such as the `async` callback of
+% `effect`, any module under it, or `@effect/vitest`: `Effect.gen`, `Effect.fn("name")`,
+% `Effect.fnUntraced` and the `it.*` runners. A generator passed by its name (`Effect.gen(body)`)
+% counts as the function that name is bound to. A function inside the generator, such as the `async` callback of
 % `Effect.promise`, keeps its own `try`.
 % semguard-ignore: never
 generator(F) :- ts:expr(_, F, yield, _, _, _).
 root(E, E) :- ts:expr(E, _, name, _, _, _).
 root(E, R) :- ts:operand(E, 0, O), root(O, R).
-effectful(R) :- ts:names(R, B), matchesRegex(B, "^(effect(/[A-Za-z]+)?(#[A-Za-z]+)?|@effect/vitest#[A-Za-z]+)$").
-handed(F) :- generator(F), ts:argument(C, _, F), root(C, R), effectful(R).
+effectful(R) :- ts:names(R, B), matchesRegex(B, "^(effect(/[A-Za-z]+)*(#[A-Za-z]+)?|@effect/vitest#[A-Za-z]+)$").
+passed(F, C) :- ts:argument(C, _, F).
+passed(F, C) :- ts:argument(C, _, A), ts:names(A, B), ts:binding_init(B, F).
+passed(F, C) :- ts:argument(C, _, A), ts:names(A, F), ts:function(F, _, _, _, _).
+handed(F) :- generator(F), passed(F, C), root(C, R), effectful(R).
 holder(S, F) :- ts:statement(S, _, try, _, _), ts:function(F, _, _, _, _), startsWith(S, F).
 inner(S, F) :- holder(S, F), holder(S, G), G != F, startsWith(G, F).
 ts:statement(S, _, try, File, Line), holder(S, F), !inner(S, F), handed(F)
