@@ -541,7 +541,7 @@ describe.skipIf(!isLinux).each(runtimes)(
     it("reports each of many files made in a folder it cannot reach only once", async () => {
       const files = Array.from({ length: 300 }, (_, at) => `a/f${at}`);
 
-      const seen = await runTest(
+      const events = await runTest(
         Effect.gen(function* manyNotedOnce() {
           const fs = yield* FileSystem.FileSystem;
           const folder = yield* fs.makeTempDirectoryScoped();
@@ -552,32 +552,36 @@ describe.skipIf(!isLinux).each(runtimes)(
 
           yield* fs.makeDirectory(`${folder}/a`);
 
-          const { pid, until } = yield* watchWith([command], folder, 1);
+          const watching = yield* watchWith([command], folder, 1);
 
-          yield* until(ready);
+          yield* watching.until(ready);
 
           yield* run('mkdir "$1/b"', folder);
 
-          yield* until("b");
+          yield* watching.until("b");
 
-          process.kill(pid, "SIGSTOP");
+          process.kill(watching.pid, "SIGSTOP");
 
           yield* run(
             `cd "$1" && touch ${files.join(" ")} && mkdir a/late && chmod 311 .`,
             folder
           );
 
-          process.kill(pid, "SIGCONT");
+          process.kill(watching.pid, "SIGCONT");
 
-          const before = yield* until(...files, "a/late");
+          yield* watching.until(...files, "a/late");
 
           yield* run('cd "$1" && chmod 755 . && touch a/late/file', folder);
 
-          return [...before, ...(yield* until("a/late/file"))];
+          yield* watching.until("a/late/file");
+
+          return watching.events;
         })
       );
 
-      expect(seen.filter((path) => files.includes(path))).toHaveLength(
+      const renamed = new Set(files.map((file) => `rename ${file}`));
+
+      expect(events.filter((event) => renamed.has(event))).toHaveLength(
         files.length
       );
     });
