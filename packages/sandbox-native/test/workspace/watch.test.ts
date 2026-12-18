@@ -1,7 +1,9 @@
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxProvider } from "@tanstack/ai-sandbox";
+import type * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -9,6 +11,7 @@ import * as Queue from "effect/Queue";
 import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
@@ -16,8 +19,10 @@ import { runSpockTrace } from "vitest-spock/node";
 import { Platform } from "../../src/platform/platform.ts";
 import { RulesRefused } from "../../src/platform/rules.ts";
 import { makeProvider } from "../../src/sandbox/provider.ts";
+import { makeWorkspacePaths } from "../../src/workspace/paths.ts";
+import { makeFolderWatch } from "../../src/workspace/watch.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
-import { inSequence } from "../sandbox.test-utils.ts";
+import { hostWithPlatform, inSequence } from "../sandbox.test-utils.ts";
 
 const repository = new URL("../../../..", import.meta.url).pathname;
 
@@ -35,7 +40,10 @@ type Step =
   | readonly ["watch", Call];
 
 interface Watcher {
-  readonly events: Queue.Queue<FileSystem.WatchEvent, RulesRefused>;
+  readonly events: Queue.Queue<
+    FileSystem.WatchEvent,
+    Cause.Done | RulesRefused
+  >;
   readonly onReady: () => void;
 }
 
@@ -73,7 +81,10 @@ const watchUnderControl = Effect.fnUntraced(function* watchUntilEnd(
   watchers: Watchers,
   onReady: () => void
 ) {
-  const events = yield* Queue.unbounded<FileSystem.WatchEvent, RulesRefused>();
+  const events = yield* Queue.unbounded<
+    FileSystem.WatchEvent,
+    Cause.Done | RulesRefused
+  >();
 
   yield* watchers.live;
 
@@ -328,3 +339,94 @@ describe.skipIf(!isSupported)(
     });
   }
 );
+
+const watchingRoot = "/sandbox/workspace";
+
+const folderWatchOf = Effect.fnUntraced(
+  function* folderWatch(watchers: Watchers) {
+    const watch = yield* makeFolderWatch(
+      yield* Effect.scope,
+      yield* makeWorkspacePaths("/workspace", watchingRoot, "/sandbox/home", [])
+    );
+
+    return watch(watchingRoot, () => {}).pipe(
+      Effect.provideServiceEffect(
+        Platform,
+        Platform.useSync((platform) =>
+          Platform.of({
+            ...platform,
+            watch: (_root, onReady) =>
+              Stream.unwrap(watchUnderControl(watchers, onReady)),
+          })
+        )
+      )
+    );
+  },
+  Effect.provide(Logger.layer([]))
+);
+
+const firstWatcher = (watchers: Watchers) =>
+  Effect.suspend(() => Effect.fromNullishOr(watchers.started[0])).pipe(
+    Effect.retry({ schedule: Schedule.spaced("1 millis") })
+  );
+
+const inHost = async <A, E>(
+  program: Effect.Effect<
+    A,
+    E,
+    Layer.Success<typeof hostWithPlatform> | Scope.Scope
+  >
+) =>
+  await Effect.runPromise(
+    program.pipe(Effect.scoped, Effect.provide(hostWithPlatform))
+  );
+
+describe.skipIf(!isSupported)("the watcher of an fs.watch call", () => {
+  it("is not shared any more once it ended, also when it ends in the moment it is ready", async () => {
+    const watchers = new Watchers();
+
+    const isResolved = await inHost(
+      Effect.gen(function* watchAtDeath() {
+        const watch = yield* folderWatchOf(watchers);
+
+        const first = yield* Effect.forkChild(watch);
+        const { events, onReady } = yield* firstWatcher(watchers);
+
+        onReady();
+
+        yield* Queue.fail(events, new RulesRefused({ message: "it ended" }));
+
+        const late = yield* Effect.forkChild(watch, { startImmediately: true });
+
+        yield* Fiber.join(first);
+
+        yield* Effect.repeat(Effect.yieldNow, { times: 100 });
+
+        return late.pollUnsafe() !== undefined;
+      })
+    );
+
+    expect({ isResolved, started: watchers.started.length }).toStrictEqual({
+      isResolved: false,
+      started: 2,
+    });
+  });
+
+  it("rejects the call when its watcher ends before it is ready", async () => {
+    const exit = await inHost(
+      Effect.gen(function* endBeforeReady() {
+        const watchers = new Watchers();
+        const watch = yield* folderWatchOf(watchers);
+
+        const call = yield* Effect.forkChild(watch);
+        const { events } = yield* firstWatcher(watchers);
+
+        yield* Queue.end(events);
+
+        return yield* Fiber.await(call);
+      })
+    );
+
+    expect(exit._tag).toBe("Failure");
+  });
+});
