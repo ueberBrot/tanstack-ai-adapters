@@ -59,8 +59,9 @@ export const pinnedBaseFolder = (config: SandboxConfig) => {
       return yield* new BaseFolderMoved({ provider: platform.name, base });
     }
 
-    const pinned = yield* Ref.updateAndGet(first, (seen) =>
-      Option.orElseSome(seen, () => real)
+    const pinned = yield* Ref.updateAndGet(
+      first,
+      Option.orElseSome(() => real)
     );
 
     if (!Option.contains(pinned, real)) {
