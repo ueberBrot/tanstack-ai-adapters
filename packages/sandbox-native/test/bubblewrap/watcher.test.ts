@@ -1726,13 +1726,17 @@ describe.skipIf(!isLinux).each(runtimes)(
             yield* until(ready);
 
             for (const at of folders) {
-              yield* fs.makeDirectory(`${folder}/${at}`, { mode: 0 });
+              yield* fs.makeDirectory(`${folder}/../${at}/y`, {
+                recursive: true,
+              });
+
+              yield* fs.chmod(`${folder}/../${at}`, 0o300);
+
+              yield* fs.rename(`${folder}/../${at}`, `${folder}/${at}`);
 
               yield* until(at);
 
               yield* fs.chmod(`${folder}/${at}`, 0o700);
-
-              yield* fs.makeDirectory(`${folder}/${at}/y`);
 
               yield* until(`${at}/y`);
 
