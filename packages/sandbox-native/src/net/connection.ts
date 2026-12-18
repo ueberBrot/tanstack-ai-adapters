@@ -411,6 +411,10 @@ const handle = Effect.fnUntraced(function* handle(
     Effect.asVoid
   );
 
+  const pullCounted = Effect.tap(upstream.pull, () =>
+    Ref.update(arrived, (pulls) => pulls + 1)
+  );
+
   yield* sendRequest(pull, upstream.socket, request, rest, untilIdle).pipe(
     Effect.scoped,
     Effect.catchTag("Refusal", (refusal) =>
@@ -421,14 +425,7 @@ const handle = Effect.fnUntraced(function* handle(
     Effect.raceFirst(
       client.writer.pipe(
         Effect.flatMap((writer) =>
-          relayResponse(
-            Effect.tap(upstream.pull, () =>
-              Ref.update(arrived, (pulls) => pulls + 1)
-            ),
-            writer,
-            maxHeadBytes,
-            answered
-          )
+          relayResponse(pullCounted, writer, maxHeadBytes, answered)
         )
       )
     )

@@ -89,20 +89,25 @@ const bareSandbox = async () => {
 
 const powerManagementOfHost = ChildProcessSpawner.ChildProcessSpawner.pipe(
   Effect.flatMap((spawner) =>
-    spawner
-      .exitCode(ChildProcess.make("/usr/bin/xcode-select", ["-p"]))
-      .pipe(
-        Effect.flatMap((code) =>
-          code === 0
-            ? spawner.string(
-                ChildProcess.make("/usr/bin/python3", ["-c", powerManagement])
-              )
-            : Effect.succeed("no python3")
-        )
-      )
+    spawner.string(
+      ChildProcess.make("/usr/bin/python3", ["-c", powerManagement])
+    )
   ),
   Effect.provide(hostWithCommands)
 );
+
+const python3HasXcodeTools =
+  isSupported &&
+  !isLinux &&
+  (await Effect.runPromise(
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.flatMap((spawner) =>
+        spawner.exitCode(ChildProcess.make("/usr/bin/xcode-select", ["-p"]))
+      ),
+      Effect.map((code) => code === 0),
+      Effect.provide(hostWithCommands)
+    )
+  ));
 
 const loginKeychain = (home: string) => {
   const keychain = quote(`${home}/Library/Keychains/login.keychain-db`);
@@ -122,6 +127,24 @@ const hostHome = await Effect.runPromise(
 );
 
 const hostSsh = `${hostHome}/.ssh`;
+
+const isLiveRun =
+  Effect.runSync(Config.String("LIVE").pipe(Config.withDefault(""))) === "1";
+
+const reachesExampleCom =
+  isSupported &&
+  isLiveRun &&
+  (await onHost(
+    NodeSocket.makeNet({
+      host: "example.com",
+      openTimeout: "3 seconds",
+      port: 443,
+    }).pipe(
+      Effect.scoped,
+      Effect.as(true),
+      Effect.orElseSucceed(() => false)
+    )
+  ));
 
 const hostFolders = onHost(
   Effect.gen(function* folders() {
@@ -294,49 +317,32 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     expect(result.stdout).toBe("200\n200\n200 upstream-body\n");
   });
 
-  it("reaches a real allowed host over HTTPS in a live run (LIVE=1)", async (context) => {
-    const live = Effect.runSync(
-      Config.String("LIVE").pipe(Config.withDefault(""))
-    );
+  it.skipIf(!reachesExampleCom)(
+    "reaches a real allowed host over HTTPS in a live run (LIVE=1)",
+    async () => {
+      const box = await nativeSandbox({
+        network: { allow: ["example.com"] },
+      }).create({});
 
-    context.skip(live !== "1", "a live test; set LIVE=1 to run it");
+      try {
+        const result = await box.process.exec(
+          [
+            curlStatus("https://example.com/"),
+            nodeFetch("https://example.com/"),
+          ].join("; echo; ")
+        );
 
-    const online = await onHost(
-      NodeSocket.makeNet({
-        host: "example.com",
-        openTimeout: "3 seconds",
-        port: 443,
-      }).pipe(
-        Effect.scoped,
-        Effect.as(true),
-        Effect.orElseSucceed(() => false)
-      )
-    );
-
-    context.skip(!online, "this machine cannot reach example.com:443");
-
-    const box = await nativeSandbox({
-      network: { allow: ["example.com"] },
-    }).create({});
-
-    try {
-      const result = await box.process.exec(
-        [
-          curlStatus("https://example.com/"),
-          nodeFetch("https://example.com/"),
-        ].join("; echo; ")
-      );
-
-      expect(
-        result.stdout
-          .split("\n")
-          .slice(0, 2)
-          .map((line) => line.slice(0, 3))
-      ).toStrictEqual(["200", "200"]);
-    } finally {
-      await box.destroy();
+        expect(
+          result.stdout
+            .split("\n")
+            .slice(0, 2)
+            .map((line) => line.slice(0, 3))
+        ).toStrictEqual(["200", "200"]);
+      } finally {
+        await box.destroy();
+      }
     }
-  });
+  );
 
   it("cannot reach an upstream, a private address or the cloud metadata address past the proxy, nor the last two through it", async () => {
     const seenBefore = upstream.seen();
@@ -705,26 +711,24 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
         onHostItself = await Effect.runPromise(powerManagementOfHost);
       }, 60_000);
 
-      it("cannot open the power management of the Mac, so it cannot put the Mac to sleep", async (context) => {
-        context.skip(
-          onHostItself === "no python3",
-          "python3 needs the Xcode tools"
-        );
+      it.skipIf(!python3HasXcodeTools)(
+        "cannot open the power management of the Mac, so it cannot put the Mac to sleep",
+        async () => {
+          expect(onHostItself).toBe("opened found\n");
 
-        expect(onHostItself).toBe("opened found\n");
+          const box = await provider.create({});
 
-        const box = await provider.create({});
+          try {
+            const { stdout } = await box.process.exec(
+              `/usr/bin/python3 -c ${quote(powerManagement)}`
+            );
 
-        try {
-          const { stdout } = await box.process.exec(
-            `/usr/bin/python3 -c ${quote(powerManagement)}`
-          );
-
-          expect(stdout).toBe("refused unknown\n");
-        } finally {
-          await box.destroy();
+            expect(stdout).toBe("refused unknown\n");
+          } finally {
+            await box.destroy();
+          }
         }
-      });
+      );
     }
   );
 

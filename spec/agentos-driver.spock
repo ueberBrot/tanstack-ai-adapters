@@ -296,7 +296,6 @@ impl State {
         }
     }
 
-    // A second dispose() changes nothing.
     fn second_dispose_changes_nothing(self, next: State) -> Bool {
         (self.disposes == 1 && next.disposes == 2)
         ==> next == State {
