@@ -52,12 +52,13 @@ my ($victim, $count) = @ARGV;
 my @names = map { "v_$_" } 0..29;
 sub fill { my $dir = shift; mkdir $dir; for my $name (@names) { open(my $f, ">", "$dir/$name") } }
 for my $i (0..$count - 1) { fill("d$i"); symlink($victim, "L$i"); }
+my $told;
 while (1) {
   for my $i (0..$count - 1) {
     fill("d$i") if !-e "d$i" && !-l "d$i";
     symlink($victim, "L$i") if !-e "L$i" && !-l "L$i";
     fill("L$i") if -d "L$i" && !-l "L$i";
-    if (syscall(488, -2, "d$i", -2, "L$i", 2) == 0) { open(my $f, ">", "swapped") }
+    if (syscall(488, -2, "d$i", -2, "L$i", 2) == 0 && !$told++) { open(my $f, ">", "swapped") }
   }
 }' '${victim}' ${linksPerTrial}`;
 
@@ -283,14 +284,16 @@ describe.skipIf(!isSupported)(
 
           const box = await provider.create({});
 
+          await box.process.exec("mkfifo swapped");
+
+          const swapped = box.process.exec("cat swapped");
+
           const pids = await leaveTheGroup(
             box,
             swapWithLinksAfterDestroy(`${victim}/${trial}`)
           );
 
-          await expect
-            .poll(async () => await box.fs.exists("swapped"))
-            .toBe(true);
+          await expect(swapped).resolves.toMatchObject({ exitCode: 0 });
 
           const [destroyed] = await Promise.allSettled([box.destroy()]);
 
