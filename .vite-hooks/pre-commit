@@ -1,2 +1,2 @@
 vp staged
-semguard check
+semguard check --no-server </dev/null >&2

@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec \"${SEMGUARD_BIN:-$(git rev-parse --show-toplevel)/node_modules/.bin/semguard}\" hook codex",
+            "command": "b=\"${SEMGUARD_BIN:-$(git rev-parse --show-toplevel)/node_modules/.bin/semguard}\"; [ -x \"$b\" ] || { echo \"semguard is not installed: run vp install\" >&2; exit 0; }; exec \"$b\" hook codex",
             "timeout": 5
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "exec \"${SEMGUARD_BIN:-$(git rev-parse --show-toplevel)/node_modules/.bin/semguard}\" hook codex",
+            "command": "b=\"${SEMGUARD_BIN:-$(git rev-parse --show-toplevel)/node_modules/.bin/semguard}\"; [ -x \"$b\" ] || { echo \"semguard is not installed: run vp install\" >&2; exit 0; }; exec \"$b\" hook codex",
             "timeout": 5
           }
         ]
