@@ -25,10 +25,12 @@ packs = [
   "structure",
 ]
 # The lint allows no comment but TSDoc on the public API and `// SAFETY:`, and no `as`.
-# Effect's AGENTS.md handles errors with `catchTag`, `catchTags` and `catchReason`.
+# Effect's AGENTS.md handles errors with `catchTag`, `catchTags` and `catchReason`, and branches on a
+# tagged value with `Match` or `Predicate.isTagged`.
 # No library ends its process, and a test skips only through `skipIf` on what the machine has.
 deny = [
   "anti-slop/no-manual-effect-error-tag",
+  "anti-slop/no-manual-tag-comparison",
   "typescript/comment-ai-vocabulary",
   "typescript/comment-banner",
   "typescript/comment-change-narration",
