@@ -12,7 +12,8 @@
 type Call;
 
 const DEATHS: Nat;
-// A dead watcher is not shared any more. False in a bug model.
+// A dead watcher is not shared any more, from the step in which it dies on: no call can come between
+// its death and the moment it is forgotten. False in a bug model.
 const FORGETS_THE_DEAD: Bool;
 // The death of a watcher gives a warning. False in a bug model.
 const WARNS: Bool;
@@ -79,7 +80,8 @@ impl Shared {
         }
     }
 
-    // The watcher ends before it is ready, and the calls that wait for it reject.
+    // The watcher ends before it is ready, with or without an error, and the calls that wait for it
+    // reject.
     action fail(self) -> Shared {
         require self.watcher == Starting;
         Self {
