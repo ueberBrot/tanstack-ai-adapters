@@ -1,0 +1,12 @@
+% Only the readers in .semguard/lib/allowlists.dl read the host's environment, through `effect/Config` or `UserDirectories`.
+%
+% The host's environment holds the user's tokens. `hostPath`, `systemTemp` and `hostVariables`
+% read variables through `effect/Config`. The others take a folder from the `UserDirectories`
+% service of `effect/persistence/UserDirectories`, which reads `HOME` and the `XDG_*_HOME`
+% variables. Read a new variable in one of them, so a reader finds every variable the sandbox
+% can see here. Providing the `UserDirectories` layer reads nothing. The lint bans `process.env`.
+source("^effect/Config").
+source("^effect/persistence/UserDirectories#(UserDirectories|make)$").
+may_read(Symbol) :- reader(Reader), within(Symbol, Reader).
+ref(From, To, Kind, File, Line), within(From, "packages/sandbox-native/src"),
+source(Pattern), matchesRegex(To, Pattern), Kind != "use", Kind != "type", !may_read(From)

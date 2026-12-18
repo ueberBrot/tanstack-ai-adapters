@@ -175,6 +175,7 @@ export default defineConfig({
           "vp test",
           "vp run -r build",
           "fallow",
+          "semguard check",
         ],
       },
       "version-packages": {

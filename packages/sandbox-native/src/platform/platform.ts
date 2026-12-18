@@ -16,7 +16,7 @@ import type { NativeSandboxUnavailableError } from "./UnavailableError.ts";
 
 export interface Launch {
   readonly argv: readonly [program: string, ...args: string[]];
-  readonly options: ChildProcess.CommandOptions;
+  readonly options: ChildProcess.CommandOptions & Pick<Surroundings, "env">;
 }
 
 export interface Surroundings {

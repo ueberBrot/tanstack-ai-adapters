@@ -1,0 +1,71 @@
+% The functions, files and folders the rules allow by name. `allowlist-entries-exist` checks that each one is still there.
+
+% environment-through-config: the functions that read the host's environment.
+reader("packages/sandbox-native/src/bubblewrap/platform.ts#hostPath").
+reader("packages/sandbox-native/src/workspace/baseFolder.ts#systemTemp").
+reader("packages/sandbox-native/src/sandbox/sandbox.ts#hostVariables").
+reader("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
+reader("packages/sandbox-native/src/platform/options.ts#expandPaths").
+reader("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
+
+% host-file-changes: the functions that change the host's files.
+changer("packages/sandbox-native/src/bubblewrap/covers.ts#removeRemade").
+changer("packages/sandbox-native/src/bubblewrap/placeholders.ts#hold").
+changer("packages/sandbox-native/src/bubblewrap/platform.ts#layer").
+changer("packages/sandbox-native/src/bubblewrap/platform.ts#makeAllowedFolders").
+changer("packages/sandbox-native/src/bubblewrap/record.ts#removeRecord").
+changer("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
+changer("packages/sandbox-native/src/bubblewrap/record.ts#writeRecord").
+changer("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
+changer("packages/sandbox-native/src/workspace/baseFolder.ts#pinnedBaseFolder").
+changer("packages/sandbox-native/src/workspace/folders.ts#makeRoot").
+
+% host-file-changes: the type aliases that may name `FileSystem` because they list services an
+% effect requires, never a value a function gets.
+requirement("packages/sandbox-native/src/workspace/files.ts#FileServices").
+
+% process-start-chokepoint: the functions that start a process.
+starter("packages/sandbox-native/src/sandbox/command.ts#startCommand").
+starter("packages/sandbox-native/src/platform/fileCommand.ts#startFileCommand").
+starter("packages/sandbox-native/src/seatbelt/record.ts#xattr").
+starter("packages/sandbox-native/src/bubblewrap/watch.ts#startWatcher").
+starter("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
+
+% no-effect-run: the functions that run an effect.
+runner("packages/sandbox-native/src/sandbox/runtime.ts#runWith").
+runner("packages/sandbox-native/src/sandbox/handle.ts#makeHandle").
+
+% no-module-loading: the functions that load a module Effect has no service for.
+loader("packages/sandbox-native/src/bubblewrap/platform.ts#isSingleExecutable").
+
+% connect-chokepoint: the functions that open a socket.
+opens("packages/sandbox-native/src/net/connection.ts#connectTo").
+opens("packages/sandbox-native/src/net/sharedProxy.ts#connectOnce").
+opens("packages/sandbox-native/src/net/ownAddress.ts#isOwnAddress").
+
+% policy-before-connect: each function and the check it must refer to.
+needs("packages/sandbox-native/src/net/connection.ts#connect", "packages/sandbox-native/src/net/connection.ts#resolve").
+needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/policy.ts#allowsHost").
+needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/ownAddress.ts#withoutOwnAddresses").
+needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/connection.ts#lookup").
+needs("packages/sandbox-native/src/net/connection.ts#lookup", "packages/sandbox-native/src/net/policy.ts#allowsAddress").
+
+% profile-in-one-place: the files that write profile text, and what each may write ("" for all).
+writes("packages/sandbox-native/src/seatbelt/profile.ts", "sbpl", "").
+writes("packages/sandbox-native/src/bubblewrap/launch.ts", "bwrap", "").
+writes("packages/sandbox-native/src/bubblewrap/platform.ts", "bwrap", "--ro-bind").
+
+% layers: each folder or file of src, and its layer.
+layer("packages/sandbox-native/src/net", 0).
+layer("packages/sandbox-native/src/platform", 1).
+layer("packages/sandbox-native/src/workspace", 2).
+layer("packages/sandbox-native/src/sandbox", 3).
+layer("packages/sandbox-native/src/seatbelt", 4).
+layer("packages/sandbox-native/src/bubblewrap", 4).
+layer("packages/sandbox-native/src/Seatbelt.ts", 5).
+layer("packages/sandbox-native/src/Bubblewrap.ts", 5).
+
+% public-api: the files other packages may import.
+entry("packages/sandbox-native/src/Bubblewrap.ts").
+entry("packages/sandbox-native/src/Seatbelt.ts").
+entry("packages/sandbox-native/package.json").

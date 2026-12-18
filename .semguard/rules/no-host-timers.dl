@@ -1,0 +1,13 @@
+% No host timers in sandbox-native's src: use `Effect.sleep`, `Effect.timeout` or `Schedule`.
+%
+% `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`, `process.nextTick` and
+% `AbortSignal.timeout` run outside every fiber. `destroy()` cannot interrupt them, a scope's
+% finalizers do not wait for them, and an error one throws stops the user's whole process.
+% no-namespace-aliases keeps `process` and `AbortSignal` from hiding behind another name.
+global(Expr, Name) :- ts:expr(Expr, _, name, Name, _, _), ts:names(Expr, Name).
+global(Expr, Name) :- ts:expr(Expr, _, member, Name, _, _), ts:operand(Expr, 0, This), ts:names(This, "globalThis").
+timer(File, Line) :- ts:identifier(Timer, Role, File, Line), Role != "binding", Role != "name",
+  matchesRegex(Timer, "^(setTimeout|setInterval|setImmediate|queueMicrotask)$").
+timer(File, Line) :- ts:expr(Tick, _, member, "nextTick", File, Line), ts:operand(Tick, 0, Process), global(Process, "process").
+timer(File, Line) :- ts:expr(Timeout, _, member, "timeout", File, Line), ts:operand(Timeout, 0, Signal), global(Signal, "AbortSignal").
+timer(File, Line), startsWith(File, "packages/sandbox-native/src/")

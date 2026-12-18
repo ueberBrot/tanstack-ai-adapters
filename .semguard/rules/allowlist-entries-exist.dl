@@ -1,0 +1,19 @@
+% Every function, file and folder that .semguard/lib/allowlists.dl names still exists.
+%
+% A rule allows its list by name. When a listed function is renamed or removed, its entry allows
+% nothing, and a new function of the old name would pass unread. Fix the entry in the same change.
+% `semguard check --format full` names the entry and its list.
+named(Symbol, reader) :- reader(Symbol).
+named(Symbol, changer) :- changer(Symbol).
+named(Symbol, requirement) :- requirement(Symbol).
+named(Symbol, starter) :- starter(Symbol).
+named(Symbol, runner) :- runner(Symbol).
+named(Symbol, opens) :- opens(Symbol).
+named(Symbol, loader) :- loader(Symbol).
+named(Symbol, needs) :- needs(Symbol, _).
+named(Symbol, needs) :- needs(_, Symbol).
+named(Symbol, writes) :- writes(Symbol, _, _).
+named(Symbol, layer) :- layer(Symbol, _).
+named(Symbol, entry) :- entry(Symbol), endsWith(Symbol, ".ts").
+exists(Symbol) :- symbol(Symbol, _, _).
+named(Symbol, List), !exists(Symbol)

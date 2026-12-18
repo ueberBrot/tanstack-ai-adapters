@@ -18,6 +18,7 @@
     "eslint-plugin-tsdoc": "^0.5.4",
     "fallow": "^3.58.0",
     "publint": "^0.3.25",
+    "semguard": "^0.11.0",
     "spock-cli": "0.18.0",
     "ultracite": "^8.3.2",
     "vite-plus": "catalog:"
