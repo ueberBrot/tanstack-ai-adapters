@@ -7,8 +7,22 @@ import * as Schema from "effect/Schema";
 
 import { isBelow, isIn } from "../../src/bubblewrap/walk.ts";
 
+export const forgedRow =
+  "\n0000000000000000: 00000002 00000000 00010000 0001 01 1 ";
+
 const Name = Schema.Array(
-  Schema.Literals(["a", "B", ".", "é", " ", "\t", "\n", "\\n", "0001: 1 2"])
+  Schema.Literals([
+    "a",
+    "B",
+    ".",
+    "é",
+    " ",
+    "\t",
+    "\n",
+    "\\n",
+    "0001: 1 2",
+    forgedRow,
+  ])
 ).check(Schema.isMaxLength(4));
 
 const Digit = Schema.Int.check(Schema.isBetween({ maximum: 7, minimum: 0 }));
@@ -39,6 +53,8 @@ export const HostTree = Schema.Struct({
     })
   ).check(Schema.isMaxLength(2)),
 });
+
+const longestSocketPath = 108;
 
 const me = { gid: process.getgid?.() ?? 0, uid: process.getuid?.() ?? 0 };
 
@@ -121,7 +137,12 @@ const refused = (method: string, _tag: "NotFound" | "PermissionDenied") =>
 
 export const hostWith = (trees: readonly (typeof HostTree.Type)[]) => {
   const all = trees.map(placed);
-  const sockets = all.flatMap((tree) => tree.sockets);
+
+  const sockets = all
+    .flatMap((tree) => tree.sockets)
+    .filter(
+      ({ at }) => new TextEncoder().encode(at).length <= longestSocketPath
+    );
 
   const folders = new Map<string, Rights>([
     ["/", open],

@@ -435,6 +435,30 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     }
   );
 
+  it("hides a socket from a command of root that an ACL entry lets root use, in a folder of a user with mode 700", async () => {
+    const root = await visibleFolder();
+
+    const socket = `${root}/folder/socket`;
+
+    await sh('cd "$1"; chmod 755 .; mkdir -m 700 folder', [root]);
+
+    const answers = await listenOn([socket]);
+
+    await sh(
+      'chmod 700 "$1/folder/socket" && setfacl -m u:root:rwx "$1/folder" "$1/folder/socket"',
+      [root]
+    );
+
+    const { output } = await inHost({
+      as: "sudo -n",
+      command: `${connectTo([socket])} | grep host; echo ran`,
+    });
+
+    await expect(answers()).resolves.toBe("host");
+
+    expect(output).toContain(String.raw`"stdout":"ran\n"`);
+  });
+
   it("runs a command of root with a runtime in the home folder of a user who has a socket in a closed folder there", async () => {
     const home = await visibleFolder();
 
@@ -531,6 +555,8 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
   it("connects to no socket of a host program, whatever its name holds, nor to one in a closed folder that the command opens", async () => {
     const dir = await visibleFolder();
 
+    const row = "row\n0000000000000000: 00000002 00000000 00010000 0001 01 1 ";
+
     const sockets = [
       "two  spaces/s",
       " first",
@@ -538,10 +564,11 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
       "tab\t",
       "line\nbreak",
       "end of line\n",
+      `${row}/s`,
       "closed/s",
     ].map((name) => `${dir}/${name}`);
 
-    await sh('cd "$1"; mkdir "two  spaces" closed', [dir]);
+    await sh('cd "$1"; mkdir "two  spaces" "$2" closed', [dir, row]);
 
     const answers = await listenOn(sockets.map(quote));
 

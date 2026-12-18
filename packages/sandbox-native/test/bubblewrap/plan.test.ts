@@ -14,7 +14,12 @@ import type { PlanInput } from "../../src/bubblewrap/plan.ts";
 import { isIn } from "../../src/bubblewrap/walk.ts";
 import { RulesRefused } from "../../src/platform/rules.ts";
 import { onHost } from "../sandbox.test-utils.ts";
-import { HostTree, hostWith, withoutSockets } from "./sockets.test-utils.ts";
+import {
+  forgedRow,
+  HostTree,
+  hostWith,
+  withoutSockets,
+} from "./sockets.test-utils.ts";
 
 const files = [
   ".env",
@@ -119,6 +124,12 @@ const hiddenBy = (
     ),
     Effect.provide([layer, NodePath.layer])
   );
+
+const namesSocket = (message: string, at: string) =>
+  at
+    .split(forgedRow)
+    .map((_, cut, parts) => parts.slice(0, cut + 1).join(forgedRow))
+    .some((named) => message.includes(JSON.stringify(named)));
 
 describe("the places of a command", () => {
   it.each<{
@@ -490,8 +501,7 @@ describe("the places of a command", () => {
           onFailure: ({ message }) =>
             suspects.some(
               ({ at, places }) =>
-                message.includes(JSON.stringify(at)) &&
-                places.every(holdsFolderOfUser)
+                namesSocket(message, at) && places.every(holdsFolderOfUser)
             ),
           onSuccess: (hidden) =>
             sockets.every(
