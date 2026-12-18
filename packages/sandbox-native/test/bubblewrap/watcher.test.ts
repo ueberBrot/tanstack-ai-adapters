@@ -139,26 +139,54 @@ const inotifyLimits = (limit: string, value: number, command: string) =>
     command,
   ] as const;
 
-const canLimitInotify =
+const succeeds = async (
+  ...[program, ...args]: readonly [string, ...string[]]
+) =>
   isLinux &&
   (await Effect.runPromise(
     ChildProcessSpawner.ChildProcessSpawner.pipe(
       Effect.flatMap((spawner) =>
-        spawner.exitCode(
-          ChildProcess.make("sudo", [
-            "-n",
-            "unshare",
-            "--user",
-            "--map-root-user",
-            "true",
-          ])
-        )
+        spawner.exitCode(ChildProcess.make(program, args))
       ),
       Effect.map((code) => code === 0),
       Effect.orElseSucceed(() => false),
       Effect.provide(hostWithCommands)
     )
   ));
+
+const canLimitInotify = await succeeds(
+  "sudo",
+  "-n",
+  "unshare",
+  "--user",
+  "--map-root-user",
+  "true"
+);
+
+const canMountExt4 = await succeeds("sudo", "-n", "mkfs.ext4", "-V");
+
+const withoutBirthTimes = Effect.gen(function* mountExt4() {
+  const fs = yield* FileSystem.FileSystem;
+  const folder = yield* fs.makeTempDirectoryScoped();
+
+  yield* Effect.acquireRelease(
+    run(
+      [
+        'cd "$1" && truncate -s 4M image &&',
+        "sudo -n mkfs.ext4 -F -q -I 128 -N 128 image &&",
+        "mkdir mounted && sudo -n mount -o loop image mounted &&",
+        'sudo -n chown "$(id -u)" mounted && mkdir mounted/watched',
+      ].join(" "),
+      folder
+    ),
+    () => Effect.ignore(run('sudo -n umount "$1/mounted"', folder))
+  );
+
+  return `${folder}/mounted/watched`;
+});
+
+const fillInodes =
+  'mkdir "$1/../fill" && i=0 && while touch "$1/../fill/$i" 2>/dev/null; do i=$((i + 1)); done';
 
 const runTest = async <A, E>(
   program: Effect.Effect<
@@ -175,7 +203,7 @@ const runTest = async <A, E>(
 
 describe.skipIf(!isLinux).each(runtimes)(
   "the watcher of a folder, run by $name",
-  ({ command }) => {
+  ({ command, name }) => {
     it.live.prop(
       "reports a new file in every folder, whatever happened to the folders before and after it started",
       [Trees],
@@ -362,6 +390,158 @@ describe.skipIf(!isLinux).each(runtimes)(
           .filter((part) => !["a", "a.old", "end", "usr"].includes(part))
       ).toStrictEqual([]);
     });
+
+    it.skipIf(name === "Bun")(
+      "reports an entry named like its folder that is gone again before the event comes, on Node.js",
+      async () => {
+        const seen = await runTest(
+          Effect.gen(function* shortLivedNamesake() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* fs.makeDirectory(`${folder}/out`);
+
+            const { pid, until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            process.kill(pid, "SIGSTOP");
+
+            yield* run('cd "$1" && touch out/out && rm out/out', folder);
+
+            process.kill(pid, "SIGCONT");
+
+            yield* run('touch "$1/end"', folder);
+
+            return yield* until("end");
+          })
+        );
+
+        expect(seen).toContain("out/out");
+      }
+    );
+
+    it("goes on when it cannot read its folder for a moment", async () => {
+      const seen = await runTest(
+        Effect.gen(function* closeRoot() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          const { pid, until } = yield* watchWith([command], folder);
+
+          yield* until(ready);
+
+          process.kill(pid, "SIGSTOP");
+
+          yield* run('chmod 311 "$1" && mkdir "$1/new"', folder);
+
+          process.kill(pid, "SIGCONT");
+
+          yield* until("new");
+
+          yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+          return yield* until("end");
+        })
+      );
+
+      expect(seen).toContain("end");
+    });
+
+    it.skipIf(!canMountExt4)(
+      "follows a folder made again with the same inode on a file system without birth times",
+      async () => {
+        const { inodes, seen } = await runTest(
+          Effect.gen(function* reuseInode() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* run('mkdir "$1/a"', folder);
+
+            const { pid, until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            const others = Array.from({ length: 40 }, (_, at) => `f${at}`);
+
+            yield* run(`cd "$1" && mkdir ${others.join(" ")}`, folder);
+
+            yield* until(...others);
+
+            yield* run(fillInodes, folder);
+
+            process.kill(pid, "SIGSTOP");
+
+            const reused = yield* run(
+              'cd "$1" && stat -c %i a && rm -rf a && mkdir a && stat -c %i a',
+              folder
+            );
+
+            process.kill(pid, "SIGCONT");
+
+            yield* run('rm "$1/../fill/0" && touch "$1/a/file"', folder);
+
+            return { inodes: new Set(reused), seen: yield* until("a/file") };
+          })
+        );
+
+        expect({ inodes: inodes.size, last: seen.at(-1) }).toStrictEqual({
+          inodes: 1,
+          last: "a/file",
+        });
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "goes on after a change of its folder's attributes on a file system without birth times, on Bun",
+      async () => {
+        const seen = await runTest(
+          Effect.gen(function* changeRoot() {
+            const folder = yield* withoutBirthTimes;
+
+            const { until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            yield* run('chmod 700 "$1" && touch "$1"', folder);
+
+            yield* run('touch "$1/end"', folder);
+
+            return yield* until("end");
+          })
+        );
+
+        expect(seen).toContain("end");
+      }
+    );
+
+    it.skipIf(!canMountExt4)(
+      "ends when its folder is made again with the same inode on a file system without birth times",
+      async () => {
+        const { error, inodes } = await runTest(
+          Effect.gen(function* reuseRootInode() {
+            const folder = yield* withoutBirthTimes;
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            yield* run(fillInodes, folder);
+
+            const reused = yield* run(
+              'stat -c %i "$1" && rm -rf "$1" && mkdir "$1" && stat -c %i "$1"',
+              folder
+            );
+
+            return { error: yield* watching.error, inodes: new Set(reused) };
+          })
+        );
+
+        expect({ error, inodes: inodes.size }).toStrictEqual({
+          error: "the folder is gone",
+          inodes: 1,
+        });
+      }
+    );
 
     it.skipIf(!canLimitInotify).each([
       { limit: "max_inotify_instances", text: "EMFILE", value: 0 },
