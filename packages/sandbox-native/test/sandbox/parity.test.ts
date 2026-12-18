@@ -110,11 +110,51 @@ const reachesRegistry = async () =>
     )
   );
 
+const isOnPathInSandbox = async (tool: string) => {
+  const box = await nativeSandbox({
+    network: { allow: [registry] },
+  }).create({});
+
+  try {
+    const found = await box.process.exec(`command -v ${tool}`);
+
+    return found.exitCode === 0;
+  } finally {
+    await box.destroy();
+  }
+};
+
+const registryReachable = isSupported && (await reachesRegistry());
+
+const pnpmOnPath = registryReachable && (await isOnPathInSandbox("pnpm"));
+
+const bunOnPath = registryReachable && (await isOnPathInSandbox("bun"));
+
 const probeManifest = JSON.stringify({
   dependencies: { "is-number": "7.0.0" },
   name: "probe",
   version: "1.0.0",
 });
+
+const installWith = async (tool: string) => {
+  const box = await nativeSandbox({
+    network: { allow: [registry] },
+  }).create({});
+
+  try {
+    const result = await box.process.exec(
+      [
+        `printf %s '${probeManifest}' > package.json`,
+        `${tool} install >&2`,
+        "node -p 'require(\"./node_modules/is-number/package.json\").version'",
+      ].join(" && ")
+    );
+
+    return result.stdout;
+  } finally {
+    await box.destroy();
+  }
+};
 
 describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   let base = "";
@@ -141,35 +181,17 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     );
   });
 
-  it.for(["pnpm", "bun"])(
-    "installs a dependency with %s install when the allow-list has the registry",
-    async (tool, context) => {
-      context.skip(
-        !(await reachesRegistry()),
-        `this machine cannot reach ${registry}:443`
-      );
+  it.skipIf(!registryReachable || !pnpmOnPath)(
+    "installs a dependency with pnpm install when the allow-list has the registry",
+    async () => {
+      await expect(installWith("pnpm")).resolves.toBe("7.0.0\n");
+    }
+  );
 
-      const box = await nativeSandbox({
-        network: { allow: [registry] },
-      }).create({});
-
-      try {
-        const found = await box.process.exec(`command -v ${tool}`);
-
-        context.skip(found.exitCode !== 0, `${tool} is not on PATH`);
-
-        const result = await box.process.exec(
-          [
-            `printf %s '${probeManifest}' > package.json`,
-            `${tool} install >&2`,
-            "node -p 'require(\"./node_modules/is-number/package.json\").version'",
-          ].join(" && ")
-        );
-
-        expect(result.stdout).toBe("7.0.0\n");
-      } finally {
-        await box.destroy();
-      }
+  it.skipIf(!registryReachable || !bunOnPath)(
+    "installs a dependency with bun install when the allow-list has the registry",
+    async () => {
+      await expect(installWith("bun")).resolves.toBe("7.0.0\n");
     }
   );
 

@@ -18,6 +18,15 @@ const isKeep = (name: string) => name.startsWith(holdOf.keep);
 
 const isHold = (name: string) => isKeep(name) || name.startsWith(holdOf.remove);
 
+const isStandInFolder = Effect.fnUntraced(function* isStandInFolder(
+  folder: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const { mode } = yield* fs.lstat(folder);
+
+  return isMarked(mode);
+});
+
 export interface Placeholder {
   readonly at: string;
   readonly keep: boolean;
@@ -54,16 +63,13 @@ export const hold = ({ at, keep }: Placeholder) =>
     Effect.fnUntraced(function* release(held: string) {
       const fs = yield* FileSystem.FileSystem;
 
-      const isStandIn = (folder: string) =>
-        fs.lstat(folder).pipe(Effect.map(({ mode }) => isMarked(mode)));
-
-      const hasModes = yield* isStandIn(held).pipe(
+      const hasModes = yield* isStandInFolder(held).pipe(
         Effect.orElseSucceed(() => true)
       );
 
       yield* Effect.ignore(fs.remove(`${held}/`));
 
-      const isOurs = yield* isStandIn(at).pipe(
+      const isOurs = yield* isStandInFolder(at).pipe(
         Effect.orElseSucceed(() => false)
       );
 
