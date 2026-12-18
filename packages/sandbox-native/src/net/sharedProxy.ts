@@ -22,6 +22,7 @@ import type { Blocked } from "./blocked.ts";
 import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
 import type { Policy } from "./policy.ts";
+import { ProbeUnanswered } from "./ProbeUnanswered.ts";
 import { reservedPorts } from "./reservedPorts.ts";
 
 export type Listener =
@@ -76,6 +77,9 @@ const holdPort = (port: number, socket: Scope.Closeable) =>
 
 const closedPortsKept = 64;
 
+const keepsProcessAlive = (reason: string) =>
+  `The proxy keeps your process alive until you destroy the sandbox, and on macOS until ${closedPortsKept} more sandboxes of the provider are destroyed after it, because ${reason}`;
+
 const endConnection = (connection: Socket.Socket) =>
   Effect.scoped(Socket.readerBytes(connection));
 
@@ -91,7 +95,10 @@ const letProcessExit = Effect.fnUntraced(
     address,
     run,
   }: SocketServer.SocketServer["Service"]) {
-    const isUnreffed = yield* Deferred.make<boolean, Socket.SocketError>();
+    const isUnreffed = yield* Deferred.make<
+      boolean,
+      ProbeUnanswered | Socket.SocketError
+    >();
 
     const unref = Effect.serviceOption(NodeSocket.NetSocket).pipe(
       Effect.map(
@@ -107,13 +114,26 @@ const letProcessExit = Effect.fnUntraced(
     );
 
     yield* connectOnce(address).pipe(
-      Effect.onError((cause) => Deferred.failCause(isUnreffed, cause)),
+      Effect.onExit(
+        Exit.match({
+          onFailure: (cause) => Deferred.failCause(isUnreffed, cause),
+          onSuccess: () =>
+            Deferred.fail(
+              isUnreffed,
+              new ProbeUnanswered({
+                message: "its server ended the probe before a handler ran",
+              })
+            ),
+        })
+      ),
       Effect.forkScoped
     );
 
     if (!(yield* Deferred.await(isUnreffed))) {
       yield* Effect.logWarning(
-        "The proxy keeps your process from exiting until you destroy the sandbox, because the connections of its server do not tell their server"
+        keepsProcessAlive(
+          "the connections of its server do not tell their server"
+        )
       );
     }
   },
@@ -121,7 +141,7 @@ const letProcessExit = Effect.fnUntraced(
     Cause.hasInterrupts(cause)
       ? Effect.interrupt
       : Effect.logWarning(
-          "The proxy keeps your process from exiting until you destroy the sandbox, because it could not connect to its own server",
+          keepsProcessAlive("it could not probe its own server"),
           Cause.squash(cause)
         )
   ),
