@@ -114,8 +114,8 @@ describe.skipIf(!isSupported)(
   () => {
     let root = "";
 
-    beforeAll(
-      Effect.fnUntraced(function* setUp() {
+    beforeAll(() =>
+      Effect.gen(function* setUp() {
         root = yield* onHost(
           Effect.gen(function* makeRoot() {
             const fs = yield* FileSystem.FileSystem;
@@ -698,29 +698,30 @@ describe.skipIf(!isSupported)(
     let volume = "";
 
     beforeAll(
-      Effect.fnUntraced(function* setUp() {
-        root = yield* onHost(
-          Effect.gen(function* makeRoot() {
-            const fs = yield* FileSystem.FileSystem;
-
-            return yield* fs.realPath(
-              yield* fs.makeTempDirectory({ prefix: "seatbelt-entries-" })
-            );
-          })
-        );
-
-        yield* Effect.addFinalizer(() =>
-          onHost(
-            Effect.gen(function* removeRoot() {
+      () =>
+        Effect.gen(function* setUp() {
+          root = yield* onHost(
+            Effect.gen(function* makeRoot() {
               const fs = yield* FileSystem.FileSystem;
 
-              yield* fs.remove(root, { force: true, recursive: true });
+              return yield* fs.realPath(
+                yield* fs.makeTempDirectory({ prefix: "seatbelt-entries-" })
+              );
             })
-          ).pipe(Effect.orDie)
-        );
+          );
 
-        volume = yield* caseSensitiveVolume;
-      }),
+          yield* Effect.addFinalizer(() =>
+            onHost(
+              Effect.gen(function* removeRoot() {
+                const fs = yield* FileSystem.FileSystem;
+
+                yield* fs.remove(root, { force: true, recursive: true });
+              })
+            ).pipe(Effect.orDie)
+          );
+
+          volume = yield* caseSensitiveVolume;
+        }).pipe(Effect.timeout("10 seconds")),
       60_000
     );
 
