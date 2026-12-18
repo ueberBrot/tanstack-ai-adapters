@@ -39,6 +39,7 @@ const watchesBetweenDeathAndExplain = (actions: readonly string[]) => {
 
   return (
     died !== -1 &&
+    explained !== -1 &&
     actions
       .slice(died, explained)
       .some((action) => action === "start" || action === "share")
@@ -347,6 +348,42 @@ const againstSpec = async (steps: readonly Step[]) => {
     await box.destroy();
   }
 };
+
+describe("the gate on a watch call between die and explain", () => {
+  it.each<{
+    readonly actions: readonly string[];
+    readonly counts: boolean;
+    readonly name: string;
+  }>([
+    {
+      actions: ["start", "ready", "die", "share", "explain"],
+      counts: true,
+      name: "counts a share between die and explain",
+    },
+    {
+      actions: ["start", "ready", "die", "start", "explain"],
+      counts: true,
+      name: "counts a start between die and explain",
+    },
+    {
+      actions: ["start", "ready", "die", "explain", "start"],
+      counts: false,
+      name: "does not count a start after explain",
+    },
+    {
+      actions: ["start", "ready", "die", "start", "ready"],
+      counts: false,
+      name: "does not count a start after die when no explain follows",
+    },
+    {
+      actions: ["start", "ready", "share", "explain"],
+      counts: false,
+      name: "does not count a share when no watcher died",
+    },
+  ])("$name", ({ actions, counts }) => {
+    expect(watchesBetweenDeathAndExplain(actions)).toBe(counts);
+  });
+});
 
 describe.skipIf(!isSupported)(
   "the fs.watch calls of one sandbox against spec/sandbox-native-watch.spock",
