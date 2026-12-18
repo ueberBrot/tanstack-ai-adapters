@@ -154,16 +154,46 @@ export const runTest = async <A, E>(
     program.pipe(Effect.scoped, Effect.provide(hostWithCommands))
   );
 
-export const hideWatchList = [
-  'const fs = require("node:fs");',
-  "const read = fs.readFileSync;",
-  "fs.readFileSync = (path, ...rest) => {",
-  '  if (String(path).startsWith("/proc/self/fdinfo/")) {',
-  '    throw Object.assign(new Error("refused"), { code: "EACCES" });',
-  "  }",
-  "  return read(path, ...rest);",
-  "};",
-].join("\n");
+const hideWatchList = (code: string, log: string) =>
+  [
+    'const fs = require("node:fs");',
+    "const read = fs.readFileSync;",
+    "fs.readFileSync = (path, ...rest) => {",
+    '  if (String(path).startsWith("/proc/self/fdinfo/")) {',
+    `    fs.appendFileSync(${JSON.stringify(log)}, "refused\\n");`,
+    `    throw Object.assign(new Error("refused"), { code: ${JSON.stringify(code)} });`,
+    "  }",
+    "  return read(path, ...rest);",
+    "};",
+  ].join("\n");
+
+export const watchWithoutWatchList = Effect.fnUntraced(
+  function* startWithoutWatchList(
+    command: string,
+    folder: string,
+    code: string
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const aside = yield* fs.makeTempDirectoryScoped();
+
+    yield* fs.writeFileString(
+      `${aside}/hide.cjs`,
+      hideWatchList(code, `${aside}/refused`)
+    );
+
+    const watching = yield* watchWith(
+      [command, "-r", `${aside}/hide.cjs`],
+      folder
+    );
+
+    const refused = fs.readFileString(`${aside}/refused`).pipe(
+      Effect.map((text) => text.split("\n").filter(Boolean).length),
+      Effect.orElseSucceed(() => 0)
+    );
+
+    return { ...watching, refused };
+  }
+);
 
 export const lastFiles = [
   'cd "$1" && chmod -R u+rwx . &&',
