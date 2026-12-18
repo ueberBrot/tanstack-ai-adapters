@@ -2,10 +2,8 @@
 %
 % A record on disk or a reply from a host tool is data from outside. `JSON.parse` returns `any`,
 % so a field the code trusts is never checked. `RecordJson` in platform/record.ts shows the way.
-% Taking `parse` out of `JSON` by destructuring counts too.
+% no-namespace-aliases keeps `JSON` from hiding behind another name.
 json(Json) :- ts:expr(Json, _, name, "JSON", _, _).
 json(Json) :- ts:expr(Json, _, member, "JSON", _, _).
 ts:expr(Parse, _, member, "parse", File, Line), ts:operand(Parse, 0, Json), json(Json),
-startsWith(File, "packages/sandbox-native/src/");
-ts:binding(Binding, _, _, _, File, Line), ts:destructures(Binding, Json), json(Json),
-ts:identifier("parse", _, File, Line), startsWith(File, "packages/sandbox-native/src/")
+startsWith(File, "packages/sandbox-native/src/")

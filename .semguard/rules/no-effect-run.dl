@@ -1,10 +1,12 @@
 % Only `runWith` and `makeHandle` in sandbox/ run an effect, where TanStack wants a Promise or a callback.
 %
 % Everywhere else return the effect and let the caller run it, so its scope, interruption and
-% errors stay in one fiber tree. `runWith` honors the caller's abort signal.
-runner("packages/sandbox-native/src/sandbox/runtime.ts#runWith").
-runner("packages/sandbox-native/src/sandbox/handle.ts#makeHandle").
+% errors stay in one fiber tree. `runWith` honors the caller's abort signal. A run is a
+% `run(Promise|Sync|Fork|Callback)*` of any value, a runtime made by `FiberSet`, `FiberHandle` or
+% `FiberMap`, or `NodeRuntime.runMain`. The `runner` list is in .semguard/lib/allowlists.dl.
 may_run(Symbol) :- runner(Runner), within(Symbol, Runner).
 runs(From, File, Line) :- ts:method_call(From, Name, File, Line), matchesRegex(Name, "^run(Promise|Sync|Fork|Callback)").
 runs(From, File, Line) :- ref(From, To, Kind, File, Line), Kind != "use", Kind != "type", matchesRegex(To, "^effect/[A-Za-z]+#run(Promise|Sync|Fork|Callback)").
+runs(From, File, Line) :- ref(From, To, Kind, File, Line), Kind != "use", Kind != "type", matchesRegex(To, "^effect/(FiberSet|FiberHandle|FiberMap)#(makeRuntime|runtime)").
+runs(From, File, Line) :- ref(From, To, Kind, File, Line), Kind != "use", Kind != "type", matchesRegex(To, "^@effect/platform-[a-z-]+/NodeRuntime#runMain$").
 runs(From, File, Line), within(From, "packages/sandbox-native/src"), !may_run(From)

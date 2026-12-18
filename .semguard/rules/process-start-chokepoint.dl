@@ -1,19 +1,18 @@
-% Only the five starters call `ChildProcess.make`, and nothing calls a spawner's `spawn`.
+% Only the five starters call `ChildProcess.make`, and nothing names a spawner's `spawn`.
 %
 % Each starter runs its command under the platform's profile or as a fixed host tool. A new
-% start goes through one of them, so the profile and `extendEnv: false` cannot be skipped.
-starter("packages/sandbox-native/src/sandbox/command.ts#startCommand").
-starter("packages/sandbox-native/src/platform/fileCommand.ts#startFileCommand").
-starter("packages/sandbox-native/src/seatbelt/record.ts#xattr").
-starter("packages/sandbox-native/src/bubblewrap/watch.ts#startWatcher").
-starter("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
-process("effect/process/ChildProcess").
-process("effect/process#ChildProcess").
+% start goes through one of them, so the profile and `extendEnv: false` cannot be skipped. The
+% `starter` list is in .semguard/lib/allowlists.dl. A spawner's `spawn` counts as a member, a
+% computed member (`spawner["spawn"]`) or a name taken out by destructuring, renamed or not. The
+% sandbox's own `spawn`, which TanStack calls, is a name of its own and stays free.
+% subpath-imports and no-namespace-aliases keep `make` under its own name.
 start(Make, File, Line) :- ts:expr(Make, _, member, "make", File, Line), ts:operand(Make, 0, Module),
-  ts:names(Module, Name), process(Name).
+  ts:names(Module, "effect/process/ChildProcess").
 start(Make, File, Line) :- ts:expr(Make, _, name, _, File, Line), ts:names(Make, "effect/process/ChildProcess#make").
 holder(Make, Symbol) :- start(Make, _, _), symbol(Symbol, _, _), startsWith(Make, Symbol).
 inner(Make, Symbol) :- holder(Make, Symbol), holder(Make, Inner), Inner != Symbol, startsWith(Inner, Symbol).
 may_start(Make) :- holder(Make, Symbol), !inner(Make, Symbol), starter(Symbol).
+spawn(File, Line) :- ts:expr(_, _, member, "spawn", File, Line).
+spawn(File, Line) :- ts:binding(Binding, _, _, _, File, Line), ts:destructures(Binding, _), ts:identifier("spawn", _, File, Line).
 start(Make, File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_start(Make);
-ts:expr(_, _, member, "spawn", File, Line), startsWith(File, "packages/sandbox-native/src/")
+spawn(File, Line), startsWith(File, "packages/sandbox-native/src/")

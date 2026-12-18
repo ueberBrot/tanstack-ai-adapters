@@ -1,13 +1,15 @@
 % Only `connectTo` in net/connection.ts opens a connection to a host that a command named.
 %
 % It runs after the allow list and the check for the computer's own addresses. `connectOnce` in
-% net/sharedProxy.ts only reaches the proxy on 127.0.0.1. An opener is a socket maker of
-% `NodeSocket` (`make*`, `layer*`, `fromDuplex`), a WebSocket maker of `effect/socket/Socket`,
-% an HTTP client layer (`FetchHttpClient` or a platform's `*HttpClient`), or the global `fetch`
-% or `WebSocket`.
-opens("packages/sandbox-native/src/net/connection.ts#connectTo").
-opens("packages/sandbox-native/src/net/sharedProxy.ts#connectOnce").
+% net/sharedProxy.ts only reaches the proxy on 127.0.0.1, and `isOwnAddress` in net/ownAddress.ts
+% only binds a datagram socket to ask whether an address is the computer's own. The `opens` list
+% is in .semguard/lib/allowlists.dl. An opener is a socket maker of `NodeSocket` (`make*`,
+% `layer*`, `fromDuplex`) or `NodeDatagramSocket` (`make`, `layer`, `fromSocket`), anything of
+% `NodeWS` (the `ws` package), a WebSocket maker of `effect/socket/Socket`, an HTTP client layer
+% (`FetchHttpClient` or a platform's `*HttpClient`), or the global `fetch` or `WebSocket`.
 opener("^@effect/platform-[a-z-]+/NodeSocket#(make|layer|fromDuplex)").
+opener("^@effect/platform-[a-z-]+/NodeDatagramSocket#(make|layer|fromSocket)").
+opener("^@effect/platform-[a-z-]+/NodeWS#").
 opener("^effect/socket/Socket#(makeWebSocket|fromWebSocket|layerWebSocket)").
 opener("^effect/http/FetchHttpClient#").
 opener("^@effect/platform-[a-z-]+/[A-Za-z]*HttpClient#").

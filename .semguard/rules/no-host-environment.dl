@@ -1,13 +1,18 @@
-% Start a process with `extendEnv: false` in the options of `ChildProcess.make`, after every spread.
+% Start a process with `extendEnv: false` and an `env` in the options of `ChildProcess.make`.
 %
-% The environment of the host holds the user's tokens. A command gets only what its options name.
-% A spread after `extendEnv: false` may set it back to `true`, so it must come before. A start with
-% no options object, a tagged template or `make` passed on uncalled counts as one without the flag.
-process("effect/process/ChildProcess").
-process("effect/process#ChildProcess").
-start(Make) :- ts:expr(Make, _, member, "make", _, _), ts:operand(Make, 0, Module), ts:names(Module, Name), process(Name).
+% The environment of the host holds the user's tokens. `extendEnv: false` alone passes it all:
+% with no `env`, the spawner gives Node none, and Node falls back to `process.env`. So the options
+% name an `env`, or spread options before the flag, such as a `Launch`'s, whose type requires
+% one. A spread after `extendEnv: false` may set it back to `true`, so it must come before. A
+% start with no options object, a tagged template or `make` passed on uncalled counts as one
+% without the flag. subpath-imports and no-namespace-aliases keep `make` under its own name.
+start(Make) :- ts:expr(Make, _, member, "make", _, _), ts:operand(Make, 0, Module), ts:names(Module, "effect/process/ChildProcess").
 start(Make) :- ts:names(Make, "effect/process/ChildProcess#make").
 spread_after(Options, Value) :- ts:spread(Options, Spread), ts:expr_node(Spread, After), ts:expr_node(Value, Before), After > Before.
+spread_before(Options, Value) :- ts:spread(Options, Spread), ts:expr_node(Spread, Before), ts:expr_node(Value, After), Before < After.
+has_env(Options, Value) :- ts:property(Options, "env", _), ts:property(Options, "extendEnv", Value).
+has_env(Options, Value) :- spread_before(Options, Value).
 clean(Make) :- ts:expr(Call, _, call, _, _, _), ts:operand(Call, 0, Make), ts:argument(Call, _, Options),
-  ts:property(Options, "extendEnv", Value), ts:expr(Value, _, boolean, "false", _, _), !spread_after(Options, Value).
+  ts:property(Options, "extendEnv", Value), ts:expr(Value, _, boolean, "false", _, _), !spread_after(Options, Value),
+  has_env(Options, Value).
 start(Make), ts:expr(Make, _, _, _, File, Line), startsWith(File, "packages/sandbox-native/src/"), !clean(Make)

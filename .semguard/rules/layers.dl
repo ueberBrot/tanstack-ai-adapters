@@ -1,19 +1,18 @@
-% A folder in sandbox-native's src imports only from the layers below it, and every file in src has a layer.
+% A folder in sandbox-native's src imports only from the layers below it, every file in src has a layer, and Seatbelt and Bubblewrap never know each other.
 %
-% Move what both sides need into the lower layer. Seatbelt and Bubblewrap never know each other.
-% A new file directly in src needs a layer here, or nothing stops it from passing one layer's
-% code to a lower one.
-layer("packages/sandbox-native/src/net", 0).
-layer("packages/sandbox-native/src/platform", 1).
-layer("packages/sandbox-native/src/workspace", 2).
-layer("packages/sandbox-native/src/sandbox", 3).
-layer("packages/sandbox-native/src/seatbelt", 4).
-layer("packages/sandbox-native/src/bubblewrap", 4).
-layer("packages/sandbox-native/src/Seatbelt.ts", 5).
-layer("packages/sandbox-native/src/Bubblewrap.ts", 5).
+% Move what both sides need into the lower layer. The layers are in .semguard/lib/allowlists.dl.
+% A new file directly in src needs a layer there, or nothing stops it from passing one layer's
+% code to a lower one. Seatbelt.ts and seatbelt/ never refer to Bubblewrap.ts or bubblewrap/, and
+% the other way round, though Seatbelt.ts sits above bubblewrap/.
+side("packages/sandbox-native/src/seatbelt", seatbelt).
+side("packages/sandbox-native/src/Seatbelt.ts", seatbelt).
+side("packages/sandbox-native/src/bubblewrap", bubblewrap).
+side("packages/sandbox-native/src/Bubblewrap.ts", bubblewrap).
+on_side(Symbol, Side) :- side(Folder, Side), within(Symbol, Folder).
 in_layer(Symbol, Folder, Level) :- layer(Folder, Level), within(Symbol, Folder).
 layered(Symbol) :- in_layer(Symbol, _, _).
 ref(From, To, _, File, Line), in_layer(From, Importer, Low), in_layer(To, Imported, High),
 Importer != Imported, High >= Low;
+ref(From, To, _, File, Line), on_side(From, Side), on_side(To, Other), Side != Other;
 symbol(Module, module, _), within(Module, "packages/sandbox-native/src"), !layered(Module),
 defined_at(Module, File, Line)

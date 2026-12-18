@@ -1,11 +1,9 @@
-% Only `connect` calls `connectTo`, and it gets its addresses from the policy checks in `resolve`.
+% Only `connect` calls `connectTo`, and each function in `needs` still refers to its policy check.
 %
-% `resolve` checks the allow list and the computer's own addresses, and `lookup` checks every
-% address a name resolves to. Keep each check where it is, or a blocked host gets a connection.
-needs("packages/sandbox-native/src/net/connection.ts#connect", "packages/sandbox-native/src/net/connection.ts#resolve").
-needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/policy.ts#allowsHost").
-needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/ownAddress.ts#withoutOwnAddresses").
-needs("packages/sandbox-native/src/net/connection.ts#lookup", "packages/sandbox-native/src/net/policy.ts#allowsAddress").
+% `connect` gets its addresses from `resolve`. `resolve` checks the allow list (`allowsHost`) and
+% the computer's own addresses (`withoutOwnAddresses`), and resolves a name through `lookup`,
+% which checks every address the name resolves to (`allowsAddress`). The `needs` list is in
+% .semguard/lib/allowlists.dl. Keep each check where it is, or a blocked host gets a connection.
 checks(Symbol, Check) :- ref(Symbol, Check, _, _, _).
 ref(From, "packages/sandbox-native/src/net/connection.ts#connectTo", _, File, Line),
 !within(From, "packages/sandbox-native/src/net/connection.ts#connect");
