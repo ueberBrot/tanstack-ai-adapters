@@ -17,7 +17,7 @@ export interface Lookup {
   readonly written: string;
 }
 
-export class TooManyLinks extends Data.TaggedError("TooManyLinks")<{
+class TooManyLinks extends Data.TaggedError("TooManyLinks")<{
   readonly written: string;
 }> {}
 

@@ -1,5 +1,6 @@
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
+import { zero } from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -124,6 +125,26 @@ const hiddenBy = (
     ),
     Effect.provide([layer, NodePath.layer])
   );
+
+const everyPathAFolder = FileSystem.layerNoop({
+  lstat: () =>
+    Effect.succeed({
+      type: "Directory",
+      atime: Option.none(),
+      birthtime: Option.none(),
+      blksize: Option.none(),
+      blocks: Option.none(),
+      dev: 1n,
+      gid: Option.none(),
+      ino: Option.none(),
+      mode: 0o4_0755,
+      mtime: Option.none(),
+      nlink: Option.none(),
+      rdev: Option.none(),
+      size: zero,
+      uid: Option.none(),
+    } satisfies FileSystem.File.Info),
+});
 
 const namesSocket = (message: string, at: string) =>
   at
@@ -475,9 +496,7 @@ describe("the places of a command", () => {
 
   it("refuses when the host does not say which sockets are open", async () => {
     const refused = await Effect.runPromise(
-      hiddenBy({}, FileSystem.layerNoop({ realPath: Effect.succeed })).pipe(
-        Effect.flip
-      )
+      hiddenBy({}, everyPathAFolder).pipe(Effect.flip)
     );
 
     expect(refused).toBeInstanceOf(RulesRefused);
