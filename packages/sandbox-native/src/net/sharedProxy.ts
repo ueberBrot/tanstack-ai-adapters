@@ -1,7 +1,9 @@
 import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -13,7 +15,7 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
-import * as SocketServer from "effect/socket/SocketServer";
+import type * as SocketServer from "effect/socket/SocketServer";
 
 import { addBlocked } from "./blocked.ts";
 import type { Blocked } from "./blocked.ts";
@@ -84,31 +86,45 @@ const connectOnce = (address: NetAddress.SocketAddress) =>
       : { host: "127.0.0.1", port: address.port }
   ).pipe(Effect.flatMap(Socket.readerBytes), Effect.flatten, Effect.scoped);
 
-const letProcessExit = Effect.fnUntraced(function* unrefServer({
-  address,
-  run,
-}: SocketServer.SocketServer["Service"]) {
-  const isUnreffed = yield* Ref.make(false);
+const letProcessExit = Effect.fnUntraced(
+  function* unrefServer({
+    address,
+    run,
+  }: SocketServer.SocketServer["Service"]) {
+    const isUnreffed = yield* Deferred.make<boolean, Socket.SocketError>();
 
-  const unref = Effect.serviceOption(NodeSocket.NetSocket).pipe(
-    Effect.map(
-      Option.flatMapNullishOr((connection) => connection.server?.unref())
-    ),
-    Effect.flatMap((server) => Ref.set(isUnreffed, Option.isSome(server)))
-  );
+    const unref = Effect.serviceOption(NodeSocket.NetSocket).pipe(
+      Effect.map(
+        Option.flatMapNullishOr((connection) => connection.server?.unref())
+      ),
+      Effect.flatMap((server) =>
+        Deferred.succeed(isUnreffed, Option.isSome(server))
+      )
+    );
 
-  yield* Effect.forkScoped(
-    run((connection) => Effect.andThen(unref, endConnection(connection)))
-  );
+    yield* Effect.forkScoped(
+      run((connection) => Effect.andThen(unref, endConnection(connection)))
+    );
 
-  const ended = yield* Effect.exit(connectOnce(address));
+    yield* connectOnce(address).pipe(
+      Effect.onError((cause) => Deferred.failCause(isUnreffed, cause)),
+      Effect.forkScoped
+    );
 
-  if (!(yield* Ref.get(isUnreffed))) {
-    yield* new SocketServer.SocketServerError({
-      reason: new SocketServer.SocketServerUnknownError({ cause: ended }),
-    });
-  }
-}, Effect.scoped);
+    if (!(yield* Deferred.await(isUnreffed))) {
+      yield* Effect.logWarning(
+        "The proxy keeps your process from exiting until you destroy the sandbox, because the connections of its server do not tell their server"
+      );
+    }
+  },
+  Effect.catchCause((cause) =>
+    Effect.logWarning(
+      "The proxy keeps your process from exiting until you destroy the sandbox, because it could not connect to its own server",
+      Cause.squash(cause)
+    )
+  ),
+  Effect.scoped
+);
 
 const closeScope = (scope: Scope.Closeable) => Scope.close(scope, Exit.void);
 
