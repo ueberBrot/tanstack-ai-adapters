@@ -47,19 +47,23 @@ const swapTrials = 5;
 
 const linksPerTrial = 40;
 
-const swapWithLinksAfterDestroy = (victim: string) => `exec perl -e '
+const swapWithLinksAfterDestroy = (victim: string) => `exec /usr/bin/perl -e '
 my ($victim, $count) = @ARGV;
 my @names = map { "v_$_" } 0..29;
 sub fill { my $dir = shift; mkdir $dir; for my $name (@names) { open(my $f, ">", "$dir/$name") } }
+sub tell_test { open(my $f, ">", "swapped"); print $f shift }
 my $told;
-while (1) {
-  for my $i (0..$count - 1) {
-    fill("d$i") if !-e "d$i" && !-l "d$i";
-    symlink($victim, "L$i") if !-e "L$i" && !-l "L$i";
-    fill("L$i") if -d "L$i" && !-l "L$i";
-    if (syscall(488, -2, "d$i", -2, "L$i", 2) == 0 && !$told++) { open(my $f, ">", "swapped") }
+eval {
+  while (1) {
+    for my $i (0..$count - 1) {
+      fill("d$i") if !-e "d$i" && !-l "d$i";
+      symlink($victim, "L$i") if !-e "L$i" && !-l "L$i";
+      fill("L$i") if -d "L$i" && !-l "L$i";
+      tell_test("swapped") if syscall(488, -2, "d$i", -2, "L$i", 2) == 0 && !$told++;
+    }
   }
-}' '${victim}' ${linksPerTrial}`;
+};
+tell_test($@);' '${victim}' ${linksPerTrial}`;
 
 const pause = async (milliseconds: number) => {
   await Effect.runPromise(Effect.sleep(milliseconds));
@@ -292,7 +296,10 @@ describe.skipIf(!isSupported)(
             swapWithLinksAfterDestroy(`${victim}/${trial}`)
           );
 
-          await expect(swapped).resolves.toMatchObject({ exitCode: 0 });
+          await expect(swapped).resolves.toMatchObject({
+            exitCode: 0,
+            stdout: "swapped",
+          });
 
           const [destroyed] = await Promise.allSettled([box.destroy()]);
 
