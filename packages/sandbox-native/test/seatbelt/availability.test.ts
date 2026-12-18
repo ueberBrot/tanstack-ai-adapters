@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import { startRuntime } from "../../src/sandbox/runtime.ts";
-import { newSandbox } from "../../src/sandbox/sandbox.ts";
+import { createSandbox } from "../../src/sandbox/sandbox.ts";
 import {
   NativeSandboxUnavailableError,
   seatbeltSandbox,
@@ -46,7 +46,7 @@ describe("the host check", () => {
       Effect.gen(function* createWithoutSandboxExec() {
         const fs = yield* FileSystem.FileSystem;
 
-        return yield* newSandbox(
+        return yield* createSandbox(
           Result.getOrThrow(decodeOptions({})),
           {
             adapter: Option.none(),

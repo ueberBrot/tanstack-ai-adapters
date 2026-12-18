@@ -438,7 +438,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
 export type Sandbox = Effect.Success<ReturnType<typeof openSandbox>>;
 
-export const newSandbox = (
+export const createSandbox = (
   options: SandboxConfig,
   access: SandboxAccess,
   base: BaseFolder

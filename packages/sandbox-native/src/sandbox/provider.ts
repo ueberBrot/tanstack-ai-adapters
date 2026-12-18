@@ -22,8 +22,8 @@ import { oneAtATime } from "./locks.ts";
 import { startRuntime } from "./runtime.ts";
 import type { PlatformLayer, Runtime } from "./runtime.ts";
 import {
+  createSandbox,
   isResumable,
-  newSandbox,
   removeSandbox,
   resumeSandbox,
 } from "./sandbox.ts";
@@ -44,22 +44,12 @@ const isDenied = (
   return decision === "deny" && !needsApproval;
 };
 
-const createSandbox = (
-  provider: string,
-  config: SandboxConfig,
-  base: BaseFolder,
-  input: SandboxCreateInput
-) =>
-  newSandbox(
-    config,
-    {
-      adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
-      network: !isDenied(provider, input.policy, "network"),
-      workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
-      writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
-    },
-    base
-  );
+const accessOf = (provider: string, input: SandboxCreateInput) => ({
+  adapter: Schema.decodeUnknownOption(Adapter)(input.adapterName),
+  network: !isDenied(provider, input.policy, "network"),
+  workspaceRoot: input.workspace?.root ?? DEFAULT_WORKSPACE_ROOT,
+  writeWorkspace: !isDenied(provider, input.policy, "fileWrite"),
+});
 
 interface Live {
   readonly closed: boolean;
@@ -185,7 +175,11 @@ const createNew = (
 ) =>
   Effect.uninterruptibleMask((restore) =>
     restore(
-      createSandbox(shared.provider, shared.config, shared.base, input)
+      createSandbox(
+        shared.config,
+        accessOf(shared.provider, input),
+        shared.base
+      )
     ).pipe(
       Effect.map((sandbox) => adopt(shared, sandbox, input.env ?? {}, name))
     )

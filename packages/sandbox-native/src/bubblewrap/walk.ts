@@ -24,7 +24,7 @@ export const isBelow = (folder: string, path: string) =>
 export const isIn = (folder: string, path: string) =>
   path === folder || isBelow(folder, path);
 
-export const typeLookup = Effect.gen(function* makeTypeLookup() {
+export const typeLookup = Effect.gen(function* createTypeLookup() {
   const known = yield* Cache.make({
     capacity: Number.POSITIVE_INFINITY,
     lookup: typeIfThere,
