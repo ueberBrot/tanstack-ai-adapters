@@ -7,7 +7,10 @@
 % holds the only tables, and `kill()` turns a name or number into a number there or rejects. So
 % outside it no object or array of src pairs a `SIG` name with a number, and no code of src tests
 % a value against a `SIG` name, in a string or a template without `${}`: with `===`, `!==`, `==`
-% or `!=`, or as the `case` of a `switch`. `process.kill` gets a second argument that is a number:
+% or `!=`, as the `case` of a `switch`, or as an item of an array, or of the array a `new Set`
+% gets, that `.includes` or `.has` is called on, in place or through a name. No code of src
+% outside it reads `os.constants.signals` or `constants.signals`, also not by taking `signals`
+% out of `constants`: that is Node's table. `process.kill` gets a second argument that is a number:
 % a number written in place, a name declared as `number`, or a value exitStatus.ts exports. With
 % none, Node sends `"SIGTERM"` by name. A `killSignal` option gets a name written in place, never a
 % value handed in. no-namespace-aliases keeps `process.kill` under its own name. The rule reads
@@ -38,7 +41,17 @@ comparison("==").
 comparison("!=").
 tests(File, Line) :- ts:expr(Test, _, binary, Operator, File, Line), comparison(Operator), ts:operand(Test, _, Name), signal_text(Name, _, _).
 tests(File, Line) :- signal_text(Name, File, Line), ts:expr_node(Name, Node), ts:parent(Node, Case), ts:node(Case, "SwitchCase", _, _, _).
+names_signals(E) :- ts:expr(E, _, array, _, _, _), item(E, Name), signal_text(Name, _, _).
+names_signals(E) :- ts:expr(E, _, new, "Set", _, _), ts:argument(E, 0, Array), names_signals(Array).
+names_signals(E) :- ts:expr(E, _, name, _, _, _), ts:names(E, Binding), ts:binding_init(Binding, Init), names_signals(Init).
+membership("includes").
+membership("has").
+tests(File, Line) :- ts:expr(Call, _, call, _, File, Line), ts:operand(Call, 0, Member), ts:expr(Member, _, member, Method, _, _),
+  membership(Method), ts:operand(Member, 0, Holder), names_signals(Holder).
+node_table(File, Line) :- ts:expr(E, _, member, "signals", File, Line), ts:operand(E, 0, Object), ts:expr(Object, _, _, "constants", _, _).
+node_table(File, Line) :- ts:expr(E, _, _, "constants", File, Line), matchesRegex(E, "[#~]signals~e[0-9]+$").
 pairs(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_status(File);
 kill(Call, File, Line), startsWith(File, "packages/sandbox-native/src/"), !numbered(Call);
 by_name(File, Line), startsWith(File, "packages/sandbox-native/src/");
-tests(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_status(File)
+tests(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_status(File);
+node_table(File, Line), startsWith(File, "packages/sandbox-native/src/"), !exit_status(File)

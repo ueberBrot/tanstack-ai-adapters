@@ -14,7 +14,8 @@
 % (a member of `effect/Effect` or the name imported from it), yielded into a `const` in its own
 % body: `forgetOnce`, which runs `forget` at most once however many steps end. The rule finds the
 % parameter by its name, `forget`, the second of a function of `watchRecursively` in watch.ts. So
-% a `forget` used another way, cached twice, or cached inside a callback is reported at the use.
+% a `forget` used another way, cached twice, cached inside a callback, or cached inside a loop,
+% which caches it anew on each turn, is reported at the use.
 % An `invalidate` handed to anything else, or a `forget` renamed or left unused, is reported at
 % the `invalidate`. Several `invalidate` of `makeFolderWatch` are reported once, at the last.
 invalidate(E, File, Line) :- ts:expr(E, _, member, "invalidate", File, Line), ts:operand(E, 0, Module), ts:names(Module, "effect/RcMap").
@@ -32,6 +33,14 @@ cached(Call) :- ts:expr(Call, _, call, _, _, _), ts:operand(Call, 0, Name), ts:e
 once(E) :- forget_use(E, Fn, _, _), ts:argument(Call, 0, E), cached(Call), ts:expr(Call, Fn, call, _, _, _),
   ts:expr(Yield, Fn, yield, _, _, _), ts:operand(Yield, 0, Call), ts:binding_init(Once, Yield), ts:binding(Once, Fn, const, _, _, _).
 used(File) :- forget_use(_, _, File, _).
+loop("ForStatement").
+loop("ForInStatement").
+loop("ForOfStatement").
+loop("WhileStatement").
+loop("DoWhileStatement").
+around(E, Node) :- forget_use(E, _, _, _), ts:expr_node(E, Inner), ts:parent(Inner, Node).
+around(E, Node) :- around(E, Inner), ts:parent(Inner, Node).
+in_loop(E) :- around(E, Node), ts:node(Node, Kind, _, _, _), loop(Kind).
 start(E, Start) :- invalidate(E, _, _), ts:expr_node(E, Node), ts:node_span(Node, Start, _).
 start(E, Start) :- forget_use(E, _, _, _), ts:expr_node(E, Node), ts:node_span(Node, Start, _).
 earlier(A, B) :- start(A, StartA), start(B, StartB), StartA < StartB.
@@ -44,4 +53,5 @@ invalidate(E, File, Line), second(E), !before_another(E);
 invalidate(E, File, Line), in_place(E), !second(E), !handed(E);
 invalidate(E, File, Line), in_place(E), !second(E), !used(File);
 forget_use(E, _, File, Line), !once(E);
+forget_use(E, _, File, Line), once(E), in_loop(E);
 forget_use(E, Fn, File, Line), once(E), cached_twice(Fn), !cached_before(E)

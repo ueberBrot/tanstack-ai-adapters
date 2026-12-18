@@ -3,13 +3,17 @@
 % Homebrew's perl on the macOS runner is built without `syscall()`. A swapper that ran it died at
 % its first `syscall(488, ...)`, so the destroy race of test/workspace/fileRace.test.ts never
 % swapped a folder on CI, and its test passed for months. The system's `/usr/bin/perl` has the
-% call. So a string or template of packages/*/test that holds the word `syscall`, called with
-% parentheses or without, names `/usr/bin/perl` in the same string, and starts no bare `perl`
-% there, also not through `env`.
+% call. So a string or template of packages/*/test that runs perl and holds the word `syscall`,
+% called with parentheses or without, names `/usr/bin/perl` in the same string, and starts no
+% bare `perl` there: not through `env`, not as `"perl"`, `$(command -v perl)` or `PERL=perl`.
+% A string runs perl when a word `perl` or `PERL` in it is followed by an option or a heredoc, as in
+% `perl -e`, `"$PERL" -e` or `perl <<`. A test's title or message that names `syscall` runs nothing.
 text(E, T, File, Line) :- ts:expr(E, _, string, T, File, Line).
 text(E, T, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, _, T, _).
-calls_syscall(E, File, Line) :- text(E, T, File, Line), matchesRegex(T, "\bsyscall\b"), startsWith(File, "packages/"), contains(File, "/test/").
+runs_perl(E) :- text(E, T, _, _), matchesRegex(T, "(?i)\bperl[\x22'`})]*\s+(-|<<)").
+calls_syscall(E, File, Line) :- text(E, T, File, Line), matchesRegex(T, "\bsyscall\b"), runs_perl(E),
+  startsWith(File, "packages/"), contains(File, "/test/").
 system_perl(E) :- text(E, T, _, _), contains(T, "/usr/bin/perl").
-bare_perl(E) :- text(E, T, _, _), matchesRegex(T, "(^|[\s;&|(`'\x22])perl(\s|$)").
+bare_perl(E) :- text(E, T, _, _), matchesRegex(T, "(^|[\s;&|(`'\x22=])perl([\s`'\x22);&|]|$)").
 calls_syscall(E, File, Line), !system_perl(E);
 calls_syscall(E, File, Line), system_perl(E), bare_perl(E)
