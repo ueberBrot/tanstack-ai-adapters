@@ -30,7 +30,7 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
     });
 
     const { stdout, wait } = await first.process.spawn(
-      untilGo("go", 'echo early > "$(cat go)/workspace/file"; echo $?')
+      untilGo("go", 'echo early > "$(cat target)/workspace/file"; echo $?')
     );
 
     await expect
@@ -39,7 +39,9 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
 
     const second = await sandboxOf({ baseDir: base });
 
-    await first.fs.write("go", second.id);
+    await first.fs.write("target", second.id);
+
+    await first.fs.write("go", "");
 
     await expect(readAll(stdout)).resolves.toBe("0\n");
 
