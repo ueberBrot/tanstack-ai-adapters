@@ -1251,16 +1251,18 @@ describe.skipIf(!isLinux).each(runtimes)(
       {
         code: "EACCES",
         passing: 0,
+        refusedAtReady: 1,
         when: "it cannot read its list of watches",
       },
       {
         code: "EMFILE",
         passing: 1,
+        refusedAtReady: 0,
         when: "reading its list of watches fails after it started",
       },
     ])(
       "goes on when it cannot pass through the folder above its folder at an event of its folder, also when $when",
-      async ({ code, passing }) => {
+      async ({ code, passing, refusedAtReady }) => {
         const outcome = await runTest(
           Effect.gen(function* barAboveWithoutWatchList() {
             const fs = yield* FileSystem.FileSystem;
@@ -1283,6 +1285,8 @@ describe.skipIf(!isLinux).each(runtimes)(
 
             yield* until(ready);
 
+            const atReady = yield* refused;
+
             process.kill(pid, "SIGSTOP");
 
             yield* run(
@@ -1299,11 +1303,19 @@ describe.skipIf(!isLinux).each(runtimes)(
 
             const seen = yield* until("end");
 
-            return { last: seen.at(-1), refused: (yield* refused) > 0 };
+            return {
+              atReady,
+              last: seen.at(-1),
+              refused: (yield* refused) > 0,
+            };
           }).pipe(Effect.timeout("2 seconds"))
         );
 
-        expect(outcome).toStrictEqual({ last: "end", refused: true });
+        expect(outcome).toStrictEqual({
+          atReady: refusedAtReady,
+          last: "end",
+          refused: true,
+        });
       }
     );
 
