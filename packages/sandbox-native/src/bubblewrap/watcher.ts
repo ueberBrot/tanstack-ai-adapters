@@ -85,7 +85,7 @@ const note = (folder, name, type = "rename", saying) => {
     }
     names.set(null, "change");
   }
-  if (name === null) names.set(null, "rename");
+  if (name === null && names.get(null) !== "rename") names.set(null, type);
   else if (!isWhole && names.get(name) !== "rename") names.set(name, type);
   if (saying === "all" || (saying === "folders" && says.get(folder) !== "all")) {
     says.set(folder, saying);
@@ -288,7 +288,7 @@ const recheck = (folder) => {
       if (whole === "rename" || !names.has(name)) names.set(name, whole);
     }
     const followed = new Set(folder.folders.values());
-    if (!scan(folder, saying)) note(folder, null, "rename", saying);
+    if (!scan(folder, saying)) note(folder, null, whole, saying);
     for (const [name, each] of folder.folders) {
       if (!followed.has(each)) names.delete(name);
     }
