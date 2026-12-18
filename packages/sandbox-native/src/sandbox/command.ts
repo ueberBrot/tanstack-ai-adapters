@@ -8,7 +8,7 @@ import * as Scope from "effect/Scope";
 
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
-import type { LaunchOf } from "../platform/platform.ts";
+import type { Launch, LaunchOf } from "../platform/platform.ts";
 import type { Network } from "../platform/rules.ts";
 import type { makeWorkspacePaths } from "../workspace/paths.ts";
 import { commandEnvironment } from "./environment.ts";
@@ -100,13 +100,11 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
     yield* Scope.addFinalizer(commandScope, Deferred.succeed(cleaned, true));
 
     const launched = Effect.gen(function* launchInScope() {
-      const {
-        argv: [program, ...args],
-        options,
-      } = yield* runner.launchOf(command, { cwd, env });
+      const prepared: Launch = yield* runner.launchOf(command, { cwd, env });
+      const [program, ...args] = prepared.argv;
 
       const child = yield* ChildProcess.make(program, args, {
-        ...options,
+        ...prepared.options,
         detached: true,
         extendEnv: false,
         forceKillAfter: sigtermToSigkillGrace,

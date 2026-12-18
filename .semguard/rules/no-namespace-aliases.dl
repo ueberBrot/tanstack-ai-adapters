@@ -1,0 +1,18 @@
+% In sandbox-native's src, a namespace import and the globals `JSON`, `Math`, `process`, `AbortSignal` and `globalThis` are only read as `Name.member`.
+%
+% The other rules know a call by the name it is written with: `ChildProcess.make`, `JSON.parse`,
+% `Math.random`, `Effect.runPromise`. An alias (`const CP = ChildProcess`), a member taken out by
+% destructuring (`const { make } = ChildProcess`), a computed member (`NodeSocket["makeNet"]`) or
+% the namespace handed to a function hides that name from them. `globalThis.JSON` counts as
+% `JSON`.
+whole(Target) :- ts:names(_, Target), contains(Target, "/"), notContains(Target, "#").
+whole("JSON").
+whole("Math").
+whole("process").
+whole("AbortSignal").
+whole("globalThis").
+value(E) :- ts:expr(E, _, name, _, _, _), ts:names(E, Target), whole(Target).
+value(E) :- ts:expr(E, _, member, Name, _, _), whole(Name), ts:operand(E, 0, This), ts:names(This, "globalThis").
+computed(Member) :- ts:operand(Member, 1, _).
+read(E) :- ts:operand(Member, 0, E), ts:expr(Member, _, member, _, _, _), !computed(Member).
+value(E), !read(E), ts:expr(E, _, _, Name, File, Line), startsWith(File, "packages/sandbox-native/src/")

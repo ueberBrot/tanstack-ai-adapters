@@ -1,0 +1,33 @@
+% Start a process with `extendEnv: false` and an `env` in the options of `ChildProcess.make`.
+%
+% The environment of the host holds the user's tokens. `extendEnv: false` alone passes it all:
+% with no `env`, or an `env` that is `undefined`, the spawner gives Node none, and Node falls back
+% to `process.env`. So the options name `env` as an object written in place, or spread
+% `x.options` of a binding `x` declared as a `Launch` (platform/platform.ts), whose type requires
+% an `env`. Any other spread may hold `env: undefined`, and a spread after `extendEnv: false` may
+% set it back to `true`. A key that does not open its property, as in `[k]`, `["env"]` or
+% `get env()`, may name either option, so the options hold none. A start with no options object,
+% a tagged template or `make` passed on uncalled counts as one without the flag. Trusting `Launch`
+% holds only while `Surroundings.env` is required and never `undefined`, so a change to it fails
+% here, and test/platform/launch.test.ts checks the type `Launch` builds from it.
+% subpath-imports and no-namespace-aliases keep `make` under its own name.
+start(Make) :- ts:expr(Make, _, member, "make", _, _), ts:operand(Make, 0, Module), ts:names(Module, "effect/process/ChildProcess").
+start(Make) :- ts:names(Make, "effect/process/ChildProcess#make").
+launch_options(Of) :- ts:expr(Of, _, member, "options", _, _), ts:operand(Of, 0, Holder), ts:expr(Holder, _, name, _, _, _),
+  ts:names(Holder, Binding), ts:binding_type(Binding, Type), ts:type_names(Type, "packages/sandbox-native/src/platform/platform.ts#Launch").
+loose_spread(Options) :- ts:spread(Options, Of), !launch_options(Of).
+spread_after(Options, Value) :- ts:spread(Options, Spread), ts:expr_node(Spread, After), ts:expr_node(Value, Before), After > Before.
+has_env(Options) :- ts:property(Options, "env", Env), ts:expr(Env, _, object, _, _, _).
+keyed_at(Property, Start) :- ts:parent(Key, Property), ts:node_span(Key, Start, _).
+computed(Options) :- ts:expr_node(Options, Node), ts:parent(Property, Node), ts:node(Property, "ObjectProperty", _, _, _),
+  ts:node_span(Property, Start, _), !keyed_at(Property, Start).
+surroundings("packages/sandbox-native/src/platform/platform.ts#Surroundings").
+loose_env(Type) :- ts:type(Type, undefined, _, _, _).
+loose_env(Type) :- ts:type_part(Type, _, Part), loose_env(Part).
+kept_env(Surroundings) :- ts:type_member(Surroundings, "env", Type, "required"), !loose_env(Type).
+has_env(Options) :- ts:spread(Options, Of), launch_options(Of).
+clean(Make) :- ts:expr(Call, _, call, _, _, _), ts:operand(Call, 0, Make), ts:argument(Call, _, Options),
+  ts:property(Options, "extendEnv", Value), ts:expr(Value, _, boolean, "false", _, _), !spread_after(Options, Value),
+  !loose_spread(Options), !computed(Options), has_env(Options).
+start(Make), ts:expr(Make, _, _, _, File, Line), startsWith(File, "packages/sandbox-native/src/"), !clean(Make);
+surroundings(Surroundings), defined_at(Surroundings, File, Line), !kept_env(Surroundings)

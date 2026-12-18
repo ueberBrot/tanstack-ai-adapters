@@ -255,6 +255,9 @@ importers:
       publint:
         specifier: ^0.3.25
         version: 0.3.25
+      semguard:
+        specifier: ^0.11.0
+        version: 0.11.0
       spock-cli:
         specifier: 0.18.0
         version: 0.18.0
@@ -771,6 +774,31 @@ packages:
 
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
+
+  '@leostera/semguard-darwin-arm64@0.11.0':
+    resolution: {integrity: sha512-W2mDSJjKYGaaSXwmBw8YmUv83eu3QGWJ1/Hje4lWuKTinl2SvYHoij5I/oHRaIuOpx1n6tbZRfgOKVIP3qTXwg==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@leostera/semguard-darwin-x64@0.11.0':
+    resolution: {integrity: sha512-e4O+/bKk1CXh+aBo2y+i9HTtz5I5OWUT24rjaLwgTxOR5mHI21T9lE2KmUnWpdBxIkBFP1LW2G+a5a8Aj7wVWQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@leostera/semguard-linux-arm64@0.11.0':
+    resolution: {integrity: sha512-NnBuTeSi8xjLF4HlmvwzpykUcSFYNONHkOwqFpGGctFpRWxBJaLnEzZ3ONuBX+JI5FiZ5jfnQ2hq7VfgPURMDA==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@leostera/semguard-linux-x64@0.11.0':
+    resolution: {integrity: sha512-VtGAcOKX8XoplLEbxGm3N1oBaR8d2RbzWutYtk91PtwPBm4zwDLmWgkoZtCEDUVkRjnTHaob7FAeORwJ0qu2HA==}
+    cpu: [x64]
+    os: [linux]
+
+  '@leostera/semguard-win32-x64@0.11.0':
+    resolution: {integrity: sha512-Nks8d68V4h4spAExeIb41O82JLG5gqPDxqYCLRC+MaszeJthY5xD5Phi6OE8YyD7v043TqBPaFIgaKXFeZyIqw==}
+    cpu: [x64]
+    os: [win32]
 
   '@loaderkit/resolve@1.0.6':
     resolution: {integrity: sha512-G8FdIoF5CypfwmD9rl8BXod5HDn8JqB0CCNBXDTaRZ+yRYhARrrSToX1zg1zy9jX3zLqigsELwhT4gNtkdQAUg==}
@@ -3226,6 +3254,11 @@ packages:
     resolution: {integrity: sha512-3A6sD0WYP7+QrjbfNA2FN3FsOaGGFoekCVgTyypy53gPxhbkCIjtO6YWgdrfM+n/8sI8JeXZOIxsHjMTNxQ4nQ==}
     engines: {node: ^14.0.0 || >=16.0.0}
 
+  semguard@0.11.0:
+    resolution: {integrity: sha512-/ApR2cDL5bTdUYWqRdFFMWIQG92s4EsM6j7HcykOXsx1HfqS2mRS8eByKq+GFo+4Qge5whwKZ8bPKtgMwr5QkA==}
+    engines: {node: '>=18'}
+    hasBin: true
+
   semver@7.8.6:
     resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
@@ -4102,6 +4135,21 @@ snapshots:
       keyv: 5.6.0
 
   '@keyv/serialize@1.1.1': {}
+
+  '@leostera/semguard-darwin-arm64@0.11.0':
+    optional: true
+
+  '@leostera/semguard-darwin-x64@0.11.0':
+    optional: true
+
+  '@leostera/semguard-linux-arm64@0.11.0':
+    optional: true
+
+  '@leostera/semguard-linux-x64@0.11.0':
+    optional: true
+
+  '@leostera/semguard-win32-x64@0.11.0':
+    optional: true
 
   '@loaderkit/resolve@1.0.6':
     dependencies:
@@ -6249,6 +6297,14 @@ snapshots:
       '@eslint-community/regexpp': 4.12.4
       refa: 0.12.1
       regexp-ast-analysis: 0.7.1
+
+  semguard@0.11.0:
+    optionalDependencies:
+      '@leostera/semguard-darwin-arm64': 0.11.0
+      '@leostera/semguard-darwin-x64': 0.11.0
+      '@leostera/semguard-linux-arm64': 0.11.0
+      '@leostera/semguard-linux-x64': 0.11.0
+      '@leostera/semguard-win32-x64': 0.11.0
 
   semver@7.8.6: {}
 

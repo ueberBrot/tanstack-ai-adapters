@@ -4,7 +4,7 @@ import * as Stream from "effect/Stream";
 
 import { collectText, exitCodeOf } from "./exitStatus.ts";
 import { Platform, startRetries } from "./platform.ts";
-import type { LaunchOf } from "./platform.ts";
+import type { Launch, LaunchOf } from "./platform.ts";
 
 export const shell = (script: string, args: readonly string[]) => [
   "/bin/sh",
@@ -20,13 +20,11 @@ const startFileCommand = Effect.fnUntraced(function* startInScope(
 ) {
   const { groupOf } = yield* Platform;
 
-  const {
-    argv: [program, ...args],
-    options,
-  } = yield* launched;
+  const prepared: Launch = yield* launched;
+  const [program, ...args] = prepared.argv;
 
   const child = yield* ChildProcess.make(program, args, {
-    ...options,
+    ...prepared.options,
     extendEnv: false,
     stdin: input === undefined ? "ignore" : Stream.make(input),
   });

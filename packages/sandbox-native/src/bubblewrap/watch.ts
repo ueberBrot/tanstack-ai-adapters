@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 
 import { collectText } from "../platform/exitStatus.ts";
 import { startRetries } from "../platform/platform.ts";
+import type { Launch } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import { launch } from "./launch.ts";
 import { awaitStart, canStartAgain } from "./start.ts";
@@ -23,10 +24,7 @@ const startWatcher = Effect.fnUntraced(function* startInBubblewrap(
   hostPath: string,
   hidden: readonly string[]
 ) {
-  const {
-    argv: [program, ...args],
-    options,
-  } = yield* launch({
+  const prepared: Launch = yield* launch({
     plan: {
       hostPath,
       allowWrite: [],
@@ -53,8 +51,10 @@ const startWatcher = Effect.fnUntraced(function* startInBubblewrap(
     },
   });
 
+  const [program, ...args] = prepared.argv;
+
   const handle = yield* ChildProcess.make(program, args, {
-    ...options,
+    ...prepared.options,
     extendEnv: false,
     stdin: "ignore",
   });

@@ -1,0 +1,9 @@
+% sandbox-native's src imports Effect's modules by their own path: `effect/Effect`, `effect/process/ChildProcess`, never `effect` or `effect/process`.
+%
+% The other rules know a module by its path. `import { ChildProcess } from "effect/process"`
+% gives `ChildProcess.make` a path no rule names, so a start, a connection or a read of the
+% environment gets past them. A barrel is the root of `effect` or of an `@effect/*` package, or
+% one of their folders: a path whose last part starts with a lower-case letter.
+barrel(File, Target, Line) :- ts:import(File, _, Target, _, Line), startsWith(File, "packages/sandbox-native/src/"),
+  matchesRegex(Target, "^(effect|@effect/[^/]+)(/[a-z][^/]*)*$").
+barrel(File, Target, Line)

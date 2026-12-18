@@ -1,0 +1,66 @@
+% Only the changers in .semguard/lib/allowlists.dl change the host's files through `FileSystem`, or hand `FileSystem` to a callback.
+%
+% A remove, rename, link or write follows the path it gets, and a path the sandbox can reach may
+% be a link it planted. Each changer checks its path first. A new one needs the same check.
+% A function that names `effect/FileSystem`, or types a binding with `FileSystem`, and uses a
+% changing method's name, as a member or as a name taken out by destructuring, counts as a change.
+% A callback's `fs` whose type TypeScript infers names neither, so a function that hands
+% `FileSystem` on counts as a changer too: it declares a callback type that takes a `FileSystem`,
+% passes an `fs` as an argument, or uses the `FileSystem` tag, by its module or imported by name,
+% other than by `yield*` or by `.use` with a function written in place. A type alias or interface
+% that names `FileSystem` anywhere in its text (a union, a tuple, a member, a return, a type
+% argument, a mapped type, a default) or extends it hands it on too: a binding typed with it names
+% neither. The requirement slot of `Effect` and `Stream` (`R`) and of `Layer` (`RIn`, and `ROut`,
+% which a layer provides) stays free, where `FileSystem` is a requirement, not a value. A union of
+% services that only an effect requires, such as `FileServices`, is allowed by name in the
+% `requirement` list.
+changing(Name) :- ts:expr(_, _, _, Name, _, _),
+  matchesRegex(Name, "^(remove|rename|symlink|link|chmod|chown|utimes|truncate|copy|copyFile|writeFile|writeFileString|makeDirectory|makeTemp[A-Za-z]*|open|sink)$").
+fs_type(Type) :- ts:type(Type, _, Text, _, _), contains(Text, "FileSystem").
+fs_type(Type) :- ts:type_names(Type, To), startsWith(To, "effect/FileSystem").
+fs_type(Type) :- ts:type_part(Type, _, Part), fs_type(Part).
+fs_service(Type) :- ts:type(Type, reference, Text, _, _), matchesRegex(Text, "^(FileSystem\.)?FileSystem$").
+fs_service(Type) :- ts:type_names(Type, "effect/FileSystem#FileSystem").
+uses_fs(Name) :- ts:expr(Name, _, name, _, _, _), ts:names(Name, To), startsWith(To, "effect/FileSystem").
+uses_fs(Binding) :- ts:binding_type(Binding, Type), fs_type(Type).
+change(Use, File, Line) :- ts:expr(Use, _, member, Name, File, Line), changing(Name).
+change(Use, File, Line) :- ts:expr(Use, _, name, Name, File, Line), changing(Name).
+tag(Tag) :- ts:expr(Tag, _, member, "FileSystem", _, _), ts:operand(Tag, 0, Module), ts:names(Module, "effect/FileSystem").
+tag(Tag) :- ts:expr(Tag, _, name, _, _, _), ts:names(Tag, "effect/FileSystem#FileSystem").
+yielded(Tag) :- ts:operand(Yield, 0, Tag), ts:expr(Yield, _, yield, _, _, _).
+used_in_place(Tag) :- ts:operand(Use, 0, Tag), ts:expr(Use, _, member, "use", _, _), ts:operand(Call, 0, Use),
+  ts:argument(Call, 0, Callback), ts:expr(Callback, _, function, _, _, _).
+fs_value(Binding) :- ts:binding_type(Binding, Type), fs_service(Type).
+fs_value(Binding) :- ts:binding_init(Binding, Yield), ts:expr(Yield, _, yield, _, _, _), ts:operand(Yield, 0, Tag), tag(Tag).
+handed(Tag) :- tag(Tag), !yielded(Tag), !used_in_place(Tag).
+handed(Argument) :- ts:argument(_, _, Argument), ts:names(Argument, Binding), fs_value(Binding).
+handed(Param) :- ts:function(Signature, _, signature, _, _), ts:param(Signature, _, Param), ts:binding_type(Param, Type), fs_service(Type).
+slot(Type, 2) :- ts:type(Type, reference, Text, _, _), matchesRegex(Text, "^(Effect\.Effect|Stream\.Stream|Layer\.Layer)$").
+slot(Type, 0) :- ts:type(Type, reference, "Layer.Layer", _, _).
+required(Type) :- ts:type_part(Of, Index, Type), slot(Of, Index).
+required(Type) :- ts:type_part(Of, _, Type), required(Of).
+holds(Type) :- fs_service(Type).
+holds(Type) :- ts:type_part(Type, Index, Part), holds(Part), !slot(Type, Index).
+holds(Type) :- ts:type_member(Type, _, Member, _), holds(Member).
+holds(Type) :- ts:returns(Type, Result), holds(Result).
+handed(Alias) :- ts:alias(Alias, Type), holds(Type), !requirement(Alias).
+handed(Interface) :- ts:type_member(Interface, _, Member, _), ts:binding(Interface, _, interface, _, _, _), holds(Member).
+declared(Symbol) :- ts:binding(Symbol, _, type, _, _, _), !requirement(Symbol).
+declared(Symbol) :- ts:binding(Symbol, _, interface, _, _, _).
+named(Type) :- fs_service(Type), !required(Type).
+handed(Interface) :- ts:type_extends(Interface, Name), ts:import(_, Local, "effect/FileSystem", "FileSystem", _), Name = Local.
+handed(Interface) :- ts:type_extends(Interface, Name), ts:import(_, Local, "effect/FileSystem", "*", _), startsWith(Name, Local),
+  endsWith(Name, ".FileSystem").
+node(Node) :- change(Node, _, _).
+node(Node) :- uses_fs(Node).
+node(Node) :- handed(Node).
+node(Node) :- named(Node).
+holder(Node, Symbol) :- node(Node), symbol(Symbol, _, _), startsWith(Node, Symbol).
+inner(Node, Symbol) :- holder(Node, Symbol), holder(Node, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+owner(Node, Symbol) :- holder(Node, Symbol), !inner(Node, Symbol).
+fs_symbol(Symbol) :- uses_fs(Node), owner(Node, Symbol).
+hands(Symbol) :- handed(Node), owner(Node, Symbol).
+hands(Symbol) :- named(Type), owner(Type, Symbol), declared(Symbol).
+change(Use, File, Line), owner(Use, Symbol), fs_symbol(Symbol), !changer(Symbol),
+startsWith(File, "packages/sandbox-native/src/");
+hands(Symbol), !changer(Symbol), defined_at(Symbol, File, Line), startsWith(File, "packages/sandbox-native/src/")
