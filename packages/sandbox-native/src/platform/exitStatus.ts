@@ -1,5 +1,4 @@
 import * as Channel from "effect/Channel";
-import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
@@ -80,7 +79,11 @@ const linuxSignals = {
   SIGSYS: 31,
 } as const satisfies Signals;
 
-const signals = process.platform === "darwin" ? macosSignals : linuxSignals;
+const isMacos = process.platform === "darwin";
+
+const signals = isMacos ? macosSignals : linuxSignals;
+
+const highestSignal = isMacos ? 31 : 64;
 
 export const signalNumbers: Record.ReadonlyRecord<string, number> = signals;
 
@@ -90,11 +93,10 @@ export const sigkill = signals.SIGKILL;
 
 export const signalNumberOf = (signal: number | string) =>
   Predicate.isNumber(signal)
-    ? Option.liftPredicate(signal, (number) =>
-        pipe(
-          signalNumbers,
-          Record.some((known) => known === number)
-        )
+    ? Option.liftPredicate(
+        signal,
+        (number) =>
+          Number.isInteger(number) && number >= 0 && number <= highestSignal
       )
     : Record.get(signalNumbers, signal);
 
