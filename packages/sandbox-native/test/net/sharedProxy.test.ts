@@ -845,6 +845,13 @@ const withoutNetSocket = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     >(Context.omit(NodeSocket.NetSocket)(context))
   );
 
+const answerAndEnd = (socket: Socket.Socket) =>
+  Socket.readerBytes(socket).pipe(
+    Effect.andThen(socket.writer),
+    Effect.flatMap((writer) => writer.write("bye")),
+    Effect.scoped
+  );
+
 describe("a channel whose server the proxy cannot unref", () => {
   it("attaches and warns, when the connections of its server do not tell their server", async () => {
     const { attached, warnings } = await attachWith(() =>
@@ -876,6 +883,20 @@ describe("a channel whose server the proxy cannot unref", () => {
 
     expect(attached).toBe("attached");
     expect(warnings).toContain("ECONNREFUSED");
+  });
+
+  it("attaches and warns, when its server answers the probe and ends its connection before a handler runs", async () => {
+    const { attached, warnings } = await attachWith(() =>
+      onLoopback.pipe(
+        Effect.map((server) => ({
+          ...server,
+          run: () => server.run(answerAndEnd),
+        }))
+      )
+    );
+
+    expect(attached).toBe("attached");
+    expect(warnings).toContain("keeps your process");
   });
 });
 
