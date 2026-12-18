@@ -9,10 +9,8 @@ reader("packages/sandbox-native/src/bubblewrap/platform.ts#hostPath").
 reader("packages/sandbox-native/src/workspace/baseFolder.ts#systemTemp").
 reader("packages/sandbox-native/src/sandbox/sandbox.ts#hostVariables").
 reader("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
-reader("packages/sandbox-native/src/workspace/baseFolder.ts#pinnedBaseFolder").
+reader("packages/sandbox-native/src/platform/options.ts#expandPaths").
 reader("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
-reader("packages/sandbox-native/src/sandbox/sandbox.ts#preparedConfig").
-reader("packages/sandbox-native/src/sandbox/sandbox.ts#expanded").
 source("^effect/Config").
 source("^effect/persistence/UserDirectories#(UserDirectories|make)$").
 may_read(Symbol) :- reader(Reader), within(Symbol, Reader).
