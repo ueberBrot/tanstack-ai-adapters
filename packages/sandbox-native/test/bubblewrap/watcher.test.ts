@@ -602,8 +602,51 @@ describe.skipIf(!isLinux).each(runtimes)(
         })
       );
 
-      expect(events).toContain("rename root");
+      expect(events.filter((event) => event === "rename root")).toStrictEqual([
+        "rename root",
+      ]);
     });
+
+    it.each(["000", "311", "644"])(
+      "ends when its folder is made again with mode %s before it looks at the event",
+      async (mode) => {
+        const ending = await runTest(
+          Effect.gen(function* replaceRootLocked() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/root`);
+
+            const watching = yield* watchWith([command], `${folder}/root`);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              `cd "$1" && rmdir root && mkdir root && chmod ${mode} root`,
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            return {
+              error: yield* watching.error,
+              exitCode: yield* watching.exitCode,
+            };
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(ending).toStrictEqual({
+          error: "the folder is gone",
+          exitCode: 1,
+        });
+      }
+    );
 
     it.skipIf(name !== "Bun")(
       "looks again at what it noted below its folder when its folder, which has an entry of its own name, can be read again, on Bun",
@@ -730,7 +773,7 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     it.skipIf(name !== "Bun")(
-      "reports an entry named like a folder whose folder above it cannot read, also when Bun drops the event that gives the right back, on Bun",
+      "reports an entry named like a folder whose folder above it could not read for 0.2 to 1.2 ms, on Bun",
       async () => {
         const folders = Array.from({ length: 12 }, (_, at) => `x${at}`);
 
@@ -799,7 +842,15 @@ describe.skipIf(!isLinux).each(runtimes)(
 
             yield* watching.until(ready);
 
+            process.kill(watching.pid, "SIGSTOP");
+
             yield* run('cd "$1" && chmod 311 root && rmdir root/root', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("root");
+
+            yield* watching.until("root");
 
             yield* run('cd "$1" && chmod 755 root && touch root/end', folder);
 
@@ -1237,8 +1288,8 @@ describe.skipIf(!isLinux).each(runtimes)(
       }
     );
 
-    it.skipIf(!canMountExt4 || name !== "Bun")(
-      "goes on after a change of its folder's attributes on a file system without birth times, on Bun",
+    it.skipIf(!canMountExt4)(
+      "goes on after a change of its folder's attributes on a file system without birth times",
       async () => {
         const seen = await runTest(
           Effect.gen(function* changeRoot() {
