@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Stream from "effect/Stream";
 import { findSpockBinary } from "vitest-spock/node";
 
 const repository = Effect.runSync(
@@ -166,8 +166,8 @@ const settingsOf = (program: Node) => {
     );
   };
 
-  return new Map([
-    ["state", resolve(field(program, "state"))],
+  const entries: readonly (readonly [string, Node])[] = [
+    ["state", resolve(field(program, "state"))] as const,
     ...field(program, "types").items.map(
       (type) => [`type ${nameOf(type)}`, resolve(type)] as const
     ),
@@ -186,19 +186,34 @@ const settingsOf = (program: Node) => {
         ? []
         : [[`model ${key}`, resolve(inner)] as const]
     ),
-  ]);
+  ];
+
+  return { keys: entries.map(([key]) => key), settings: new Map(entries) };
 };
 
 const lowered = (spec: string, model: string) =>
-  ChildProcessSpawner.ChildProcessSpawner.pipe(
-    Effect.flatMap((spawner) =>
-      spawner.string(
-        ChildProcess.make(spock, ["x", "ir", spec, "--model", model], {
-          cwd: repository,
-        })
+  ChildProcess.make(spock, ["x", "ir", spec, "--model", model], {
+    cwd: repository,
+  }).pipe(
+    Effect.flatMap((handle) =>
+      Effect.all(
+        {
+          code: handle.exitCode,
+          errors: Stream.mkString(Stream.decodeText(handle.stderr)),
+          output: Stream.mkString(Stream.decodeText(handle.stdout)),
+        },
+        { concurrency: "unbounded" }
       )
     ),
-    Effect.map(readProgram)
+    Effect.filterOrFail(
+      ({ code }) => code === 0,
+      ({ code, errors }) =>
+        new Error(
+          `spock x ir ${spec} --model ${model} exited with ${code}: ${errors}`
+        )
+    ),
+    Effect.map(({ output }) => readProgram(output)),
+    Effect.scoped
   );
 
 const modelSettings = [
@@ -258,8 +273,15 @@ describe("a model that copies the base model of another spec file", () => {
         ]).pipe(Effect.provide(host))
       );
 
-      const copiedSettings = settingsOf(copied.program);
-      const originalSettings = settingsOf(original.program);
+      const copiedRead = settingsOf(copied.program);
+      const originalRead = settingsOf(original.program);
+      const copiedSettings = copiedRead.settings;
+      const originalSettings = originalRead.settings;
+
+      expect([copiedRead.keys.length, originalRead.keys.length]).toStrictEqual([
+        copiedSettings.size,
+        originalSettings.size,
+      ]);
 
       const own = new Set([
         ...consts.map((name) => `const ${name}`),
