@@ -181,15 +181,13 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
 
       const link = `/tmp/link-${crypto.randomUUID()}`;
 
-      yield* sh('ln -s "$1" "$2"', [dir, link]);
+      yield* Effect.acquireRelease(sh('ln -s "$1" "$2"', [dir, link]), () =>
+        sh('rm "$1"', [link]).pipe(Effect.orDie)
+      );
 
       yield* startUpstream(`${link}/host.sock`, "host");
 
       const box = yield* sandboxOf({ dir });
-
-      yield* Effect.addFinalizer(() =>
-        sh('rm "$1"', [link]).pipe(Effect.orDie)
-      );
 
       const { stdout } = yield* Effect.promise(
         async () => await box.process.exec(connectTo('"host.sock"'))

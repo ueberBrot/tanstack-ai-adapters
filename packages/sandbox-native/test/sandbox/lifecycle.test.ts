@@ -23,6 +23,7 @@ import {
 } from "../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
+  destroyWhenScopeCloses,
   eventually,
   isRunning,
   leaveTheGroup,
@@ -396,7 +397,7 @@ const observe = (
 
       const env = { [secretName]: secretValue };
 
-      const handle = yield* Effect.promise(
+      const handle = yield* destroyWhenScopeCloses(
         async () =>
           await providers[prov].create(
             networkDenied === true
@@ -752,7 +753,11 @@ const observe = (
 
         trace.step("finish", [box], { [`command[${box}]`]: "Idle" });
       }),
-    writeOlder: <E>(box: Box, target: Box, make: Effect.Effect<void, E>) =>
+    writeOlder: <E, R>(
+      box: Box,
+      target: Box,
+      make: Effect.Effect<void, E, R>
+    ) =>
       Effect.gen(function* writeOlder() {
         const targetFile = fileIn("target");
 
