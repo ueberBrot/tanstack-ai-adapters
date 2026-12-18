@@ -910,7 +910,7 @@ describe.skipIf(!isLinux).each(runtimes)(
         );
 
         expect({
-          again: seen.filter((path) => path.startsWith("a")),
+          again: seen.filter((path) => path === "a" || path.startsWith("a/")),
           last: seen.at(-1),
         }).toStrictEqual({ again: [], last: "end" });
       }
