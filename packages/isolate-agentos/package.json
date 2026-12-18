@@ -1,6 +1,7 @@
 {
   "name": "@ueberbrot/tanstack-ai-isolate-agentos",
   "version": "0.0.0",
+  "private": true,
   "description": "agentOS isolate driver for TanStack AI Code Mode.",
   "homepage": "https://github.com/ueberBrot/tanstack-ai-adapters/tree/main/packages/isolate-agentos#readme",
   "bugs": {
