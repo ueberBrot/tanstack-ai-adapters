@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import { seatbeltSandbox } from "../../src/Seatbelt.ts";
 import type { SeatbeltSandboxOptions } from "../../src/Seatbelt.ts";
 import { plainHttpUrl, startUpstream } from "../sandbox.test-utils.ts";
 
-type Upstream = Awaited<ReturnType<typeof startUpstream>>;
+type Upstream = Effect.Success<ReturnType<typeof startUpstream>>;
 
 const newKey =
   "openssl req -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1";
@@ -28,13 +29,11 @@ describe.skipIf(process.platform !== "darwin")(
   () => {
     let upstream: Upstream;
 
-    beforeAll(async () => {
-      upstream = await startUpstream("127.0.0.1", "");
-    });
-
-    afterAll(async () => {
-      await upstream.close();
-    });
+    beforeAll(
+      Effect.fnUntraced(function* setUp() {
+        upstream = yield* startUpstream("127.0.0.1", "");
+      })
+    );
 
     const verified = async (
       options: SeatbeltSandboxOptions,
@@ -57,7 +56,7 @@ describe.skipIf(process.platform !== "darwin")(
       }
     };
 
-    it.each([
+    it.live.each([
       { name: "by default", network: "allow", options: {} },
       {
         name: "with trustd in a sandbox without network",
@@ -66,15 +65,18 @@ describe.skipIf(process.platform !== "darwin")(
       },
     ] as const)(
       "neither checks a certificate for a command nor fetches for it $name",
-      async ({ network, options }) => {
-        const before = upstream.seen();
+      Effect.fnUntraced(function* neitherChecksNorFetches({
+        network,
+        options,
+      }) {
+        const before = yield* upstream.seen;
 
-        await expect(verified(options, network)).resolves.toContain(
-          "made\nCert Verify Result: No error."
-        );
+        expect(
+          yield* Effect.promise(async () => await verified(options, network))
+        ).toContain("made\nCert Verify Result: No error.");
 
-        expect(upstream.seen()).toBe(before);
-      }
+        expect(yield* upstream.seen).toBe(before);
+      })
     );
 
     it("checks a certificate for a command with the option trustd", async () => {

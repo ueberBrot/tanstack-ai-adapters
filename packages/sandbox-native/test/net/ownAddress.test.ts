@@ -9,45 +9,50 @@ import { policyOf } from "./sharedProxy.test-utils.ts";
 
 const own = "127.0.0.1";
 
-const kept = async (addresses: string, ...listed: readonly string[]) =>
-  await Effect.runPromise(
-    withoutOwnAddresses(
-      policyOf(...listed),
-      Host.hostPortFromStringUnsafe("example.org:443"),
-      addresses
-        .split(" ")
-        .map((address) => NetAddress.ipFromStringUnsafe(address))
-    ).pipe(
-      Effect.match({
-        onFailure: ({ _tag, reason }) => `${_tag}: ${reason}`,
-        onSuccess: (found) => found.map(NetAddress.formatIp).join(" "),
-      })
-    )
+const kept = (addresses: string, ...listed: readonly string[]) =>
+  withoutOwnAddresses(
+    policyOf(...listed),
+    Host.hostPortFromStringUnsafe("example.org:443"),
+    addresses
+      .split(" ")
+      .map((address) => NetAddress.ipFromStringUnsafe(address))
+  ).pipe(
+    Effect.match({
+      onFailure: ({ _tag, reason }) => `${_tag}: ${reason}`,
+      onSuccess: (found) => found.map(NetAddress.formatIp).join(" "),
+    })
   );
 
 describe("the addresses of a host that the proxy may connect to", () => {
-  it.each([own, `::ffff:${own}`, `240.0.0.1 ${own}`])(
+  it.effect.each([own, `::ffff:${own}`, `240.0.0.1 ${own}`])(
     "are none when one of %s belongs to this computer",
-    async (addresses) => {
-      await expect(kept(addresses)).resolves.toBe(
-        `Blocked: ${own} is an address of this computer`
-      );
-    }
+    (addresses) =>
+      Effect.gen(function* noneOfThisComputer() {
+        expect(yield* kept(addresses)).toBe(
+          `Blocked: ${own} is an address of this computer`
+        );
+      })
   );
 
-  it("are the listed ones of this computer, and the foreign ones, also behind NAT64, as they are", async () => {
-    const addresses = `${own} ::ffff:${own} 240.0.0.1 64:ff9b::f000:1`;
+  it.effect(
+    "are the listed ones of this computer, and the foreign ones, also behind NAT64, as they are",
+    () =>
+      Effect.gen(function* listedAndForeign() {
+        const addresses = `${own} ::ffff:${own} 240.0.0.1 64:ff9b::f000:1`;
 
-    await expect(kept(addresses, own)).resolves.toBe(addresses);
-  });
+        expect(yield* kept(addresses, own)).toBe(addresses);
+      })
+  );
 
-  it.skipIf(!isLinux)("leave out those that cannot be checked", async () => {
-    await expect(kept("fe80::2 240.0.0.1 240.0.0.2")).resolves.toBe(
-      "240.0.0.1 240.0.0.2"
-    );
+  it.effect.skipIf(!isLinux)("leave out those that cannot be checked", () =>
+    Effect.gen(function* uncheckable() {
+      expect(yield* kept("fe80::2 240.0.0.1 240.0.0.2")).toBe(
+        "240.0.0.1 240.0.0.2"
+      );
 
-    await expect(kept("fe80::2 fe80::3")).resolves.toMatch(
-      /^Refusal: Cannot connect to example\.org:443: .*EINVAL/u
-    );
-  });
+      expect(yield* kept("fe80::2 fe80::3")).toMatch(
+        /^Refusal: Cannot connect to example\.org:443: .*EINVAL/u
+      );
+    })
+  );
 });

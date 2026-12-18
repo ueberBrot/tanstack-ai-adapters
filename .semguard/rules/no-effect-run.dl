@@ -1,4 +1,6 @@
 % Only `runWith` and `createHandle` in sandbox/ run an effect, where TanStack wants a Promise or a callback.
+% Tests in packages/*/test and lint/ run an effect through @effect/vitest: `it.effect`, `it.live`,
+% `it.layer`, `it.effect.each`, `it.effect.prop`, or a hook that returns the effect.
 %
 % Everywhere else return the effect and let the caller run it, so its scope, interruption and
 % errors stay in one fiber tree. `runWith` honors the caller's abort signal. A run is a
@@ -22,4 +24,7 @@ inside(Symbol, Ancestor) :- parent(Symbol, Parent), inside(Parent, Ancestor).
 holder(E, Symbol) :- runs(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
 inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
 may_run(E) :- holder(E, Symbol), !inner(E, Symbol), runner(Runner), inside(Symbol, Runner).
-runs(E, File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_run(E)
+checked(File) :- ts:file(File), startsWith(File, "packages/sandbox-native/src/").
+checked(File) :- ts:file(File), matchesRegex(File, "^packages/[^/]+/test/").
+checked(File) :- ts:file(File), startsWith(File, "lint/").
+runs(E, File, Line), checked(File), !may_run(E)

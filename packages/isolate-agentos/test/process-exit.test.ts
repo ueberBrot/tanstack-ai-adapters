@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
-import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 const driverUrl = new URL("../src/index.ts", import.meta.url).href;
 
@@ -30,31 +30,33 @@ const bunInstalled = await Effect.runPromise(
   )
 );
 
-const outputOf = async (command: string, args: readonly string[]) =>
-  await Effect.runPromise(
-    Effect.gen(function* runHost() {
-      const host = yield* ChildProcess.make(command, args, {
-        stderr: "inherit",
-      });
+const outputOf = Effect.fnUntraced(function* outputOf(
+  command: string,
+  args: readonly string[]
+) {
+  return yield* Effect.gen(function* runHost() {
+    const host = yield* ChildProcess.make(command, args, {
+      stderr: "inherit",
+    });
 
-      const [output, exitCode] = yield* Effect.all(
-        [Stream.mkString(Stream.decodeText(host.stdout)), host.exitCode],
-        { concurrency: "unbounded" }
+    const [output, exitCode] = yield* Effect.all(
+      [Stream.mkString(Stream.decodeText(host.stdout)), host.exitCode],
+      { concurrency: "unbounded" }
+    );
+
+    if (exitCode !== 0) {
+      return yield* Effect.die(
+        new Error(`${command} exited with code ${exitCode}`)
       );
+    }
 
-      if (exitCode !== 0) {
-        return yield* Effect.die(
-          new Error(`${command} exited with code ${exitCode}`)
-        );
-      }
-
-      return output;
-    }).pipe(
-      Effect.scoped,
-      Effect.timeout("9 seconds"),
-      Effect.provide(NodeServices.layer)
-    )
+    return output;
+  }).pipe(
+    Effect.scoped,
+    Effect.timeout("9 seconds"),
+    Effect.provide(NodeServices.layer)
   );
+});
 
 describe.each([
   {
@@ -74,9 +76,11 @@ describe.each([
 ])("host process in $name", ({ args, command }) => {
   let output = "";
 
-  beforeAll(async () => {
-    output = await outputOf(command, args);
-  });
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      output = yield* outputOf(command, args);
+    })
+  );
 
   it("gets the result of a tool call", () => {
     expect(output).toBe("done\n");

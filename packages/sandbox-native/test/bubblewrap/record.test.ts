@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
@@ -26,15 +29,16 @@ interface Change {
 
 const same = <A>(value: A) => value;
 
-const exists = async (path: string) =>
-  (await sh('[ -e "$1" ] && echo yes', [path])) === "yes\n";
+const exists = Effect.fnUntraced(function* exists(path: string) {
+  return (yield* sh('[ -e "$1" ] && echo yes', [path])) === "yes\n";
+});
 
-const destroyAfter = async (
+const destroyAfter = Effect.fnUntraced(function* destroyAfter(
   change: (dir: string) => Effect.Effect<Change, unknown, FileSystem.FileSystem>
-) => {
-  const world = await visibleFolder();
+) {
+  const world = yield* visibleFolder;
 
-  await sh('mkdir "$1/boxes" "$1/dir"', [world]);
+  yield* sh('mkdir "$1/boxes" "$1/dir"', [world]);
 
   const dir = `${world}/dir`;
 
@@ -44,188 +48,232 @@ const destroyAfter = async (
     dir,
   };
 
-  const box = await bubblewrapSandbox(options).create({});
-
-  await startRuntime(BubblewrapPlatform.layer).run(
-    Effect.gen(function* destroyWithOtherInfo() {
-      const fs = yield* FileSystem.FileSystem;
-      const { infoOf = same, workspaceFolderOf = same } = yield* change(dir);
-      const { record } = yield* Platform;
-      const recorded = yield* record.read(box.id);
-
-      yield* removeRecorded(
-        Result.getOrThrow(decodeOptions(options)),
-        () => Effect.succeed(options.baseDir),
-        recorded.pipe(
-          Option.map((found) => ({
-            ...found,
-            workspaceFolder: workspaceFolderOf(found.workspaceFolder),
-          }))
-        ),
-        box.id
-      ).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          lstat: (path) =>
-            fs
-              .lstat(path)
-              .pipe(Effect.map((info) => (path === dir ? infoOf(info) : info))),
-        })
-      );
-    })
+  const box = yield* Effect.promise(
+    async () => await bubblewrapSandbox(options).create({})
   );
 
-  const left = { dir: await exists(dir), sandbox: await exists(box.id) };
+  const destroyWithOtherInfo = Effect.gen(function* destroyWithOtherInfo() {
+    const fs = yield* FileSystem.FileSystem;
+    const { infoOf = same, workspaceFolderOf = same } = yield* change(dir);
+    const { record } = yield* Platform;
+    const recorded = yield* record.read(box.id);
 
-  await box.destroy().catch(() => null);
+    yield* removeRecorded(
+      Result.getOrThrow(decodeOptions(options)),
+      () => Effect.succeed(options.baseDir),
+      recorded.pipe(
+        Option.map((found) => ({
+          ...found,
+          workspaceFolder: workspaceFolderOf(found.workspaceFolder),
+        }))
+      ),
+      box.id
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        lstat: (path) =>
+          fs
+            .lstat(path)
+            .pipe(Effect.map((info) => (path === dir ? infoOf(info) : info))),
+      })
+    );
+  });
+
+  yield* Effect.promise(async () => {
+    await startRuntime(BubblewrapPlatform.layer).run(destroyWithOtherInfo);
+  });
+
+  const left = { dir: yield* exists(dir), sandbox: yield* exists(box.id) };
+
+  yield* Effect.promise(async () => {
+    await box.destroy().catch(() => null);
+  });
 
   return left;
-};
+});
 
 describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
-  it.each([
+  it.live.each([
     { name: "the same handle", other: false },
     { name: "a new provider", other: true },
   ])(
     "goes with a later destroy() of $name when the first one removed the folder but not the record",
-    async ({ other }) => {
-      const baseDir = await visibleFolder();
+    Effect.fnUntraced(function* goesWithALater({ other }) {
+      const baseDir = yield* visibleFolder;
 
-      const box = await bubblewrapSandbox({ baseDir }).create({});
+      const box = yield* Effect.promise(
+        async () => await bubblewrapSandbox({ baseDir }).create({})
+      );
 
       const record = `${state}/${box.id.slice(baseDir.length + 1)}.json`;
 
-      await sh(native.lock('"$1"'), [record]);
+      yield* sh(native.lock('"$1"'), [record]);
 
       try {
-        await expect(box.destroy()).rejects.toThrow(record);
+        yield* Effect.promise(async () => {
+          await expect(box.destroy()).rejects.toThrow(record);
+        });
       } finally {
-        await sh(native.unlock('"$1"'), [record]);
+        yield* sh(native.unlock('"$1"'), [record]);
       }
 
       const before = {
-        record: await exists(record),
-        sandbox: await exists(box.id),
+        record: yield* exists(record),
+        sandbox: yield* exists(box.id),
       };
 
-      await (other
-        ? bubblewrapSandbox({ baseDir }).destroy({ id: box.id })
-        : box.destroy());
+      yield* Effect.promise(async () => {
+        await (other
+          ? bubblewrapSandbox({ baseDir }).destroy({ id: box.id })
+          : box.destroy());
+      });
 
-      expect({ after: await exists(record), before }).toStrictEqual({
+      expect({ after: yield* exists(record), before }).toStrictEqual({
         after: false,
         before: { record: true, sandbox: false },
       });
-    }
+    })
   );
 
-  it.each([
+  it.live.each([
     { make: 'mkdir "$1"; echo mine > "$1/file"', other: "another folder" },
     { make: 'echo mine > "$1"', other: "a file" },
     { make: 'ln -s missing "$1"', other: "a dangling link" },
   ])(
     "stays, and so does $other that stands in the place of the sandbox's folder",
-    async ({ make }) => {
-      const baseDir = await visibleFolder();
+    Effect.fnUntraced(function* staysAndSoDoes({ make }) {
+      const baseDir = yield* visibleFolder;
 
-      const box = await bubblewrapSandbox({ baseDir }).create({});
+      const box = yield* Effect.promise(
+        async () => await bubblewrapSandbox({ baseDir }).create({})
+      );
 
-      await sh(`mv "$1" "$1.moved"; ${make}`, [box.id]);
+      yield* sh(`mv "$1" "$1.moved"; ${make}`, [box.id]);
 
       const list = 'cd "$1" && find . -path "./*.moved" -prune -o -print';
 
-      const before = await sh(list, [baseDir]);
+      const before = yield* sh(list, [baseDir]);
 
-      await box.destroy();
-
-      await bubblewrapSandbox({ baseDir }).destroy({ id: box.id });
-
-      const after = await sh(list, [baseDir]);
-
-      await sh('rm -r "$1" && mv "$1.moved" "$1"', [box.id]);
-
-      const restored = await bubblewrapSandbox({ baseDir }).resume({
-        id: box.id,
+      yield* Effect.promise(async () => {
+        await box.destroy();
       });
 
-      await restored?.destroy();
+      yield* Effect.promise(async () => {
+        await bubblewrapSandbox({ baseDir }).destroy({ id: box.id });
+      });
+
+      const after = yield* sh(list, [baseDir]);
+
+      yield* sh('rm -r "$1" && mv "$1.moved" "$1"', [box.id]);
+
+      const restored = yield* Effect.promise(
+        async () =>
+          await bubblewrapSandbox({ baseDir }).resume({
+            id: box.id,
+          })
+      );
+
+      yield* Effect.promise(async () => {
+        await restored?.destroy();
+      });
 
       expect({ after, isRestored: restored !== null }).toStrictEqual({
         after: before,
         isRestored: true,
       });
-    }
+    })
   );
 
-  it("leaves no unfinished file when it cannot be put in place", async () => {
-    const name = `tanstack-sandbox-${uuidV4Unsafe()}`;
-    const root = `/boxes/${name}`;
-    const record = `${state}/${name}.json`;
+  it.live(
+    "leaves no unfinished file when it cannot be put in place",
+    Effect.fnUntraced(function* leavesNoUnfinishedFile() {
+      const name = `tanstack-sandbox-${uuidV4Unsafe()}`;
+      const root = `/boxes/${name}`;
+      const record = `${state}/${name}.json`;
 
-    await sh('mkdir -p "$1/full"', [record]);
+      yield* sh('mkdir -p "$1/full"', [record]);
 
-    const written = onHost(
-      Platform.pipe(
-        Effect.flatMap((platform) =>
-          platform.record.write({
-            adapter: Option.none(),
-            dir: Option.none(),
-            mount: "Clone",
-            network: true,
-            removeOnDestroy: true,
-            rootFolder: { born: 3, device: 1n, inode: 2n },
-            workspace: `${root}/workspace`,
-            workspaceFolder: { born: 3, device: 1n, inode: 2n },
-            workspaceRoot: "/workspace",
-            writeWorkspace: true,
-            root,
-          })
+      const written = onHost(
+        Platform.pipe(
+          Effect.flatMap((platform) =>
+            platform.record.write({
+              adapter: Option.none(),
+              dir: Option.none(),
+              mount: "Clone",
+              network: true,
+              removeOnDestroy: true,
+              rootFolder: { born: 3, device: 1n, inode: 2n },
+              workspace: `${root}/workspace`,
+              workspaceFolder: { born: 3, device: 1n, inode: 2n },
+              workspaceRoot: "/workspace",
+              writeWorkspace: true,
+              root,
+            })
+          )
         )
-      )
-    );
+      );
 
-    await expect(written).rejects.toThrow(record);
+      const exit = yield* Effect.exit(written);
 
-    const left = await sh('ls -d "$1"*; rm -r "$1"*', [record]);
+      const failure = Exit.isFailure(exit)
+        ? Cause.squash(exit.cause)
+        : undefined;
 
-    expect(left).toBe(`${record}\n`);
-  });
+      expect(
+        Predicate.hasProperty(failure, "message") ? String(failure.message) : ""
+      ).toContain(record);
+
+      const left = yield* sh('ls -d "$1"*; rm -r "$1"*', [record]);
+
+      expect(left).toBe(`${record}\n`);
+    })
+  );
 });
 
 describe.skipIf(!isLinux)("destroy() with removeOnDestroy on Linux", () => {
-  it("removes the dir that the record names", async () => {
-    await expect(destroyAfter(() => Effect.succeed({}))).resolves.toStrictEqual(
-      { dir: false, sandbox: false }
-    );
-  });
+  it.live(
+    "removes the dir that the record names",
+    Effect.fnUntraced(function* removesTheDirThat() {
+      expect(yield* destroyAfter(() => Effect.succeed({}))).toStrictEqual({
+        dir: false,
+        sandbox: false,
+      });
+    })
+  );
 
-  it("keeps a dir that the user removed and made again, also when the file system gives it the old inode", async () => {
-    await expect(
-      destroyAfter(
-        Effect.fnUntraced(function* recreate(dir: string) {
-          const fs = yield* FileSystem.FileSystem;
-          const { ino } = yield* fs.lstat(dir);
+  it.live(
+    "keeps a dir that the user removed and made again, also when the file system gives it the old inode",
+    Effect.fnUntraced(function* keepsADirThat() {
+      expect(
+        yield* destroyAfter(
+          Effect.fnUntraced(function* recreate(dir: string) {
+            const fs = yield* FileSystem.FileSystem;
+            const { ino } = yield* fs.lstat(dir);
 
-          yield* Effect.sleep("20 millis");
+            yield* Effect.sleep("20 millis");
 
-          yield* fs.remove(dir, { recursive: true });
+            yield* fs.remove(dir, { recursive: true });
 
-          yield* fs.makeDirectory(dir);
+            yield* fs.makeDirectory(dir);
 
-          return { infoOf: (info) => ({ ...info, ino }) };
-        })
-      )
-    ).resolves.toStrictEqual({ dir: true, sandbox: false });
-  });
+            return { infoOf: (info) => ({ ...info, ino }) };
+          })
+        )
+      ).toStrictEqual({ dir: true, sandbox: false });
+    })
+  );
 
-  it("keeps dir on a file system that gives no birth time, because a new folder could look the same", async () => {
-    await expect(
-      destroyAfter(() =>
-        Effect.succeed({
-          infoOf: (info) => ({ ...info, birthtime: Option.none() }),
-          workspaceFolderOf: (recorded) => ({ ...recorded, born: 0 }),
-        })
-      )
-    ).resolves.toStrictEqual({ dir: true, sandbox: false });
-  });
+  it.live(
+    "keeps dir on a file system that gives no birth time, because a new folder could look the same",
+    Effect.fnUntraced(function* keepsDirOnA() {
+      expect(
+        yield* destroyAfter(() =>
+          Effect.succeed({
+            infoOf: (info) => ({ ...info, birthtime: Option.none() }),
+            workspaceFolderOf: (recorded) => ({ ...recorded, born: 0 }),
+          })
+        )
+      ).toStrictEqual({ dir: true, sandbox: false });
+    })
+  );
 });

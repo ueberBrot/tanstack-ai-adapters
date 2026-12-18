@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import { mountHostLogin } from "@tanstack/ai-sandbox/host-login";
 import * as Effect from "effect/Effect";
@@ -31,64 +31,84 @@ const fakeHome = onHost(
   })
 );
 
-const readHostFile = async (file: string) =>
-  await onHost(
+const readHostFile = Effect.fnUntraced(function* readHostFile(file: string) {
+  return yield* onHost(
     Effect.gen(function* read() {
       const fs = yield* FileSystem.FileSystem;
 
       return (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "";
     })
   );
+});
 
 describe.skipIf(!isSupported)("a host login lent to a Seatbelt sandbox", () => {
-  let host: Awaited<typeof fakeHome>;
+  let host = { authFile: "", home: "" };
   let sandbox: SandboxHandle;
 
-  beforeAll(async () => {
-    host = await fakeHome;
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      host = yield* fakeHome;
 
-    sandbox = await nativeSandbox().create({});
-  });
+      yield* Effect.addFinalizer(() =>
+        onHost(
+          Effect.gen(function* removeFakeHome() {
+            const fs = yield* FileSystem.FileSystem;
 
-  afterAll(async () => {
-    await sandbox.destroy();
+            yield* fs.remove(host.home, { recursive: true });
+          })
+        ).pipe(Effect.orDie)
+      );
 
-    await onHost(
-      Effect.gen(function* removeFakeHome() {
-        const fs = yield* FileSystem.FileSystem;
+      sandbox = yield* Effect.acquireRelease(
+        Effect.promise(async () => await nativeSandbox().create({})),
+        (made) =>
+          Effect.promise(async () => {
+            await made.destroy();
+          })
+      );
+    })
+  );
 
-        yield* fs.remove(host.home, { recursive: true });
-      })
-    );
-  });
+  it.live(
+    "lands in the sandbox's own home, comes back refreshed, and leaves the host file in place",
+    Effect.fnUntraced(function* landsInTheSandbox() {
+      const login = yield* Effect.promise(
+        async () =>
+          await mountHostLogin(sandbox, {
+            connectCommand: "/connect:codex",
+            hostPath: host.authFile,
+            label: "Codex",
+            sandboxHomePath: ".codex/auth.json",
+          })
+      );
 
-  it("lands in the sandbox's own home, comes back refreshed, and leaves the host file in place", async () => {
-    const login = await mountHostLogin(sandbox, {
-      connectCommand: "/connect:codex",
-      hostPath: host.authFile,
-      label: "Codex",
-      sandboxHomePath: ".codex/auth.json",
-    });
+      const inside = yield* Effect.promise(
+        async () =>
+          await sandbox.process.exec(
+            `printf %s "$HOME"; echo; cat "$HOME/.codex/auth.json"; echo; printf %s '${refreshedLogin}' > "$HOME/.codex/auth.json" && echo refreshed`
+          )
+      );
 
-    const inside = await sandbox.process.exec(
-      `printf %s "$HOME"; echo; cat "$HOME/.codex/auth.json"; echo; printf %s '${refreshedLogin}' > "$HOME/.codex/auth.json" && echo refreshed`
-    );
+      const [sandboxHome] = inside.stdout.split("\n");
 
-    const [sandboxHome] = inside.stdout.split("\n");
+      const inWorkspace = yield* Effect.promise(
+        async () => await sandbox.process.exec("find . -name auth.json -print")
+      );
 
-    const inWorkspace = await sandbox.process.exec(
-      "find . -name auth.json -print"
-    );
+      yield* Effect.promise(async () => {
+        await login.release();
+      });
 
-    await login.release();
+      const leftInSandbox = yield* Effect.promise(
+        async () => await sandbox.process.exec('ls -A "$HOME/.codex"')
+      );
 
-    const leftInSandbox = await sandbox.process.exec('ls -A "$HOME/.codex"');
+      expect(sandboxHome).not.toBe(host.home);
+      expect(inside.stdout).toBe(`${sandboxHome}\n${hostLogin}\nrefreshed\n`);
+      expect(inWorkspace.stdout).toBe("");
+      expect(leftInSandbox.stdout).toBe("");
 
-    expect(sandboxHome).not.toBe(host.home);
-    expect(inside.stdout).toBe(`${sandboxHome}\n${hostLogin}\nrefreshed\n`);
-    expect(inWorkspace.stdout).toBe("");
-    expect(leftInSandbox.stdout).toBe("");
-
-    await expect(readHostFile(host.authFile)).resolves.toBe(refreshedLogin);
-  });
+      expect(yield* readHostFile(host.authFile)).toBe(refreshedLogin);
+    })
+  );
 });

@@ -2,12 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import type { IsolateContext, ToolBinding } from "@tanstack/ai-code-mode";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as FiberSet from "effect/FiberSet";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
 import { createAgentOsIsolateDriver } from "../src/index.ts";
+
+const bindingRuntime = FiberSet.makeRuntimePromise();
 
 const binding = (
   name: string,
@@ -357,22 +360,30 @@ describe.concurrent("driver contract", () => {
     });
   });
 
-  it("lets a program catch a tool error later", async () => {
-    const fail = binding("fail", () => {
-      throw new Error("no stock");
-    });
+  it.live(
+    "lets a program catch a tool error later",
+    Effect.fnUntraced(function* letsAProgramCatch() {
+      const runPromise = yield* bindingRuntime;
 
-    const wait = binding("wait", async () => {
-      await Effect.runPromise(Effect.sleep("200 millis"));
-    });
+      const fail = binding("fail", () => {
+        throw new Error("no stock");
+      });
 
-    await expect(
-      run(
-        "const stock = (async () => await fail({}))(); await wait({}); try { await stock } catch (error) { return error.message }",
-        { bindings: [fail, wait] }
-      )
-    ).resolves.toMatchObject({ success: true, value: "no stock" });
-  });
+      const wait = binding("wait", async () => {
+        await runPromise(Effect.sleep("200 millis"));
+      });
+
+      expect(
+        yield* Effect.promise(
+          async () =>
+            await run(
+              "const stock = (async () => await fail({}))(); await wait({}); try { await stock } catch (error) { return error.message }",
+              { bindings: [fail, wait] }
+            )
+        )
+      ).toMatchObject({ success: true, value: "no stock" });
+    })
+  );
 
   it("logs an unhandled rejection", async () => {
     await expect(

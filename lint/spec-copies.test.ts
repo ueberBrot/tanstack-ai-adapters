@@ -9,18 +9,14 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as Stream from "effect/Stream";
 import { findSpockBinary } from "vitest-spock/node";
 
-const repository = Effect.runSync(
-  Path.Path.pipe(
-    Effect.flatMap((path) => path.fromFileUrl(new URL("..", import.meta.url))),
-    Effect.provide(NodePath.layer)
-  )
+const repository = Path.Path.pipe(
+  Effect.flatMap((path) => path.fromFileUrl(new URL("..", import.meta.url))),
+  Effect.provide(NodePath.layer)
 );
 
 const host = NodeChildProcessSpawner.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
 );
-
-const spock = findSpockBinary({ rootDir: repository }) ?? "spock";
 
 interface Node {
   readonly text: string;
@@ -192,9 +188,14 @@ const settingsOf = (program: Node) => {
 };
 
 const lowered = (spec: string, model: string) =>
-  ChildProcess.make(spock, ["x", "ir", spec, "--model", model], {
-    cwd: repository,
-  }).pipe(
+  repository.pipe(
+    Effect.flatMap((rootDir) =>
+      ChildProcess.make(
+        findSpockBinary({ rootDir }) ?? "spock",
+        ["x", "ir", spec, "--model", model],
+        { cwd: rootDir }
+      )
+    ),
     Effect.flatMap((handle) =>
       Effect.all(
         {
@@ -235,7 +236,7 @@ const modelSettings = [
 ].map((setting) => `model ${setting}`);
 
 describe("a model that copies the base model of another spec file", () => {
-  it.each([
+  it.live.each([
     {
       consts: ["BUGS"],
       copy: ["spec/sandbox_native/provider_host.spock", "tamper_record"],
@@ -265,13 +266,16 @@ describe("a model that copies the base model of another spec file", () => {
     },
   ] as const)(
     "$copy.1 in $copy.0 keeps every setting of $source.1 but its own flags",
-    async ({ consts, copy, model, source }) => {
-      const [copied, original] = await Effect.runPromise(
-        Effect.all([
-          lowered(copy[0], copy[1]),
-          lowered(source[0], source[1]),
-        ]).pipe(Effect.provide(host))
-      );
+    Effect.fnUntraced(function* inKeepsEverySetting({
+      consts,
+      copy,
+      model,
+      source,
+    }) {
+      const [copied, original] = yield* Effect.all([
+        lowered(copy[0], copy[1]),
+        lowered(source[0], source[1]),
+      ]).pipe(Effect.provide(host));
 
       const copiedRead = settingsOf(copied.program);
       const originalRead = settingsOf(original.program);
@@ -317,6 +321,6 @@ describe("a model that copies the base model of another spec file", () => {
           .soft(copiedSettings.get(setting), setting)
           .not.toStrictEqual(originalSettings.get(setting));
       }
-    }
+    })
   );
 });

@@ -1,14 +1,13 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
-import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { createAgentOsIsolateDriver } from "../src/index.ts";
 import type { AgentOsIsolateDriverConfig } from "../src/index.ts";
@@ -28,21 +27,20 @@ const run = async (code: string, config?: AgentOsIsolateDriverConfig) => {
 };
 
 describe("escape attempts", () => {
-  const host = ManagedRuntime.make(
-    HttpServer.serve(Effect.succeed(HttpServerResponse.text(secret))).pipe(
-      Layer.provideMerge(NodeHttpServer.layerTest)
-    )
-  );
+  const hostServer = HttpServer.serve(
+    Effect.succeed(HttpServerResponse.text(secret))
+  ).pipe(Layer.provideMerge(NodeHttpServer.layerTest));
 
-  let directory = "";
   let port = 0;
   let secretFile = "";
 
-  beforeAll(async () => {
-    process.env["HOST_SECRET"] = secret;
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      process.env["HOST_SECRET"] = secret;
 
-    ({ directory, port, secretFile } = await host.runPromise(
-      Effect.gen(function* writeHostSecret() {
+      const host = yield* Layer.build(hostServer);
+
+      ({ port, secretFile } = yield* Effect.gen(function* writeHostSecret() {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const server = yield* HttpServer.HttpServer;
@@ -51,30 +49,23 @@ describe("escape attempts", () => {
           prefix: "escape-attempts-",
         });
 
+        yield* Effect.addFinalizer(() =>
+          fs.remove(made, { recursive: true }).pipe(Effect.orDie)
+        );
+
         const file = path.join(made, "secret");
 
         yield* fs.writeFileString(file, secret);
 
         return {
-          directory: made,
           port: Schema.decodeUnknownSync(
             Schema.Struct({ port: Schema.Number })
           )(server.address).port,
           secretFile: file,
         };
-      })
-    ));
-  });
-
-  afterAll(async () => {
-    await host.runPromise(
-      FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.remove(directory, { recursive: true }))
-      )
-    );
-
-    await host.dispose();
-  });
+      }).pipe(Effect.provide(host)));
+    })
+  );
 
   it("cannot read a host file", async () => {
     const file = JSON.stringify(secretFile);

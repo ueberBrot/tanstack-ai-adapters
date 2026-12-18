@@ -18,6 +18,7 @@ import { fileCommandRunner, shell } from "../../../src/platform/fileCommand.ts";
 import { Platform } from "../../../src/platform/platform.ts";
 import { isLinux } from "../../platform.test-utils.ts";
 import {
+  eventually,
   hostWithCommands,
   hostWithPlatform,
   inSequence,
@@ -48,103 +49,110 @@ const startsOnce = Layer.effect(
   )
 ).pipe(Layer.provideMerge(hostWithPlatform));
 
-const startAfter = async ({
+const startAfter = Effect.fnUntraced(function* startAfter({
   change,
   beforeLstatOfFolder,
   rules = () => ({}),
-}: ChangedStart) =>
-  await Effect.runPromise(
-    Effect.gen(function* changeBeforeStart() {
-      const fs = yield* FileSystem.FileSystem;
-      const temp = yield* makeVisibleFolder;
-      const world = { folder: `${temp}/folder`, outside: `${temp}/outside` };
+}: ChangedStart) {
+  return yield* Effect.gen(function* changeBeforeStart() {
+    const fs = yield* FileSystem.FileSystem;
+    const temp = yield* makeVisibleFolder;
+    const world = { folder: `${temp}/folder`, outside: `${temp}/outside` };
 
-      const onHost = (script: string) =>
-        Effect.promise(
-          async () => await sh(script, [world.folder, world.outside])
-        );
+    const onHost = (script: string) =>
+      sh(script, [world.folder, world.outside]);
 
-      yield* onHost(
-        'mkdir "$1" "$2" "$1/below"; echo before | tee "$2/file" > "$1/file"'
-      );
-
-      const changeOnce = yield* Effect.cached(onHost(change));
-      const lstatsOfFolder = yield* Ref.make(0);
-
-      const host = {
-        ...fs,
-        lstat: (path) =>
-          Ref.updateAndGet(lstatsOfFolder, (count) =>
-            path === world.folder ? count + 1 : count
-          ).pipe(
-            Effect.flatMap((count) =>
-              Effect.when(
-                changeOnce,
-                Effect.succeed(
-                  path === world.folder && count === beforeLstatOfFolder
-                )
-              )
-            ),
-            Effect.andThen(fs.lstat(path))
-          ),
-      } satisfies FileSystem.FileSystem;
-
-      const refused = yield* fileCommandRunner(
-        (command, surroundings) =>
-          launch({
-            plan: {
-              allowWrite: [world.folder],
-              everything: false,
-              hostPath: "",
-              waypoints: [],
-              otherSandboxes: [],
-              readable: [],
-              sockets: [],
-              unreadable: [],
-              writable: [],
-              writeDenied: { except: [], paths: [], patterns: [], roots: [] },
-              ...rules(world),
-            },
-            script: (guard, started) => [
-              `${guard}\n${started}\nexec "$@"`,
-              "sh",
-              ...command,
-            ],
-            surroundings,
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, host),
-            Effect.tap(() => changeOnce),
-            Effect.provide(hostWithCommands)
-          ),
-        "/"
-      )(
-        shell('echo evil > "$1/file"; echo evil > "$1/ran"', [world.folder])
-      ).pipe(Effect.flip);
-
-      return {
-        refused: refused.message,
-        files: yield* onHost(
-          'cd "$1/.." && find . -mindepth 2 | sort; cat outside/file'
-        ),
-      };
-    }).pipe(Effect.scoped, Effect.provide(startsOnce))
-  );
-
-describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
-  it("gives a command its variables also when they are named like those of the script that starts it", async () => {
-    const names = ["command", "ready", "relay", "runtime", "state"];
-
-    const box = await sandboxOf();
-
-    const { stdout } = await box.process.exec(
-      names.map((name) => `echo "$${name}"`).join("; "),
-      { env: Object.fromEntries(names.map((name) => [name, `my ${name}`])) }
+    yield* onHost(
+      'mkdir "$1" "$2" "$1/below"; echo before | tee "$2/file" > "$1/file"'
     );
 
-    expect(stdout).toBe(names.map((name) => `my ${name}\n`).join(""));
-  });
+    const changeOnce = yield* Effect.cached(onHost(change));
+    const lstatsOfFolder = yield* Ref.make(0);
 
-  it.each<{
+    const host = {
+      ...fs,
+      lstat: (path) =>
+        Ref.updateAndGet(lstatsOfFolder, (count) =>
+          path === world.folder ? count + 1 : count
+        ).pipe(
+          Effect.flatMap((count) =>
+            Effect.when(
+              changeOnce,
+              Effect.succeed(
+                path === world.folder && count === beforeLstatOfFolder
+              )
+            )
+          ),
+          Effect.andThen(fs.lstat(path))
+        ),
+    } satisfies FileSystem.FileSystem;
+
+    const refused = yield* fileCommandRunner(
+      (command, surroundings) =>
+        launch({
+          plan: {
+            allowWrite: [world.folder],
+            everything: false,
+            hostPath: "",
+            waypoints: [],
+            otherSandboxes: [],
+            readable: [],
+            sockets: [],
+            unreadable: [],
+            writable: [],
+            writeDenied: { except: [], paths: [], patterns: [], roots: [] },
+            ...rules(world),
+          },
+          script: (guard, started) => [
+            `${guard}\n${started}\nexec "$@"`,
+            "sh",
+            ...command,
+          ],
+          surroundings,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, host),
+          Effect.tap(() => changeOnce),
+          Effect.provide(hostWithCommands)
+        ),
+      "/"
+    )(
+      shell('echo evil > "$1/file"; echo evil > "$1/ran"', [world.folder])
+    ).pipe(Effect.flip);
+
+    return {
+      refused: refused.message,
+      files: yield* onHost(
+        'cd "$1/.." && find . -mindepth 2 | sort; cat outside/file'
+      ),
+    };
+  }).pipe(Effect.scoped, Effect.provide(startsOnce));
+});
+
+describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
+  it.live(
+    "gives a command its variables also when they are named like those of the script that starts it",
+    Effect.fnUntraced(function* givesACommandIts() {
+      const names = ["command", "ready", "relay", "runtime", "state"];
+
+      const box = yield* sandboxOf();
+
+      const { stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            names.map((name) => `echo "$${name}"`).join("; "),
+            {
+              env: Object.fromEntries(
+                names.map((name) => [name, `my ${name}`])
+              ),
+            }
+          )
+      );
+
+      expect(stdout).toBe(names.map((name) => `my ${name}\n`).join(""));
+    })
+  );
+
+  it.live.each<{
     readonly end: (
       box: SandboxHandle,
       controller: AbortController
@@ -167,116 +175,135 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
     },
   ])(
     "leaves no process of a command that $name stops at any moment of its start, and never runs the command after that",
-    async ({ end }) => {
+    Effect.fnUntraced(function* leavesNoProcessOf({ end }) {
       const marker = `late-${uuidV4Unsafe()}`;
 
-      const dir = await visibleFolder();
+      const dir = yield* visibleFolder;
 
-      await sh(
+      yield* sh(
         'mkdir "$1/data"; for n in $(seq 60); do echo > "$1/data/$n.json"; done',
         [dir]
       );
 
       const delays = Arr.makeBy(10, (at) => at * 12);
 
-      const late = await Promise.all(
-        delays.map(async (delay) => {
-          const box = await sandboxOf({
-            dir,
-            filesystem: { denyWrite: ["data/*.json"] },
-          });
+      const endAt = Effect.fnUntraced(function* endAt(delay: number) {
+        const box = yield* sandboxOf({
+          dir,
+          filesystem: { denyWrite: ["data/*.json"] },
+        });
 
-          const controller = new AbortController();
+        const controller = new AbortController();
 
-          const settled = Promise.allSettled([
-            box.process.exec(`sleep 0.5; echo ran > ${marker}`, {
-              signal: controller.signal,
-            }),
-          ]);
+        const settled = Promise.allSettled([
+          box.process.exec(`sleep 0.5; echo ran > ${marker}`, {
+            signal: controller.signal,
+          }),
+        ]);
 
-          await Effect.runPromise(Effect.sleep(delay));
+        yield* Effect.sleep(delay);
 
+        yield* Effect.promise(async () => {
           await end(box, controller);
+        });
 
-          return await settled;
-        })
-      );
+        return yield* Effect.promise(async () => await settled);
+      });
+
+      const late = yield* Effect.forEach(delays, endAt, {
+        concurrency: "unbounded",
+      });
 
       expect(late).toHaveLength(delays.length);
 
-      await expect
-        .poll(async () => await sh(`pgrep -fc "[l]${marker.slice(1)}"`), {
-          timeout: 2000,
-        })
-        .toBe("0\n");
+      expect(
+        yield* eventually(
+          sh(`pgrep -fc "[l]${marker.slice(1)}"`),
+          (count) => count === "0\n",
+          "2 seconds"
+        )
+      ).toBe("0\n");
 
-      await expect(
-        sh('[ -e "$1" ] && echo ran', [`${dir}/${marker}`])
-      ).resolves.toBe("");
-    }
+      expect(yield* sh('[ -e "$1" ] && echo ran', [`${dir}/${marker}`])).toBe(
+        ""
+      );
+    })
   );
 
-  it("runs nothing when a writable folder became a link after the rules were read", async () => {
-    const { files, refused } = await startAfter({
-      change: 'rm -r "$1" && ln -s "$2" "$1"',
-    });
+  it.live(
+    "runs nothing when a writable folder became a link after the rules were read",
+    Effect.fnUntraced(function* runsNothingWhenA() {
+      const { files, refused } = yield* startAfter({
+        change: 'rm -r "$1" && ln -s "$2" "$1"',
+      });
 
-    expect(refused).toContain("was replaced while the command started");
-    expect(files).toBe("./outside/file\nbefore\n");
-  });
+      expect(refused).toContain("was replaced while the command started");
+      expect(files).toBe("./outside/file\nbefore\n");
+    })
+  );
 
-  it("runs nothing when a writable folder became a link while the rules were read", async () => {
-    const { files, refused } = await startAfter({
-      beforeLstatOfFolder: 2,
-      change: 'rm -r "$1" && ln -s "$2" "$1"',
-      rules: () => ({ everything: true }),
-    });
+  it.live(
+    "runs nothing when a writable folder became a link while the rules were read",
+    Effect.fnUntraced(function* runsNothingWhenA() {
+      const { files, refused } = yield* startAfter({
+        beforeLstatOfFolder: 2,
+        change: 'rm -r "$1" && ln -s "$2" "$1"',
+        rules: () => ({ everything: true }),
+      });
 
-    expect(refused).toContain("was replaced with a link");
-    expect(files).toBe("./outside/file\nbefore\n");
-  });
+      expect(refused).toContain("was replaced with a link");
+      expect(files).toBe("./outside/file\nbefore\n");
+    })
+  );
 
-  it.each<ChangedStart & { readonly left: string; readonly name: string }>([
-    {
-      change: 'rm -r "$1/below"',
-      left: "./folder/file\n./outside/file\nbefore\n",
-      name: "the folder of another sandbox",
-      rules: ({ folder }) => ({ otherSandboxes: [`${folder}/below`] }),
-    },
-    {
-      change: 'rm -r "$1/below"',
-      left: "./folder/file\n./outside/file\nbefore\n",
-      name: "a denied folder",
-      rules: ({ folder }) => ({ unreadable: [`${folder}/below`] }),
-    },
-    {
-      change: 'mv "$1/file" "$1/moved"',
-      left: "./folder/below\n./folder/moved\n./outside/file\nbefore\n",
-      name: "a denied file",
-      rules: ({ folder }) => ({ unreadable: [`${folder}/file`] }),
-    },
-  ])(
+  it.live.each<ChangedStart & { readonly left: string; readonly name: string }>(
+    [
+      {
+        change: 'rm -r "$1/below"',
+        left: "./folder/file\n./outside/file\nbefore\n",
+        name: "the folder of another sandbox",
+        rules: ({ folder }) => ({ otherSandboxes: [`${folder}/below`] }),
+      },
+      {
+        change: 'rm -r "$1/below"',
+        left: "./folder/file\n./outside/file\nbefore\n",
+        name: "a denied folder",
+        rules: ({ folder }) => ({ unreadable: [`${folder}/below`] }),
+      },
+      {
+        change: 'mv "$1/file" "$1/moved"',
+        left: "./folder/below\n./folder/moved\n./outside/file\nbefore\n",
+        name: "a denied file",
+        rules: ({ folder }) => ({ unreadable: [`${folder}/file`] }),
+      },
+    ]
+  )(
     "runs nothing and makes nothing on the host when $name vanished after the rules were read",
-    async ({ change, left, rules = () => ({}) }) => {
-      const { files, refused } = await startAfter({ change, rules });
+    Effect.fnUntraced(function* runsNothingAndMakes({
+      change,
+      left,
+      rules = () => ({}),
+    }) {
+      const { files, refused } = yield* startAfter({ change, rules });
 
       expect(refused).toContain("Can't find source path");
 
       expect(files).toBe(left);
-    }
+    })
   );
 
-  it("starts a watcher again when the socket of a host program vanished after the rules were read", async () => {
-    const folder = await visibleFolder();
+  it.live(
+    "starts a watcher again when the socket of a host program vanished after the rules were read",
+    Effect.fnUntraced(function* startsAWatcherAgain() {
+      const folder = yield* visibleFolder;
 
-    const socket = `${folder}/socket`;
+      const socket = `${folder}/socket`;
 
-    const program = await startUpstream(socket, "daemon");
+      const program = yield* startUpstream(socket, "daemon");
 
-    let starts = 0;
+      let starts = 0;
 
-    await Effect.runPromise(
-      Effect.gen(function* watchOnceReady() {
+      yield* Effect.gen(function* watchOnceReady() {
         const fs = yield* FileSystem.FileSystem;
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const ready = yield* Deferred.make<boolean>();
@@ -302,38 +329,46 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
         );
 
         yield* Effect.raceFirst(Deferred.await(ready), watching);
-      }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
-    );
+      }).pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
-    await program.close();
+      yield* program.close;
 
-    expect(starts).toBeGreaterThan(1);
-  });
+      expect(starts).toBeGreaterThan(1);
+    })
+  );
 
-  it("succeeds while other sandboxes in a writable folder come and go", async () => {
-    const baseDir = await visibleFolder();
+  it.live(
+    "succeeds while other sandboxes in a writable folder come and go",
+    Effect.fnUntraced(function* succeedsWhileOtherSandboxes() {
+      const baseDir = yield* visibleFolder;
 
-    const box = await sandboxOf({ filesystem: { allowWrite: [baseDir] } });
+      const box = yield* sandboxOf({ filesystem: { allowWrite: [baseDir] } });
 
-    const others = bubblewrapSandbox({ baseDir });
+      const others = bubblewrapSandbox({ baseDir });
 
-    const comeAndGo = inSequence(6, async () => {
-      const other = await others.create({});
+      const comeAndGo = inSequence(6, async () => {
+        const other = await others.create({});
 
-      await other.destroy();
-    });
+        await other.destroy();
+      });
 
-    const results = await inSequence(
-      12,
-      async (run) => await box.process.exec(`echo ${run}`)
-    );
+      const results = yield* Effect.promise(
+        async () =>
+          await inSequence(
+            12,
+            async (run) => await box.process.exec(`echo ${run}`)
+          )
+      );
 
-    await comeAndGo;
+      yield* Effect.promise(async () => {
+        await comeAndGo;
+      });
 
-    await expect(sh('ls "$1"', [baseDir])).resolves.toBe("");
+      expect(yield* sh('ls "$1"', [baseDir])).toBe("");
 
-    expect(results.map(({ stdout }) => stdout)).toStrictEqual(
-      results.map((_result, run) => `${run}\n`)
-    );
-  });
+      expect(results.map(({ stdout }) => stdout)).toStrictEqual(
+        results.map((_result, run) => `${run}\n`)
+      );
+    })
+  );
 });

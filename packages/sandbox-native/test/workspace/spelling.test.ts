@@ -176,7 +176,7 @@ const expected = ({ denyFiles, denyWrite, linked }: typeof PathCase.Type) => {
 };
 
 describe.skipIf(!isSupported)("a path option", () => {
-  it.each([
+  it.live.each([
     { name: "a clean path", spelling: clean },
     { name: "a / at the end", spelling: { ...clean, after: "/" as const } },
     { name: "a . in it", spelling: { ...clean, second: "/./" as const } },
@@ -190,15 +190,13 @@ describe.skipIf(!isSupported)("a path option", () => {
     },
   ])(
     "lets no command point the link that dir names elsewhere when dir is spelled with $name",
-    async ({ spelling }) => {
+    Effect.fnUntraced(function* letsNoCommandPoint({ spelling }) {
       const input = { ...cleanCase, dir: spelling };
 
-      await expect(
-        Effect.runPromise(
-          outcomeOf(input).pipe(Effect.provide(hostWithCommands))
-        )
-      ).resolves.toStrictEqual(expected(input));
-    }
+      expect(
+        yield* outcomeOf(input).pipe(Effect.provide(hostWithCommands))
+      ).toStrictEqual(expected(input));
+    })
   );
 
   for (const part of Array.from({ length: parts }, (_, index) => index + 1)) {

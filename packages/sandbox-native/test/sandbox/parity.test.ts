@@ -1,5 +1,5 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
-import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
 import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
@@ -26,26 +26,27 @@ import {
   onHost,
 } from "../sandbox.test-utils.ts";
 
-const exists = async (path: string) =>
-  await onHost(
+const exists = Effect.fnUntraced(function* exists(path: string) {
+  return yield* onHost(
     Effect.gen(function* existsOnHost() {
       const fs = yield* FileSystem.FileSystem;
 
       return yield* fs.exists(path);
     })
   );
+});
 
-const exitOnHost = async (script: string, path: string) =>
-  await Effect.runPromise(
-    ChildProcessSpawner.ChildProcessSpawner.pipe(
-      Effect.flatMap((spawner) =>
-        spawner.exitCode(
-          ChildProcess.make("/bin/sh", ["-c", script, "sh", path])
-        )
-      ),
-      Effect.provide(hostWithCommands)
-    )
+const exitOnHost = Effect.fnUntraced(function* exitOnHost(
+  script: string,
+  path: string
+) {
+  return yield* ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.exitCode(ChildProcess.make("/bin/sh", ["-c", script, "sh", path]))
+    ),
+    Effect.provide(hostWithCommands)
   );
+});
 
 const output = async (sandbox: SandboxHandle, command: string) => {
   const { stdout } = await sandbox.process.exec(command);
@@ -53,18 +54,20 @@ const output = async (sandbox: SandboxHandle, command: string) => {
   return stdout;
 };
 
-const textUntil = async ({ stdout }: SpawnHandle, end: string) =>
-  await Effect.runPromise(
-    Stream.fromAsyncIterable(stdout, identity).pipe(
-      Stream.scan(
-        () => "",
-        (text, part) => text + part
-      ),
-      Stream.takeUntil((text) => text.endsWith(end)),
-      Stream.runLast,
-      Effect.map(Option.getOrElse(() => ""))
-    )
+const textUntil = Effect.fnUntraced(function* textUntil(
+  { stdout }: SpawnHandle,
+  end: string
+) {
+  return yield* Stream.fromAsyncIterable(stdout, identity).pipe(
+    Stream.scan(
+      () => "",
+      (text, part) => text + part
+    ),
+    Stream.takeUntil((text) => text.endsWith(end)),
+    Stream.runLast,
+    Effect.map(Option.getOrElse(() => ""))
   );
+});
 
 const unset = (name: string) => ["${", name, "-none}"].join("");
 
@@ -97,8 +100,8 @@ const endingSignals = [
 
 const registry = "registry.npmjs.org";
 
-const reachesRegistry = async () =>
-  await onHost(
+const reachesRegistry = Effect.fnUntraced(function* reachesRegistry() {
+  return yield* onHost(
     NodeSocket.makeNet({
       host: registry,
       openTimeout: "3 seconds",
@@ -109,6 +112,7 @@ const reachesRegistry = async () =>
       Effect.orElseSucceed(() => false)
     )
   );
+});
 
 const isOnPathInSandbox = async (tool: string) => {
   const box = await nativeSandbox({
@@ -124,11 +128,14 @@ const isOnPathInSandbox = async (tool: string) => {
   }
 };
 
-const registryReachable = isSupported && (await reachesRegistry());
-
-const pnpmOnPath = registryReachable && (await isOnPathInSandbox("pnpm"));
-
-const bunOnPath = registryReachable && (await isOnPathInSandbox("bun"));
+const canInstallWith = Effect.fnUntraced(function* canInstallWith(
+  tool: string
+) {
+  return (
+    (yield* reachesRegistry()) &&
+    (yield* Effect.promise(async () => await isOnPathInSandbox(tool)))
+  );
+});
 
 const probeManifest = JSON.stringify({
   dependencies: { "is-number": "7.0.0" },
@@ -156,99 +163,142 @@ const installWith = async (tool: string) => {
   }
 };
 
+const allRefused = async (calls: readonly (Promise<unknown> | undefined)[]) => {
+  await Promise.all(
+    calls.map(async (call) => {
+      await expect(call).rejects.toThrow(/was destroyed$/u);
+    })
+  );
+};
+
 describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   let base = "";
 
-  beforeAll(async () => {
-    base = await onHost(
-      Effect.gen(function* makeBase() {
-        const fs = yield* FileSystem.FileSystem;
-
-        return yield* fs.realPath(
-          yield* fs.makeTempDirectory({ prefix: "seatbelt-parity-" })
-        );
-      })
-    );
-  });
-
-  afterAll(async () => {
-    await onHost(
-      Effect.gen(function* removeBase() {
-        const fs = yield* FileSystem.FileSystem;
-
-        yield* fs.remove(base, { force: true, recursive: true });
-      })
-    );
-  });
-
-  it.skipIf(!registryReachable || !pnpmOnPath)(
-    "installs a dependency with pnpm install when the allow-list has the registry",
-    async () => {
-      await expect(installWith("pnpm")).resolves.toBe("7.0.0\n");
-    }
-  );
-
-  it.skipIf(!registryReachable || !bunOnPath)(
-    "installs a dependency with bun install when the allow-list has the registry",
-    async () => {
-      await expect(installWith("bun")).resolves.toBe("7.0.0\n");
-    }
-  );
-
-  it("puts a new workspace in a baseDir behind a link that no command can change, such as /tmp", async () => {
-    const temp = "/tmp";
-
-    const box = await nativeSandbox({ baseDir: temp }).create({});
-
-    try {
-      const workspace = await output(box, 'printf %s "$(pwd -P)"');
-
-      const realTemp = await onHost(
-        Effect.gen(function* resolveTemp() {
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      base = yield* onHost(
+        Effect.gen(function* makeBase() {
           const fs = yield* FileSystem.FileSystem;
 
-          return yield* fs.realPath(temp);
+          return yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-parity-" })
+          );
         })
       );
 
-      expect(
-        workspace.startsWith(`${realTemp}/tanstack-sandbox-`)
-      ).toBeTruthy();
-    } finally {
-      await box.destroy();
-    }
-  });
+      yield* Effect.addFinalizer(() =>
+        onHost(
+          Effect.gen(function* removeBase() {
+            const fs = yield* FileSystem.FileSystem;
 
-  it("keeps a new workspace on destroy() with removeOnDestroy: false, but not its home and temp folders, and resumes it with its files in a new provider", async () => {
-    const options = { baseDir: base, removeOnDestroy: false };
+            yield* fs.remove(base, { force: true, recursive: true });
+          })
+        ).pipe(Effect.orDie)
+      );
+    })
+  );
 
-    const box = await nativeSandbox(options).create({});
+  it.live(
+    "installs a dependency with pnpm install when the allow-list has the registry",
+    Effect.fnUntraced(function* installsWithPnpm({ skip }) {
+      skip(!(yield* canInstallWith("pnpm")));
 
-    const folders = await output(
-      box,
-      'echo kept > kept.txt; pwd -P; echo "$HOME"; echo "$TMPDIR"'
-    );
+      expect(yield* Effect.promise(async () => await installWith("pnpm"))).toBe(
+        "7.0.0\n"
+      );
+    })
+  );
 
-    const [workspace = "", home = "", temp = ""] = folders.split("\n");
+  it.live(
+    "installs a dependency with bun install when the allow-list has the registry",
+    Effect.fnUntraced(function* installsWithBun({ skip }) {
+      skip(!(yield* canInstallWith("bun")));
 
-    await box.destroy();
+      expect(yield* Effect.promise(async () => await installWith("bun"))).toBe(
+        "7.0.0\n"
+      );
+    })
+  );
 
-    await expect(exists(`${workspace}/kept.txt`)).resolves.toBeTruthy();
+  it.live(
+    "puts a new workspace in a baseDir behind a link that no command can change, such as /tmp",
+    Effect.fnUntraced(function* putsANewWorkspace() {
+      const temp = "/tmp";
 
-    await expect(exists(home)).resolves.toBeFalsy();
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox({ baseDir: temp }).create({})
+      );
 
-    await expect(exists(temp)).resolves.toBeFalsy();
+      try {
+        const workspace = yield* Effect.promise(
+          async () => await output(box, 'printf %s "$(pwd -P)"')
+        );
 
-    const resumed = await nativeSandbox(options).resume({ id: box.id });
+        const realTemp = yield* onHost(
+          Effect.gen(function* resolveTemp() {
+            const fs = yield* FileSystem.FileSystem;
 
-    try {
-      await expect(
-        resumed?.process.exec("cat kept.txt")
-      ).resolves.toMatchObject({ stdout: "kept\n" });
-    } finally {
-      await resumed?.destroy();
-    }
-  });
+            return yield* fs.realPath(temp);
+          })
+        );
+
+        expect(
+          workspace.startsWith(`${realTemp}/tanstack-sandbox-`)
+        ).toBeTruthy();
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
+
+  it.live(
+    "keeps a new workspace on destroy() with removeOnDestroy: false, but not its home and temp folders, and resumes it with its files in a new provider",
+    Effect.fnUntraced(function* keepsANewWorkspace() {
+      const options = { baseDir: base, removeOnDestroy: false };
+
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
+
+      const folders = yield* Effect.promise(
+        async () =>
+          await output(
+            box,
+            'echo kept > kept.txt; pwd -P; echo "$HOME"; echo "$TMPDIR"'
+          )
+      );
+
+      const [workspace = "", home = "", temp = ""] = folders.split("\n");
+
+      yield* Effect.promise(async () => {
+        await box.destroy();
+      });
+
+      expect(yield* exists(`${workspace}/kept.txt`)).toBeTruthy();
+
+      expect(yield* exists(home)).toBeFalsy();
+
+      expect(yield* exists(temp)).toBeFalsy();
+
+      const resumed = yield* Effect.promise(
+        async () => await nativeSandbox(options).resume({ id: box.id })
+      );
+
+      try {
+        expect(
+          yield* Effect.promise(
+            async () => await resumed?.process.exec("cat kept.txt")
+          )
+        ).toMatchObject({ stdout: "kept\n" });
+      } finally {
+        yield* Effect.promise(async () => {
+          await resumed?.destroy();
+        });
+      }
+    })
+  );
 
   it("gives a command the passEnv variables of the host and no other, and scrubEnv names from no source", async () => {
     const box = await nativeSandbox({
@@ -272,180 +322,262 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     }
   });
 
-  it("gives a command its folder, its input and the variables of create(), env.set() and the call", async () => {
-    const box = await nativeSandbox().create({ env: { MADE: "made" } });
-
-    const print = 'echo "$MADE $LATER $CALLED $(basename $PWD)"; cat';
-
-    try {
-      await box.fs.mkdir("sub");
-
-      await box.env.set({ LATER: "later" });
-
-      const options = { cwd: "/workspace/sub", env: { CALLED: "called" } };
-
-      const child = await box.process.spawn(`${print}; cat >&2`, options);
-
-      await child.stdin.write("typed ");
-
-      await child.stdin.write("twice");
-
-      await child.stdin.end();
-
-      const [ran, stdout, exitCode] = await Promise.all([
-        box.process.exec(print, options),
-        textUntil(child, "twice"),
-        child.wait(),
-      ]);
-
-      expect([ran.stdout, stdout, exitCode]).toStrictEqual([
-        "made later called sub\n",
-        "made later called sub\ntyped twice",
-        0,
-      ]);
-    } finally {
-      await box.destroy();
-    }
-  });
-
-  it("ends a command on kill() with its signal, on abort, and on destroy() also when it ignores SIGTERM, and runs none after it", async () => {
-    const box = await nativeSandbox().create({});
-
-    const wait = "echo $$; exec sleep 300";
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    try {
-      const children = await Promise.all(
-        [{}, {}, {}, { signal }].map(
-          async (options) => await box.process.spawn(wait, options)
-        )
+  it.live(
+    "gives a command its folder, its input and the variables of create(), env.set() and the call",
+    Effect.fnUntraced(function* givesACommandIts() {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({ env: { MADE: "made" } })
       );
 
-      const printed = await Promise.all(
-        children.map(async (child) => await textUntil(child, "\n"))
-      );
+      const print = 'echo "$MADE $LATER $CALLED $(basename $PWD)"; cat';
 
-      const pidsOf = async (texts: readonly string[]) => {
-        const found = await Promise.all(
-          texts.map(async (text) => await hostPidsOf(box, text))
+      try {
+        yield* Effect.promise(async () => {
+          await box.fs.mkdir("sub");
+        });
+
+        yield* Effect.promise(async () => {
+          await box.env.set({ LATER: "later" });
+        });
+
+        const options = { cwd: "/workspace/sub", env: { CALLED: "called" } };
+
+        const child = yield* Effect.promise(
+          async () => await box.process.spawn(`${print}; cat >&2`, options)
         );
 
-        return Arr.dedupe(found.flat());
-      };
+        yield* Effect.promise(async () => {
+          await child.stdin.write("typed ");
+        });
 
-      const pids = await pidsOf(printed);
+        yield* Effect.promise(async () => {
+          await child.stdin.write("twice");
+        });
 
-      const stubborn = await box.process.spawn(`trap "" TERM; ${wait}`);
+        yield* Effect.promise(async () => {
+          await child.stdin.end();
+        });
 
-      const others = await pidsOf([await textUntil(stubborn, "\n")]);
+        const [ran, stdout, exitCode] = yield* Effect.all(
+          [
+            Effect.promise(async () => await box.process.exec(print, options)),
+            textUntil(child, "twice"),
+            Effect.promise(async () => await child.wait()),
+          ],
+          { concurrency: "unbounded" }
+        );
 
-      const aborted = box.process.exec(`(${wait}) > pid`, { signal });
+        expect([ran.stdout, stdout, exitCode]).toStrictEqual([
+          "made later called sub\n",
+          "made later called sub\ntyped twice",
+          0,
+        ]);
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
 
-      await expect
-        .poll(async () => await output(box, "cat pid"))
-        .toMatch(/\d\n/u);
-
-      const abortedPids = await pidsOf([await box.fs.read("pid")]);
-
-      pids.push(
-        ...abortedPids.filter((pid) => ![...pids, ...others].includes(pid))
+  it.live(
+    "ends a command on kill() with its signal, on abort, and on destroy() also when it ignores SIGTERM, and runs none after it",
+    Effect.fnUntraced(function* endsACommandOn() {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({})
       );
 
-      expect(pids.filter(isRunning)).toHaveLength(children.length + 1);
+      const wait = "echo $$; exec sleep 300";
+      const controller = new AbortController();
+      const { signal } = controller;
 
-      await children[0]?.kill();
+      try {
+        const children = yield* Effect.promise(
+          async () =>
+            await Promise.all(
+              [{}, {}, {}, { signal }].map(
+                async (options) => await box.process.spawn(wait, options)
+              )
+            )
+        );
 
-      await children[1]?.kill("SIGINT");
+        const printed = yield* Effect.forEach(
+          children,
+          (child) => textUntil(child, "\n"),
+          { concurrency: "unbounded" }
+        );
 
-      await children[2]?.kill(9);
+        const pidsOf = Effect.fnUntraced(function* pidsOf(
+          texts: readonly string[]
+        ) {
+          const found = yield* Effect.forEach(
+            texts,
+            (text) => hostPidsOf(box, text),
+            { concurrency: "unbounded" }
+          );
 
-      controller.abort();
+          return Arr.dedupe(found.flat());
+        });
 
-      await expect(aborted).rejects.toThrow(/abort/iu);
+        const pids = yield* pidsOf(printed);
 
-      await expect(
-        Promise.all(children.map(async (child) => await child.wait()))
-      ).resolves.toStrictEqual([143, 130, 137, 143]);
+        const stubborn = yield* Effect.promise(
+          async () => await box.process.spawn(`trap "" TERM; ${wait}`)
+        );
 
-      await expect.poll(() => pids.filter(isRunning)).toStrictEqual([]);
+        const others = yield* pidsOf([yield* textUntil(stubborn, "\n")]);
 
-      await box.destroy();
+        const aborted = box.process.exec(`(${wait}) > pid`, { signal });
 
-      await expect(stubborn.wait()).resolves.toBe(137);
-    } finally {
-      await box.destroy();
-    }
+        yield* Effect.promise(async () => {
+          await expect
+            .poll(async () => await output(box, "cat pid"))
+            .toMatch(/\d\n/u);
+        });
 
-    await Promise.all(
-      [
-        box.process.exec("true"),
-        box.process.spawn("true"),
-        box.fs.exists("."),
-        box.fs.watch?.(".", () => {}),
-      ].map(async (call) => {
-        await expect(call).rejects.toThrow(/was destroyed$/u);
-      })
-    );
-  });
+        const abortedPids = yield* pidsOf([
+          yield* Effect.promise(async () => await box.fs.read("pid")),
+        ]);
 
-  it("refuses every call on a handle whose destroy() could not remove the folders, and removes them with the next destroy()", async () => {
-    const box = await nativeSandbox({ baseDir: base }).create({});
+        pids.push(
+          ...abortedPids.filter((pid) => ![...pids, ...others].includes(pid))
+        );
 
-    const stuck = `${box.id}/home/stuck`;
+        expect(pids.filter(isRunning)).toHaveLength(children.length + 1);
 
-    await box.process.exec(': > "$HOME/stuck"');
+        yield* Effect.promise(async () => {
+          await children[0]?.kill();
+        });
 
-    await expect(exitOnHost(native.lock('"$1"'), stuck)).resolves.toBe(0);
+        yield* Effect.promise(async () => {
+          await children[1]?.kill("SIGINT");
+        });
 
-    try {
-      await expect(box.destroy()).rejects.toThrow(box.id);
+        yield* Effect.promise(async () => {
+          await children[2]?.kill(9);
+        });
 
-      await Promise.all(
-        [
+        controller.abort();
+
+        yield* Effect.promise(async () => {
+          await expect(aborted).rejects.toThrow(/abort/iu);
+        });
+
+        expect(
+          yield* Effect.promise(
+            async () =>
+              await Promise.all(
+                children.map(async (child) => await child.wait())
+              )
+          )
+        ).toStrictEqual([143, 130, 137, 143]);
+
+        yield* Effect.promise(async () => {
+          await expect.poll(() => pids.filter(isRunning)).toStrictEqual([]);
+        });
+
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+
+        expect(yield* Effect.promise(async () => await stubborn.wait())).toBe(
+          137
+        );
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+
+      yield* Effect.promise(async () => {
+        await allRefused([
           box.process.exec("true"),
           box.process.spawn("true"),
           box.fs.exists("."),
           box.fs.watch?.(".", () => {}),
-        ].map(async (call) => {
-          await expect(call).rejects.toThrow(/was destroyed$/u);
-        })
+        ]);
+      });
+    })
+  );
+
+  it.live(
+    "refuses every call on a handle whose destroy() could not remove the folders, and removes them with the next destroy()",
+    Effect.fnUntraced(function* refusesEveryCallOn() {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox({ baseDir: base }).create({})
       );
-    } finally {
-      await exitOnHost(native.unlock('"$1"'), stuck);
-    }
 
-    await box.destroy();
+      const stuck = `${box.id}/home/stuck`;
 
-    await expect(exists(box.id)).resolves.toBeFalsy();
-  });
+      yield* Effect.promise(async () => {
+        await box.process.exec(': > "$HOME/stuck"');
+      });
 
-  it.each(endingSignals)(
+      expect(yield* exitOnHost(native.lock('"$1"'), stuck)).toBe(0);
+
+      try {
+        yield* Effect.promise(async () => {
+          await expect(box.destroy()).rejects.toThrow(box.id);
+        });
+
+        yield* Effect.promise(async () => {
+          await allRefused([
+            box.process.exec("true"),
+            box.process.spawn("true"),
+            box.fs.exists("."),
+            box.fs.watch?.(".", () => {}),
+          ]);
+        });
+      } finally {
+        yield* exitOnHost(native.unlock('"$1"'), stuck);
+      }
+
+      yield* Effect.promise(async () => {
+        await box.destroy();
+      });
+
+      expect(yield* exists(box.id)).toBeFalsy();
+    })
+  );
+
+  it.live.each(endingSignals)(
     "gives a command that SIG%s ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
-    async (signal) => {
-      const box = await nativeSandbox().create({});
+    Effect.fnUntraced(function* givesACommandThat(signal) {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({})
+      );
 
       try {
         const inShell = Number(
-          await output(box, `sh -c 'kill -${signal} $$'; echo $?`)
+          yield* Effect.promise(
+            async () => await output(box, `sh -c 'kill -${signal} $$'; echo $?`)
+          )
         );
 
-        const { exitCode } = await box.process.exec(`kill -${signal} $$`);
+        const { exitCode } = yield* Effect.promise(
+          async () => await box.process.exec(`kill -${signal} $$`)
+        );
 
-        const child = await box.process.spawn("echo started; exec sleep 300");
+        const child = yield* Effect.promise(
+          async () => await box.process.spawn("echo started; exec sleep 300")
+        );
 
-        await textUntil(child, "started\n");
+        yield* textUntil(child, "started\n");
 
-        await child.kill(inShell - 128);
+        yield* Effect.promise(async () => {
+          await child.kill(inShell - 128);
+        });
 
-        expect([exitCode, await child.wait()]).toStrictEqual([
-          inShell,
-          inShell,
-        ]);
+        expect([
+          exitCode,
+          yield* Effect.promise(async () => await child.wait()),
+        ]).toStrictEqual([inShell, inShell]);
       } finally {
-        await box.destroy();
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
       }
-    }
+    })
   );
 
   it("numbers its signals as the system does, and knows every signal that the system names", async () => {
@@ -491,139 +623,202 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     }
   });
 
-  it("sends nothing on kill(0), which only checks that the command runs, as in localProcessSandbox", async () => {
-    const box = await nativeSandbox().create({});
-
-    try {
-      const child = await box.process.spawn("echo started; exec sleep 300");
-
-      await textUntil(child, "started\n");
-
-      await child.kill(0);
-
-      await child.kill("SIGKILL");
-
-      await expect(child.wait()).resolves.toBe(137);
-    } finally {
-      await box.destroy();
-    }
-  });
-
-  it.skipIf(!isLinux)(
-    "ends a command on kill() with the number 40, a real-time signal of Linux without a name, with the exit code 168 that bubblewrap gives as a shell does",
-    async () => {
-      const box = await nativeSandbox().create({});
-
-      try {
-        const child = await box.process.spawn("echo started; exec sleep 300");
-
-        await textUntil(child, "started\n");
-
-        await child.kill(40);
-
-        await expect(child.wait()).resolves.toBe(168);
-      } finally {
-        await box.destroy();
-      }
-    }
-  );
-
-  it.each([-1, 1.5, isLinux ? 65 : 32])(
-    "rejects kill() with the number %d, which the system takes as no signal, and sends no signal",
-    async (number) => {
-      const box = await nativeSandbox().create({});
-
-      try {
-        const child = await box.process.spawn("echo started; exec sleep 300");
-
-        await textUntil(child, "started\n");
-
-        await expect(child.kill(number)).rejects.toThrow(
-          `no signal with the number ${number}`
-        );
-
-        await child.kill("SIGKILL");
-
-        await expect(child.wait()).resolves.toBe(137);
-      } finally {
-        await box.destroy();
-      }
-    }
-  );
-
-  it.skipIf(isLinux)(
-    "ends a command on kill() with the number 7 of SIGEMT on macOS, which Node.js does not name, with the exit code 0 as in localProcessSandbox",
-    async () => {
-      const box = await nativeSandbox().create({});
-
-      try {
-        const child = await box.process.spawn("echo started; exec sleep 300");
-
-        await textUntil(child, "started\n");
-
-        await child.kill(7);
-
-        await expect(child.wait()).resolves.toBe(0);
-      } finally {
-        await box.destroy();
-      }
-    }
-  );
-
-  it.each(["SIGBREAK", isLinux ? "SIGINFO" : "SIGPWR"] as const)(
-    "rejects kill() with the name %s, which names no signal on this system, and sends no signal",
-    async (name) => {
-      const box = await nativeSandbox().create({});
-
-      try {
-        const child = await box.process.spawn("echo started; exec sleep 300");
-
-        await textUntil(child, "started\n");
-
-        await expect(child.kill(name)).rejects.toThrow(
-          `no signal with the name ${name}`
-        );
-
-        await child.kill("SIGKILL");
-
-        await expect(child.wait()).resolves.toBe(137);
-      } finally {
-        await box.destroy();
-      }
-    }
-  );
-
-  it("keeps a byte order mark at the start of a file in fs.read() and in the output of exec(), but not in the streams of spawn()", async () => {
-    const box = await nativeSandbox().create({});
-
-    const text = "\uFEFFfirst\uFEFFsecond\n";
-
-    try {
-      await box.fs.write("marked.txt", text);
-
-      const read = await box.fs.read("marked.txt");
-
-      const { stderr, stdout } = await box.process.exec(
-        "cat marked.txt; cat marked.txt >&2"
+  it.live(
+    "sends nothing on kill(0), which only checks that the command runs, as in localProcessSandbox",
+    Effect.fnUntraced(function* sendsNothingOnKill() {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({})
       );
 
-      const child = await box.process.spawn("cat marked.txt");
+      try {
+        const child = yield* Effect.promise(
+          async () => await box.process.spawn("echo started; exec sleep 300")
+        );
 
-      expect({
-        spawned: await textUntil(child, "\n"),
-        read,
-        stderr,
-        stdout,
-      }).toStrictEqual({
-        read: text,
-        spawned: text.slice(1),
-        stderr: text,
-        stdout: text,
-      });
-    } finally {
-      await box.destroy();
-    }
-  });
+        yield* textUntil(child, "started\n");
+
+        yield* Effect.promise(async () => {
+          await child.kill(0);
+        });
+
+        yield* Effect.promise(async () => {
+          await child.kill("SIGKILL");
+        });
+
+        expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
+
+  it.live.skipIf(!isLinux)(
+    "ends a command on kill() with the number 40, a real-time signal of Linux without a name, with the exit code 168 that bubblewrap gives as a shell does",
+    Effect.fnUntraced(function* endsACommandOn() {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({})
+      );
+
+      try {
+        const child = yield* Effect.promise(
+          async () => await box.process.spawn("echo started; exec sleep 300")
+        );
+
+        yield* textUntil(child, "started\n");
+
+        yield* Effect.promise(async () => {
+          await child.kill(40);
+        });
+
+        expect(yield* Effect.promise(async () => await child.wait())).toBe(168);
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
+
+  it.live.each([-1, 1.5, isLinux ? 65 : 32])(
+    "rejects kill() with the number %d, which the system takes as no signal, and sends no signal",
+    Effect.fnUntraced(function* rejectsKillWithThe(number) {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({})
+      );
+
+      try {
+        const child = yield* Effect.promise(
+          async () => await box.process.spawn("echo started; exec sleep 300")
+        );
+
+        yield* textUntil(child, "started\n");
+
+        yield* Effect.promise(async () => {
+          await expect(child.kill(number)).rejects.toThrow(
+            `no signal with the number ${number}`
+          );
+        });
+
+        yield* Effect.promise(async () => {
+          await child.kill("SIGKILL");
+        });
+
+        expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
+
+  it.live.skipIf(isLinux)(
+    "ends a command on kill() with the number 7 of SIGEMT on macOS, which Node.js does not name, with the exit code 0 as in localProcessSandbox",
+    Effect.fnUntraced(function* endsACommandOn() {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({})
+      );
+
+      try {
+        const child = yield* Effect.promise(
+          async () => await box.process.spawn("echo started; exec sleep 300")
+        );
+
+        yield* textUntil(child, "started\n");
+
+        yield* Effect.promise(async () => {
+          await child.kill(7);
+        });
+
+        expect(yield* Effect.promise(async () => await child.wait())).toBe(0);
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
+
+  it.live.each(["SIGBREAK", isLinux ? "SIGINFO" : "SIGPWR"] as const)(
+    "rejects kill() with the name %s, which names no signal on this system, and sends no signal",
+    Effect.fnUntraced(function* rejectsKillWithThe(name) {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({})
+      );
+
+      try {
+        const child = yield* Effect.promise(
+          async () => await box.process.spawn("echo started; exec sleep 300")
+        );
+
+        yield* textUntil(child, "started\n");
+
+        yield* Effect.promise(async () => {
+          await expect(child.kill(name)).rejects.toThrow(
+            `no signal with the name ${name}`
+          );
+        });
+
+        yield* Effect.promise(async () => {
+          await child.kill("SIGKILL");
+        });
+
+        expect(yield* Effect.promise(async () => await child.wait())).toBe(137);
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
+
+  it.live(
+    "keeps a byte order mark at the start of a file in fs.read() and in the output of exec(), but not in the streams of spawn()",
+    Effect.fnUntraced(function* keepsAByteOrder() {
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox().create({})
+      );
+
+      const text = "\uFEFFfirst\uFEFFsecond\n";
+
+      try {
+        yield* Effect.promise(async () => {
+          await box.fs.write("marked.txt", text);
+        });
+
+        const read = yield* Effect.promise(
+          async () => await box.fs.read("marked.txt")
+        );
+
+        const { stderr, stdout } = yield* Effect.promise(
+          async () =>
+            await box.process.exec("cat marked.txt; cat marked.txt >&2")
+        );
+
+        const child = yield* Effect.promise(
+          async () => await box.process.spawn("cat marked.txt")
+        );
+
+        expect({
+          spawned: yield* textUntil(child, "\n"),
+          read,
+          stderr,
+          stdout,
+        }).toStrictEqual({
+          read: text,
+          spawned: text.slice(1),
+          stderr: text,
+          stdout: text,
+        });
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
 
   it("reports file events through fs.watch, which TanStack's watchWorkspace uses", async () => {
     const box = await nativeSandbox().create({});
@@ -694,56 +889,71 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     }
   });
 
-  it("resumes and removes only its own folders in baseDir", async () => {
-    const baseDir = `${base}/owned`;
-    const provider = nativeSandbox({ baseDir });
+  it.live(
+    "resumes and removes only its own folders in baseDir",
+    Effect.fnUntraced(function* resumesAndRemovesOnly() {
+      const baseDir = `${base}/owned`;
+      const provider = nativeSandbox({ baseDir });
 
-    const elsewhere = await nativeSandbox({
-      baseDir: `${base}/elsewhere`,
-    }).create({});
+      const elsewhere = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            baseDir: `${base}/elsewhere`,
+          }).create({})
+      );
 
-    const decoys = await onHost(
-      Effect.gen(function* makeDecoys() {
-        const fs = yield* FileSystem.FileSystem;
-        const foreign = `${baseDir}/keep-me`;
-        const linked = `${baseDir}/tanstack-sandbox-Link01`;
+      const decoys = yield* onHost(
+        Effect.gen(function* makeDecoys() {
+          const fs = yield* FileSystem.FileSystem;
+          const foreign = `${baseDir}/keep-me`;
+          const linked = `${baseDir}/tanstack-sandbox-Link01`;
 
-        yield* fs.makeDirectory(foreign, { recursive: true });
+          yield* fs.makeDirectory(foreign, { recursive: true });
 
-        yield* fs.symlink(foreign, linked);
+          yield* fs.symlink(foreign, linked);
 
-        return [
-          elsewhere.id,
-          foreign,
-          linked,
-          `${baseDir}/tanstack-sandbox-AbC123/../keep-me`,
-          "tanstack-sandbox-AbC123",
-        ];
-      })
-    );
+          return [
+            elsewhere.id,
+            foreign,
+            linked,
+            `${baseDir}/tanstack-sandbox-AbC123/../keep-me`,
+            "tanstack-sandbox-AbC123",
+          ];
+        })
+      );
 
-    const resumed = await Promise.all(
-      decoys.map(async (id) => await provider.resume({ id }))
-    );
+      const resumed = yield* Effect.promise(
+        async () =>
+          await Promise.all(
+            decoys.map(async (id) => await provider.resume({ id }))
+          )
+      );
 
-    await Promise.all(
-      decoys.map(async (id) => {
-        await provider.destroy({ id });
-      })
-    );
+      yield* Effect.promise(async () => {
+        await Promise.all(
+          decoys.map(async (id) => {
+            await provider.destroy({ id });
+          })
+        );
+      });
 
-    expect(resumed).toStrictEqual(decoys.map(() => null));
+      expect(resumed).toStrictEqual(decoys.map(() => null));
 
-    await expect(
-      Promise.all(decoys.slice(0, 3).map(exists))
-    ).resolves.toStrictEqual([true, true, true]);
+      expect(
+        yield* Effect.forEach(decoys.slice(0, 3), (id) => exists(id), {
+          concurrency: "unbounded",
+        })
+      ).toStrictEqual([true, true, true]);
 
-    await elsewhere.destroy();
-  });
+      yield* Effect.promise(async () => {
+        await elsewhere.destroy();
+      });
+    })
+  );
 
-  it.skipIf(isLinux)(
+  it.live.skipIf(isLinux)(
     "resumes a sandbox with keychain: true without following a link that a command planted in its home",
-    async () => {
+    Effect.fnUntraced(function* resumesASandboxWith() {
       const options = {
         baseDir: `${base}/keychain`,
         keychain: true,
@@ -752,7 +962,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
 
       const victim = `${base}/keychain-victim`;
 
-      await onHost(
+      yield* onHost(
         Effect.gen(function* makeVictim() {
           const fs = yield* FileSystem.FileSystem;
 
@@ -760,24 +970,35 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
         })
       );
 
-      const box = await nativeSandbox(options).create({});
-
-      await box.process.exec(
-        `rm -rf "$HOME/Library" && ln -s '${victim}' "$HOME/Library"`
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
       );
 
-      const resumed = await nativeSandbox(options)
-        .resume({ id: box.id })
-        .catch(() => null);
+      yield* Effect.promise(async () => {
+        await box.process.exec(
+          `rm -rf "$HOME/Library" && ln -s '${victim}' "$HOME/Library"`
+        );
+      });
 
-      const linked = await exists(`${victim}/Keychains`);
+      const resumed = yield* Effect.promise(
+        async () =>
+          await nativeSandbox(options)
+            .resume({ id: box.id })
+            .catch(() => null)
+      );
 
-      await resumed?.destroy();
+      const linked = yield* exists(`${victim}/Keychains`);
 
-      await box.destroy();
+      yield* Effect.promise(async () => {
+        await resumed?.destroy();
+      });
+
+      yield* Effect.promise(async () => {
+        await box.destroy();
+      });
 
       expect(linked).toBeFalsy();
-    }
+    })
   );
 
   it("maps a path in the sandbox home onto that home", async () => {

@@ -2,10 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { onHost, readAll } from "../sandbox.test-utils.ts";
+import { eventually, onHost, readAll } from "../sandbox.test-utils.ts";
 import {
   connectTo,
   listenOn,
@@ -17,72 +18,108 @@ import {
 const untilGo = (file: string, then: string) =>
   `echo started > ${file}.started; while [ ! -e ${file} ]; do sleep 0.02; done; ${then}`;
 
-const exists = async (path: string) =>
-  (await sh('[ -e "$1" ] && echo yes', [path])) === "yes\n";
+const exists = Effect.fnUntraced(function* exists(path: string) {
+  return (yield* sh('[ -e "$1" ] && echo yes', [path])) === "yes\n";
+});
 
 describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
-  it("is that the rules of a command cover what exists when it starts: it reaches a sandbox and a socket made later, and the next command does not", async () => {
-    const base = await visibleFolder();
+  it.live(
+    "is that the rules of a command cover what exists when it starts: it reaches a sandbox and a socket made later, and the next command does not",
+    Effect.fnUntraced(function* isThatTheRules() {
+      const base = yield* visibleFolder;
 
-    const first = await sandboxOf({
-      filesystem: { allowWrite: [base] },
-      baseDir: base,
-    });
+      const first = yield* sandboxOf({
+        filesystem: { allowWrite: [base] },
+        baseDir: base,
+      });
 
-    const { stdout, wait } = await first.process.spawn(
-      untilGo("go", 'echo early > "$(cat target)/workspace/file"; echo $?')
-    );
+      const { stdout, wait } = yield* Effect.promise(
+        async () =>
+          await first.process.spawn(
+            untilGo(
+              "go",
+              'echo early > "$(cat target)/workspace/file"; echo $?'
+            )
+          )
+      );
 
-    await expect
-      .poll(async () => await exists(`${first.id}/workspace/go.started`))
-      .toBe(true);
+      expect(
+        yield* eventually(
+          exists(`${first.id}/workspace/go.started`),
+          identity,
+          "1 second"
+        )
+      ).toBeTruthy();
 
-    const second = await sandboxOf({ baseDir: base });
+      const second = yield* sandboxOf({ baseDir: base });
 
-    await first.fs.write("target", second.id);
+      yield* Effect.promise(async () => {
+        await first.fs.write("target", second.id);
+      });
 
-    await first.fs.write("go", "");
+      yield* Effect.promise(async () => {
+        await first.fs.write("go", "");
+      });
 
-    await expect(readAll(stdout)).resolves.toBe("0\n");
+      expect(yield* readAll(stdout)).toBe("0\n");
 
-    await wait();
+      yield* Effect.promise(async () => {
+        await wait();
+      });
 
-    await expect(second.fs.read("file")).resolves.toBe("early\n");
+      expect(
+        yield* Effect.promise(async () => await second.fs.read("file"))
+      ).toBe("early\n");
 
-    const later = await first.process.exec(
-      `echo late > ${second.id}/workspace/file`
-    );
+      const later = yield* Effect.promise(
+        async () =>
+          await first.process.exec(`echo late > ${second.id}/workspace/file`)
+      );
 
-    expect(later.exitCode).not.toBe(0);
+      expect(later.exitCode).not.toBe(0);
 
-    await expect(second.fs.read("file")).resolves.toBe("early\n");
-  });
+      expect(
+        yield* Effect.promise(async () => await second.fs.read("file"))
+      ).toBe("early\n");
+    })
+  );
 
-  it("is that an empty folder stands on the host for a denied path while a command runs", async () => {
-    const dir = await visibleFolder();
+  it.live(
+    "is that an empty folder stands on the host for a denied path while a command runs",
+    Effect.fnUntraced(function* isThatAnEmpty() {
+      const dir = yield* visibleFolder;
 
-    const box = await sandboxOf({
-      filesystem: { denyWrite: [".vscode/settings.json"] },
-      dir,
-    });
+      const box = yield* sandboxOf({
+        filesystem: { denyWrite: [".vscode/settings.json"] },
+        dir,
+      });
 
-    const { wait } = await box.process.spawn(untilGo("go", ":"));
+      const { wait } = yield* Effect.promise(
+        async () => await box.process.spawn(untilGo("go", ":"))
+      );
 
-    await expect.poll(async () => await exists(`${dir}/go.started`)).toBe(true);
+      expect(
+        yield* eventually(exists(`${dir}/go.started`), identity, "1 second")
+      ).toBeTruthy();
 
-    const during = await exists(`${dir}/.vscode`);
+      const during = yield* exists(`${dir}/.vscode`);
 
-    await box.fs.write("go", "");
+      yield* Effect.promise(async () => {
+        await box.fs.write("go", "");
+      });
 
-    await wait();
+      yield* Effect.promise(async () => {
+        await wait();
+      });
 
-    expect({ after: await exists(`${dir}/.vscode`), during }).toStrictEqual({
-      after: false,
-      during: true,
-    });
-  });
+      expect({ after: yield* exists(`${dir}/.vscode`), during }).toStrictEqual({
+        after: false,
+        during: true,
+      });
+    })
+  );
 
-  it.each<{
+  it.live.each<{
     readonly end: (
       box: SandboxHandle,
       spawned: SpawnHandle,
@@ -125,92 +162,118 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
     },
   ])(
     "is that the empty folder for a denied path is gone once wait() returns after $ending",
-    async ({ end, script }) => {
-      const dir = await visibleFolder();
+    Effect.fnUntraced(function* isThatTheEmpty({ end, script }) {
+      const dir = yield* visibleFolder;
 
-      const box = await sandboxOf({
+      const box = yield* sandboxOf({
         filesystem: { denyWrite: [".vscode/settings.json"] },
         dir,
       });
 
       const controller = new AbortController();
 
-      const spawned = await box.process.spawn(untilGo("go", script), {
-        signal: controller.signal,
-      });
+      const spawned = yield* Effect.promise(
+        async () =>
+          await box.process.spawn(untilGo("go", script), {
+            signal: controller.signal,
+          })
+      );
 
-      await expect
-        .poll(async () => await exists(`${dir}/go.started`))
-        .toBe(true);
+      expect(
+        yield* eventually(exists(`${dir}/go.started`), identity, "1 second")
+      ).toBeTruthy();
 
       const ended = spawned.wait();
 
-      await end(box, spawned, controller);
+      yield* Effect.promise(async () => {
+        await end(box, spawned, controller);
+      });
 
-      await ended;
+      yield* Effect.promise(async () => {
+        await ended;
+      });
 
-      const left = await onHost(
+      const left = yield* onHost(
         FileSystem.FileSystem.pipe(
           Effect.flatMap((fs) => fs.exists(`${dir}/.vscode`))
         )
       );
 
       expect(left).toBeFalsy();
-    }
+    })
   );
 
-  it("is that every command has its own /tmp and loopback, while $TMPDIR stays", async () => {
-    const box = await sandboxOf();
+  it.live(
+    "is that every command has its own /tmp and loopback, while $TMPDIR stays",
+    Effect.fnUntraced(function* isThatEveryCommand() {
+      const box = yield* sandboxOf();
 
-    await box.process.exec('echo 1 > /tmp/own; echo 1 > "$TMPDIR/kept"');
+      yield* Effect.promise(async () => {
+        await box.process.exec('echo 1 > /tmp/own; echo 1 > "$TMPDIR/kept"');
+      });
 
-    const { stdout } = await box.process.exec('ls -d /tmp/own; ls "$TMPDIR"');
+      const { stdout } = yield* Effect.promise(
+        async () => await box.process.exec('ls -d /tmp/own; ls "$TMPDIR"')
+      );
 
-    expect(stdout).toBe("kept\n");
-  });
+      expect(stdout).toBe("kept\n");
+    })
+  );
 
-  it("is that a hard link into a folder above a denied path fails, and mv copies there", async () => {
-    const dir = await visibleFolder();
+  it.live(
+    "is that a hard link into a folder above a denied path fails, and mv copies there",
+    Effect.fnUntraced(function* isThatAHard() {
+      const dir = yield* visibleFolder;
 
-    await sh('cd "$1" && mkdir -p .github/workflows && echo text > file', [
-      dir,
-    ]);
+      yield* sh('cd "$1" && mkdir -p .github/workflows && echo text > file', [
+        dir,
+      ]);
 
-    const box = await sandboxOf({
-      filesystem: { denyWrite: [".github/workflows"] },
-      dir,
-    });
+      const box = yield* sandboxOf({
+        filesystem: { denyWrite: [".github/workflows"] },
+        dir,
+      });
 
-    const { stderr, stdout } = await box.process.exec(
-      "ln file .github/linked; mv file .github/moved && cat .github/moved"
-    );
+      const { stderr, stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            "ln file .github/linked; mv file .github/moved && cat .github/moved"
+          )
+      );
 
-    expect(stderr).toContain("Invalid cross-device link");
-    expect(stdout).toBe("text\n");
-  });
+      expect(stderr).toContain("Invalid cross-device link");
+      expect(stdout).toBe("text\n");
+    })
+  );
 
-  it("is that a rule names a path in its exact case", async () => {
-    const box = await sandboxOf({
-      dir: await visibleFolder(),
-      filesystem: { denyWrite: [".envrc"] },
-    });
+  it.live(
+    "is that a rule names a path in its exact case",
+    Effect.fnUntraced(function* isThatARule() {
+      const box = yield* sandboxOf({
+        dir: yield* visibleFolder,
+        filesystem: { denyWrite: [".envrc"] },
+      });
 
-    const { stdout } = await box.process.exec(
-      "echo 1 > .envrc || echo denied; echo 1 > .ENVRC && echo written"
-    );
+      const { stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            "echo 1 > .envrc || echo denied; echo 1 > .ENVRC && echo written"
+          )
+      );
 
-    expect(stdout).toBe("denied\nwritten\n");
-  });
+      expect(stdout).toBe("denied\nwritten\n");
+    })
+  );
 
-  it.each([
+  it.live.each([
     { name: "filesystem.denyWrite", rule: "denyWrite" },
     { name: "secrets.deny.files", rule: "secret" },
   ])(
     "is that a path of $name through a link in dir is refused, and the error names the link",
-    async ({ rule }) => {
-      const dir = await visibleFolder();
+    Effect.fnUntraced(function* isThatAPath({ rule }) {
+      const dir = yield* visibleFolder;
 
-      await sh('cd "$1" && mkdir real && ln -s real link', [dir]);
+      yield* sh('cd "$1" && mkdir real && ln -s real link', [dir]);
 
       const create = bubblewrapSandbox({
         dir,
@@ -220,11 +283,13 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
         },
       }).create({});
 
-      await expect(create).rejects.toThrow(`${dir}/link`);
-    }
+      yield* Effect.promise(async () => {
+        await expect(create).rejects.toThrow(`${dir}/link`);
+      });
+    })
   );
 
-  it.each<{
+  it.live.each<{
     readonly as?: string;
     readonly name: string;
     readonly path: (folder: string) => string;
@@ -254,24 +319,26 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
     },
   ])(
     "is that a command reaches a host socket $name",
-    async ({ as, path, socket }) => {
-      const root = await visibleFolder();
+    Effect.fnUntraced(function* isThatACommand({ as, path, socket }) {
+      const root = yield* visibleFolder;
 
-      await sh(
+      yield* sh(
         'cd "$1" && mkdir closed && ln -s .. closed/link && sudo -n chown 0:0 closed && sudo -n chmod 700 closed',
         [root]
       );
 
-      const answers = await listenOn([path(root)], { as, from: root });
+      const answers = yield* listenOn([path(root)], { as, from: root });
 
-      const box = await sandboxOf();
+      const box = yield* sandboxOf();
 
-      const { stdout } = await box.process.exec(connectTo([socket(root)]));
+      const { stdout } = yield* Effect.promise(
+        async () => await box.process.exec(connectTo([socket(root)]))
+      );
 
-      await expect(answers()).resolves.toBe("host");
+      expect(yield* answers).toBe("host");
 
       expect(stdout).toBe("host");
-    }
+    })
   );
 
   it("is that denyWrite takes no * directly in dir, and the error asks for the file names", () => {

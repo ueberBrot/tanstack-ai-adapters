@@ -25,7 +25,7 @@ import {
 
 const spec = "spec/sandbox_native/allow_write.spock";
 
-const repository = await onHost(
+const repository = onHost(
   Effect.gen(function* repositoryRoot() {
     const path = yield* Path.Path;
 
@@ -208,108 +208,25 @@ const syscallsOf = (world: string) => {
 };
 
 describe("a path that leads through as many links as the provider follows", () => {
-  it("is found by pathOnDisk with at most one link in each system call, as the model link_steps of spec/sandbox_native/allow_write.spock says", async () => {
-    const { counts, reached, world } = await Effect.runPromise(
-      Effect.gen(function* followOneByOne() {
-        const fs = yield* FileSystem.FileSystem;
-        const at = yield* tempWorld;
-        const chain = yield* chainIn(at);
-        const calls = syscallsOf(at);
+  it.live(
+    "is found by pathOnDisk with at most one link in each system call, as the model link_steps of spec/sandbox_native/allow_write.spock says",
+    Effect.fnUntraced(function* isFoundByPathondisk() {
+      const { counts, reached, world } = yield* Effect.gen(
+        function* followOneByOne() {
+          const fs = yield* FileSystem.FileSystem;
+          const at = yield* tempWorld;
+          const chain = yield* chainIn(at);
+          const calls = syscallsOf(at);
 
-        return {
-          counts: calls.counts,
-          reached: yield* pathOnDisk(chain).pipe(
-            Effect.provideService(FileSystem.FileSystem, calls.fileSystem(fs))
-          ),
-          world: at,
-        };
-      }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
-    );
-
-    const trace = createTrace({
-      call_start: 0,
-      counted: 0,
-      followed: 0,
-      restarted: false,
-      walk: "Walking",
-    });
-
-    let followed = 0;
-
-    for (const count of counts.filter((links) => links > 0)) {
-      for (let link = 1; link <= count; link += 1) {
-        trace.step("cross", { counted: link, followed: followed + link });
-      }
-
-      followed += count;
-
-      trace.step("end_call", {
-        followed,
-        call_start: followed,
-        counted: 0,
-        walk: followed === linkLimit ? "Reached" : "Walking",
-      });
-    }
-
-    const report = await runSpockTrace(
-      {
-        model: "link_steps",
-        ndjson: trace.toNdjson(),
-        spec,
-      },
-      { rootDir: repository }
-    );
-
-    expect(report.outcome).toStrictEqual({ kind: "matches" });
-
-    expect(reached).toBe(`${world}/project`);
-
-    const coverage = createCoverageTracker();
-
-    coverage.record(report, trace.lines());
-
-    coverage.assertCoverage({
-      requireActions: ["ChainLookup::cross", "ChainLookup::end_call"],
-    });
-  });
-});
-
-describe.skipIf(!isLinux || !(canMount || isCi))(
-  "a path that leads through as many links as the provider follows, while another process mounts often, so that Linux before 3b70f8e60547 counts the links of a restarted lookup twice",
-  () => {
-    it("has a loop of mounts in a user namespace of its own, as CI must", () => {
-      expect(canMount).toBeTruthy();
-    });
-
-    it("makes Linux before 3b70f8e60547 fail a stat through the whole chain with ELOOP", async ({
-      signal,
-      skip,
-    }) => {
-      const { first, result, stillRemounting } = await Effect.runPromise(
-        Effect.gen(function* canary() {
-          const chain = yield* chainIn(yield* tempWorld);
-
-          return yield* whileRemounting(firstLoop(chain));
-        }).pipe(Effect.scoped, Effect.provide(hostWithCommands)),
-        { signal }
-      );
-
-      expect([first, stillRemounting]).toStrictEqual(["ready", true]);
-
-      if (Option.isNone(result)) {
-        skip(
-          `no stat through ${linkLimit} links failed with ELOOP in ${canaryTries} tries while another process remounted: this kernel counts the links of a restarted lookup once, as since 3b70f8e60547, or the temp folder's file system follows links without RCU`
-        );
-      }
-    });
-
-    it("lets create() work in it as dir, as the model link_chain of spec/sandbox_native/allow_write.spock says", async ({
-      signal,
-    }) => {
-      const { first, result, stillRemounting } = await Effect.runPromise(
-        failedCreates((dir) => ({ dir })),
-        { signal }
-      );
+          return {
+            counts: calls.counts,
+            reached: yield* pathOnDisk(chain).pipe(
+              Effect.provideService(FileSystem.FileSystem, calls.fileSystem(fs))
+            ),
+            world: at,
+          };
+        }
+      ).pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
       const trace = createTrace({
         call_start: 0,
@@ -319,35 +236,128 @@ describe.skipIf(!isLinux || !(canMount || isCi))(
         walk: "Walking",
       });
 
-      trace.saw({ walk: result.length === 0 ? "Reached" : "Looped" });
+      let followed = 0;
 
-      const report = await runSpockTrace(
-        { model: "link_chain", ndjson: trace.toNdjson(), spec },
-        { rootDir: repository }
+      for (const count of counts.filter((links) => links > 0)) {
+        for (let link = 1; link <= count; link += 1) {
+          trace.step("cross", { counted: link, followed: followed + link });
+        }
+
+        followed += count;
+
+        trace.step("end_call", {
+          followed,
+          call_start: followed,
+          counted: 0,
+          walk: followed === linkLimit ? "Reached" : "Walking",
+        });
+      }
+
+      const rootDir = yield* repository;
+
+      const report = yield* Effect.promise(
+        async () =>
+          await runSpockTrace(
+            {
+              model: "link_steps",
+              ndjson: trace.toNdjson(),
+              spec,
+            },
+            { rootDir }
+          )
       );
 
-      expect({ first, result, stillRemounting }).toStrictEqual({
-        first: "ready",
-        result: [],
-        stillRemounting: true,
-      });
-
       expect(report.outcome).toStrictEqual({ kind: "matches" });
+
+      expect(reached).toBe(`${world}/project`);
+
+      const coverage = createCoverageTracker();
+
+      coverage.record(report, trace.lines());
+
+      coverage.assertCoverage({
+        requireActions: ["ChainLookup::cross", "ChainLookup::end_call"],
+      });
+    })
+  );
+});
+
+describe.skipIf(!isLinux || !(canMount || isCi))(
+  "a path that leads through as many links as the provider follows, while another process mounts often, so that Linux before 3b70f8e60547 counts the links of a restarted lookup twice",
+  () => {
+    it("has a loop of mounts in a user namespace of its own, as CI must", () => {
+      expect(canMount).toBeTruthy();
     });
 
-    it("lets create() grant it as a filesystem.allowWrite entry", async ({
-      signal,
-    }) => {
-      await expect(
-        Effect.runPromise(
-          failedCreates((dir) => ({ filesystem: { allowWrite: [dir] } })),
-          { signal }
-        )
-      ).resolves.toStrictEqual({
-        first: "ready",
-        result: [],
-        stillRemounting: true,
-      });
-    });
+    it.live(
+      "makes Linux before 3b70f8e60547 fail a stat through the whole chain with ELOOP",
+      Effect.fnUntraced(function* makesLinuxBeforeB70f8e60547({ skip }) {
+        const { first, result, stillRemounting } = yield* Effect.gen(
+          function* canary() {
+            const chain = yield* chainIn(yield* tempWorld);
+
+            return yield* whileRemounting(firstLoop(chain));
+          }
+        ).pipe(Effect.scoped, Effect.provide(hostWithCommands));
+
+        expect([first, stillRemounting]).toStrictEqual(["ready", true]);
+
+        if (Option.isNone(result)) {
+          skip(
+            `no stat through ${linkLimit} links failed with ELOOP in ${canaryTries} tries while another process remounted: this kernel counts the links of a restarted lookup once, as since 3b70f8e60547, or the temp folder's file system follows links without RCU`
+          );
+        }
+      })
+    );
+
+    it.live(
+      "lets create() work in it as dir, as the model link_chain of spec/sandbox_native/allow_write.spock says",
+      Effect.fnUntraced(function* letsCreateWorkIn() {
+        const { first, result, stillRemounting } = yield* failedCreates(
+          (dir) => ({ dir })
+        );
+
+        const trace = createTrace({
+          call_start: 0,
+          counted: 0,
+          followed: 0,
+          restarted: false,
+          walk: "Walking",
+        });
+
+        trace.saw({ walk: result.length === 0 ? "Reached" : "Looped" });
+
+        const rootDir = yield* repository;
+
+        const report = yield* Effect.promise(
+          async () =>
+            await runSpockTrace(
+              { model: "link_chain", ndjson: trace.toNdjson(), spec },
+              { rootDir }
+            )
+        );
+
+        expect({ first, result, stillRemounting }).toStrictEqual({
+          first: "ready",
+          result: [],
+          stillRemounting: true,
+        });
+
+        expect(report.outcome).toStrictEqual({ kind: "matches" });
+      })
+    );
+
+    it.live(
+      "lets create() grant it as a filesystem.allowWrite entry",
+      Effect.fnUntraced(function* letsCreateGrantIt() {
+        expect(
+          yield* failedCreates((dir) => ({ filesystem: { allowWrite: [dir] } }))
+        ).toStrictEqual({
+          first: "ready",
+          result: [],
+          stillRemounting: true,
+        });
+      })
+    );
   }
 );

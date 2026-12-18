@@ -78,9 +78,9 @@ const fillVictim = (folder: string, files: readonly string[]) =>
     });
   });
 
-const pause = async (milliseconds: number) => {
-  await Effect.runPromise(Effect.sleep(milliseconds));
-};
+const pause = Effect.fnUntraced(function* pause(milliseconds: number) {
+  yield* Effect.sleep(milliseconds);
+});
 
 const raceFolders = Effect.gen(function* folders() {
   const fs = yield* FileSystem.FileSystem;
@@ -105,8 +105,10 @@ const raceFolders = Effect.gen(function* folders() {
 
 type RaceFolders = Effect.Success<typeof raceFolders>;
 
-const swapperBox = async (folders: RaceFolders) =>
-  await untilTestEnds(
+const swapperBox = Effect.fnUntraced(function* swapperBox(
+  folders: RaceFolders
+) {
+  return yield* untilTestEnds(
     Effect.acquireRelease(
       Effect.promise(
         async () =>
@@ -120,6 +122,7 @@ const swapperBox = async (folders: RaceFolders) =>
         })
     )
   );
+});
 
 const partNumbers = (count: number) =>
   Array.from({ length: count }, (_, index) => index + 1);
@@ -150,49 +153,119 @@ const raceOnce = async (box: SandboxHandle, index: number) => {
   };
 };
 
+const raceRound = async (box: SandboxHandle, round: number) =>
+  await Promise.all(
+    Array.from(
+      { length: callsPerRound },
+      async (_, call) => await raceOnce(box, round * callsPerRound + call)
+    )
+  );
+
+const swapTrial = Effect.fnUntraced(function* swapTrial(
+  provider: ReturnType<typeof nativeSandbox>,
+  victim: string,
+  trial: number
+) {
+  const files = Array.from(
+    { length: 30 },
+    (_, index) => `${victim}/${trial}/keep-${index}`
+  );
+
+  yield* onHost(fillVictim(`${victim}/${trial}`, files));
+
+  const box = yield* Effect.promise(async () => await provider.create({}));
+
+  yield* Effect.promise(async () => {
+    await box.process.exec("mkfifo swapped");
+  });
+
+  const swapped = box.process.exec("cat swapped");
+
+  const pids = yield* leaveTheGroup(
+    box,
+    swapWithLinksAfterDestroy(`${victim}/${trial}`)
+  );
+
+  const told = yield* Effect.promise(async () => await swapped);
+
+  const [destroyed] = yield* Effect.promise(
+    async () => await Promise.allSettled([box.destroy()])
+  );
+
+  yield* pause(50);
+
+  for (const pid of pids) {
+    stopProcess(pid);
+  }
+
+  const left = yield* onHost(
+    Effect.gen(function* countVictim() {
+      const fs = yield* FileSystem.FileSystem;
+
+      return (yield* fs.readDirectory(`${victim}/${trial}`)).length;
+    })
+  );
+
+  return {
+    outcome: {
+      destroyed:
+        destroyed?.status === "rejected" &&
+        Predicate.isTagged(destroyed.reason, "FoldersNotRemoved")
+          ? "FoldersNotRemoved"
+          : destroyed?.status,
+      lost: files.length - left,
+    },
+    told,
+  };
+});
+
 describe.skipIf(!isSupported)(
   "host file access while a command swaps symbolic links",
   () => {
-    it.for(partNumbers(parts))(
+    it.live.each(partNumbers(parts))(
       `never writes outside the workspace and never reads a denied file, part %i of ${parts}`,
-      async () => {
-        const folders = await untilTestEnds(raceFolders);
+      Effect.fnUntraced(function* neverWritesOutsideThe() {
+        const folders = yield* untilTestEnds(raceFolders);
 
-        const box = await swapperBox(folders);
+        const box = yield* swapperBox(folders);
 
-        await box.fs.write("r", "inside");
+        yield* Effect.promise(async () => {
+          await box.fs.write("r", "inside");
+        });
 
-        await box.fs.mkdir("l");
+        yield* Effect.promise(async () => {
+          await box.fs.mkdir("l");
+        });
 
-        await expect(raceOnce(box, -1)).resolves.toStrictEqual({
+        expect(
+          yield* Effect.promise(async () => await raceOnce(box, -1))
+        ).toStrictEqual({
           listed: false,
           read: false,
           wrote: true,
         });
 
-        await box.process.spawn(swapLoop, {
-          env: {
-            OUTSIDE: folders.outside,
-            SECRET_FILE: folders.secretFile,
-            SECRETS: folders.secrets,
-          },
+        yield* Effect.promise(async () => {
+          await box.process.spawn(swapLoop, {
+            env: {
+              OUTSIDE: folders.outside,
+              SECRET_FILE: folders.secretFile,
+              SECRETS: folders.secrets,
+            },
+          });
         });
 
-        const results = await inSequence(
-          roundsPerPart,
-          async (round) =>
-            await Promise.all(
-              Array.from(
-                { length: callsPerRound },
-                async (_, call) =>
-                  await raceOnce(box, round * callsPerRound + call)
-              )
+        const results = yield* Effect.promise(
+          async () =>
+            await inSequence(
+              roundsPerPart,
+              async (round) => await raceRound(box, round)
             )
         );
 
         const calls = results.flat();
 
-        const landedOutside = await onHost(
+        const landedOutside = yield* onHost(
           Effect.gen(function* countOutside() {
             const fs = yield* FileSystem.FileSystem;
 
@@ -209,21 +282,24 @@ describe.skipIf(!isSupported)(
           listedSecrets: 0,
           readSecrets: 0,
         });
-      }
+      })
     );
 
-    it.for(partNumbers(watchParts))(
+    it.live.each(partNumbers(watchParts))(
       `reports no file event from outside the sandbox through fs.watch while a command swaps the folder for a link, part %i of ${watchParts}`,
-      async () => {
-        const folders = await untilTestEnds(raceFolders);
+      Effect.fnUntraced(function* reportsNoFileEvent() {
+        const folders = yield* untilTestEnds(raceFolders);
 
-        const box = await swapperBox(folders);
+        const box = yield* swapperBox(folders);
 
         const events: string[] = [];
 
-        const swapper = await box.process.spawn(swapWatchedFolder, {
-          env: { OUTSIDE: folders.outside, SECRETS: folders.secrets },
-        });
+        const swapper = yield* Effect.promise(
+          async () =>
+            await box.process.spawn(swapWatchedFolder, {
+              env: { OUTSIDE: folders.outside, SECRETS: folders.secrets },
+            })
+        );
 
         const record = (event: { readonly path: string }) => {
           events.push(event.path);
@@ -232,17 +308,22 @@ describe.skipIf(!isSupported)(
         const watchOnce = async () =>
           await settle(async () => await box.fs.watch?.("w", record));
 
-        const watchers = await inSequence(
-          watchRoundsPerPart,
+        const watchers = yield* Effect.promise(
           async () =>
-            await Promise.all(
-              Array.from({ length: watchesPerRound }, watchOnce)
+            await inSequence(
+              watchRoundsPerPart,
+              async () =>
+                await Promise.all(
+                  Array.from({ length: watchesPerRound }, watchOnce)
+                )
             )
         );
 
-        await swapper.kill("SIGKILL");
+        yield* Effect.promise(async () => {
+          await swapper.kill("SIGKILL");
+        });
 
-        await onHost(
+        yield* onHost(
           Effect.gen(function* touchOutside() {
             const fs = yield* FileSystem.FileSystem;
 
@@ -256,85 +337,47 @@ describe.skipIf(!isSupported)(
           })
         );
 
-        await Promise.all(
-          watchers.flat().map(async ({ value }) => await value?.stop())
-        );
+        yield* Effect.promise(async () => {
+          await Promise.all(
+            watchers.flat().map(async ({ value }) => await value?.stop())
+          );
+        });
 
         expect({
           accepted: watchers.flat().some(({ value }) => value !== undefined),
           outside: events.filter((path) => /activity|id_rsa/u.test(path)),
         }).toStrictEqual({ accepted: true, outside: [] });
-      }
+      })
     );
 
-    it.skipIf(leaverEndsWithItsCommand)(
+    it.live.skipIf(leaverEndsWithItsCommand)(
       "removes only its own folders on destroy(), while a process that left its group swaps folders for links",
-      async () => {
-        const folders = await untilTestEnds(raceFolders);
+      Effect.fnUntraced(function* removesOnlyItsOwn() {
+        const folders = yield* untilTestEnds(raceFolders);
 
         const victim = `${folders.root}/victim`;
         const provider = nativeSandbox({ baseDir: `${folders.root}/boxes` });
 
-        const trials = await Promise.all(
-          Array.from({ length: swapTrials }, async (_trialSlot, trial) => {
-            const files = Array.from(
-              { length: 30 },
-              (_, index) => `${victim}/${trial}/keep-${index}`
-            );
-
-            await onHost(fillVictim(`${victim}/${trial}`, files));
-
-            const box = await provider.create({});
-
-            await box.process.exec("mkfifo swapped");
-
-            const swapped = box.process.exec("cat swapped");
-
-            const pids = await leaveTheGroup(
-              box,
-              swapWithLinksAfterDestroy(`${victim}/${trial}`)
-            );
-
-            await expect(swapped).resolves.toMatchObject({
-              exitCode: 0,
-              stdout: "swapped",
-            });
-
-            const [destroyed] = await Promise.allSettled([box.destroy()]);
-
-            await pause(50);
-
-            for (const pid of pids) {
-              stopProcess(pid);
-            }
-
-            const left = await onHost(
-              Effect.gen(function* countVictim() {
-                const fs = yield* FileSystem.FileSystem;
-
-                return (yield* fs.readDirectory(`${victim}/${trial}`)).length;
-              })
-            );
-
-            return {
-              destroyed:
-                destroyed?.status === "rejected" &&
-                Predicate.isTagged(destroyed.reason, "FoldersNotRemoved")
-                  ? "FoldersNotRemoved"
-                  : destroyed?.status,
-              lost: files.length - left,
-            };
-          })
+        const trials = yield* Effect.forEach(
+          Array.from({ length: swapTrials }, (_, trial) => trial),
+          (trial) => swapTrial(provider, victim, trial),
+          { concurrency: "unbounded" }
         );
 
-        expect(trials).toStrictEqual(
-          trials.map(({ destroyed }) => ({
+        expect(trials.map(({ told }) => told)).toMatchObject(
+          trials.map(() => ({ exitCode: 0, stdout: "swapped" }))
+        );
+
+        const outcomes = trials.map(({ outcome }) => outcome);
+
+        expect(outcomes).toStrictEqual(
+          outcomes.map(({ destroyed }) => ({
             destroyed:
               destroyed === "fulfilled" ? "fulfilled" : "FoldersNotRemoved",
             lost: 0,
           }))
         );
-      }
+      })
     );
   }
 );

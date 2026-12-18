@@ -232,6 +232,8 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
     }
   }
 
+  const rootDir = yield* repository;
+
   const report = yield* Effect.promise(
     async () =>
       await runSpockTrace(
@@ -240,7 +242,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
           ndjson: trace.toNdjson(),
           spec: "spec/sandbox_native/stand_ins.spock",
         },
-        { rootDir: repository }
+        { rootDir }
       )
   );
 
@@ -274,7 +276,7 @@ describe.skipIf(!isLinux)(
       });
     });
 
-    it.each<{
+    it.live.each<{
       readonly name: string;
       readonly run: typeof Run.Type;
       readonly stands: boolean;
@@ -347,15 +349,18 @@ describe.skipIf(!isLinux)(
         },
         stands: true,
       },
-    ])("$name", async ({ run, stands }) => {
-      const seen = await Effect.runPromise(
-        againstSpec(run).pipe(Effect.provide(hostWithCommands))
-      );
+    ])(
+      "$name",
+      Effect.fnUntraced(function* test({ run, stands }) {
+        const seen = yield* againstSpec(run).pipe(
+          Effect.provide(hostWithCommands)
+        );
 
-      expect(seen).toMatchObject({ outcome: { kind: "matches" }, stands });
-    });
+        expect(seen).toMatchObject({ outcome: { kind: "matches" }, stands });
+      })
+    );
 
-    it.effect.prop(
+    it.live.prop(
       "leaves the folders as they were in every order of the steps of three commands",
       [Run],
       ([run]) =>
@@ -370,75 +375,77 @@ describe.skipIf(!isLinux)(
       { arbitrary: { runs: 25 } }
     );
 
-    it("leaves nothing when the folder cannot be looked at after the hold was made", async () => {
-      const left = await Effect.runPromise(
-        Effect.gen(function* holdWithoutLook() {
-          const fs = yield* FileSystem.FileSystem;
-          const root = yield* makeProject(false);
-          const scope = yield* Scope.make();
+    const holdWithoutLook = Effect.gen(function* holdWithoutLook() {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* makeProject(false);
+      const scope = yield* Scope.make();
 
-          let isLocked = true;
+      let isLocked = true;
 
-          yield* Effect.ignore(
-            hold({ at: `${root}/${denied}`, keep: false }).pipe(
-              Scope.provide(scope),
-              Effect.provideService(FileSystem.FileSystem, {
-                ...fs,
-                lstat: (path) => fs.lstat(isLocked ? `${root}/missing` : path),
-              })
+      yield* Effect.ignore(
+        hold({ at: `${root}/${denied}`, keep: false }).pipe(
+          Scope.provide(scope),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            lstat: (path) => fs.lstat(isLocked ? `${root}/missing` : path),
+          })
+        )
+      );
+
+      isLocked = false;
+
+      const held = yield* fs.readDirectory(root);
+
+      yield* Scope.close(scope, Exit.void);
+
+      return { held, left: yield* fs.readDirectory(root) };
+    }).pipe(Effect.scoped, Effect.provide(hostWithCommands));
+
+    it.live(
+      "leaves nothing when the folder cannot be looked at after the hold was made",
+      Effect.fnUntraced(function* leavesNothingWhenThe() {
+        const left = yield* holdWithoutLook;
+
+        expect(left).toStrictEqual({ held: [denied], left: [] });
+      })
+    );
+
+    const runFreely = Effect.gen(function* runFreely() {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* makeProject(false);
+
+      yield* fs.makeDirectory(`${root}/empty`);
+
+      const once = (pattern: string) =>
+        planOf(root, pattern).pipe(
+          Effect.flatMap((places) =>
+            Effect.forEach(placeholdersOf(places), hold, { discard: true })
+          ),
+          Effect.andThen(Effect.yieldNow),
+          Effect.scoped,
+          Effect.retry({ times: 10 })
+        );
+
+      yield* Effect.all(
+        [".vscode", ".vscode/settings.json", "empty", "empty/below"].flatMap(
+          (pattern) =>
+            Array.from({ length: 3 }, () =>
+              Effect.repeat(once(pattern), { times: 40 })
             )
-          );
-
-          isLocked = false;
-
-          const held = yield* fs.readDirectory(root);
-
-          yield* Scope.close(scope, Exit.void);
-
-          return { held, left: yield* fs.readDirectory(root) };
-        }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
+        ),
+        { concurrency: "unbounded" }
       );
 
-      expect(left).toStrictEqual({ held: [denied], left: [] });
-    });
+      return yield* fs.readDirectory(root, { recursive: true });
+    }).pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
-    it("leaves no folder of commands that run freely at the same time, and the user's empty folder", async () => {
-      const left = await Effect.runPromise(
-        Effect.gen(function* runFreely() {
-          const fs = yield* FileSystem.FileSystem;
-          const root = yield* makeProject(false);
+    it.live(
+      "leaves no folder of commands that run freely at the same time, and the user's empty folder",
+      Effect.fnUntraced(function* leavesNoFolderOf() {
+        const left = yield* runFreely;
 
-          yield* fs.makeDirectory(`${root}/empty`);
-
-          const once = (pattern: string) =>
-            planOf(root, pattern).pipe(
-              Effect.flatMap((places) =>
-                Effect.forEach(placeholdersOf(places), hold, { discard: true })
-              ),
-              Effect.andThen(Effect.yieldNow),
-              Effect.scoped,
-              Effect.retry({ times: 10 })
-            );
-
-          yield* Effect.all(
-            [
-              ".vscode",
-              ".vscode/settings.json",
-              "empty",
-              "empty/below",
-            ].flatMap((pattern) =>
-              Array.from({ length: 3 }, () =>
-                Effect.repeat(once(pattern), { times: 40 })
-              )
-            ),
-            { concurrency: "unbounded" }
-          );
-
-          return yield* fs.readDirectory(root, { recursive: true });
-        }).pipe(Effect.scoped, Effect.provide(hostWithCommands))
-      );
-
-      expect(left).toStrictEqual(["empty"]);
-    });
+        expect(left).toStrictEqual(["empty"]);
+      })
+    );
   }
 );

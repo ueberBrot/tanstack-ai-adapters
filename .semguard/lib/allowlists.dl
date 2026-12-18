@@ -34,6 +34,32 @@ starter("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
 % no-effect-run: the functions that run an effect.
 runner("packages/sandbox-native/src/sandbox/runtime.ts#runWith").
 runner("packages/sandbox-native/src/sandbox/handle.ts#createHandle").
+% no-effect-run in tests: values that vitest needs while it collects the tests, before any test
+% runs, so `describe.skipIf`, `it.skipIf` and `describe.each` can read them.
+runner("packages/isolate-agentos/test/process-exit.test.ts#bunInstalled").
+runner("packages/isolate-agentos/test/live.test.ts#live").
+runner("packages/isolate-agentos/test/slow.test.ts#slow").
+runner("packages/sandbox-native/test/native.test-utils.ts#state").
+runner("packages/sandbox-native/test/runtimes.test-utils.ts#bunPath").
+runner("packages/sandbox-native/test/bubblewrap/watcher/watcher.test-utils.ts#succeeds").
+runner("packages/sandbox-native/test/sandbox/command/timedOut.test.ts#pidFile").
+runner("packages/sandbox-native/test/sandbox/live.test.ts#claudeToken").
+runner("packages/sandbox-native/test/sandbox/live.test.ts#live").
+runner("packages/sandbox-native/test/workspace/linkChain.test.ts#isCi").
+runner("packages/sandbox-native/test/workspace/linkChain.test.ts#canMount").
+% no-effect-run in tests: a test that hands the code under test a JavaScript callback, which runs
+% an effect through a runtime of the test's own scope.
+runner("packages/isolate-agentos/test/driver-contract.test.ts#bindingRuntime").
+runner("packages/sandbox-native/test/sandbox/escape.test.ts#bridgeRuntime").
+% no-effect-run in tests: programs that a test starts as their own process, so nothing runs them
+% but themselves.
+runner("packages/sandbox-native/test/fixtures/bridgeHost.ts").
+runner("packages/sandbox-native/test/fixtures/bubblewrapHost.ts").
+runner("packages/sandbox-native/test/fixtures/hostProcess.ts").
+runner("packages/sandbox-native/test/fixtures/lateHost.ts").
+runner("packages/sandbox-native/test/fixtures/sandboxHost.ts").
+runner("packages/sandbox-native/test/fixtures/undestroyedHost.ts").
+runner("packages/sandbox-native/test/fixtures/watchCase.ts").
 
 % no-module-loading: the functions that load a module Effect has no service for.
 loader("packages/sandbox-native/src/bubblewrap/platform.ts#isSingleExecutable").

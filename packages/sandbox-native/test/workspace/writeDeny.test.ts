@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -19,8 +19,10 @@ import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import { hostWithPlatform, inSequence, onHost } from "../sandbox.test-utils.ts";
 import { mayFail } from "../shell.test-utils.ts";
 
-const writeHost = async (files: Readonly<Record<string, string>>) => {
-  await onHost(
+const writeHost = Effect.fnUntraced(function* writeHost(
+  files: Readonly<Record<string, string>>
+) {
+  yield* onHost(
     Effect.gen(function* write() {
       const fs = yield* FileSystem.FileSystem;
 
@@ -36,7 +38,7 @@ const writeHost = async (files: Readonly<Record<string, string>>) => {
       );
     })
   );
-};
+});
 
 const filesIn = (fs: FileSystem.FileSystem, path: string) =>
   fs.readDirectory(path, { recursive: true }).pipe(
@@ -46,8 +48,10 @@ const filesIn = (fs: FileSystem.FileSystem, path: string) =>
     Effect.orElseSucceed(() => [path])
   );
 
-const snapshot = async (paths: readonly string[]) =>
-  await onHost(
+const snapshot = Effect.fnUntraced(function* snapshot(
+  paths: readonly string[]
+) {
+  return yield* onHost(
     Effect.gen(function* read() {
       const fs = yield* FileSystem.FileSystem;
 
@@ -67,6 +71,7 @@ const snapshot = async (paths: readonly string[]) =>
       );
     })
   );
+});
 
 const runAll = async (
   options: NativeSandboxOptions,
@@ -216,29 +221,31 @@ const writesUnderPattern = ([folders, last, names]: typeof WriteCase.Type) =>
 describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
   let root = "";
 
-  beforeAll(async () => {
-    root = await onHost(
-      Effect.gen(function* makeRoot() {
-        const fs = yield* FileSystem.FileSystem;
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      root = yield* onHost(
+        Effect.gen(function* makeRoot() {
+          const fs = yield* FileSystem.FileSystem;
 
-        return yield* fs.realPath(
-          yield* fs.makeTempDirectory({ prefix: "seatbelt-deny-" })
-        );
-      })
-    );
-  });
+          return yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-deny-" })
+          );
+        })
+      );
 
-  afterAll(async () => {
-    await onHost(
-      Effect.gen(function* removeRoot() {
-        const fs = yield* FileSystem.FileSystem;
+      yield* Effect.addFinalizer(() =>
+        onHost(
+          Effect.gen(function* removeRoot() {
+            const fs = yield* FileSystem.FileSystem;
 
-        yield* fs.remove(root, { force: true, recursive: true });
-      })
-    );
-  });
+            yield* fs.remove(root, { force: true, recursive: true });
+          })
+        ).pipe(Effect.orDie)
+      );
+    })
+  );
 
-  it.effect.prop(
+  it.live.prop(
     "denies a write exactly where a filesystem.denyWrite pattern matches the path or a folder above it, in any case on macOS, also through a move of a folder above it to another writable folder",
     [
       Schema.Array(WriteCase).check(
@@ -256,15 +263,15 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
     { arbitrary: { runs: 5 } }
   );
 
-  it.each([
+  it.live.each([
     ["writable", {}],
     ["read-only", { policy: { capabilities: { fileWrite: "deny" as const } } }],
-  ])(
+  ] as const)(
     "denies filesystem.denyWrite in a %s dir to sandbox.fs, also through a rename or a removal of a folder above it",
-    async (name, input) => {
+    Effect.fnUntraced(function* deniesInDir([name, input]) {
       const dir = `${root}/fs-${name}/dir`;
 
-      await writeHost({
+      yield* writeHost({
         [`${dir}/.envrc`]: "keep",
         [`${dir}/.husky/pre-commit`]: "keep",
         [`${dir}/.github/workflows/ci.yml`]: "keep",
@@ -272,13 +279,24 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
 
       const watched = [`${dir}/.envrc`, `${dir}/.husky`, `${dir}/.github`];
 
-      const before = await snapshot(watched);
+      const before = yield* snapshot(watched);
 
-      const box = await nativeSandbox({
-        dir,
-        baseDir: `${root}/fs-${name}/boxes`,
-        filesystem: { denyWrite: [".envrc", ".husky", ".github/workflows"] },
-      }).create(input);
+      const box = yield* Effect.acquireRelease(
+        Effect.promise(
+          async () =>
+            await nativeSandbox({
+              dir,
+              baseDir: `${root}/fs-${name}/boxes`,
+              filesystem: {
+                denyWrite: [".envrc", ".husky", ".github/workflows"],
+              },
+            }).create(input)
+        ),
+        (made) =>
+          Effect.promise(async () => {
+            await made.destroy();
+          })
+      );
 
       const calls = [
         async () => {
@@ -301,229 +319,268 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
         },
       ];
 
-      try {
-        const settled = await inSequence(
-          calls.length,
-          async (index) => await Promise.allSettled([calls[index]?.()])
-        );
-
-        expect({
-          after: await snapshot(watched),
-          done: settled.flat().filter(({ status }) => status === "fulfilled"),
-        }).toStrictEqual({ after: before, done: [] });
-      } finally {
-        await box.destroy();
-      }
-    }
-  );
-
-  it("shows sandbox.fs a filesystem.denyWrite path only when it exists, refuses to make a missing one, and takes an existing one as made", async () => {
-    const dir = `${root}/missing/dir`;
-
-    await writeHost({
-      [`${dir}/.husky/pre-commit`]: "keep",
-      [`${dir}/file`]: "text",
-    });
-
-    await onHost(
-      FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.makeDirectory(`${dir}/.vscode`))
-      )
-    );
-
-    const box = await nativeSandbox({
-      dir,
-      filesystem: { denyWrite: [".envrc", ".github", ".husky", ".vscode"] },
-    }).create({});
-
-    const settle = async (paths: readonly string[]) =>
-      await inSequence(paths.length, async (index) => {
-        const [made] = await Promise.allSettled([
-          box.fs.mkdir(paths[index] ?? ""),
-        ]);
-
-        return made.status;
-      });
-
-    try {
-      const listed = await box.fs.list(".");
-
-      await expect(box.fs.lstat?.(".envrc")).resolves.toBeUndefined();
+      const settled = yield* Effect.promise(
+        async () =>
+          await inSequence(
+            calls.length,
+            async (index) => await Promise.allSettled([calls[index]?.()])
+          )
+      );
 
       expect({
-        exists: [
-          await box.fs.exists(".envrc"),
-          await box.fs.exists(".github"),
-          await box.fs.exists(".vscode"),
-        ],
-        listed: Arr.sort(
-          listed.map(({ name }) => name),
-          Order.String
-        ),
-        made: await settle([".github", ".github/workflows", ".husky/_"]),
-        read: await box.fs.read("file"),
-        there: await settle([".husky", ".vscode", "new/deep", "new"]),
-      }).toStrictEqual({
-        exists: [false, false, true],
-        listed: [".husky", ".vscode", "file"],
-        made: ["rejected", "rejected", "rejected"],
-        read: "text",
-        there: ["fulfilled", "fulfilled", "fulfilled", "fulfilled"],
+        after: yield* snapshot(watched),
+        done: settled.flat().filter(({ status }) => status === "fulfilled"),
+      }).toStrictEqual({ after: before, done: [] });
+    })
+  );
+
+  it.live(
+    "shows sandbox.fs a filesystem.denyWrite path only when it exists, refuses to make a missing one, and takes an existing one as made",
+    Effect.fnUntraced(function* showsSandboxFsA() {
+      const dir = `${root}/missing/dir`;
+
+      yield* writeHost({
+        [`${dir}/.husky/pre-commit`]: "keep",
+        [`${dir}/file`]: "text",
       });
 
-      await expect(snapshot([dir])).resolves.toStrictEqual([
-        `${dir}/.husky`,
-        `${dir}/.husky/pre-commit=keep`,
-        `${dir}/.vscode`,
-        `${dir}/file=text`,
-        `${dir}/new`,
-        `${dir}/new/deep`,
-      ]);
-    } finally {
-      await box.destroy();
-    }
-  });
+      yield* onHost(
+        FileSystem.FileSystem.pipe(
+          Effect.flatMap((fs) => fs.makeDirectory(`${dir}/.vscode`))
+        )
+      );
 
-  it.each([
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            dir,
+            filesystem: {
+              denyWrite: [".envrc", ".github", ".husky", ".vscode"],
+            },
+          }).create({})
+      );
+
+      const settle = async (paths: readonly string[]) =>
+        await inSequence(paths.length, async (index) => {
+          const [made] = await Promise.allSettled([
+            box.fs.mkdir(paths[index] ?? ""),
+          ]);
+
+          return made.status;
+        });
+
+      try {
+        const listed = yield* Effect.promise(
+          async () => await box.fs.list(".")
+        );
+
+        expect(
+          yield* Effect.promise(async () => await box.fs.lstat?.(".envrc"))
+        ).toBeUndefined();
+
+        expect({
+          exists: [
+            yield* Effect.promise(async () => await box.fs.exists(".envrc")),
+            yield* Effect.promise(async () => await box.fs.exists(".github")),
+            yield* Effect.promise(async () => await box.fs.exists(".vscode")),
+          ],
+          listed: Arr.sort(
+            listed.map(({ name }) => name),
+            Order.String
+          ),
+          made: yield* Effect.promise(
+            async () =>
+              await settle([".github", ".github/workflows", ".husky/_"])
+          ),
+          read: yield* Effect.promise(async () => await box.fs.read("file")),
+          there: yield* Effect.promise(
+            async () => await settle([".husky", ".vscode", "new/deep", "new"])
+          ),
+        }).toStrictEqual({
+          exists: [false, false, true],
+          listed: [".husky", ".vscode", "file"],
+          made: ["rejected", "rejected", "rejected"],
+          read: "text",
+          there: ["fulfilled", "fulfilled", "fulfilled", "fulfilled"],
+        });
+
+        expect(yield* snapshot([dir])).toStrictEqual([
+          `${dir}/.husky`,
+          `${dir}/.husky/pre-commit=keep`,
+          `${dir}/.vscode`,
+          `${dir}/file=text`,
+          `${dir}/new`,
+          `${dir}/new/deep`,
+        ]);
+      } finally {
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
+      }
+    })
+  );
+
+  it.live.each([
     { name: "a relative entry", rule: ".sandboxes" },
     { name: "a relative * entry", rule: ".sandboxes/*" },
   ])(
     "keeps the home and temp folder writable when $name of filesystem.denyWrite covers the folder of the sandboxes",
-    async ({ rule }) => {
+    Effect.fnUntraced(function* keepsTheHomeAnd({ rule }) {
       const dir = `${root}/covered-${uuidV4Unsafe()}`;
 
-      await writeHost({ [`${dir}/.sandboxes/other/file`]: "keep" });
+      yield* writeHost({ [`${dir}/.sandboxes/other/file`]: "keep" });
 
-      const box = await nativeSandbox({
-        baseDir: `${dir}/.sandboxes`,
-        filesystem: { denyWrite: [rule] },
-        dir,
-      }).create({});
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            baseDir: `${dir}/.sandboxes`,
+            filesystem: { denyWrite: [rule] },
+            dir,
+          }).create({})
+      );
 
       try {
-        const { stdout } = await box.process.exec(
-          `${mayFail('for at in "$HOME" "$TMPDIR" .sandboxes/other; do echo x > "$at/file" && echo written; done')}; cat .sandboxes/other/file`
+        const { stdout } = yield* Effect.promise(
+          async () =>
+            await box.process.exec(
+              `${mayFail('for at in "$HOME" "$TMPDIR" .sandboxes/other; do echo x > "$at/file" && echo written; done')}; cat .sandboxes/other/file`
+            )
         );
 
         expect(stdout).toBe("written\nwritten\nkeep");
 
-        await box.fs.write(`${box.id}/home/note`, "from fs");
+        yield* Effect.promise(async () => {
+          await box.fs.write(`${box.id}/home/note`, "from fs");
+        });
 
-        await expect(box.fs.read(`${box.id}/home/note`)).resolves.toBe(
-          "from fs"
-        );
+        expect(
+          yield* Effect.promise(
+            async () => await box.fs.read(`${box.id}/home/note`)
+          )
+        ).toBe("from fs");
       } finally {
-        await box.destroy();
+        yield* Effect.promise(async () => {
+          await box.destroy();
+        });
       }
-    }
+    })
   );
 
-  it("denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link, where Linux tells case apart and changes a copy in the temp folder", async () => {
-    const dir = `${root}/deny/dir`;
-    const entry = `${root}/deny/entry`;
-    const free = `${root}/deny/free`;
-    const link = `${root}/deny/link`;
+  it.live(
+    "denies filesystem.denyWrite in dir and filesystem.allowWrite, also through a case variant, a rename of a folder above it, a move of a folder above it or of the entry through the temp folder, or a hard link, where Linux tells case apart and changes a copy in the temp folder",
+    Effect.fnUntraced(function* deniesFilesystemDenywriteIn() {
+      const dir = `${root}/deny/dir`;
+      const entry = `${root}/deny/entry`;
+      const free = `${root}/deny/free`;
+      const link = `${root}/deny/link`;
 
-    await writeHost({
-      [`${dir}/.envrc`]: "keep",
-      [`${dir}/.github/workflows/ci.yml`]: "keep",
-      [`${dir}/a/b/.vscode/settings.json`]: "keep",
-      [`${dir}/a/c/keep`]: "keep",
-      [`${dir}/x/q/b/y/c`]: "keep",
-      [`${entry}/.envrc`]: "keep",
-      [`${entry}/secret/key`]: "keep",
-      [`${entry}/deep/secret/key`]: "keep",
-      [`${free}/.envrc`]: "keep",
-    });
+      yield* writeHost({
+        [`${dir}/.envrc`]: "keep",
+        [`${dir}/.github/workflows/ci.yml`]: "keep",
+        [`${dir}/a/b/.vscode/settings.json`]: "keep",
+        [`${dir}/a/c/keep`]: "keep",
+        [`${dir}/x/q/b/y/c`]: "keep",
+        [`${entry}/.envrc`]: "keep",
+        [`${entry}/secret/key`]: "keep",
+        [`${entry}/deep/secret/key`]: "keep",
+        [`${free}/.envrc`]: "keep",
+      });
 
-    await onHost(
-      Effect.gen(function* linkToEntry() {
-        const fs = yield* FileSystem.FileSystem;
+      yield* onHost(
+        Effect.gen(function* linkToEntry() {
+          const fs = yield* FileSystem.FileSystem;
 
-        yield* fs.symlink(entry, link);
-      })
-    );
+          yield* fs.symlink(entry, link);
+        })
+      );
 
-    const watched = [
-      `${dir}/.envrc`,
-      `${dir}/.github`,
-      `${dir}/a`,
-      `${dir}/x`,
-      `${entry}/.envrc`,
-      `${entry}/secret`,
-      `${entry}/deep`,
-      `${free}/.envrc`,
-    ];
+      const watched = [
+        `${dir}/.envrc`,
+        `${dir}/.github`,
+        `${dir}/a`,
+        `${dir}/x`,
+        `${entry}/.envrc`,
+        `${entry}/secret`,
+        `${entry}/deep`,
+        `${free}/.envrc`,
+      ];
 
-    const before = await snapshot(watched);
+      const before = yield* snapshot(watched);
 
-    const written = await runAll(
-      {
-        dir,
-        filesystem: {
-          allowWrite: [entry, free],
-          denyWrite: [
-            ".envrc",
-            ".github/workflows",
-            "a/b/.vs*",
-            "x/q/b/y/*",
-            `${entry}/secret`,
-            `${link}/deep/secret`,
-          ],
-        },
-      },
-      [
-        "echo x > .envrc",
+      const written = yield* Effect.promise(
+        async () =>
+          await runAll(
+            {
+              dir,
+              filesystem: {
+                allowWrite: [entry, free],
+                denyWrite: [
+                  ".envrc",
+                  ".github/workflows",
+                  "a/b/.vs*",
+                  "x/q/b/y/*",
+                  `${entry}/secret`,
+                  `${link}/deep/secret`,
+                ],
+              },
+            },
+            [
+              "echo x > .envrc",
+              "echo x > .ENVRC",
+              "rm .envrc",
+              "ln .envrc copy",
+              'echo x > "$ENTRY/.envrc"',
+              "echo x > .github/workflows/ci.yml",
+              "mkdir .github/workflows/new",
+              "mv .github g",
+              "mv a/b/.vscode a/b/v",
+              "mkdir a/b/.VSCODE-2",
+              "echo x > a/b/.vscode/settings.json",
+              'echo x > "$ENTRY/secret/key"',
+              'mv "$ENTRY/secret" "$ENTRY/moved"',
+              'mv "$ENTRY/deep" "$ENTRY/moved-deep"',
+              throughTemp("a", "b/.vscode/settings.json"),
+              throughTemp("x/q/b/y", "c"),
+              throughTemp("$FREE", ".envrc"),
+            ],
+            { ENTRY: entry, FREE: free }
+          )
+      );
+
+      const after = yield* snapshot(watched);
+
+      const others =
+        "echo x > envrc && mkdir -p .github/ISSUE_TEMPLATE && mv a/b a/d && mv a/d a/b && echo x > notes.tmp && mv notes.tmp notes && rm notes envrc";
+
+      const allowed = yield* Effect.promise(
+        async () =>
+          await runAll(
+            {
+              dir,
+              filesystem: { denyWrite: [".envrc", ".github/workflows/*.yml"] },
+            },
+            [others]
+          )
+      );
+
+      const copies = [
         "echo x > .ENVRC",
-        "rm .envrc",
-        "ln .envrc copy",
-        'echo x > "$ENTRY/.envrc"',
-        "echo x > .github/workflows/ci.yml",
-        "mkdir .github/workflows/new",
-        "mv .github g",
-        "mv a/b/.vscode a/b/v",
-        "mkdir a/b/.VSCODE-2",
-        "echo x > a/b/.vscode/settings.json",
-        'echo x > "$ENTRY/secret/key"',
-        'mv "$ENTRY/secret" "$ENTRY/moved"',
-        'mv "$ENTRY/deep" "$ENTRY/moved-deep"',
         throughTemp("a", "b/.vscode/settings.json"),
         throughTemp("x/q/b/y", "c"),
         throughTemp("$FREE", ".envrc"),
-      ],
-      { ENTRY: entry, FREE: free }
-    );
+      ];
 
-    const after = await snapshot(watched);
+      const denied = before.filter((line) => !line.includes("/a/c"));
 
-    const others =
-      "echo x > envrc && mkdir -p .github/ISSUE_TEMPLATE && mv a/b a/d && mv a/d a/b && echo x > notes.tmp && mv notes.tmp notes && rm notes envrc";
-
-    const allowed = await runAll(
-      {
-        dir,
-        filesystem: { denyWrite: [".envrc", ".github/workflows/*.yml"] },
-      },
-      [others]
-    );
-
-    const copies = [
-      "echo x > .ENVRC",
-      throughTemp("a", "b/.vscode/settings.json"),
-      throughTemp("x/q/b/y", "c"),
-      throughTemp("$FREE", ".envrc"),
-    ];
-
-    const denied = before.filter((line) => !line.includes("/a/c"));
-
-    expect({
-      after: isLinux ? after.filter((line) => denied.includes(line)) : after,
-      allowed,
-      written,
-    }).toStrictEqual({
-      after: isLinux ? denied : before,
-      allowed: [others],
-      written: isLinux ? copies : [],
-    });
-  });
+      expect({
+        after: isLinux ? after.filter((line) => denied.includes(line)) : after,
+        allowed,
+        written,
+      }).toStrictEqual({
+        after: isLinux ? denied : before,
+        allowed: [others],
+        written: isLinux ? copies : [],
+      });
+    })
+  );
 });

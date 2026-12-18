@@ -1,15 +1,17 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
-import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type * as Scope from "effect/Scope";
 
 import { inRun, toolCall } from "../bridge.test-utils.ts";
 import { quote } from "../native.test-utils.ts";
@@ -21,7 +23,6 @@ import {
 } from "../platform.test-utils.ts";
 import {
   hostWithCommands,
-  inSequence,
   hostPidsOf,
   isRunning,
   median,
@@ -33,7 +34,7 @@ import {
 } from "../sandbox.test-utils.ts";
 import { mayFail } from "../shell.test-utils.ts";
 
-type Upstream = Awaited<ReturnType<typeof startUpstream>>;
+type Upstream = Effect.Success<ReturnType<typeof startUpstream>>;
 
 const privateNetwork = [10, 0, 0, 1].join(".");
 
@@ -68,24 +69,21 @@ const powerManagement = [
   'print("opened" if opened == 0 else "refused", "found" if found == 0 else "unknown")',
 ].join("\n");
 
-const timed = async (run: () => Promise<void>) => {
-  const [duration] = await Effect.runPromise(Effect.timed(Effect.promise(run)));
+const bridgeRuntime = FiberSet.makeRuntimePromise<Scope.Scope>();
 
-  return Duration.toMillis(duration);
-};
-
-const bareSandbox = async () => {
-  const [program, ...args] = native.bare;
-
-  await Effect.runPromise(
-    ChildProcessSpawner.ChildProcessSpawner.pipe(
-      Effect.flatMap((spawner) =>
-        spawner.exitCode(ChildProcess.make(program, args))
-      ),
-      Effect.provide(hostWithCommands)
-    )
+const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.timed(effect).pipe(
+    Effect.map(([duration]) => Duration.toMillis(duration))
   );
-};
+
+const bareSandbox = ChildProcessSpawner.ChildProcessSpawner.pipe(
+  Effect.flatMap((spawner) => {
+    const [program, ...args] = native.bare;
+
+    return spawner.exitCode(ChildProcess.make(program, args));
+  }),
+  Effect.provide(hostWithCommands)
+);
 
 const powerManagementOfHost = ChildProcessSpawner.ChildProcessSpawner.pipe(
   Effect.flatMap((spawner) =>
@@ -96,18 +94,13 @@ const powerManagementOfHost = ChildProcessSpawner.ChildProcessSpawner.pipe(
   Effect.provide(hostWithCommands)
 );
 
-const python3HasXcodeTools =
-  isSupported &&
-  !isLinux &&
-  (await Effect.runPromise(
-    ChildProcessSpawner.ChildProcessSpawner.pipe(
-      Effect.flatMap((spawner) =>
-        spawner.exitCode(ChildProcess.make("/usr/bin/xcode-select", ["-p"]))
-      ),
-      Effect.map((code) => code === 0),
-      Effect.provide(hostWithCommands)
-    )
-  ));
+const python3HasXcodeTools = ChildProcessSpawner.ChildProcessSpawner.pipe(
+  Effect.flatMap((spawner) =>
+    spawner.exitCode(ChildProcess.make("/usr/bin/xcode-select", ["-p"]))
+  ),
+  Effect.map((code) => code === 0),
+  Effect.provide(hostWithCommands)
+);
 
 const loginKeychain = (home: string) => {
   const keychain = quote(`${home}/Library/Keychains/login.keychain-db`);
@@ -119,32 +112,29 @@ const loginKeychain = (home: string) => {
   ].join("; ");
 };
 
-const hostHome = await Effect.runPromise(
-  UserDirectories.UserDirectories.pipe(
-    Effect.flatMap((directories) => directories.home),
-    Effect.provide(UserDirectories.layer)
-  )
+const hostHome = UserDirectories.UserDirectories.pipe(
+  Effect.flatMap((directories) => directories.home),
+  Effect.provide(UserDirectories.layer)
 );
 
-const hostSsh = `${hostHome}/.ssh`;
+const reachesExampleCom = Effect.fnUntraced(function* reachesExampleCom() {
+  const live = yield* Config.String("LIVE").pipe(Config.withDefault(""));
 
-const isLiveRun =
-  Effect.runSync(Config.String("LIVE").pipe(Config.withDefault(""))) === "1";
-
-const reachesExampleCom =
-  isSupported &&
-  isLiveRun &&
-  (await onHost(
-    NodeSocket.makeNet({
-      host: "example.com",
-      openTimeout: "3 seconds",
-      port: 443,
-    }).pipe(
-      Effect.scoped,
-      Effect.as(true),
-      Effect.orElseSucceed(() => false)
-    )
-  ));
+  return (
+    live === "1" &&
+    (yield* onHost(
+      NodeSocket.makeNet({
+        host: "example.com",
+        openTimeout: "3 seconds",
+        port: 443,
+      }).pipe(
+        Effect.scoped,
+        Effect.as(true),
+        Effect.orElseSucceed(() => false)
+      )
+    ))
+  );
+});
 
 const hostFolders = onHost(
   Effect.gen(function* folders() {
@@ -173,60 +163,74 @@ const hostFolders = onHost(
 );
 
 describe.skipIf(!isSupported)("the native sandbox", () => {
-  let folders: Awaited<typeof hostFolders>;
+  let folders: Effect.Success<typeof hostFolders>;
+  let home = "";
   let upstream: Upstream;
   let provider: SandboxProvider;
   let sandbox: SandboxHandle;
 
-  beforeAll(async () => {
-    folders = await hostFolders;
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      folders = yield* hostFolders;
 
-    upstream = await startUpstream("127.0.0.1", "upstream-body");
+      home = yield* hostHome;
 
-    provider = nativeSandbox({
-      network: { allow: ["127.0.0.1"] },
-      secrets: { deny: { files: [folders.deniedLink] } },
-    });
+      yield* Effect.addFinalizer(() =>
+        onHost(
+          Effect.gen(function* removeFolders() {
+            const fs = yield* FileSystem.FileSystem;
 
-    sandbox = await provider.create({});
-  });
+            yield* fs.remove(folders.root, { recursive: true });
+          })
+        ).pipe(Effect.orDie)
+      );
 
-  afterAll(async () => {
-    await sandbox.destroy();
+      upstream = yield* startUpstream("127.0.0.1", "upstream-body");
 
-    await upstream.close();
+      provider = nativeSandbox({
+        network: { allow: ["127.0.0.1"] },
+        secrets: { deny: { files: [folders.deniedLink] } },
+      });
 
-    await onHost(
-      Effect.gen(function* removeFolders() {
-        const fs = yield* FileSystem.FileSystem;
+      sandbox = yield* Effect.acquireRelease(
+        Effect.promise(async () => await provider.create({})),
+        (made) =>
+          Effect.promise(async () => {
+            await made.destroy();
+          })
+      );
+    })
+  );
 
-        yield* fs.remove(folders.root, { recursive: true });
-      })
-    );
-  });
+  it.live(
+    "writes in the workspace but not outside it",
+    Effect.fnUntraced(function* writesInTheWorkspace() {
+      const escaped = `${folders.outside}/escaped.txt`;
 
-  it("writes in the workspace but not outside it", async () => {
-    const escaped = `${folders.outside}/escaped.txt`;
+      const result = yield* Effect.promise(
+        async () =>
+          await sandbox.process.exec(
+            `echo inside > inside.txt && cat inside.txt; echo outside > ${quote(escaped)}`
+          )
+      );
 
-    const result = await sandbox.process.exec(
-      `echo inside > inside.txt && cat inside.txt; echo outside > ${quote(escaped)}`
-    );
+      const exists = yield* onHost(
+        Effect.gen(function* escapedFileExists() {
+          const fs = yield* FileSystem.FileSystem;
 
-    const exists = await onHost(
-      Effect.gen(function* escapedFileExists() {
-        const fs = yield* FileSystem.FileSystem;
+          return yield* fs.exists(escaped);
+        })
+      );
 
-        return yield* fs.exists(escaped);
-      })
-    );
-
-    expect(result.stdout).toBe("inside\n");
-    expect(result.stderr).toMatch(native.refused.outside);
-    expect(exists).toBeFalsy();
-  });
+      expect(result.stdout).toBe("inside\n");
+      expect(result.stderr).toMatch(native.refused.outside);
+      expect(exists).toBeFalsy();
+    })
+  );
 
   it("cannot read a folder denied through a link, nor the host's default ~/.ssh", async () => {
     const key = quote(`${folders.secrets}/id_ed25519`);
+    const hostSsh = `${home}/.ssh`;
 
     const result = await sandbox.process.exec(
       `cat ${key}; ls ${quote(folders.secrets)}; ls ${quote(hostSsh)}`
@@ -261,49 +265,64 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     }
   });
 
-  it("cannot widen filesystem.allowWrite for a later sandbox by swapping a listed folder for a link", async () => {
-    const listed = `${folders.root}/listed`;
-    const target = `${folders.outside}/through-listed.txt`;
-    const throughListed = `${listed}/through-listed.txt`;
+  it.live(
+    "cannot widen filesystem.allowWrite for a later sandbox by swapping a listed folder for a link",
+    Effect.fnUntraced(function* cannotWidenFilesystemAllowwrite() {
+      const listed = `${folders.root}/listed`;
+      const target = `${folders.outside}/through-listed.txt`;
+      const throughListed = `${listed}/through-listed.txt`;
 
-    await onHost(
-      Effect.gen(function* makeListed() {
-        const fs = yield* FileSystem.FileSystem;
+      yield* onHost(
+        Effect.gen(function* makeListed() {
+          const fs = yield* FileSystem.FileSystem;
 
-        yield* fs.makeDirectory(listed, { recursive: true });
-      })
-    );
-
-    const options = { filesystem: { allowWrite: [listed] } };
-
-    const first = await nativeSandbox(options).create({});
-
-    try {
-      await first.process.exec(
-        `rm -rf ${quote(listed)} && ln -s ${quote(folders.outside)} ${quote(listed)}`
+          yield* fs.makeDirectory(listed, { recursive: true });
+        })
       );
-    } finally {
-      await first.destroy();
-    }
 
-    const later = await nativeSandbox(options).create({});
+      const options = { filesystem: { allowWrite: [listed] } };
 
-    try {
-      await later.process.exec(`echo x > ${quote(throughListed)}`);
-    } finally {
-      await later.destroy();
-    }
+      const first = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
 
-    const written = await onHost(
-      Effect.gen(function* writtenOutside() {
-        const fs = yield* FileSystem.FileSystem;
+      try {
+        yield* Effect.promise(async () => {
+          await first.process.exec(
+            `rm -rf ${quote(listed)} && ln -s ${quote(folders.outside)} ${quote(listed)}`
+          );
+        });
+      } finally {
+        yield* Effect.promise(async () => {
+          await first.destroy();
+        });
+      }
 
-        return yield* fs.exists(target);
-      })
-    );
+      const later = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
 
-    expect(written).toBeFalsy();
-  });
+      try {
+        yield* Effect.promise(async () => {
+          await later.process.exec(`echo x > ${quote(throughListed)}`);
+        });
+      } finally {
+        yield* Effect.promise(async () => {
+          await later.destroy();
+        });
+      }
+
+      const written = yield* onHost(
+        Effect.gen(function* writtenOutside() {
+          const fs = yield* FileSystem.FileSystem;
+
+          return yield* fs.exists(target);
+        })
+      );
+
+      expect(written).toBeFalsy();
+    })
+  );
 
   it("reaches the allowed host with curl, curl over CONNECT and Node's fetch", async () => {
     const url = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/allowed");
@@ -317,63 +336,73 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     expect(result.stdout).toBe("200\n200\n200 upstream-body\n");
   });
 
-  it.skipIf(!reachesExampleCom)(
+  it.live(
     "reaches a real allowed host over HTTPS in a live run (LIVE=1)",
-    async () => {
-      const box = await nativeSandbox({
-        network: { allow: ["example.com"] },
-      }).create({});
+    Effect.fnUntraced(function* reachesARealHost({ skip }) {
+      skip(!(yield* reachesExampleCom()));
 
-      try {
-        const result = await box.process.exec(
-          [
-            curlStatus("https://example.com/"),
-            nodeFetch("https://example.com/"),
-          ].join("; echo; ")
-        );
+      const result = yield* Effect.promise(async () => {
+        const box = await nativeSandbox({
+          network: { allow: ["example.com"] },
+        }).create({});
 
-        expect(
-          result.stdout
-            .split("\n")
-            .slice(0, 2)
-            .map((line) => line.slice(0, 3))
-        ).toStrictEqual(["200", "200"]);
-      } finally {
-        await box.destroy();
-      }
-    }
+        try {
+          return await box.process.exec(
+            [
+              curlStatus("https://example.com/"),
+              nodeFetch("https://example.com/"),
+            ].join("; echo; ")
+          );
+        } finally {
+          await box.destroy();
+        }
+      });
+
+      expect(
+        result.stdout
+          .split("\n")
+          .slice(0, 2)
+          .map((line) => line.slice(0, 3))
+      ).toStrictEqual(["200", "200"]);
+    })
   );
 
-  it("cannot reach an upstream, a private address or the cloud metadata address past the proxy, nor the last two through it", async () => {
-    const seenBefore = upstream.seen();
+  it.live(
+    "cannot reach an upstream, a private address or the cloud metadata address past the proxy, nor the last two through it",
+    Effect.fnUntraced(function* cannotReachAnUpstream() {
+      const seenBefore = yield* upstream.seen;
 
-    const direct = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/direct");
+      const direct = plainHttpUrl(`127.0.0.1:${upstream.port}`, "/direct");
 
-    const errors = isLinux
-      ? ["ECONNREFUSED", "ENETUNREACH", "ENETUNREACH"]
-      : ["EPERM", "EPERM", "EPERM"];
+      const errors = isLinux
+        ? ["ECONNREFUSED", "ENETUNREACH", "ENETUNREACH"]
+        : ["EPERM", "EPERM", "EPERM"];
 
-    const refused = [
-      plainHttpUrl(privateNetwork),
-      plainHttpUrl(cloudMetadata, "/latest/meta-data/"),
-    ];
+      const refused = [
+        plainHttpUrl(privateNetwork),
+        plainHttpUrl(cloudMetadata, "/latest/meta-data/"),
+      ];
 
-    const result = await sandbox.process.exec(
-      [
-        ...[direct, ...refused].flatMap((url) => [
-          curlStatus(url, "--noproxy '*'"),
-          `echo; NODE_USE_ENV_PROXY=0 ${nodeFetch(url)}`,
-        ]),
-        ...refused.map((url) => `${curlStatus(url)}; echo`),
-      ].join("; ")
-    );
+      const result = yield* Effect.promise(
+        async () =>
+          await sandbox.process.exec(
+            [
+              ...[direct, ...refused].flatMap((url) => [
+                curlStatus(url, "--noproxy '*'"),
+                `echo; NODE_USE_ENV_PROXY=0 ${nodeFetch(url)}`,
+              ]),
+              ...refused.map((url) => `${curlStatus(url)}; echo`),
+            ].join("; ")
+          )
+      );
 
-    expect(result.stdout).toBe(
-      [...errors.map((code) => `000\nerror ${code}\n`), "403\n403\n"].join("")
-    );
+      expect(result.stdout).toBe(
+        [...errors.map((code) => `000\nerror ${code}\n`), "403\n403\n"].join("")
+      );
 
-    expect(upstream.seen()).toBe(seenBefore);
-  });
+      expect(yield* upstream.seen).toBe(seenBefore);
+    })
+  );
 
   it("reaches the tool bridge of its own run, and neither another loopback port nor the bridge of another run", async () => {
     const bridged = nativeSandbox();
@@ -436,47 +465,56 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     }
   });
 
-  it("closes a tool bridge for a command that outlives it, even when another server takes its port", async () => {
-    const seen = await inRun(
-      nativeSandbox(),
-      async ({ bridge, sandbox: box }) => {
-        const waiting = await box.process.spawn(
-          [
-            "while [ ! -e go ]; do sleep 0.05; done",
-            curlStatus(bridge.url, "--noproxy '*'"),
-            "echo",
-            curlStatus(bridge.url),
-          ].join("; ")
-        );
+  it.live(
+    "closes a tool bridge for a command that outlives it, even when another server takes its port",
+    Effect.fnUntraced(function* closesAToolBridge() {
+      const runPromise = yield* bridgeRuntime;
 
-        await bridge.close();
+      const seen = yield* Effect.promise(
+        async () =>
+          await inRun(nativeSandbox(), async ({ bridge, sandbox: box }) => {
+            const waiting = await box.process.spawn(
+              [
+                "while [ ! -e go ]; do sleep 0.05; done",
+                curlStatus(bridge.url, "--noproxy '*'"),
+                "echo",
+                curlStatus(bridge.url),
+              ].join("; ")
+            );
 
-        const squatter = await startUpstream(
-          "127.0.0.1",
-          "squatter",
-          Number(new URL(bridge.url).port)
-        );
+            await bridge.close();
 
-        try {
-          await box.fs.write("go", "");
+            const squatter = await runPromise(
+              startUpstream(
+                "127.0.0.1",
+                "squatter",
+                Number(new URL(bridge.url).port)
+              )
+            );
 
-          const output = await readAll(waiting.stdout);
+            try {
+              await box.fs.write("go", "");
 
-          const reached = squatter.seen();
+              const output = await runPromise(readAll(waiting.stdout));
 
-          const allowed = await sandbox.process.exec(curlStatus(bridge.url));
+              const reached = await runPromise(squatter.seen);
 
-          return { allowed: allowed.stdout, output, reached };
-        } finally {
-          await squatter.close();
-        }
-      }
-    );
+              const allowed = await sandbox.process.exec(
+                curlStatus(bridge.url)
+              );
 
-    expect(seen).toStrictEqual([
-      { allowed: "200", output: "000\n403", reached: 0 },
-    ]);
-  });
+              return { allowed: allowed.stdout, output, reached };
+            } finally {
+              await runPromise(squatter.close);
+            }
+          })
+      );
+
+      expect(seen).toStrictEqual([
+        { allowed: "200", output: "000\n403", reached: 0 },
+      ]);
+    })
+  );
 
   it.each([
     { name: "that TanStack's default provisioner starts", withBridge: false },
@@ -550,12 +588,12 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     ).rejects.toThrow(/outside/u);
   });
 
-  it.each(["baseDir", "dir"])(
+  it.live.each(["baseDir", "dir"])(
     "refuses a denied folder that holds %s, and leaves no folder",
-    async (option) => {
+    Effect.fnUntraced(function* refusesADeniedFolder(option) {
       const denied = `${folders.root}/denied-${option}`;
 
-      await onHost(
+      yield* onHost(
         FileSystem.FileSystem.pipe(
           Effect.flatMap((fs) =>
             fs.makeDirectory(`${denied}/inside`, { recursive: true })
@@ -563,21 +601,23 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
         )
       );
 
-      await expect(
-        nativeSandbox({
-          [option]: `${denied}/inside`,
-          secrets: { deny: { files: [denied] } },
-        }).create({})
-      ).rejects.toThrow(`"${denied}" in secrets.deny.files holds`);
+      yield* Effect.promise(async () => {
+        await expect(
+          nativeSandbox({
+            [option]: `${denied}/inside`,
+            secrets: { deny: { files: [denied] } },
+          }).create({})
+        ).rejects.toThrow(`"${denied}" in secrets.deny.files holds`);
+      });
 
-      await expect(
-        onHost(
+      expect(
+        yield* onHost(
           FileSystem.FileSystem.pipe(
             Effect.flatMap((fs) => fs.readDirectory(`${denied}/inside`))
           )
         )
-      ).resolves.toStrictEqual([]);
-    }
+      ).toStrictEqual([]);
+    })
   );
 
   it("runs commands in a dir whose name could break out of the profile", async () => {
@@ -672,68 +712,84 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     }
   });
 
-  it("stops a backgrounded child when the command ends, and one of spawn() on destroy", async () => {
-    const box = await provider.create({});
+  it.live(
+    "stops a backgrounded child when the command ends, and one of spawn() on destroy",
+    Effect.fnUntraced(function* stopsABackgroundedChild() {
+      const box = yield* Effect.promise(async () => await provider.create({}));
 
-    const execChild = await stopWhenTestEnds(
-      box.process
-        .exec(`${inBackground("sleep 300")} echo $!`)
-        .then(async ({ stdout }) => await hostPidsOf(box, stdout))
-    );
+      const execChild = yield* stopWhenTestEnds(
+        Effect.promise(
+          async () =>
+            await box.process.exec(`${inBackground("sleep 300")} echo $!`)
+        ).pipe(Effect.flatMap(({ stdout }) => hostPidsOf(box, stdout)))
+      );
 
-    const spawned = await box.process.spawn("sleep 300 & echo $!; wait");
+      const spawned = yield* Effect.promise(
+        async () => await box.process.spawn("sleep 300 & echo $!; wait")
+      );
 
-    const spawnedChild = await stopWhenTestEnds(
-      spawned.stdout[Symbol.asyncIterator]()
-        .next()
-        .then(
-          async (chunk) =>
-            await hostPidsOf(box, chunk.done === true ? "" : chunk.value)
+      const spawnedChild = yield* stopWhenTestEnds(
+        Effect.promise(
+          async () => await spawned.stdout[Symbol.asyncIterator]().next()
+        ).pipe(
+          Effect.flatMap((chunk) =>
+            hostPidsOf(box, chunk.done === true ? "" : chunk.value)
+          )
         )
-    );
+      );
 
-    expect(execChild.filter(isRunning)).toStrictEqual([]);
-    expect(spawnedChild.filter(isRunning)).toHaveLength(1);
+      expect(execChild.filter(isRunning)).toStrictEqual([]);
+      expect(spawnedChild.filter(isRunning)).toHaveLength(1);
 
-    await box.destroy();
+      yield* Effect.promise(async () => {
+        await box.destroy();
+      });
 
-    expect(spawnedChild.filter(isRunning)).toStrictEqual([]);
+      expect(spawnedChild.filter(isRunning)).toStrictEqual([]);
 
-    await expect(spawned.wait()).resolves.toBe(143);
-  });
+      expect(yield* Effect.promise(async () => await spawned.wait())).toBe(143);
+    })
+  );
 
   describe.skipIf(isLinux)(
     "with python3, which starts slowly the first time",
     () => {
       let onHostItself: string;
 
-      beforeAll(async () => {
-        onHostItself = await Effect.runPromise(powerManagementOfHost);
-      }, 60_000);
+      beforeAll(
+        Effect.fnUntraced(function* setUp() {
+          onHostItself = yield* powerManagementOfHost;
+        }),
+        60_000
+      );
 
-      it.skipIf(!python3HasXcodeTools)(
+      it.live(
         "cannot open the power management of the Mac, so it cannot put the Mac to sleep",
-        async () => {
+        Effect.fnUntraced(function* cannotOpenPowerManagement({ skip }) {
+          skip(!(yield* python3HasXcodeTools));
+
           expect(onHostItself).toBe("opened found\n");
 
-          const box = await provider.create({});
+          const { stdout } = yield* Effect.promise(async () => {
+            const box = await provider.create({});
 
-          try {
-            const { stdout } = await box.process.exec(
-              `/usr/bin/python3 -c ${quote(powerManagement)}`
-            );
+            try {
+              return await box.process.exec(
+                `/usr/bin/python3 -c ${quote(powerManagement)}`
+              );
+            } finally {
+              await box.destroy();
+            }
+          });
 
-            expect(stdout).toBe("refused unknown\n");
-          } finally {
-            await box.destroy();
-          }
-        }
+          expect(stdout).toBe("refused unknown\n");
+        })
       );
     }
   );
 
   it.skipIf(isLinux)("keeps the login Keychain closed by default", async () => {
-    const { stdout } = await sandbox.process.exec(loginKeychain(hostHome));
+    const { stdout } = await sandbox.process.exec(loginKeychain(home));
 
     expect(stdout).toMatch(
       /^security: .*login\.keychain-db: UNIX\[Operation not permitted\]\nNumber of trusted certs = \d+\n$/u
@@ -746,7 +802,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
       const box = await nativeSandbox({ keychain: true }).create({});
 
       try {
-        const { stdout } = await box.process.exec(loginKeychain(hostHome));
+        const { stdout } = await box.process.exec(loginKeychain(home));
 
         expect(stdout).toMatch(/^Keychains\nKeychain ".*login\.keychain-db"/u);
       } finally {
@@ -777,23 +833,27 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     }
   });
 
-  it("runs a command at most twice as long as a bare sandbox-exec of it in the same run, or on Linux in less than 100 ms, because there every command starts a relay (medians of 25)", async () => {
-    const pairs = await inSequence(25, async () => ({
-      bare: await timed(bareSandbox),
-      boxed: await timed(async () => {
+  it.live(
+    "runs a command at most twice as long as a bare sandbox-exec of it in the same run, or on Linux in less than 100 ms, because there every command starts a relay (medians of 25)",
+    Effect.fnUntraced(function* runsACommandAt() {
+      const execTrue = Effect.promise(async () => {
         await sandbox.process.exec("true");
-      }),
-    }));
+      });
 
-    const boxed = median(pairs.map((pair) => pair.boxed));
-    const bare = median(pairs.map((pair) => pair.bare));
+      const pairs = yield* Effect.all(
+        Array.from({ length: 25 }, () =>
+          Effect.all({ bare: timed(bareSandbox), boxed: timed(execTrue) })
+        )
+      );
 
-    await Effect.runPromise(
-      Console.log(
+      const boxed = median(pairs.map((pair) => pair.boxed));
+      const bare = median(pairs.map((pair) => pair.bare));
+
+      yield* Console.log(
         `${native.name} exec("true"): median ${boxed.toFixed(1)} ms, bare ${native.bare[0]} ${bare.toFixed(1)} ms over ${pairs.length} runs`
-      )
-    );
+      );
 
-    expect(boxed).toBeLessThan(isLinux ? 100 : 2 * bare);
-  });
+      expect(boxed).toBeLessThan(isLinux ? 100 : 2 * bare);
+    })
+  );
 });

@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Stream from "effect/Stream";
-import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 const driverUrl = new URL("../src/index.ts", import.meta.url).href;
 
@@ -30,8 +30,9 @@ describe.each([
 ])("log level from $name", ({ config, env, log }) => {
   let stderr = "";
 
-  beforeAll(async () => {
-    const script = `
+  beforeAll(
+    Effect.fnUntraced(function* setUp() {
+      const script = `
       import { createAgentOsCodeMode } from "${driverUrl}";
 
       const tool = { description: "", inputSchema: { type: "object" }, name: "tool" };
@@ -45,8 +46,7 @@ describe.each([
       });
     `;
 
-    stderr = await Effect.runPromise(
-      Config.all({
+      stderr = yield* Config.all({
         HOME: Config.String("HOME"),
         PATH: Config.String("PATH"),
       }).pipe(
@@ -63,9 +63,9 @@ describe.each([
         Effect.scoped,
         Effect.timeout("9 seconds"),
         Effect.provide(NodeServices.layer)
-      )
-    );
-  });
+      );
+    })
+  );
 
   it("decides what agentOS writes to stderr", () => {
     expect(stderr).toMatch(log);

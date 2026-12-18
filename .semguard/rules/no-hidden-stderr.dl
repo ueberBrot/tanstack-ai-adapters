@@ -23,7 +23,8 @@
 % new test would hide that test's errors with no entry of its own. So every use of a name of the
 % `quiet` list outside its own function, called or handed on, needs a `quiet_caller` entry for its
 % caller: the innermost named function or value that holds the use, or else the test or `describe`
-% whose title the innermost function with a title is handed with. A use at the top of a file,
+% whose title the innermost function with a title is handed with, also through one call such as
+% `it.effect(title, Effect.fnUntraced(function* () {}))`. A use at the top of a file,
 % outside any of these, has the file as its caller and needs an entry for the file. A use counts
 % as the helper's own only inside the helper's function, not inside another function whose name
 % starts with the helper's, such as `mayFailAll`. A file that defines a `quiet` function is never
@@ -98,6 +99,8 @@ quiet_file(Target) :- named_file(Target), quiet(Helper), startsWith(Helper, Targ
   endsWith(Target, Ext), matchesRegex(Helper, Ends).
 titled(F, Title) :- ts:expr(F, _, function, _, _, _), ts:argument(Call, I, F), I > 0, ts:argument(Call, 0, T),
   ts:expr(T, _, string, Title, _, _).
+titled(F, Title) :- ts:expr(F, _, function, _, _, _), ts:argument(Wrap, 0, F), ts:argument(Call, I, Wrap), I > 0,
+  ts:argument(Call, 0, T), ts:expr(T, _, string, Title, _, _).
 keyed(F, F) :- symbol(F, _, _).
 keyed(F, Title) :- titled(F, Title).
 has_key(F) :- keyed(F, _).
