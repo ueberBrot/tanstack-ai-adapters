@@ -1,79 +1,24 @@
-import { afterAll, describe, expect, it } from "@effect/vitest";
-import type * as Cause from "effect/Cause";
+import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
-import { createCoverageTracker, createTrace } from "vitest-spock";
-import { runSpockTrace } from "vitest-spock/node";
 
-import { keptOpen, watcher } from "../../src/bubblewrap/watcher.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { runtimes } from "../runtimes.test-utils.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
-
-const decodeLine = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Array(Schema.String))
-);
-
-const ready = "ready";
-
-const watchWith = Effect.fnUntraced(function* startWatcher(
-  [program, ...args]: readonly [string, ...string[]],
-  folder: string,
-  kept = keptOpen
-) {
-  const lines = yield* Queue.unbounded<readonly string[], Cause.Done>();
-
-  const handle = yield* ChildProcess.make(
-    program,
-    [...args, "-e", watcher, folder, String(kept)],
-    { stdin: "ignore" }
-  );
-
-  yield* handle.stdout.pipe(
-    Stream.decodeText(),
-    Stream.splitLines,
-    Stream.map((line) => decodeLine(line)),
-    Stream.orDie,
-    Stream.runIntoQueue(lines),
-    Effect.forkScoped
-  );
-
-  const events: string[] = [];
-
-  const until = Effect.fnUntraced(function* untilReported(
-    ...expected: readonly string[]
-  ) {
-    const missing = new Set(expected);
-    const seen: string[] = [];
-
-    while (missing.size > 0) {
-      const [type, path = ready] = yield* Queue.take(lines);
-
-      events.push([type, path].join(" "));
-
-      seen.push(path);
-
-      missing.delete(path);
-    }
-
-    return seen;
-  });
-
-  return {
-    error: Stream.mkString(Stream.decodeText(handle.stderr)),
-    exitCode: handle.exitCode,
-    pid: handle.pid,
-    events,
-    until,
-  };
-});
+import {
+  canLimitInotify,
+  canMountExt4,
+  fillInodes,
+  inotifyLimits,
+  lastFiles,
+  ready,
+  run,
+  runTest,
+  watchWith,
+  watchWithoutWatchList,
+  withoutBirthTimes,
+} from "./watcher.test-utils.ts";
 
 const Place = Schema.Array(Schema.Literals(["a", "b"])).check(
   Schema.isMinLength(1),
@@ -120,96 +65,6 @@ const scriptOf = (trees: readonly Changes[]) =>
     ]),
     "wait",
   ].join("\n");
-
-const lastFiles = [
-  'cd "$1" && chmod -R u+rwx . &&',
-  "find . -type d -exec sh -c 'for at; do touch \"$at/last\"; done' sh {} + &&",
-  "find . -type d -printf '%P/last\\n'",
-].join(" ");
-
-const run = (script: string, folder: string) =>
-  ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
-    spawner.lines(
-      ChildProcess.make("/bin/sh", ["-c", script, "sh", folder], {
-        stdin: "ignore",
-      })
-    )
-  );
-
-const inotifyLimits = (limit: string, value: number, command: string) =>
-  [
-    "sudo",
-    "-n",
-    "unshare",
-    "--user",
-    "--map-root-user",
-    "/bin/sh",
-    "-c",
-    `echo ${value} > /proc/sys/user/${limit} && exec timeout 4 "$0" "$@"`,
-    command,
-  ] as const;
-
-const succeeds = async (
-  ...[program, ...args]: readonly [string, ...string[]]
-) =>
-  isLinux &&
-  (await Effect.runPromise(
-    ChildProcessSpawner.ChildProcessSpawner.pipe(
-      Effect.flatMap((spawner) =>
-        spawner.exitCode(ChildProcess.make(program, args))
-      ),
-      Effect.map((code) => code === 0),
-      Effect.orElseSucceed(() => false),
-      Effect.provide(hostWithCommands)
-    )
-  ));
-
-const canLimitInotify = await succeeds(
-  "sudo",
-  "-n",
-  "unshare",
-  "--user",
-  "--map-root-user",
-  "true"
-);
-
-const canMountExt4 = await succeeds("sudo", "-n", "mkfs.ext4", "-V");
-
-const withoutBirthTimes = Effect.gen(function* mountExt4() {
-  const fs = yield* FileSystem.FileSystem;
-  const folder = yield* fs.makeTempDirectoryScoped();
-
-  yield* Effect.acquireRelease(
-    run(
-      [
-        'cd "$1" && truncate -s 4M image &&',
-        "sudo -n mkfs.ext4 -F -q -I 128 -N 128 image &&",
-        "mkdir mounted && sudo -n mount -o loop image mounted &&",
-        'sudo -n chown "$(id -u)" mounted && mkdir mounted/watched',
-      ].join(" "),
-      folder
-    ),
-    () => Effect.ignore(run('sudo -n umount "$1/mounted"', folder))
-  );
-
-  return `${folder}/mounted/watched`;
-});
-
-const fillInodes =
-  'mkdir "$1/../fill" && i=0 && while touch "$1/../fill/$i" 2>/dev/null; do i=$((i + 1)); done';
-
-const runTest = async <A, E>(
-  program: Effect.Effect<
-    A,
-    E,
-    | ChildProcessSpawner.ChildProcessSpawner
-    | FileSystem.FileSystem
-    | Scope.Scope
-  >
-) =>
-  await Effect.runPromise(
-    program.pipe(Effect.scoped, Effect.provide(hostWithCommands))
-  );
 
 describe.skipIf(!isLinux).each(runtimes)(
   "the watcher of a folder, run by $name",
@@ -446,6 +301,124 @@ describe.skipIf(!isLinux).each(runtimes)(
       expect(seen).toContain("a/b/file");
     });
 
+    it("follows a folder that it could not watch while it could not be passed through, once it can be", async () => {
+      const events = await runTest(
+        Effect.gen(function* watchAfterUnbar() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          const watching = yield* watchWith([command], folder);
+
+          yield* watching.until(ready);
+
+          process.kill(watching.pid, "SIGSTOP");
+
+          yield* run('mkdir "$1/a" && chmod 644 "$1/a"', folder);
+
+          process.kill(watching.pid, "SIGCONT");
+
+          yield* watching.until("a");
+
+          yield* run('touch "$1/between"', folder);
+
+          yield* watching.until("between");
+
+          const before = watching.events.length;
+
+          yield* run('chmod 755 "$1/a" && touch "$1/a/file"', folder);
+
+          yield* watching.until("a/file");
+
+          return watching.events.slice(before);
+        }).pipe(Effect.timeout("2 seconds"))
+      );
+
+      expect(
+        events
+          .map((event) => event.split(" ")[1])
+          .filter((path) => path === "a" || path === "a/file")
+          .slice(0, 2)
+      ).toStrictEqual(["a", "a/file"]);
+    });
+
+    it("keeps following the folders below a folder while it cannot read that folder", async () => {
+      const events = await runTest(
+        Effect.gen(function* lockMiddle() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/a/b/c`, { recursive: true });
+
+          const watching = yield* watchWith([command], folder);
+
+          yield* watching.until(ready);
+
+          yield* run('chmod 311 "$1/a"', folder);
+
+          yield* watching.until("a");
+
+          yield* run('touch "$1/a/b/c/file"', folder);
+
+          yield* watching.until("a/b/c/file");
+
+          return watching.events;
+        }).pipe(Effect.timeout("2 seconds"))
+      );
+
+      expect(
+        events.filter((event) => / a\/b(?:\/c)?$/u.test(event))
+      ).toStrictEqual([]);
+    });
+
+    it("stops following a folder moved out when a folder it cannot read takes its place before it looks", async () => {
+      const events = await runTest(
+        Effect.gen(function* swapForLocked() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+          const aside = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/a`);
+
+          const watching = yield* watchWith([command], folder);
+
+          yield* watching.until(ready);
+
+          process.kill(watching.pid, "SIGSTOP");
+
+          yield* run(
+            `cd "$1" && mv a "${aside}/moved" && mkdir a && chmod 000 a`,
+            folder
+          );
+
+          process.kill(watching.pid, "SIGCONT");
+
+          yield* run('sleep 0.1 && touch "$1/moved/file"', aside);
+
+          yield* run('sleep 0.1 && touch "$1/end"', folder);
+
+          yield* watching.until("end");
+
+          return watching.events;
+        }).pipe(Effect.timeout("2 seconds"))
+      );
+
+      expect(events.filter((event) => event.endsWith(" a/file"))).toStrictEqual(
+        []
+      );
+    });
+
     it("follows the folders in a new folder that it could not reach again before it looked into them", async () => {
       const seen = await runTest(
         Effect.gen(function* evictBeforeScan() {
@@ -579,10 +552,12 @@ describe.skipIf(!isLinux).each(runtimes)(
         })
       );
 
-      const renamed = new Set(files.map((file) => `rename ${file}`));
+      const renamed = new Set(
+        [...files, "a/late"].map((path) => `rename ${path}`)
+      );
 
       expect(events.filter((event) => renamed.has(event))).toHaveLength(
-        files.length
+        files.length + 1
       );
     });
 
@@ -642,6 +617,81 @@ describe.skipIf(!isLinux).each(runtimes)(
 
       expect(events).toContain("rename root");
     });
+
+    it("reports the removal of an entry named like its folder that is gone before it looks at an event of its folder", async () => {
+      const events = await runTest(
+        Effect.gen(function* removeNamesakeUnseen() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+          );
+
+          yield* fs.makeDirectory(`${folder}/root/root`, { recursive: true });
+
+          const watching = yield* watchWith([command], `${folder}/root`);
+
+          yield* watching.until(ready);
+
+          process.kill(watching.pid, "SIGSTOP");
+
+          yield* run(
+            'cd "$1" && chmod 311 root && rmdir root/root && chmod 755 root && touch root/end',
+            folder
+          );
+
+          process.kill(watching.pid, "SIGCONT");
+
+          yield* watching.until("end");
+
+          return watching.events;
+        })
+      );
+
+      expect(events).toContain("rename root");
+    });
+
+    it.each(["000", "311", "644"])(
+      "ends when its folder is made again with mode %s before it looks at the event",
+      async (mode) => {
+        const ending = await runTest(
+          Effect.gen(function* replaceRootLocked() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/root`);
+
+            const watching = yield* watchWith([command], `${folder}/root`);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              `cd "$1" && rmdir root && mkdir root && chmod ${mode} root`,
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            return {
+              error: yield* watching.error,
+              exitCode: yield* watching.exitCode,
+            };
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(ending).toStrictEqual({
+          error: "the folder is gone",
+          exitCode: 1,
+        });
+      }
+    );
 
     it.skipIf(name !== "Bun")(
       "looks again at what it noted below its folder when its folder, which has an entry of its own name, can be read again, on Bun",
@@ -715,6 +765,281 @@ describe.skipIf(!isLinux).each(runtimes)(
         expect(events.filter((event) => event.endsWith(" a/a"))).toStrictEqual(
           []
         );
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "reports an entry named like a folder at once when it cannot tell whether there is one, and none when it can tell there is none, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* lockAbove() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/x/y" "$1/p/q"', folder);
+
+            const watching = yield* watchWith([command], folder, 1);
+
+            yield* watching.until(ready);
+
+            yield* run('mkdir "$1/c"', folder);
+
+            yield* watching.until("c");
+
+            yield* run('chmod 311 "$1/p/q"', folder);
+
+            yield* watching.until("p/q");
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run('touch "$1/x/y" && chmod 311 "$1/x"', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("x/y", "x/y/y");
+
+            yield* run('chmod 755 "$1/x" && touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect({
+          known: events.filter((event) => event.endsWith(" p/q/q")),
+          unknown: events.filter((event) => event.endsWith(" x/y/y")),
+        }).toStrictEqual({ known: [], unknown: ["change x/y/y"] });
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "reports an entry named like a folder whose folder above it could not read for 0.2 to 1.2 ms, on Bun",
+      async () => {
+        const folders = Array.from({ length: 12 }, (_, at) => `x${at}`);
+
+        const seen = await runTest(
+          Effect.gen(function* lockAboveDropUnlock() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run(
+              [
+                'cd "$1" && mkdir',
+                ...folders.flatMap((at) => [at, `${at}/y`]),
+              ].join(" "),
+              folder
+            );
+
+            const watching = yield* watchWith([command], folder, 1);
+
+            yield* watching.until(ready);
+
+            yield* run('mkdir "$1/c"', folder);
+
+            yield* watching.until("c");
+
+            yield* run(
+              [
+                'cd "$1" && perl -MTime::HiRes=time,usleep -e',
+                `'my $at = 0; for my $x (@ARGV) { mkdir "$x/y/y" or die $!; chmod 0311, $x or die $!; my $until = time + 0.0002 * ($at++ % 6 + 1); 1 while time < $until; chmod 0755, $x or die $!; usleep 20000 }'`,
+                folders.join(" "),
+              ].join(" "),
+              folder
+            );
+
+            yield* run('touch "$1/end"', folder);
+
+            return yield* watching.until(
+              ...folders.map((at) => `${at}/y/y`),
+              "end"
+            );
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect(seen).toContain("end");
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "reports the removal of an entry named like its folder only once while it cannot read its folder, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* removeNamesakeOnce() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/root/root`, { recursive: true });
+
+            const watching = yield* watchWith([command], `${folder}/root`);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run('cd "$1" && chmod 311 root && rmdir root/root', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("root");
+
+            yield* watching.until("root");
+
+            yield* run('cd "$1" && chmod 755 root && touch root/end', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          })
+        );
+
+        expect(events.filter((event) => event === "rename root")).toStrictEqual(
+          ["rename root"]
+        );
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "follows a new folder that it could not read at its events when the event of the chmod that gives the right back is dropped, on Bun",
+      async () => {
+        const folders = Array.from({ length: 12 }, (_, at) => `x${at}`);
+
+        const seen = await runTest(
+          Effect.gen(function* makeLockedDropUnlock() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            yield* run(
+              [
+                'cd "$1" && perl -MTime::HiRes=time,usleep -e',
+                `'my $at = 0; for my $x (@ARGV) { mkdir $x or die $!; chmod 0, $x or die $!; my $until = time + 0.0002 * ($at++ % 6 + 1); 1 while time < $until; chmod 0755, $x or die $!; usleep 20000 }'`,
+                folders.join(" "),
+              ].join(" "),
+              folder
+            );
+
+            yield* run(
+              ['cd "$1" && touch', ...folders.map((at) => `${at}/file`)].join(
+                " "
+              ),
+              folder
+            );
+
+            return yield* watching.until(...folders.map((at) => `${at}/file`));
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect(seen).toContain("x0/file");
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "follows a followed folder made again that it could not read at its events when the event of the chmod that gives the right back is dropped, on Bun",
+      async () => {
+        const folders = Array.from({ length: 12 }, (_, at) => `x${at}`);
+
+        const seen = await runTest(
+          Effect.gen(function* remakeLockedDropUnlock() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            yield* run(
+              [
+                'cd "$1" && perl -MTime::HiRes=time,usleep -e',
+                `'my $at = 0; for my $x (@ARGV) { my $wait = 0.0001 * ($at % 4 + 1); my $gap = 0.0001 * (int($at++ / 4) % 3 + 1); mkdir $x or die $!; my $until = time + $wait; 1 while time < $until; rmdir $x or die $!; mkdir $x or die $!; chmod 0311, $x or die $!; $until = time + $gap; 1 while time < $until; chmod 0755, $x or die $!; usleep 20000 }'`,
+                folders.join(" "),
+              ].join(" "),
+              folder
+            );
+
+            yield* run(
+              ['cd "$1" && touch', ...folders.map((at) => `${at}/file`)].join(
+                " "
+              ),
+              folder
+            );
+
+            return yield* watching.until(...folders.map((at) => `${at}/file`));
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect(seen).toContain("x0/file");
+      }
+    );
+
+    it.skipIf(name !== "Bun")(
+      "reports the removal of an entry named like a folder that it saw made only while it could not read that folder, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* removeUnseenNamesake() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/a`);
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run('cd "$1" && mkdir a/a && chmod 000 a', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("a/a");
+
+            yield* watching.until("a/a");
+
+            const before = watching.events.length;
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run('cd "$1" && chmod 755 a && rmdir a/a', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* run('touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events.slice(before);
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(events).toContain("rename a/a");
       }
     );
 
@@ -964,6 +1289,104 @@ describe.skipIf(!isLinux).each(runtimes)(
       expect(seen).toContain("end");
     });
 
+    it.each([
+      {
+        code: "EACCES",
+        passing: 0,
+        refusedAtReady: 1,
+        when: "it cannot read its list of watches",
+      },
+      {
+        code: "EMFILE",
+        passing: 1,
+        refusedAtReady: 0,
+        when: "reading its list of watches fails after it started",
+      },
+    ])(
+      "goes on when it cannot pass through the folder above its folder at an event of its folder, also when $when",
+      async ({ code, passing, refusedAtReady }) => {
+        const outcome = await runTest(
+          Effect.gen(function* barAboveWithoutWatchList() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/above/root`, {
+              recursive: true,
+            });
+
+            const { pid, refused, until } = yield* watchWithoutWatchList(
+              command,
+              `${folder}/above/root`,
+              code,
+              passing
+            );
+
+            yield* until(ready);
+
+            const atReady = yield* refused;
+
+            process.kill(pid, "SIGSTOP");
+
+            yield* run(
+              'cd "$1" && touch above/root && chmod 644 above',
+              folder
+            );
+
+            process.kill(pid, "SIGCONT");
+
+            yield* run(
+              'cd "$1" && sleep 0.1 && chmod 755 above && touch above/root/end',
+              folder
+            );
+
+            const seen = yield* until("end");
+
+            return {
+              atReady,
+              last: seen.at(-1),
+              refused: (yield* refused) > 0,
+            };
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(outcome).toStrictEqual({
+          atReady: refusedAtReady,
+          last: "end",
+          refused: true,
+        });
+      }
+    );
+
+    it("starts and goes on when reading its list of watches fails with EPERM", async () => {
+      const outcome = await runTest(
+        Effect.gen(function* refuseWatchList() {
+          const fs = yield* FileSystem.FileSystem;
+          const folder = yield* fs.makeTempDirectoryScoped();
+
+          const { refused, until } = yield* watchWithoutWatchList(
+            command,
+            folder,
+            "EPERM",
+            0
+          );
+
+          yield* until(ready);
+
+          yield* run('touch "$1/file"', folder);
+
+          const seen = yield* until("file");
+
+          return { last: seen.at(-1), refused: (yield* refused) > 0 };
+        }).pipe(Effect.timeout("2 seconds"))
+      );
+
+      expect(outcome).toStrictEqual({ last: "file", refused: true });
+    });
+
     it("follows a folder made while it could not read its own folder", async () => {
       const seen = await runTest(
         Effect.gen(function* makeInClosedRoot() {
@@ -1140,8 +1563,8 @@ describe.skipIf(!isLinux).each(runtimes)(
       }
     );
 
-    it.skipIf(!canMountExt4 || name !== "Bun")(
-      "goes on after a change of its folder's attributes on a file system without birth times, on Bun",
+    it.skipIf(!canMountExt4)(
+      "goes on after a change of its folder's attributes on a file system without birth times",
       async () => {
         const seen = await runTest(
           Effect.gen(function* changeRoot() {
@@ -1160,6 +1583,458 @@ describe.skipIf(!isLinux).each(runtimes)(
         );
 
         expect(seen).toContain("end");
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "goes on when an entry named like its folder is made while it cannot read its folder, on a file system without birth times, on Bun",
+      async () => {
+        const seen = await runTest(
+          Effect.gen(function* makeNamesakeWithoutBirthTimes() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            const { until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            yield* run('chmod 311 "$1" && mkdir "$1/watched"', folder);
+
+            yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+            return yield* until("end");
+          })
+        );
+
+        expect(seen).toContain("end");
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "reports no folder it follows again after more events than it notes one by one, on a file system without birth times, on Bun",
+      async () => {
+        const files = Array.from({ length: 300 }, (_, at) => `a/f${at}`);
+
+        const events = await runTest(
+          Effect.gen(function* manyNotedWithoutBirthTimes() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/a/k" && touch "$1/a/k/old"', folder);
+
+            const watching = yield* watchWith([command], folder, 1);
+
+            yield* watching.until(ready);
+
+            yield* run('mkdir "$1/b"', folder);
+
+            yield* watching.until("b");
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              `cd "$1" && perl -e 'for (0..299) { open my $f, ">", "a/f$_" or die $!; close $f; unlink "a/f$_" or die $! }' && chmod 311 .`,
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until(...files);
+
+            yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          })
+        );
+
+        expect(
+          events.filter((event) => / a\/k(?:\/|$)/u.test(event))
+        ).toStrictEqual([]);
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "follows a folder made again with the same inode among more events than it notes one by one, on a file system without birth times, on Bun",
+      async () => {
+        const files = Array.from({ length: 300 }, (_, at) => `a/f${at}`);
+
+        const { inodes, seen } = await runTest(
+          Effect.gen(function* reuseInodeAmongMany() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/a/k"', folder);
+
+            const { pid, until } = yield* watchWith([command], folder, 1);
+
+            yield* until(ready);
+
+            yield* run('mkdir "$1/b"', folder);
+
+            yield* until("b");
+
+            yield* run(fillInodes, folder);
+
+            process.kill(pid, "SIGSTOP");
+
+            const reused = yield* run(
+              [
+                'cd "$1" && stat -c %i a/k && rm -rf a/k && mkdir a/k && stat -c %i a/k &&',
+                `rm ../fill/0 && perl -e 'for (0..299) { open my $f, ">", "a/f$_" or die $!; close $f; unlink "a/f$_" or die $! }' &&`,
+                "chmod 311 .",
+              ].join(" "),
+              folder
+            );
+
+            process.kill(pid, "SIGCONT");
+
+            yield* until(...files);
+
+            yield* run('chmod 755 "$1" && touch "$1/a/k/file"', folder);
+
+            return { inodes: new Set(reused), seen: yield* until("a/k/file") };
+          })
+        );
+
+        expect({ inodes: inodes.size, last: seen.at(-1) }).toStrictEqual({
+          inodes: 1,
+          last: "a/k/file",
+        });
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "reports no folder it follows again at each change of that folder after it followed it anew, on a file system without birth times, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* touchRefollowed() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* run('mkdir -p "$1/a/k"', folder);
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              'cd "$1" && rm -rf a/k && mkdir a/k && chmod 000 a/k',
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("a/k");
+
+            yield* run('chmod 755 "$1/a/k" && touch "$1/a/k/file"', folder);
+
+            yield* watching.until("a/k/file");
+
+            yield* run('touch "$1/a/settled"', folder);
+
+            yield* watching.until("a/settled");
+
+            const before = watching.events.length;
+
+            yield* run(
+              'for at in 1 2 3; do touch "$1/a/k"; sleep 0.05; done; touch "$1/end"',
+              folder
+            );
+
+            yield* watching.until("end");
+
+            return watching.events.slice(before);
+          })
+        );
+
+        expect(
+          events.filter((event) => event.startsWith("rename a/k/"))
+        ).toStrictEqual([]);
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "goes on when an entry named like its folder is made while it can only read its folder, on a file system without birth times, on Bun",
+      async () => {
+        const seen = await runTest(
+          Effect.gen(function* makeNamesakeBarred() {
+            const folder = yield* withoutBirthTimes;
+
+            const { pid, until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            process.kill(pid, "SIGSTOP");
+
+            yield* run('mkdir "$1/watched" && chmod 644 "$1"', folder);
+
+            process.kill(pid, "SIGCONT");
+
+            yield* until("watched");
+
+            yield* run('chmod 755 "$1" && touch "$1/watched/file"', folder);
+
+            return yield* until("watched/file");
+          })
+        );
+
+        expect(seen).toContain("watched/file");
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "reports an entry named like its folder that is made and removed before it looks at the event, and goes on, on a file system without birth times, on Bun",
+      async () => {
+        const events = await runTest(
+          Effect.gen(function* shortLivedRootNamesake() {
+            const folder = yield* withoutBirthTimes;
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run('mkdir "$1/watched" && rmdir "$1/watched"', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* run('touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          })
+        );
+
+        expect(events).toContain("rename watched");
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "keeps following a folder it cannot read in a new folder that it followed again before it looked at that new folder once more, on a file system without birth times, on Bun",
+      async () => {
+        const folders = Array.from({ length: 12 }, (_, at) => `x${at}`);
+
+        const seen = await runTest(
+          Effect.gen(function* lockBelowRetried() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            const { pid, until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            for (const at of folders) {
+              yield* fs.makeDirectory(`${folder}/../${at}/y`, {
+                recursive: true,
+              });
+
+              yield* fs.chmod(`${folder}/../${at}`, 0o300);
+
+              yield* fs.rename(`${folder}/../${at}`, `${folder}/${at}`);
+
+              yield* until(at);
+
+              yield* fs.chmod(`${folder}/${at}`, 0o700);
+
+              yield* until(`${at}/y`);
+
+              yield* fs.writeFileString(`${folder}/${at}/y/mark`, "");
+
+              yield* until(`${at}/y/mark`);
+
+              process.kill(pid, "SIGSTOP");
+
+              yield* fs.chmod(`${folder}/${at}/y`, 0o300);
+
+              process.kill(pid, "SIGCONT");
+            }
+
+            yield* run(
+              ['cd "$1" && touch', ...folders.map((at) => `${at}/y/file`)].join(
+                " "
+              ),
+              folder
+            );
+
+            return yield* until(...folders.map((at) => `${at}/y/file`));
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect(seen).toContain("x0/y/file");
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "goes on after the removal of an entry named like its folder while it cannot read its folder or its list of watches, on a file system without birth times, on Bun",
+      async () => {
+        const outcome = await runTest(
+          Effect.gen(function* removeNamesakeWithoutWatchList() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir "$1/watched"', folder);
+
+            const watching = yield* watchWithoutWatchList(
+              command,
+              folder,
+              "EACCES",
+              0
+            );
+
+            yield* watching.until(ready);
+
+            yield* run('chmod 311 "$1" && rmdir "$1/watched"', folder);
+
+            yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return {
+              removed: watching.events.includes("rename watched"),
+              refused: (yield* watching.refused) > 0,
+            };
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(outcome).toStrictEqual({ removed: true, refused: true });
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "follows a folder made again with the same inode while it lost the events of the folder above and could not read it, on a file system without birth times, on Bun",
+      async () => {
+        const { inodes, seen } = await runTest(
+          Effect.gen(function* reuseInodeAfterOverflow() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/p/sub"', folder);
+
+            const { pid, until } = yield* watchWith([command], folder, 1);
+
+            yield* until(ready);
+
+            yield* run('mkdir "$1/b"', folder);
+
+            yield* until("b");
+
+            yield* run(fillInodes, folder);
+
+            yield* run('rm "$1/../fill/0"', folder);
+
+            process.kill(pid, "SIGSTOP");
+
+            const reused = yield* run(
+              [
+                `cd "$1" && perl -e 'for (0..19999) { open my $f, ">", "p/f" or die $!; close $f; unlink "p/f" or die $! }' &&`,
+                "touch ../fill/0 && stat -c %i p/sub && rm -rf p/sub && mkdir p/sub && stat -c %i p/sub &&",
+                "chmod 311 p && rm ../fill/1 ../fill/2",
+              ].join(" "),
+              folder
+            );
+
+            process.kill(pid, "SIGCONT");
+
+            yield* run('touch "$1/mark"', folder);
+
+            yield* until("mark");
+
+            yield* run('chmod 755 "$1/p" && touch "$1/p/sub/file"', folder);
+
+            return {
+              inodes: new Set(reused),
+              seen: yield* until("p/sub/file"),
+            };
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect({ inodes: inodes.size, last: seen.at(-1) }).toStrictEqual({
+          inodes: 1,
+          last: "p/sub/file",
+        });
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "follows a folder made again with the same inode after a change of it and lost events while it could not read the folder above, on a file system without birth times, on Bun",
+      async () => {
+        const { inodes, seen } = await runTest(
+          Effect.gen(function* reuseInodeAfterChangeAndOverflow() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* run('mkdir -p "$1/a/k"', folder);
+
+            const { pid, until } = yield* watchWith([command], folder, 1);
+
+            yield* until(ready);
+
+            yield* run('mkdir "$1/b"', folder);
+
+            yield* until("b");
+
+            yield* run(fillInodes, folder);
+
+            yield* run('rm "$1/../fill/0"', folder);
+
+            process.kill(pid, "SIGSTOP");
+
+            const reused = yield* run(
+              [
+                'cd "$1" && chmod 311 a && chmod 700 a/k &&',
+                `perl -e 'for (0..19999) { open my $f, ">", "a/f" or die $!; close $f; unlink "a/f" or die $! }' &&`,
+                "touch ../fill/0 && stat -c %i a/k && rm -rf a/k && mkdir a/k && stat -c %i a/k &&",
+                "rm ../fill/1 ../fill/2",
+              ].join(" "),
+              folder
+            );
+
+            process.kill(pid, "SIGCONT");
+
+            yield* run('touch "$1/mark"', folder);
+
+            yield* until("mark");
+
+            yield* run('chmod 755 "$1/a" && touch "$1/a/k/file"', folder);
+
+            return {
+              inodes: new Set(reused),
+              seen: yield* until("a/k/file"),
+            };
+          }).pipe(Effect.timeout("4 seconds"))
+        );
+
+        expect({ inodes: inodes.size, last: seen.at(-1) }).toStrictEqual({
+          inodes: 1,
+          last: "a/k/file",
+        });
       }
     );
 
@@ -1183,6 +2058,48 @@ describe.skipIf(!isLinux).each(runtimes)(
 
             return { error: yield* watching.error, inodes: new Set(reused) };
           })
+        );
+
+        expect({ error, inodes: inodes.size }).toStrictEqual({
+          error: "the folder is gone",
+          inodes: 1,
+        });
+      }
+    );
+
+    it.skipIf(!canMountExt4 || name !== "Bun")(
+      "ends when its folder is made again with the same inode and cannot be read, without its list of watches, on a file system without birth times, on Bun",
+      async () => {
+        const { error, inodes } = await runTest(
+          Effect.gen(function* reuseRootInodeLocked() {
+            const folder = yield* withoutBirthTimes;
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            const watching = yield* watchWithoutWatchList(
+              command,
+              folder,
+              "EACCES",
+              0
+            );
+
+            yield* watching.until(ready);
+
+            yield* run(fillInodes, folder);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            const reused = yield* run(
+              'stat -c %i "$1" && rm -rf "$1" && mkdir "$1" && chmod 000 "$1" && stat -c %i "$1"',
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            return { error: yield* watching.error, inodes: new Set(reused) };
+          }).pipe(Effect.timeout("2 seconds"))
         );
 
         expect({ error, inodes: inodes.size }).toStrictEqual({
@@ -1246,487 +2163,5 @@ describe.skipIf(!isLinux).each(runtimes)(
         expect(error).toContain("ENOSPC");
       }
     );
-  }
-);
-
-const repository = new URL("../../../..", import.meta.url).pathname;
-
-const coverage = createCoverageTracker();
-
-const places = ["Top", "Mid", "Low", "Bot"] as const;
-
-type SpecPlace = (typeof places)[number];
-
-const changeKinds = [
-  "bar",
-  "link",
-  "lock",
-  "make",
-  "remove",
-  "touch",
-  "unbar",
-  "unlock",
-] as const;
-
-type SpecChange = readonly [(typeof changeKinds)[number], SpecPlace];
-
-type Entry = "Link" | "Missing" | { readonly Dir: number };
-
-const pathOf = {
-  Bot: "root/out/out/in",
-  Low: "root/out/out",
-  Mid: "root/out",
-  Top: "root",
-};
-
-const isFolder = (entry: Entry | undefined) =>
-  entry !== undefined && entry !== "Link" && entry !== "Missing";
-
-const below: Record<SpecPlace, readonly SpecPlace[]> = {
-  Bot: [],
-  Low: ["Bot"],
-  Mid: ["Low", "Bot"],
-  Top: ["Mid", "Low", "Bot"],
-};
-
-type StartPlace = Exclude<SpecPlace, "Top">;
-
-const changeScriptOf = ([kind, place]: SpecChange) => {
-  const path = pathOf[place];
-
-  const scripts = {
-    bar: `chmod 644 ${path}`,
-    link: `rm -rf ${path} && ln -sT "$1/outside" ${path}`,
-    lock: `chmod 311 ${path}`,
-    make: `mkdir ${path}`,
-    remove: `rm -rf ${path}`,
-    touch: `touch ${path}`,
-    unbar: `chmod 755 ${path}`,
-    unlock: `chmod 755 ${path}`,
-  };
-
-  return `cd "$1" && ${scripts[kind]}`;
-};
-
-const watchedInodes = Effect.fnUntraced(function* inotifyWatchesOf(
-  pid: number
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const fds = yield* fs.readDirectory(`/proc/${pid}/fdinfo`);
-
-  const texts = yield* Effect.all(
-    fds.map((fd) =>
-      fs
-        .readFileString(`/proc/${pid}/fdinfo/${fd}`)
-        .pipe(Effect.orElseSucceed(() => ""))
-    )
-  );
-
-  return new Set(
-    texts.flatMap((text) =>
-      [...text.matchAll(/^inotify .* ino:(?<ino>[0-9a-f]+) /gmu)].map(
-        ({ groups }) => Number.parseInt(groups?.["ino"] ?? "", 16)
-      )
-    )
-  );
-});
-
-const inodeOf = Effect.fnUntraced(function* inodeAt(path: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const { ino } = yield* fs.stat(path);
-
-  return Number(Option.getOrThrow(ino));
-});
-
-const againstWatcherSpec = Effect.fnUntraced(function* replay(
-  command: string,
-  start: readonly StartPlace[],
-  changes: readonly SpecChange[],
-  paused: number
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const folder = yield* fs.makeTempDirectoryScoped();
-
-  yield* Effect.addFinalizer(() =>
-    Effect.ignore(run('chmod -R u+rwx "$1"', folder))
-  );
-
-  yield* run(
-    `cd "$1" && mkdir outside root ${start.map((place) => pathOf[place]).join(" ")}`,
-    folder
-  );
-
-  const entries = new Map<SpecPlace, Entry>(
-    places.map((place) => [
-      place,
-      place === "Top" || start.includes(place) ? { Dir: 0 } : "Missing",
-    ])
-  );
-
-  const made = new Map<SpecPlace, number>(places.map((place) => [place, 0]));
-
-  const readable = new Map<SpecPlace, boolean>(
-    places.map((place) => [place, true])
-  );
-
-  const passable = new Map<SpecPlace, boolean>(
-    places.map((place) => [place, true])
-  );
-
-  const watching = yield* watchWith([command], `${folder}/root`, 1);
-
-  const outside = yield* inodeOf(`${folder}/outside`);
-
-  const inodes = new Map<SpecPlace, number>();
-
-  const keepInodes = Effect.fnUntraced(function* statPlaces() {
-    for (const place of ["Mid", "Low", "Bot"] as const) {
-      if (isFolder(entries.get(place))) {
-        const inode = yield* Effect.option(
-          inodeOf(`${folder}/${pathOf[place]}`)
-        );
-
-        if (Option.isSome(inode)) {
-          inodes.set(place, inode.value);
-        }
-      }
-    }
-  });
-
-  yield* keepInodes();
-
-  let syncs = 0;
-
-  const observe = Effect.fnUntraced(function* observeWatcher() {
-    syncs += 1;
-
-    yield* Effect.ignore(run(`touch "$1/root/.sync-${syncs}"`, folder));
-
-    const ended = yield* watching.until(`.sync-${syncs}`).pipe(
-      Effect.as(false),
-      Effect.catch(() => watching.exitCode.pipe(Effect.as(true))),
-      Effect.timeout("2 seconds")
-    );
-
-    const watched = ended
-      ? new Set<number>()
-      : yield* watchedInodes(watching.pid);
-
-    const followed: SpecPlace[] = [];
-
-    for (const place of ["Mid", "Low", "Bot"] as const) {
-      const inode = inodes.get(place);
-
-      if (
-        !ended &&
-        isFolder(entries.get(place)) &&
-        inode !== undefined &&
-        watched.has(inode)
-      ) {
-        followed.push(place);
-      }
-    }
-
-    return {
-      ended,
-      followed,
-      outside: watched.has(outside),
-      pending: [],
-    };
-  });
-
-  const files = () => ({
-    fs: places.map((place) => [place, entries.get(place)]),
-    passable: places.map((place) => [place, passable.get(place)]),
-    readable: places.map((place) => [place, readable.get(place)]),
-  });
-
-  yield* watching.until(ready);
-
-  const trace = createTrace({ ...files(), ...(yield* observe()) });
-
-  for (const [at, change] of changes.entries()) {
-    const [kind, place] = change;
-
-    if (at === 0 && paused > 0) {
-      process.kill(watching.pid, "SIGSTOP");
-    }
-
-    if (kind === "remove" || kind === "link") {
-      for (const under of below[place]) {
-        entries.set(under, "Missing");
-      }
-    }
-
-    if (kind === "make") {
-      made.set(place, (made.get(place) ?? 0) + 1);
-
-      readable.set(place, true);
-
-      passable.set(place, true);
-    }
-
-    const entry: Entry | undefined = {
-      bar: entries.get(place),
-      link: "Link" as const,
-      lock: entries.get(place),
-      make: { Dir: made.get(place) ?? 0 },
-      remove: "Missing" as const,
-      touch: entries.get(place),
-      unbar: entries.get(place),
-      unlock: entries.get(place),
-    }[kind];
-
-    entries.set(place, entry ?? "Missing");
-
-    if (kind === "lock" || kind === "unlock") {
-      readable.set(place, kind === "unlock");
-    }
-
-    if (kind === "bar" || kind === "unbar") {
-      passable.set(place, kind === "unbar");
-    }
-
-    yield* run(changeScriptOf(change), folder);
-
-    yield* keepInodes();
-
-    trace.step(kind, [place], files());
-
-    if (at + 1 === paused) {
-      process.kill(watching.pid, "SIGCONT");
-    }
-
-    if (at + 1 >= paused) {
-      trace.saw(yield* observe());
-    }
-  }
-
-  return trace;
-});
-
-const matchedChanges: (readonly SpecChange[])[] = [];
-
-const isChange =
-  (kind: SpecChange[0], place?: SpecPlace) =>
-  ([changed, at]: SpecChange) =>
-    changed === kind && (place === undefined || at === place);
-
-const hasInOrder = (
-  changes: readonly SpecChange[],
-  steps: readonly ((change: SpecChange) => boolean)[]
-) => {
-  let next = 0;
-
-  for (const change of changes) {
-    if (steps[next]?.(change) === true) {
-      next += 1;
-    }
-  }
-
-  return next === steps.length;
-};
-
-const requiredPaths = [
-  {
-    name: "a make while its root is locked, and then the unlock",
-    steps: [
-      isChange("lock", "Top"),
-      isChange("make"),
-      isChange("unlock", "Top"),
-    ],
-  },
-  {
-    name: "a make below a folder barred before the make's event is handled, and then the unbar",
-    steps: [
-      isChange("make", "Bot"),
-      isChange("bar", "Mid"),
-      isChange("unbar", "Mid"),
-    ],
-  },
-];
-
-const checkAgainstWatcherSpec = async (
-  model: string,
-  trace: Effect.Success<ReturnType<typeof againstWatcherSpec>>
-) => {
-  const { outcome, ...report } = await runSpockTrace(
-    {
-      model,
-      ndjson: trace.toNdjson(),
-      spec: "spec/sandbox-native-watcher.spock",
-    },
-    { rootDir: repository }
-  );
-
-  coverage.record({ ...report, outcome }, trace.lines());
-
-  return outcome;
-};
-
-describe.skipIf(!isLinux)(
-  "the watcher program against spec/sandbox-native-watcher.spock",
-  () => {
-    afterAll(() => {
-      coverage.assertCoverage({
-        requireActions: [
-          "make",
-          "remove",
-          "link",
-          "lock",
-          "unlock",
-          "touch",
-          "bar",
-          "unbar",
-        ],
-      });
-
-      for (const { name, steps } of requiredPaths) {
-        if (!matchedChanges.some((changes) => hasInOrder(changes, steps))) {
-          throw new Error(`no matched watcher trace has ${name}`);
-        }
-      }
-    });
-
-    describe.each(
-      runtimes.map((runtime) => ({
-        ...runtime,
-        model: runtime.name === "Bun" ? "on_bun" : "watcher",
-      }))
-    )("run by $name", ({ command, model }) => {
-      it.each<{
-        readonly changes: readonly SpecChange[];
-        readonly name: string;
-        readonly paused?: number;
-        readonly start: readonly StartPlace[];
-      }>([
-        {
-          changes: [
-            ["lock", "Top"],
-            ["make", "Mid"],
-            ["unlock", "Top"],
-            ["touch", "Mid"],
-          ],
-          name: "follows a folder made while it could not read its root",
-          start: [],
-        },
-        {
-          changes: [
-            ["link", "Mid"],
-            ["remove", "Mid"],
-            ["make", "Mid"],
-            ["make", "Low"],
-          ],
-          name: "drops a folder swapped for a link and follows the next one",
-          start: ["Mid", "Low"],
-        },
-        {
-          changes: [
-            ["lock", "Mid"],
-            ["touch", "Low"],
-            ["unlock", "Mid"],
-            ["touch", "Top"],
-          ],
-          name: "drops a folder it cannot read with the folder in it, and follows both again",
-          start: ["Mid", "Low"],
-        },
-        {
-          changes: [
-            ["lock", "Top"],
-            ["touch", "Mid"],
-            ["unlock", "Top"],
-            ["touch", "Low"],
-          ],
-          name: "keeps a folder while it cannot reach the folder above it",
-          start: ["Mid", "Low"],
-        },
-        {
-          changes: [
-            ["make", "Low"],
-            ["remove", "Low"],
-            ["make", "Low"],
-            ["remove", "Top"],
-          ],
-          name: "follows an entry named like its folder, and ends with its root",
-          start: ["Mid"],
-        },
-        {
-          changes: [
-            ["lock", "Mid"],
-            ["make", "Low"],
-            ["unlock", "Mid"],
-            ["lock", "Low"],
-          ],
-          name: "follows a folder made in a folder it could not read",
-          start: ["Mid"],
-        },
-        {
-          changes: [
-            ["lock", "Top"],
-            ["remove", "Low"],
-            ["make", "Low"],
-            ["unlock", "Top"],
-          ],
-          name: "follows a folder made again below its root while it could not reach the folder above it",
-          start: ["Mid", "Low"],
-        },
-        {
-          changes: [
-            ["remove", "Bot"],
-            ["make", "Bot"],
-            ["lock", "Mid"],
-            ["unlock", "Mid"],
-          ],
-          name: "follows a folder made again below a folder locked before the event came",
-          paused: 3,
-          start: ["Mid", "Low", "Bot"],
-        },
-        {
-          changes: [
-            ["remove", "Bot"],
-            ["make", "Bot"],
-            ["bar", "Mid"],
-            ["unbar", "Mid"],
-          ],
-          name: "follows a folder made again below a folder barred before the event came",
-          paused: 3,
-          start: ["Mid", "Low", "Bot"],
-        },
-        {
-          changes: [
-            ["touch", "Low"],
-            ["bar", "Mid"],
-            ["unbar", "Mid"],
-            ["touch", "Bot"],
-          ],
-          name: "keeps a folder below a folder barred before the event about it came",
-          paused: 2,
-          start: ["Mid", "Low", "Bot"],
-        },
-        {
-          changes: [
-            ["make", "Mid"],
-            ["make", "Low"],
-            ["bar", "Mid"],
-            ["unbar", "Mid"],
-          ],
-          name: "follows a folder in a new folder barred before it could be read",
-          paused: 3,
-          start: [],
-        },
-      ])("$name", async ({ changes, paused = 0, start }) => {
-        const trace = await runTest(
-          againstWatcherSpec(command, start, changes, paused)
-        );
-
-        const outcome = await checkAgainstWatcherSpec(model, trace);
-
-        if (outcome.kind === "matches") {
-          matchedChanges.push(changes);
-        }
-
-        expect(outcome).toStrictEqual({ kind: "matches" });
-      });
-    });
   }
 );

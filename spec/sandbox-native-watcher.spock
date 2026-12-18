@@ -4,8 +4,9 @@
 // It reaches a folder step by step from the root, opening each step without following a link and
 // checking that it is still the folder it followed. It keeps a few of these descriptors open and
 // closes the oldest one beyond that. An event about an entry of a folder makes it look at that entry
-// again: it follows a new folder and the folders below it, and stops following one that is gone,
-// that it cannot read, or that is another folder now. A folder is the same folder when its device,
+// again: it follows a new folder and the folders below it, and stops following one that is gone or
+// that is another folder now. It keeps following one that it may not read or pass through, since its
+// watch still works, and notes the entry to look at it again. A folder is the same folder when its device,
 // inode and birth time are. Some file systems give no birth time; there an inode that comes back for
 // a new folder looks the same, so only a "change" event may keep the folder it had.
 //
@@ -23,6 +24,28 @@
 // is not followed. On Bun, a folder that can be read but not passed through cannot be looked into
 // to tell an event of the folder about itself from one about an entry of the folder's own name, so
 // the program reports such an event as an entry.
+//
+// Without birth times, the root's device and inode cannot tell a "rename" of the root itself from
+// the root made again with the same inode. When it starts, the program keeps the line of its root's
+// watch in the kernel's list of its inotify watches (/proc/self/fdinfo): removing a folder removes
+// its watch, so that line stays exactly while the root is the folder it started with. At such a
+// "rename" it ends when the line is gone, or when it cannot read the list, and otherwise goes on.
+// READS_WATCHES models that. The models without birth times also make the root again after it is
+// gone, with the same device and inode, so that only the line tells the new root from the old one.
+//
+// The model has no entry named like the root, and it does not model what the program reports. On
+// Bun the program cannot tell an event of the root about itself from one about an entry of the
+// root's own name. When it cannot look into the root, it reports such an event as an entry at once,
+// and checks the root as at an event of the root itself, so that a root made again unreadable ends
+// it. Without the line, only a namesake it saw before, or one lstat finds, lets it go on there. A
+// "rename" of that name that finds no such entry may be a namesake made and removed, so the program
+// reports it and checks the root in the same way. Without birth times and without the line, that
+// check ends the program: it cannot tell such a namesake from the root made again with the same
+// inode. When a scan finds the namesake of the root gone first, it reports the removal and checks
+// the root in the same way, and the "rename" of that removal, still queued, reports it again: Bun
+// may drop that "rename", so nothing can wait for it to clear a mark. One case stays: on Bun, an
+// entry named like a folder below the root that is made and removed before the program looks is not
+// reported. The Bun tests check the rest.
 //
 // The program keeps 32 descriptors open, or as many as its second argument says. The model keeps
 // one, as the trace tests tell the program to, so that the tree of folders below the root already
@@ -94,6 +117,32 @@ const NOTES_BARRED: Bool;
 // A folder the program follows stays followed while it cannot be passed through. False: an event
 // about it drops it and the folders below it as soon as it is barred.
 const KEEPS_BARRED: Bool;
+// A folder the program follows stays followed while it cannot be read, and the entry is noted. False:
+// an event about it drops it and the folders below it, and only the event of the chmod that gives
+// the right back follows them again. Bun drops that event when it repeats the last event of the same
+// watch within a few milliseconds, so the folders below were never followed again.
+const KEEPS_UNREADABLE: Bool;
+// Such a folder is kept only while lstat gives the device, inode and birth time of the folder the
+// program follows there. False: it is kept whatever folder is there now, so a folder that another
+// one replaced keeps its watch while the new one cannot be read.
+const KEEPS_ONLY_SAME_KEY: Bool;
+// An event about an entry counts as a "rename" when the program noted one for it. False: without
+// birth times, a folder made again with the same inode while the program could not read it keeps
+// the watch of the old folder, since the event of the chmod that gives the right back is a "change".
+const NOTED_RENAME_COUNTS: Bool;
+// An entry the program opens is no longer noted. False: a "rename" noted for it stays after the
+// program followed the folder anew, and without birth times each later "change" of the folder
+// makes the program follow it anew again and report all that is in it again.
+const NOTE_CLEARED: Bool;
+// At a "rename" of the root that its device and inode cannot tell from a new root, the program
+// goes on while the watch of the root it started with is in the kernel's list. False: it ends,
+// so without birth times a `touch` of the root ends it on Node.js.
+const READS_WATCHES: Bool;
+// A command makes the root again after it is gone. The new root is not watched.
+const REMAKES: Bool;
+// At that "rename", the program looks for the line of its root's watch. False: it goes on whenever
+// the device and inode match, so a root made again with the same inode keeps it on a dead watch.
+const SEES_WATCH_GONE: Bool;
 
 type Entry =
     | Missing
@@ -137,6 +186,13 @@ struct Watcher {
     // and whether a folder outside the root is.
     followed: Set<Place>,
     outside: Bool,
+    // The folders whose entry the program followed at a "change" because of the "rename" it noted
+    // there, since the last "rename" it noted there.
+    spent: Set<Place>,
+    // The last step did that a second time for one noted "rename".
+    renewed: Bool,
+    // The places where the last step stopped following a folder and followed the one there anew.
+    anew: Set<Place>,
 }
 
 fn parent(p: Place) -> Place {
@@ -191,7 +247,9 @@ impl Watcher {
     // and pass through. Nothing changes in a folder that cannot be passed through, and the program
     // cannot watch it until it can.
     fn reachable(self, p: Place) -> Bool {
-        self.current(p) != None && self.readable[p] && self.passable[p]
+        self.current(p) != None
+        && self.readable[p]
+        && self.passable[p]
         && (p == Top || self.reachable(parent(p)))
     }
 
@@ -202,7 +260,8 @@ impl Watcher {
 
     // A command can remove the place with what is in it: it may pass through each of those folders.
     fn removable(self, p: Place) -> Bool {
-        self.walkable(p) && all q in ({p} | under(p)) {
+        self.walkable(p)
+        && all q in ({p} | under(p)) {
             self.current(q) == None || self.passable[q]
         }
     }
@@ -340,7 +399,25 @@ impl Watcher {
         Watcher {
             ..self,
             skipped: self.skipped.update(p, Some(noted)),
+            spent: if kind == Rename { self.spent - {p} } else { self.spent },
         }
+    }
+
+    // The program opens the entry p from the folder above it, and the system refuses: it may not pass
+    // through the folder above (chmod 644), or it may not read the folder at p (chmod 311 or 000).
+    // A folder it does not follow and may not read is skipped, as one that is gone: the event of
+    // the chmod that gives the right back follows it, and a folder that is never readable is not
+    // looked at again at each recheck. So is one whose device, inode and birth time, which lstat
+    // gives without reading it, are not those of the folder it follows there.
+    fn refuses(self, up: Place, p: Place) -> Bool {
+        (NOTES_BARRED && !self.passable[up])
+        || (
+            KEEPS_UNREADABLE && self.passable[up] && !self.readable[p]
+            && match (self.watched[p], self.current(p)) {
+                (Some(k), Some(n)) => !KEEPS_ONLY_SAME_KEY || same_key(k, n),
+                _ => false,
+            }
+        )
     }
 
     fn noted_below(self, p: Place) -> Bool {
@@ -386,6 +463,8 @@ impl Watcher {
                         (Watcher {
                             ..t,
                             watched: t.watched.update(p, Some(n)),
+                            anew:
+                                if known != None && kind == Rename { t.anew | {p} } else { t.anew },
                         },
                         true)
                     }
@@ -408,10 +487,35 @@ impl Watcher {
                 } else {
                     s.settle(p, None, kind, rechecks, depth)
                 },
-                Some(f) => if NOTES_BARRED && Some(f) == s.current(up) && !s.passable[up] {
+                Some(f) => if Some(f) == s.current(up) && s.refuses(up, p) {
                     (s.note(up, kind), false)
                 } else {
-                    s.settle(p, s.open_in(f, p), kind, rechecks, depth)
+                    let noted = if NOTED_RENAME_COUNTS && s.skipped[up] == Some(Rename) {
+                        Rename
+                    } else {
+                        kind
+                    };
+                    let now = s.open_in(f, p);
+                    let by_note = kind == Change && noted == Rename;
+                    let opened = if NOTE_CLEARED && now != None {
+                        Watcher {
+                            ..s,
+                            skipped: s.skipped.update(up, None),
+                        }
+                    } else {
+                        s
+                    };
+                    let (t, found) = opened.settle(p, now, noted, rechecks, depth);
+                    if by_note && found {
+                        (Watcher {
+                            ..t,
+                            spent: t.spent | {up},
+                            renewed: t.renewed || up in t.spent,
+                        },
+                        found)
+                    } else {
+                        (t, found)
+                    }
                 },
             }
         }
@@ -484,9 +588,20 @@ impl Watcher {
         }
     }
 
+    // The watch of the root stays while the root is the folder the program started with.
+    fn root_watched(self) -> Bool {
+        self.fs[Top] == Dir(0)
+    }
+
+    // What the program sees in the kernel's list at a "rename" of the root.
+    fn sees_root_watched(self) -> Bool {
+        self.root_watched() || !SEES_WATCH_GONE
+    }
+
     fn check_top(self, kind: Kind) -> Watcher {
         match self.fs[Top] {
-            Dir(g) => if same(Own(0), Own(g), kind) {
+            Dir(g) => if same(Own(0), Own(g), kind)
+            || (READS_WATCHES && same_key(Own(0), Own(g)) && self.sees_root_watched()) {
                 if !RECHECKS {
                     self
                 } else if RECHECKS_BELOW {
@@ -528,6 +643,9 @@ impl Watcher {
             changes: 0,
             followed: {},
             outside: false,
+            spent: {},
+            renewed: false,
+            anew: {},
         };
         start.scan(Top, 0).seen()
     }
@@ -538,6 +656,8 @@ impl Watcher {
             fs,
             pending: self.events(p, kind),
             changes: self.changes + 1,
+            renewed: false,
+            anew: {},
         }.seen()
     }
 
@@ -553,6 +673,20 @@ impl Watcher {
             made: self.made.update(p, g),
         };
         s.changed(p, self.fs.update(p, Dir(g)), Rename)
+    }
+
+    // A command makes the root again: a new folder, which no watch of the program sees.
+    action remake(self) -> Watcher {
+        require REMAKES && !self.ended && self.changes < CHANGES;
+        require self.fs[Top] == Missing && self.made[Top] < GENS;
+        let g = self.made[Top] + 1;
+        let s = Watcher {
+            ..self,
+            readable: self.readable.update(Top, true),
+            passable: self.passable.update(Top, true),
+            made: self.made.update(Top, g),
+        };
+        s.changed(Top, self.fs.update(Top, Dir(g)), Rename)
     }
 
     action remove(self, p: Place) -> Watcher {
@@ -633,6 +767,8 @@ impl Watcher {
         let s = Watcher {
             ..self,
             pending: self.pending.tail(),
+            renewed: false,
+            anew: {},
         };
         match e {
             Itself(kind) => s.check_top(kind).seen(),
@@ -668,6 +804,7 @@ impl Watcher {
                 self.bar(p),
                 self.unbar(p),
             },
+            self.remake(),
             self.handle(),
         }
     }
@@ -692,28 +829,73 @@ impl Watcher {
         }
     }
 
-    // When the root is gone, the program ends once it handled the events.
+    // Once the events are handled, each folder the program follows is the folder now at its place,
+    // or the program noted the entry and the folder now there has the key of the one it follows. A
+    // place whose parent the program follows a gone folder at, or cannot reach, is not checked: the
+    // program looks at it again once it can.
+    fn follows_only_what_is_there(self) -> Bool {
+        self.settled()
+        ==> all p in {Mid, Low, Bot} {
+            match self.watched[p] {
+                None => true,
+                Some(k) => self.watched[p] == self.current(p)
+                || self.watched[parent(p)] != self.current(parent(p))
+                || !self.reachable(parent(p))
+                || (
+                    self.skipped[parent(p)] != None
+                    && match self.current(p) {
+                        Some(n) => same_key(k, n),
+                        None => false,
+                    }
+                ),
+            }
+        }
+    }
+
+    // A "rename" the program noted for an entry makes it follow the folder there at one "change"
+    // at most. Without birth times it cannot tell whether that "rename" was about the folder it
+    // follows, so it may follow that folder anew once.
+    fn renews_once_per_rename(self) -> Bool {
+        !self.renewed
+    }
+
+    // When the root it started with is gone, the program ends once it handled the events.
     fn ends_with_its_root(self) -> Bool {
-        (self.pending.len() == 0 && self.fs[Top] == Missing) ==> self.ended
+        (self.pending.len() == 0 && !self.root_watched()) ==> self.ended
     }
 
     fn ends_only_without_its_root(self) -> Bool {
-        self.ended ==> self.fs[Top] == Missing
+        self.ended ==> !self.root_watched()
     }
 
-    // A folder is never dropped only because its parent could not be reached: it is dropped when
-    // it is gone or another folder, when it cannot be read, or with the folder above it. One that
-    // cannot be passed through may be dropped only without birth times, where an event of the
-    // wrong kind cannot prove it is the same folder.
+    // A folder q the program followed anew in this step, and a folder from below q down to p that
+    // cannot be read.
+    fn dropped_below_anew(self, p: Place) -> Bool {
+        exists q in self.anew {
+            p in under(q)
+            && exists r in under(q) {
+                (r == p || p in under(r)) && !self.readable[r]
+            }
+        }
+    }
+
+    // A folder is never dropped only because its parent could not be reached, or because it
+    // cannot be read: it is dropped when it is gone or another folder, or with the folder above it.
+    // One that cannot be passed through may be dropped only without birth times, where an event of
+    // the wrong kind cannot prove it is the same folder. Without birth times, a folder the program
+    // follows anew may be the same folder, or one made again with the same inode, and the program
+    // follows the folders below it anew too. One that cannot be read then, or that is below one
+    // that cannot be read, is dropped: the program cannot tell it from a new folder it may not read,
+    // so it waits for the event of the chmod that gives the right back.
     fn keeps_what_it_cannot_reach(self, next: Watcher) -> Bool {
         next.ended
         || all p in {Mid, Low, Bot} {
             (self.watched[p] != None && next.watched[p] == None)
             ==> (
                 self.watched[p] != next.current(p)
-                || !next.readable[p]
                 || (!next.passable[p] && !BIRTH)
                 || next.watched[parent(p)] == None
+                || (!BIRTH && next.dropped_below_anew(p))
             )
         }
     }
@@ -742,13 +924,22 @@ model watcher {
     const NOTES_UNREAD = true;
     const NOTES_BARRED = true;
     const KEEPS_BARRED = true;
+    const KEEPS_UNREADABLE = true;
+    const KEEPS_ONLY_SAME_KEY = true;
+    const NOTED_RENAME_COUNTS = true;
+    const NOTE_CLEARED = true;
+    const READS_WATCHES = true;
+    const REMAKES = false;
+    const SEES_WATCH_GONE = true;
     init = Watcher::init;
     next = Watcher::next;
     invariants = [
         Watcher::never_outside,
         Watcher::follows_what_it_can_reach,
+        Watcher::follows_only_what_is_there,
         Watcher::ends_with_its_root,
         Watcher::ends_only_without_its_root,
+        Watcher::renews_once_per_rename,
     ];
     step_properties = [Watcher::keeps_what_it_cannot_reach];
     hidden = [Watcher::handle];
@@ -764,20 +955,43 @@ model on_bun {
 }
 
 // A file system without birth times, watched on Bun, which reports a change of attributes as
-// "change".
+// "change". The root may be made again. Five changes are needed to show stale_rename_note.
 model without_birth_times {
     ..watcher;
+    const CHANGES = 5;
     const BIRTH = false;
     const ATTRIB_AS_RENAME = false;
     const NAMESAKE_SCANNED = true;
+    const REMAKES = true;
 }
 
 // A file system without birth times, watched on Node.js: a change of the root's attributes comes as
-// "rename", and the program cannot tell it from a new folder in the root's place, so it ends. The
-// README of the package says so.
+// "rename", which the root's device and inode cannot tell from a new folder in the root's place.
+// The watch of the root is still there, so the program goes on. A "rename" of a folder below the
+// root, as at a touch, makes the program follow that folder anew, and the folders below it: one
+// that it cannot read then waits for the event of the chmod that gives the right back, which the
+// step property allows.
 model without_birth_times_on_node {
     ..without_birth_times;
     const ATTRIB_AS_RENAME = true;
+}
+
+// Round 3 of #45: the program goes on at a "rename" of the root whenever the device and inode
+// match, without looking for the line of its root's watch, so a root made again with the same inode
+// keeps it on a dead watch, and it reports nothing more.
+model follows_a_new_root {
+    ..without_birth_times;
+    const SEES_WATCH_GONE = false;
+    expect = invariant(Watcher::ends_with_its_root);
+    invariants = [Watcher::ends_with_its_root];
+    step_properties = [];
+}
+
+// Round 2 of #45: without the kernel's list of watches, the program ends at that "rename", so a
+// `touch` of the root ends it.
+model ends_at_touch_on_node {
+    ..without_birth_times_on_node;
+    const READS_WATCHES = false;
     expect = invariant(Watcher::ends_only_without_its_root);
     invariants = [Watcher::ends_only_without_its_root];
     step_properties = [];
@@ -931,4 +1145,47 @@ model drops_barred {
     expect = step_property(Watcher::keeps_what_it_cannot_reach);
     invariants = [];
     step_properties = [Watcher::keeps_what_it_cannot_reach];
+}
+
+// An event about a folder that cannot be read drops the folder and the folders below it. The
+// program follows them again at the event of the chmod that gives the right back, which Bun may
+// drop, so only the step property sees it here. The Bun flake of "keeps following a folder when a
+// folder above cannot be read for a moment" came from it.
+model drops_unreadable {
+    ..watcher;
+    const KEEPS_UNREADABLE = false;
+    expect = step_property(Watcher::keeps_what_it_cannot_reach);
+    invariants = [];
+    step_properties = [Watcher::keeps_what_it_cannot_reach];
+}
+
+// Without birth times, a folder made again with the same inode and locked before the program looks
+// keeps the dead watch of the old folder: the "change" of the unlock cannot tell them apart.
+model unlock_keeps_old_folder {
+    ..without_birth_times;
+    const NOTED_RENAME_COUNTS = false;
+    expect = invariant(Watcher::follows_what_it_can_reach);
+    invariants = [Watcher::follows_what_it_can_reach];
+    step_properties = [];
+}
+
+// Without birth times, a "rename" noted for a folder stays after the program followed the folder
+// anew, so the next "change" of the folder makes it follow the folder anew again. Only a folder it
+// follows is noted, so the shortest run needs five changes: remove, make, lock, unlock, touch.
+model stale_rename_note {
+    ..without_birth_times;
+    const NOTE_CLEARED = false;
+    expect = invariant(Watcher::renews_once_per_rename);
+    invariants = [Watcher::renews_once_per_rename];
+    step_properties = [];
+}
+
+// Round 6 of #45: a folder the program follows and may not read is kept whatever folder is there
+// now, so a folder that another one replaced and locked before the program looks keeps its watch.
+model keeps_swapped_unreadable {
+    ..watcher;
+    const KEEPS_ONLY_SAME_KEY = false;
+    expect = invariant(Watcher::follows_only_what_is_there);
+    invariants = [Watcher::follows_only_what_is_there];
+    step_properties = [];
 }

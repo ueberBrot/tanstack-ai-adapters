@@ -87,9 +87,9 @@ const highestSignal = isMacos ? 31 : 64;
 
 export const signalNumbers: Record.ReadonlyRecord<string, number> = signals;
 
-export const sigterm = signals.SIGTERM;
+export const sigterm: number = signals.SIGTERM;
 
-export const sigkill = signals.SIGKILL;
+export const sigkill: number = signals.SIGKILL;
 
 export const signalNumberOf = (signal: number | string) =>
   Predicate.isNumber(signal)
