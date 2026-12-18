@@ -1,0 +1,11 @@
+% Don't call `process.exit()` in library modules; throw an error or return a status.
+%
+% The rule of the `typescript/no-process-exit-in-library` pack, which semguard.toml turns off,
+% with one change: a file of the `script` list in .semguard/lib/allowlists.dl is a program of
+% its own, not a library, and may end its process.
+ts:expr(Call, _, call, exit, File, Line),
+ts:operand(Call, 0, Mem),
+ts:operand(Mem, 0, Proc),
+ts:expr(Proc, _, name, process, _, _),
+notMatchesRegex(File, "(^|/)(scripts?|bin|cli|tools?|__tests__|tests?|spec)/|[.](test|spec)[.][cm]?[jt]sx?$|(^|/)(cli|main)[.][cm]?[jt]sx?$"),
+!script(File)

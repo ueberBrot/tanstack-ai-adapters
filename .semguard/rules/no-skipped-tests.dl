@@ -1,0 +1,16 @@
+% No skipped tests: fix them or delete them. A test may skip itself on a machine that cannot run it, with `context.skip(condition, reason)`.
+%
+% The rule of the `typescript/no-skipped-tests` pack, which semguard.toml turns off, with one
+% change. Some tests need a program, a network or an operating system that not every machine
+% has. Such a test calls `context.skip` with the condition that it checks and the reason, and
+% runs everywhere else. `it.skip`, `describe.skip`, `test.skip`, `xit` and a `context.skip`
+% without both arguments still break the rule.
+suite(describe). suite(it). suite(test). suite(context).
+skipped(xit). skipped(xdescribe). skipped(xtest).
+skip_on(Call, Suite) :-
+  ts:expr(Call, _, call, skip, _, _), ts:operand(Call, 0, Member), ts:operand(Member, 0, Name),
+  ts:expr(Name, _, name, Suite, _, _), suite(Suite).
+skip_with_reason(Call) :- skip_on(Call, context), ts:argument(Call, 1, _).
+skip_on(Call, _), !skip_with_reason(Call), ts:expr(Call, _, _, _, File, Line);
+ts:expr(Call, _, call, Skipped, File, Line), skipped(Skipped),
+matchesRegex(File, "(^|/)(__tests__|__mocks__|tests?|spec|e2e)/|[.](test|spec|e2e)[.][cm]?[jt]sx?$")
