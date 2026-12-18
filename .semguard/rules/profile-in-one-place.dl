@@ -3,19 +3,23 @@
 % A reviewer reads one file to know what a sandbox may do. bubblewrap/platform.ts adds the one
 % `--ro-bind` of the proxy's socket; a mount it can write to belongs in launch.ts. The `writes`
 % list is in .semguard/lib/allowlists.dl. Profile text is a line of a string that opens an SBPL
-% form. A bwrap flag is one of the option names of bubblewrap 0.11, so the `--long` flags of other
-% tools stay free, or a `--` that a `+` or a template joins to more text (`` `--${flag}` ``). A
-% `"--"` on its own ends another tool's options.
+% form: an action (`(allow`), a filter (`(global-name`, `(remote`, `(require-any`, ...), an
+% operation (`(mach-`, `(file-`, ...), or a `(` that a `+` or a template joins to more text
+% (`` `(${action}` ``). The shell's `$(` stays free. A bwrap flag is one of the option names of
+% bubblewrap 0.11, so the `--long` flags of other tools stay free, or a `--` that a `+` or a
+% template joins to more text (`` `--${flag}` ``). A `"--"` on its own ends another tool's options.
 text(T, File, Line) :- ts:expr(_, _, string, T, File, Line).
 text(T, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, _, T, _).
-kind(T, sbpl) :- text(T, _, _), matchesRegex(T, "(?m)^\s*\((allow|deny|version|import|literal|subpath|regex)\b").
+kind(T, sbpl) :- text(T, _, _), matchesRegex(T, "(?m)^\s*\(((allow|deny|version|import|literal|subpath|prefix|regex|global-name|local-name|remote|local|require-all|require-any|require-not|target|vnode-type|extension|extension-class|signal)\b|(iokit|ipc|mach|file|process|network|sysctl|system|user-preference|appleevent)-)").
 kind(T, bwrap) :- text(T, _, _), matchesRegex(T, "^\s*--(args|argv0|unshare-[a-z-]+|share-net|userns2?|disable-userns|assert-userns-disabled|pidns|uid|gid|hostname|chdir|clearenv|setenv|unsetenv|lock-file|sync-fd|(dev-)?bind(-try)?|ro-bind(-try)?|(ro-)?bind-fd|remount-ro|overlay-src|(tmp-|ro-)?overlay|exec-label|file-label|proc|dev|tmpfs|mqueue|dir|file|(ro-)?bind-data|symlink|seccomp|add-seccomp-fd|(userns-)?block-fd|info-fd|json-status-fd|new-session|die-with-parent|as-pid-1|cap-(add|drop)|perms|size|chmod|level-prefix)(\s|$)").
-joined(File, Line) :- ts:expr(Dashes, _, string, T, File, Line), matchesRegex(T, "(^|\s)--$"),
-  ts:operand(Join, _, Dashes), ts:expr(Join, _, binary, "+", _, _).
-joined(File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, I, T, _), ts:template_part(E, J, _, _),
-  (I + 1) = J, matchesRegex(T, "(^|\s)--$").
+opener(T, bwrap) :- text(T, _, _), matchesRegex(T, "(^|\s)--$").
+opener(T, sbpl) :- text(T, _, _), matchesRegex(T, "(^|[^$])\(\s*$").
+joined(File, Line, Kind) :- ts:expr(Open, _, string, T, File, Line), opener(T, Kind),
+  ts:operand(Join, _, Open), ts:expr(Join, _, binary, "+", _, _).
+joined(File, Line, Kind) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, I, T, _), ts:template_part(E, J, _, _),
+  (I + 1) = J, opener(T, Kind).
 may_write(File, Kind, T) :- writes(File, Kind, ""), text(T, File, _).
 may_write(File, Kind, T) :- writes(File, Kind, T).
-may_join(File) :- writes(File, bwrap, "").
+may_join(File, Kind) :- writes(File, Kind, "").
 text(T, File, Line), kind(T, Kind), startsWith(File, "packages/sandbox-native/src/"), !may_write(File, Kind, T);
-joined(File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_join(File)
+joined(File, Line, Kind), startsWith(File, "packages/sandbox-native/src/"), !may_join(File, Kind)
