@@ -8,7 +8,7 @@ import type { BubblewrapSandboxOptions } from "../../src/Bubblewrap.ts";
 import {
   hostWithCommands,
   processId,
-  untilTestEnds,
+  withHostFileSystem,
 } from "../sandbox.test-utils.ts";
 
 export const sh = (script: string, args: readonly string[] = []) =>
@@ -31,7 +31,7 @@ export const makeVisibleFolder = FileSystem.FileSystem.pipe(
   )
 );
 
-export const visibleFolder = untilTestEnds(
+export const visibleFolder = withHostFileSystem(
   makeVisibleFolder.pipe(
     Effect.tap((folder) =>
       Effect.addFinalizer(() =>

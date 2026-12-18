@@ -30,7 +30,7 @@ import {
   plainHttpUrl,
   readAll,
   startUpstream,
-  stopWhenTestEnds,
+  stopWhenScopeCloses,
 } from "../sandbox.test-utils.ts";
 import { mayFail } from "../shell.test-utils.ts";
 
@@ -718,7 +718,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     Effect.fnUntraced(function* stopsABackgroundedChild() {
       const box = yield* Effect.promise(async () => await provider.create({}));
 
-      const execChild = yield* stopWhenTestEnds(
+      const execChild = yield* stopWhenScopeCloses(
         Effect.promise(
           async () =>
             await box.process.exec(`${inBackground("sleep 300")} echo $!`)
@@ -729,7 +729,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
         async () => await box.process.spawn("sleep 300 & echo $!; wait")
       );
 
-      const spawnedChild = yield* stopWhenTestEnds(
+      const spawnedChild = yield* stopWhenScopeCloses(
         Effect.promise(
           async () => await spawned.stdout[Symbol.asyncIterator]().next()
         ).pipe(

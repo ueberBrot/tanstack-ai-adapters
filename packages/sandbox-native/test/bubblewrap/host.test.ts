@@ -13,7 +13,7 @@ import {
   fileOf,
   plainHttpUrl,
   startUpstream,
-  untilTestEnds,
+  withHostFileSystem,
 } from "../sandbox.test-utils.ts";
 import { mayFail } from "../shell.test-utils.ts";
 import {
@@ -281,7 +281,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
   ])(
     "runs the programs of a folder below /tmp that PATH spells with $name",
     Effect.fnUntraced(function* runsTheProgramsOf({ spell }) {
-      const folder = yield* untilTestEnds(
+      const folder = yield* withHostFileSystem(
         FileSystem.FileSystem.pipe(
           Effect.flatMap((fs) =>
             fs.makeTempDirectoryScoped({ directory: "/tmp" })
@@ -331,7 +331,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
   ])(
     "$name, when PATH names it below /tmp",
     Effect.fnUntraced(function* whenPathNamesIt({ command, path, stdout }) {
-      const folder = yield* untilTestEnds(
+      const folder = yield* withHostFileSystem(
         FileSystem.FileSystem.pipe(
           Effect.flatMap((fs) =>
             fs.makeTempDirectoryScoped({ directory: "/tmp" })
@@ -363,7 +363,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     Effect.fnUntraced(function* showsNothingOfTmp() {
       const dir = yield* visibleFolder;
 
-      const folder = yield* untilTestEnds(
+      const folder = yield* withHostFileSystem(
         FileSystem.FileSystem.pipe(
           Effect.flatMap((fs) =>
             fs.makeTempDirectoryScoped({ directory: "/tmp" })

@@ -20,7 +20,7 @@ import {
   nativeSandbox,
 } from "../platform.test-utils.ts";
 import {
-  destroyWhenTestEnds,
+  destroyWhenScopeCloses,
   hostPidsOf,
   hostWithCommands,
   isRunning,
@@ -219,7 +219,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     Effect.fnUntraced(function* putsANewWorkspace() {
       const temp = "/tmp";
 
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox({ baseDir: temp }).create({})
       );
 
@@ -270,7 +270,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
 
       expect(yield* exists(temp)).toBeFalsy();
 
-      const resumed = yield* destroyWhenTestEnds(
+      const resumed = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox(options).resume({ id: box.id })
       );
 
@@ -307,7 +307,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live(
     "gives a command its folder, its input and the variables of create(), env.set() and the call",
     Effect.fnUntraced(function* givesACommandIts() {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({ env: { MADE: "made" } })
       );
 
@@ -359,7 +359,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live(
     "ends a command on kill() with its signal, on abort, and on destroy() also when it ignores SIGTERM, and runs none after it",
     Effect.fnUntraced(function* endsACommandOn() {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 
@@ -509,7 +509,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live.each(endingSignals)(
     "gives a command that SIG%s ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
     Effect.fnUntraced(function* givesACommandThat(signal) {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 
@@ -586,7 +586,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live(
     "sends nothing on kill(0), which only checks that the command runs, as in localProcessSandbox",
     Effect.fnUntraced(function* sendsNothingOnKill() {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 
@@ -611,7 +611,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live.skipIf(!isLinux)(
     "ends a command on kill() with the number 40, a real-time signal of Linux without a name, with the exit code 168 that bubblewrap gives as a shell does",
     Effect.fnUntraced(function* endsACommandOn() {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 
@@ -632,7 +632,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live.each([-1, 1.5, isLinux ? 65 : 32])(
     "rejects kill() with the number %d, which the system takes as no signal, and sends no signal",
     Effect.fnUntraced(function* rejectsKillWithThe(number) {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 
@@ -659,7 +659,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live.skipIf(isLinux)(
     "ends a command on kill() with the number 7 of SIGEMT on macOS, which Node.js does not name, with the exit code 0 as in localProcessSandbox",
     Effect.fnUntraced(function* endsACommandOn() {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 
@@ -680,7 +680,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live.each(["SIGBREAK", isLinux ? "SIGINFO" : "SIGPWR"] as const)(
     "rejects kill() with the name %s, which names no signal on this system, and sends no signal",
     Effect.fnUntraced(function* rejectsKillWithThe(name) {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 
@@ -707,7 +707,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
   it.live(
     "keeps a byte order mark at the start of a file in fs.read() and in the output of exec(), but not in the streams of spawn()",
     Effect.fnUntraced(function* keepsAByteOrder() {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 

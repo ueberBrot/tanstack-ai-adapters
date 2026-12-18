@@ -19,7 +19,7 @@ import {
   onHost,
   processId,
   startUpstream,
-  stopWhenTestEnds,
+  stopWhenScopeCloses,
 } from "../../sandbox.test-utils.ts";
 
 const throughProxy = (host: string, port: string) =>
@@ -184,7 +184,7 @@ describe.skipIf(!isSupported)("a process that leaves its group", () => {
     it.live(
       "stops when the test that started it runs past its time limit",
       Effect.fnUntraced(function* stopsWhenTheTest() {
-        const pids = yield* stopWhenTestEnds(
+        const pids = yield* stopWhenScopeCloses(
           readHostFile(pidFile).pipe(
             Effect.map((text) => text.split(" ").filter(Boolean).map(processId))
           )

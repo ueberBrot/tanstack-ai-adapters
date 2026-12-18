@@ -17,7 +17,7 @@ import {
 } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
-  destroyWhenTestEnds,
+  destroyWhenScopeCloses,
   hostWithPlatform,
   inSequence,
   onHost,
@@ -355,7 +355,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
         )
       );
 
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () =>
           await nativeSandbox({
             dir,
@@ -426,7 +426,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
 
       yield* writeHost({ [`${dir}/.sandboxes/other/file`]: "keep" });
 
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () =>
           await nativeSandbox({
             baseDir: `${dir}/.sandboxes`,

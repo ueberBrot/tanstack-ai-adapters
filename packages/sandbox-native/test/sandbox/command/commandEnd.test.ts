@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 
 import { isSupported, nativeSandbox } from "../../platform.test-utils.ts";
 import {
-  destroyWhenTestEnds,
+  destroyWhenScopeCloses,
   hostWithPlatform,
 } from "../../sandbox.test-utils.ts";
 
@@ -55,7 +55,7 @@ describe.skipIf(!isSupported)("the end of a command", () => {
   ])(
     "comes only after $call stopped the processes that the command left behind, also one that ignores SIGTERM",
     Effect.fnUntraced(function* comesOnlyAfterStopped({ runIn }) {
-      const box = yield* destroyWhenTestEnds(
+      const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 

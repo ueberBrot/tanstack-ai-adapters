@@ -13,7 +13,7 @@ import {
   hostWithCommands,
   plainHttpUrl,
   startUpstream,
-  untilTestEnds,
+  withHostFileSystem,
 } from "../sandbox.test-utils.ts";
 
 const fixture = (name: string) =>
@@ -109,7 +109,7 @@ describe.skipIf(!isSupported).each(runtimes)(
     it.live(
       "keeps the process while a command waits for an answer, and lets it exit after the command",
       Effect.fnUntraced(function* keepsTheProcessWhile() {
-        const folder = yield* untilTestEnds(
+        const folder = yield* withHostFileSystem(
           FileSystem.FileSystem.pipe(
             Effect.flatMap((fs) => fs.makeTempDirectoryScoped())
           )

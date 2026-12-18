@@ -26,7 +26,7 @@ import { createFolderWatch } from "../../src/workspace/watch.ts";
 import { createWorkspacePaths } from "../../src/workspace/workspacePaths.ts";
 import { isSupported, native } from "../platform.test-utils.ts";
 import {
-  destroyWhenTestEnds,
+  destroyWhenScopeCloses,
   eventually,
   hostWithPlatform,
 } from "../sandbox.test-utils.ts";
@@ -176,7 +176,9 @@ const againstSpec = Effect.fnUntraced(function* againstSpec(
 
   const provider: SandboxProvider = controlledProvider(watchers);
 
-  const box = yield* destroyWhenTestEnds(async () => await provider.create({}));
+  const box = yield* destroyWhenScopeCloses(
+    async () => await provider.create({})
+  );
 
   const opened = new Map<Call, Opened>();
   const answers: Promise<void>[] = [];

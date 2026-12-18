@@ -26,7 +26,7 @@ import {
   caseSensitiveVolume,
   chainOfLinks,
   destroyAll,
-  destroyWhenTestEnds,
+  destroyWhenScopeCloses,
   hostWithCommands,
   onHost,
   rewriteRecord,
@@ -390,7 +390,7 @@ describe.skipIf(!isSupported)(
 
         const later = nativeSandbox(options);
 
-        const resumed = yield* destroyWhenTestEnds(
+        const resumed = yield* destroyWhenScopeCloses(
           async () => await later.resume({ id: kept.id })
         );
 
@@ -430,11 +430,11 @@ describe.skipIf(!isSupported)(
           filesystem: { allowWrite: [writable, plugin] },
         });
 
-        const own = yield* destroyWhenTestEnds(
+        const own = yield* destroyWhenScopeCloses(
           async () => await provider.create({})
         );
 
-        const other = yield* destroyWhenTestEnds(
+        const other = yield* destroyWhenScopeCloses(
           async () => await provider.create({})
         );
 
@@ -1179,7 +1179,7 @@ describe.skipIf(!isSupported)(
 
         yield* linkTo(`${world}/old`, config);
 
-        const box = yield* destroyWhenTestEnds(
+        const box = yield* destroyWhenScopeCloses(
           async () =>
             await nativeSandbox({
               filesystem: { allowWrite: [`${world}/old`, `${world}/new`] },
@@ -1326,7 +1326,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* keepsDirReadOnly() {
         yield* makeFolders(`${volume}/Work`, `${volume}/work`);
 
-        const box = yield* destroyWhenTestEnds(
+        const box = yield* destroyWhenScopeCloses(
           async () =>
             await nativeSandbox({
               dir: `${volume}/Work`,

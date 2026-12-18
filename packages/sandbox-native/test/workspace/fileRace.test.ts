@@ -11,7 +11,7 @@ import {
   leaveTheGroup,
   onHost,
   stopProcess,
-  untilTestEnds,
+  withHostFileSystem,
 } from "../sandbox.test-utils.ts";
 
 const parts = 4;
@@ -108,7 +108,7 @@ type RaceFolders = Effect.Success<typeof raceFolders>;
 const swapperBox = Effect.fnUntraced(function* swapperBox(
   folders: RaceFolders
 ) {
-  return yield* untilTestEnds(
+  return yield* withHostFileSystem(
     Effect.acquireRelease(
       Effect.promise(
         async () =>
@@ -225,7 +225,7 @@ describe.skipIf(!isSupported)(
     it.live.each(partNumbers(parts))(
       `never writes outside the workspace and never reads a denied file, part %i of ${parts}`,
       Effect.fnUntraced(function* neverWritesOutsideThe() {
-        const folders = yield* untilTestEnds(raceFolders);
+        const folders = yield* withHostFileSystem(raceFolders);
 
         const box = yield* swapperBox(folders);
 
@@ -288,7 +288,7 @@ describe.skipIf(!isSupported)(
     it.live.each(partNumbers(watchParts))(
       `reports no file event from outside the sandbox through fs.watch while a command swaps the folder for a link, part %i of ${watchParts}`,
       Effect.fnUntraced(function* reportsNoFileEvent() {
-        const folders = yield* untilTestEnds(raceFolders);
+        const folders = yield* withHostFileSystem(raceFolders);
 
         const box = yield* swapperBox(folders);
 
@@ -353,7 +353,7 @@ describe.skipIf(!isSupported)(
     it.live.skipIf(leaverEndsWithItsCommand)(
       "removes only its own folders on destroy(), while a process that left its group swaps folders for links",
       Effect.fnUntraced(function* removesOnlyItsOwn() {
-        const folders = yield* untilTestEnds(raceFolders);
+        const folders = yield* withHostFileSystem(raceFolders);
 
         const victim = `${folders.root}/victim`;
         const provider = nativeSandbox({ baseDir: `${folders.root}/boxes` });

@@ -23,7 +23,7 @@ import {
   sandboxResolving,
   spyOnConsoleLog,
   startUpstream,
-  untilTestEnds,
+  withHostFileSystem,
 } from "../../sandbox.test-utils.ts";
 
 type Upstream = Effect.Success<ReturnType<typeof startUpstream>>;
@@ -60,7 +60,7 @@ const call = (box: SandboxHandle, host: string, port: number) => ({
 });
 
 const emptyFolder = Effect.fnUntraced(function* emptyFolder() {
-  return yield* untilTestEnds(
+  return yield* withHostFileSystem(
     Effect.gen(function* makeFolder() {
       const fs = yield* FileSystem.FileSystem;
 

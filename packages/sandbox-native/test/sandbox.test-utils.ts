@@ -313,7 +313,7 @@ export const stopProcess = (pid: number) => {
   }
 };
 
-export const untilTestEnds = <A, E, R>(
+export const withHostFileSystem = <A, E, R>(
   effect: Effect.Effect<A, E, R | FileSystem.FileSystem | Path.Path>
 ) => effect.pipe(Effect.provide(hostLayer));
 
@@ -374,7 +374,7 @@ export const hostPidsOf = Effect.fnUntraced(function* hostPidsOf(
   return found.split("\n").filter(Boolean).map(processId);
 }, Effect.provide(hostWithCommands));
 
-export const stopWhenTestEnds = <E, R>(
+export const stopWhenScopeCloses = <E, R>(
   started: Effect.Effect<readonly number[], E, R>
 ) =>
   Effect.acquireRelease(started, (pids) =>
@@ -388,7 +388,7 @@ export const stopWhenTestEnds = <E, R>(
     )
   );
 
-export const destroyWhenTestEnds = <
+export const destroyWhenScopeCloses = <
   A extends { readonly destroy: () => Promise<void> } | null | undefined,
 >(
   made: () => Promise<A>
@@ -426,7 +426,7 @@ const leaveTheGroupCommand = (script: string) =>
   `perl -MPOSIX -e 'my $c = fork; if ($c) { waitpid($c, 0); exit } POSIX::setsid(); my $g = fork; if ($g) { print $g; exit } open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; exec "/bin/sh", "-c", $ARGV[0]' ${quote(script)} < /dev/null`;
 
 export const leaveTheGroup = (box: SandboxHandle, script: string) =>
-  stopWhenTestEnds(
+  stopWhenScopeCloses(
     Effect.promise(
       async () => await box.process.exec(leaveTheGroupCommand(script))
     ).pipe(Effect.flatMap(({ stdout }) => hostPidsOf(box, stdout)))
