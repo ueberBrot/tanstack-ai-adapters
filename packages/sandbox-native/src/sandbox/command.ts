@@ -6,6 +6,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 
+import { sigkill, sigterm } from "../platform/exitStatus.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
 import type { Launch, LaunchOf } from "../platform/platform.ts";
@@ -39,32 +40,31 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
   handle: ChildProcessHandle
 ) {
   const { groupOf } = yield* Platform;
-  const group = yield* groupOf(handle);
+  const inner = yield* groupOf(handle);
+  const leader: number = handle.pid;
+  const group = Option.getOrElse(inner, () => leader);
 
-  if (Option.isNone(group)) {
-    return (signal?: ChildProcess.Signal) =>
-      Effect.ignore(handle.kill({ killSignal: signal }));
-  }
-
-  const kill = (signal: ChildProcess.Signal = "SIGTERM") =>
+  const kill = (signal: number) =>
     Effect.ignore(
       Effect.when(
-        Effect.try(() => process.kill(-group.value, signal)),
+        Effect.try(() => process.kill(-group, signal)),
         handle.isRunning
       )
     );
 
-  yield* Effect.addFinalizer(() =>
-    Effect.forEach(
-      ["SIGTERM", "SIGKILL"] as const,
-      (signal) =>
-        kill(signal).pipe(
-          Effect.andThen(Effect.exit(handle.exitStatus)),
-          Effect.timeoutOption(sigtermToSigkillGrace)
-        ),
-      { discard: true }
-    )
-  );
+  if (Option.isSome(inner)) {
+    yield* Effect.addFinalizer(() =>
+      Effect.forEach(
+        [sigterm, sigkill],
+        (signal) =>
+          kill(signal).pipe(
+            Effect.andThen(Effect.exit(handle.exitStatus)),
+            Effect.timeoutOption(sigtermToSigkillGrace)
+          ),
+        { discard: true }
+      )
+    );
+  }
 
   return kill;
 });

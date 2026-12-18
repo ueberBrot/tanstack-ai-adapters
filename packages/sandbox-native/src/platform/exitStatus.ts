@@ -1,5 +1,7 @@
 import * as Channel from "effect/Channel";
+import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import type * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Record from "effect/Record";
@@ -78,13 +80,23 @@ const linuxSignals = {
   SIGSYS: 31,
 } as const satisfies Signals;
 
-export const signalNumbers: Record.ReadonlyRecord<string, number> =
-  process.platform === "darwin" ? macosSignals : linuxSignals;
+const signals = process.platform === "darwin" ? macosSignals : linuxSignals;
 
-export const signalWithNumber = (number: number) =>
-  Record.findFirst(signalNumbers, (known) => known === number).pipe(
-    Option.map(([signal]) => signal)
-  );
+export const signalNumbers: Record.ReadonlyRecord<string, number> = signals;
+
+export const sigterm = signals.SIGTERM;
+
+export const sigkill = signals.SIGKILL;
+
+export const signalNumberOf = (signal: number | string) =>
+  Predicate.isNumber(signal)
+    ? Option.liftPredicate(signal, (number) =>
+        pipe(
+          signalNumbers,
+          Record.some((known) => known === number)
+        )
+      )
+    : Record.get(signalNumbers, signal);
 
 export const exitCodeOf = (status: ChildProcessSpawner.ExitStatus) => {
   if (status._tag === "Exited") {
