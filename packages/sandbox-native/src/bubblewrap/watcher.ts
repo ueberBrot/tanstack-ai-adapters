@@ -219,7 +219,11 @@ const scan = (folder, saying) => {
     unlessSkipped(() => fs.readdirSync(inFd(at), { withFileTypes: true }))
   );
   if (entries === undefined) return false;
+  const hadNamesake = folder.hasNamesake;
   folder.hasNamesake = entries.some(({ name }) => name === folder.ownName);
+  if (isBun && hadNamesake && !folder.hasNamesake) {
+    say("rename", below(folder.path, folder.ownName));
+  }
   for (const entry of entries) {
     const isNewFolder = entry.isDirectory() && !folder.folders.has(entry.name);
     if (saying === "all" || (saying === "folders" && isNewFolder)) {
@@ -283,7 +287,8 @@ const kindOf = (folder, name, type) => {
   const hadNamesake = folder.hasNamesake;
   isRefused = false;
   if (scan(folder, "folders")) {
-    return hadNamesake || folder.hasNamesake ? "entry" : "itself";
+    if (folder.hasNamesake) return "entry";
+    return hadNamesake ? "gone" : "itself";
   }
   const isOwn = hadNamesake || (isRefused && hasOwnEntry(folder));
   if (isOwn === undefined) {
@@ -309,8 +314,8 @@ const changed = (folder, type, name) => {
     if (folder !== top) return drain();
     checkTop(type);
     left.push(["recheck", top]);
-  } else if (kind === "entry") {
-    say(type, below(folder.path, name));
+  } else if (kind === "entry" || kind === "gone") {
+    if (kind === "entry") say(type, below(folder.path, name));
     const { found, kept } = refresh(folder, name, type) ?? {};
     if (found) left.push(["scan", found, "all"]);
     if (kept) left.push(["recheck", kept]);
