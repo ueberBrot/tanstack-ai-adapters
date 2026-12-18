@@ -4,7 +4,7 @@ import antiSlop from "ultracite/oxlint/anti-slop";
 import ultraciteCore from "ultracite/oxlint/core";
 import { selectJsPlugins } from "ultracite/oxlint/js-plugins";
 import ultraciteVitest from "ultracite/oxlint/vitest";
-import { defineConfig } from "vite-plus";
+import { configDefaults, defineConfig } from "vite-plus";
 
 const thirdPartySkills = [".agents/**", ".claude/**"];
 
@@ -189,7 +189,7 @@ export default defineConfig({
   },
   test: {
     include: ["packages/*/test/**/*.test.ts", "lint/*.test.ts"],
-    exclude: ["packages/isolate-agentos/test/**"],
+    exclude: [...configDefaults.exclude, "packages/isolate-agentos/test/**"],
     maxWorkers: "50%",
   },
 });
