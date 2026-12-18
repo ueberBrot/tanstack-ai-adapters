@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
@@ -446,14 +447,18 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
   const destroyWhileLinkMoves = async () => {
     const config = Result.getOrThrow(native.decodeOptions(options));
 
-    await Effect.runPromise(
+    const moved = await Effect.runPromise(
       Effect.gen(function* removeWhileLinkMoves() {
         const fs = yield* FileSystem.FileSystem;
+        const hasMoved = yield* Ref.make(false);
 
         const pointElsewhere = yield* Effect.cached(
           fs
             .remove(`${root}/to`)
-            .pipe(Effect.andThen(fs.symlink(`${root}/two`, `${root}/to`)))
+            .pipe(
+              Effect.andThen(fs.symlink(`${root}/two`, `${root}/to`)),
+              Effect.andThen(Ref.set(hasMoved, true))
+            )
         );
 
         yield* removeSandbox(
@@ -464,16 +469,16 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
-            realPath: (at) =>
+            readLink: (at) =>
               fs
-                .realPath(at)
+                .readLink(at)
                 .pipe(
-                  Effect.tap(
-                    at.startsWith(`${root}/to`) ? pointElsewhere : Effect.void
-                  )
+                  Effect.tap(at === `${root}/to` ? pointElsewhere : Effect.void)
                 ),
           })
         );
+
+        return yield* Ref.get(hasMoved);
       }).pipe(
         Effect.scoped,
         Effect.provide([hostWithPlatform, UserDirectories.layer])
@@ -485,6 +490,8 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
     trace.step("relink", ["d2"], { leads_to: "d2" });
 
     trace.step("remove", [], { call: "Resolved", ...(await now()) });
+
+    return moved;
   };
 
   const close = async () => {
@@ -580,7 +587,7 @@ describe.skipIf(!isSupported)(
       async ({ isLink }) => {
         const world = await makeLinkedWorld(isLink, true);
 
-        await world.destroyWhileLinkMoves();
+        await expect(world.destroyWhileLinkMoves()).resolves.toBeTruthy();
 
         await expect(world.close()).resolves.toStrictEqual(matchesAndKeeps);
       }

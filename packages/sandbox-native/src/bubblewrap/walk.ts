@@ -1,22 +1,16 @@
 import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 
 import { RulesRefused } from "../platform/rules.ts";
-import { linkLimit, typeIfThere } from "../workspace/disk.ts";
+import { typeIfThere } from "../workspace/disk.ts";
+import { stepFrom } from "../workspace/linkStep.ts";
+import type { Walker } from "../workspace/linkStep.ts";
 import { placeholderAt } from "./placeholders.ts";
 
 type Found =
   | { readonly _tag: "Blocked" | "There"; readonly at: string }
   | { readonly _tag: "Missing"; readonly at: string; readonly keep: boolean };
-
-interface Step {
-  readonly at: string;
-  readonly links: number;
-  readonly names: readonly string[];
-}
 
 export const isBelow = (folder: string, path: string) =>
   path !== folder && path.startsWith(folder === "/" ? "/" : `${folder}/`);
@@ -73,55 +67,37 @@ const refusedLink = (target: string, link: string) =>
     message: `bubblewrap: ${JSON.stringify(target)} leads through the symbolic link ${JSON.stringify(link)}, which a command could replace: name the path that the link leads to`,
   });
 
-const followLink = Effect.fnUntraced(function* follow(here: Step, next: Step) {
-  const fs = yield* FileSystem.FileSystem;
-  const to = yield* fs.readLink(next.at);
-
-  return {
-    at: to.startsWith("/") ? "/" : here.at,
-    links: here.links + 1,
-    names: [...to.split("/"), ...next.names],
-  } satisfies Step;
-});
-
-const stepTo = (path: Path.Path, { at, links, names }: Step) => {
-  const [name = "", ...rest] = names;
-
-  return { links, at: path.join(at, name), names: rest } satisfies Step;
-};
-
 export const walkTo = Effect.fnUntraced(function* walk(
   typeOf: TypeOf,
   roots: readonly string[],
   target: string,
   written: string = target
 ) {
-  const path = yield* Path.Path;
-
-  let here: Step = { at: "/", links: 0, names: target.split("/") };
+  let here: Walker = { at: "/", links: 0, names: target.split("/") };
 
   while (here.names.length > 0) {
-    const next: Step = stepTo(path, here);
-    const type = yield* typeOf(next.at);
+    const step = yield* stepFrom(typeOf, here);
 
-    if (Option.isNone(type)) {
-      return yield* missingAt(roots, here.at, next.at);
+    if (step._tag === "Missing") {
+      return yield* missingAt(roots, here.at, step.next.at);
     }
 
-    if (type.value === "SymbolicLink") {
-      if (
-        here.links >= linkLimit ||
-        roots.some((root) => isBelow(root, next.at))
-      ) {
-        return yield* refusedLink(written, next.at);
-      }
-
-      here = yield* followLink(here, next);
-    } else if (type.value === "Directory" || next.names.length === 0) {
-      here = next;
-    } else {
-      return { _tag: "Blocked", at: next.at } satisfies Found;
+    if (step._tag === "NotFolder") {
+      return { _tag: "Blocked", at: step.at } satisfies Found;
     }
+
+    if (step._tag === "TooManyLinks") {
+      return yield* refusedLink(written, step.at);
+    }
+
+    if (
+      step._tag === "Followed" &&
+      roots.some((root) => isBelow(root, step.link))
+    ) {
+      return yield* refusedLink(written, step.link);
+    }
+
+    here = step.next;
   }
 
   return Option.contains(yield* typeOf(here.at), "Directory")

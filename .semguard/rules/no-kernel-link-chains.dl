@@ -1,0 +1,29 @@
+% No `realPath` or `realpath` in sandbox-native's src, and only the functions of the `follower` list read a symbolic link.
+%
+% Linux before 3b70f8e60547 counts the links of a path lookup twice when a mount anywhere on the
+% machine makes the lookup restart. So one system call that crosses more than 20 links can fail with
+% ELOOP, though the provider promises a dir or filesystem.allowWrite entry through `linkLimit` (32)
+% links. `realPath` (Effect's, or Node's `realpath`) hands the whole path to the kernel, and Node's
+% JS `realpath` even runs a `stat` through every link that is still ahead. Resolve a path with
+% `pathOnDisk`, `canonicalPath` or `lookupOf`: they go through `followLinks` in workspace/links.ts,
+% which, as bubblewrap/walk.ts does, takes one name at a time with `stepFrom` of
+% workspace/linkStep.ts. It reads each link with a `readLink` of its own, and hands the kernel only
+% the path it reached, which holds no link. A new way to follow links belongs on the `follower` list
+% in .semguard/lib/allowlists.dl. A `realPath` or `realpath` read as a member, as a name or as a
+% computed member's key counts, and so does a `readLink` or `readlink` outside the list. So does
+% either name as a key or a specifier, as in `const { realPath: r } = fs` or `import { realpath }`,
+% even in a follower, and as the computed key of an object pattern. Gap: a key reached some other way,
+% such as through `Reflect.get`, passes; lint keeps `node:` imports out of src.
+key(E) :- ts:operand(Member, 1, E), ts:expr(Member, _, member, _, _, _).
+use(E, Within, Name, File, Line) :- ts:expr(E, Within, member, Name, File, Line).
+use(E, Within, Name, File, Line) :- ts:expr(E, Within, name, Name, File, Line).
+use(E, Within, Name, File, Line) :- ts:expr(E, Within, string, Name, File, Line), key(E).
+use(E, Within, Name, File, Line) :- ts:expr(E, Within, string, Name, File, Line), ts:expr_node(E, Node), ts:parent(Node, Pattern), ts:node(Pattern, "BindingProperty", _, _, _).
+reading(E, File, Line) :- use(E, _, Name, File, Line), matchesRegex(Name, "^(readLink|readlink|readlinkSync)$"), startsWith(File, "packages/sandbox-native/src/").
+holder(E, Symbol) :- reading(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
+inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+followed(E) :- holder(E, Symbol), !inner(E, Symbol), follower(Symbol).
+unfollowed(File, Line) :- reading(E, File, Line), !followed(E).
+use(_, _, Name, File, Line), matchesRegex(Name, "^(realPath|realpath|realpathSync)$"), startsWith(File, "packages/sandbox-native/src/");
+unfollowed(File, Line);
+ts:identifier(Name, name, File, Line), matchesRegex(Name, "^(realPath|realpath|realpathSync|readLink|readlink|readlinkSync)$"), startsWith(File, "packages/sandbox-native/src/")

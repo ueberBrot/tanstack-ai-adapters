@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 
 import { RecordJson } from "../platform/record.ts";
 import type { SandboxRecord } from "../platform/record.ts";
+import { pathOnDisk } from "../workspace/links.ts";
 
 const extension = ".json";
 
@@ -18,7 +19,7 @@ export const stateFolder = Effect.gen(function* state() {
 
   yield* fs.makeDirectory(folder, { mode: 0o700, recursive: true });
 
-  return yield* fs.realPath(folder);
+  return yield* pathOnDisk(folder);
 });
 
 const decodeRecord = Schema.decodeUnknownEffect(RecordJson);

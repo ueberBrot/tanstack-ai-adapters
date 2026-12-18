@@ -73,6 +73,16 @@ jobs:
           jq -e '.reason == "blocked-user-namespaces"' "$RUNNER_TEMP/apparmor.json"
           jq -er .fixCommand "$RUNNER_TEMP/apparmor.json" | sh -ex
           node "$HOST" | jq -e '.exitCode == 0'
+      # linkChain.test.ts remounts a tmpfs in a user namespace of its own. Where AppArmor stops user
+      # namespaces for programs without a profile, unshare gets one that only allows them.
+      - if: runner.os == 'Linux'
+        run: |
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile unshare /usr/bin/unshare flags=(unconfined) {\n  userns,\n}\n' |
+              sudo tee /etc/apparmor.d/unshare-userns
+            sudo apparmor_parser -r /etc/apparmor.d/unshare-userns
+          fi
+          unshare --user --map-root-user --mount true
       - run: pnpm exec vp test
         env:
           SLOW: 1

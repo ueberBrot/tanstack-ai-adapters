@@ -245,7 +245,6 @@ export const hostWith = (trees: readonly (typeof HostTree.Type)[]) => {
     lstat,
     exists: () => Effect.succeed(true),
     readFileString: () => Effect.succeed(tableOf(sockets.map(({ at }) => at))),
-    realPath: (path) => lstat(path).pipe(Effect.as(path)),
   });
 
   return {
