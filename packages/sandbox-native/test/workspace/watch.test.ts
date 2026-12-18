@@ -30,6 +30,21 @@ const repository = new URL("../../../..", import.meta.url).pathname;
 
 const coverage = createCoverageTracker();
 
+const matchedRuns: (readonly string[])[] = [];
+
+const watchesBetweenDeathAndExplain = (actions: readonly string[]) => {
+  const died = actions.indexOf("die");
+
+  const explained = actions.indexOf("explain", died);
+
+  return (
+    died !== -1 &&
+    actions
+      .slice(died, explained)
+      .some((action) => action === "start" || action === "share")
+  );
+};
+
 const folders = { c1: ".", c2: "sub", c3: "/workspace" };
 
 type Call = keyof typeof folders;
@@ -302,8 +317,12 @@ const againstSpec = async (steps: readonly Step[]) => {
 
     const trace = createTrace(await observe());
 
+    const actions: string[] = [];
+
     await inSequence(steps.length, async (at) => {
       const [action, args] = await take(steps[at] ?? "ready");
+
+      actions.push(action);
 
       trace.step(action, [...args], await observe());
     });
@@ -319,6 +338,10 @@ const againstSpec = async (steps: readonly Step[]) => {
 
     coverage.record({ ...report, outcome }, trace.lines());
 
+    if (outcome.kind === "matches") {
+      matchedRuns.push(actions);
+    }
+
     return outcome;
   } finally {
     await box.destroy();
@@ -332,6 +355,12 @@ describe.skipIf(!isSupported)(
       coverage.assertCoverage({
         requireActions: coverage.snapshot().leafActions,
       });
+
+      if (!matchedRuns.some(watchesBetweenDeathAndExplain)) {
+        throw new Error(
+          "no matched trace has a watch call between die and explain"
+        );
+      }
     });
 
     it.each<{ readonly name: string; readonly steps: readonly Step[] }>([
