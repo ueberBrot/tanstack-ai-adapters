@@ -69,80 +69,113 @@ const BIRTH: Bool;
 // The runtime reports a change of a folder's attributes as "rename", as Node.js does. Bun reports
 // "change".
 const ATTRIB_AS_RENAME: Bool;
-// The fixes of #39. Each is false in a bug model.
-// A folder is opened without following a link.
-const NO_FOLLOW: Bool;
-// At most one descriptor stays open. False: one stays open for each folder, and the next open fails.
-const EVICTS: Bool;
-// The open descriptors the system allows before EMFILE, in a model without EVICTS.
+// The open descriptors the system allows before EMFILE, in a model that reverts Evicts.
 const FD_LIMIT: Nat;
-// The tree is walked with a loop. False: with a call per level, and a stack of STACK levels.
-const LOOPS: Bool;
+// The levels of calls the stack holds, in a model that reverts Loops or RecheckLoops.
 const STACK: Nat;
-// The noted folders are looked at again through the same work list. False: a recheck that keeps a
-// folder calls the recheck of that folder, a call per level.
-const RECHECK_LOOPS: Bool;
-// The same inode counts as the same folder only with a birth time or for a "change" event.
-const BIRTH_PROOF: Bool;
-// An entry named like its folder is an entry on Node.js. False: it is taken for the folder itself.
-const NAMESAKE_IS_ENTRY: Bool;
-// A root that cannot be read for a moment is skipped. False: it ends the program.
-const EACCES_SKIPPED: Bool;
-// An entry keeps its folder when its parent cannot be reached. False: it is dropped.
-const KEEPS_UNREACHED: Bool;
-// The program ends when the root is gone. False: it goes on.
-const ENDS_WHEN_GONE: Bool;
-// The program notes each folder whose event it skipped because it could not reach the folder, with
-// the entry and the kind of the event. An event about such a folder that keeps it, or an event of
-// the root itself, makes the program look again at the entries it noted. False before this spec: a
-// folder made or replaced while the program could not reach its parent was never followed.
-const RECHECKS: Bool;
-// When an event keeps a folder, the program looks again at the noted folders below it as well,
-// shortest first. False: only at the folder itself, so a folder made below a folder that could not
-// be read for a moment, whose event comes after it can be read again, is never followed.
-const RECHECKS_BELOW: Bool;
-// A recheck looks at a noted entry with the kind of the event it skipped. False: it keeps a folder
-// whose device and inode did not change, and without birth times misses a folder made again with
-// the inode of the one it follows.
-const NOTED_KIND: Bool;
 // The runtime reports an event of a folder about itself under the folder's own name, as Bun does,
 // so the program reads the folder to tell such an event from one about an entry of that name.
 const NAMESAKE_SCANNED: Bool;
-// A folder that the program cannot read to tell is noted. False: the event is taken for the folder
-// itself, and an entry of that name made while the folders above could not be read is missed.
-const NOTES_UNREAD: Bool;
-// An entry of a folder that the program can open but not pass through is noted, and the folder it
-// follows there is kept. False: that folder is dropped, and nothing follows it again.
-const NOTES_BARRED: Bool;
-// A folder the program follows stays followed while it cannot be passed through. False: an event
-// about it drops it and the folders below it as soon as it is barred.
-const KEEPS_BARRED: Bool;
-// A folder the program follows stays followed while it cannot be read, and the entry is noted. False:
-// an event about it drops it and the folders below it, and only the event of the chmod that gives
-// the right back follows them again. Bun drops that event when it repeats the last event of the same
-// watch within a few milliseconds, so the folders below were never followed again.
-const KEEPS_UNREADABLE: Bool;
-// Such a folder is kept only while lstat gives the device, inode and birth time of the folder the
-// program follows there. False: it is kept whatever folder is there now, so a folder that another
-// one replaced keeps its watch while the new one cannot be read.
-const KEEPS_ONLY_SAME_KEY: Bool;
-// An event about an entry counts as a "rename" when the program noted one for it. False: without
-// birth times, a folder made again with the same inode while the program could not read it keeps
-// the watch of the old folder, since the event of the chmod that gives the right back is a "change".
-const NOTED_RENAME_COUNTS: Bool;
-// An entry the program opens is no longer noted. False: a "rename" noted for it stays after the
-// program followed the folder anew, and without birth times each later "change" of the folder
-// makes the program follow it anew again and report all that is in it again.
-const NOTE_CLEARED: Bool;
-// At a "rename" of the root that its device and inode cannot tell from a new root, the program
-// goes on while the watch of the root it started with is in the kernel's list. False: it ends,
-// so without birth times a `touch` of the root ends it on Node.js.
-const READS_WATCHES: Bool;
 // A command makes the root again after it is gone. The new root is not watched.
 const REMAKES: Bool;
-// At that "rename", the program looks for the line of its root's watch. False: it goes on whenever
-// the device and inode match, so a root made again with the same inode keeps it on a dead watch.
-const SEES_WATCH_GONE: Bool;
+
+// The fixes of #39 and #45. A bug model reverts one of them.
+type Fix =
+// A folder is opened without following a link.
+    | NoFollow
+    // At most one descriptor stays open. Reverted: one stays open for each folder, and the next
+    // open fails.
+    | Evicts
+    // The tree is walked with a loop. Reverted: with a call per level, and a stack of STACK levels.
+    | Loops
+    // The noted folders are looked at again through the same work list. Reverted: a recheck that
+    // keeps a folder calls the recheck of that folder, a call per level.
+    | RecheckLoops
+    // The same inode counts as the same folder only with a birth time or for a "change" event.
+    | BirthProof
+    // An entry named like its folder is an entry on Node.js. Reverted: it is taken for the folder
+    // itself.
+    | NamesakeIsEntry
+    // A root that cannot be read for a moment is skipped. Reverted: it ends the program.
+    | EaccesSkipped
+    // An entry keeps its folder when its parent cannot be reached. Reverted: it is dropped.
+    | KeepsUnreached
+    // The program ends when the root is gone. Reverted: it goes on.
+    | EndsWhenGone
+    // The program notes each folder whose event it skipped because it could not reach the folder,
+    // with the entry and the kind of the event. An event about such a folder that keeps it, or an
+    // event of the root itself, makes the program look again at the entries it noted. Reverted: a
+    // folder made or replaced while the program could not reach its parent is never followed.
+    | Rechecks
+    // When an event keeps a folder, the program looks again at the noted folders below it as well,
+    // shortest first. Reverted: only at the folder itself, so a folder made below a folder that
+    // could not be read for a moment, whose event comes after it can be read again, is never
+    // followed.
+    | RechecksBelow
+    // A recheck looks at a noted entry with the kind of the event it skipped. Reverted: it keeps a
+    // folder whose device and inode did not change, and without birth times misses a folder made
+    // again with the inode of the one it follows.
+    | NotedKind
+    // A folder that the program cannot read to tell is noted. Reverted: the event is taken for the
+    // folder itself, and an entry of that name made while the folders above could not be read is
+    // missed.
+    | NotesUnread
+    // An entry of a folder that the program can open but not pass through is noted, and the folder
+    // it follows there is kept. Reverted: that folder is dropped, and nothing follows it again.
+    | NotesBarred
+    // A folder the program follows stays followed while it cannot be passed through. Reverted: an
+    // event about it drops it and the folders below it as soon as it is barred.
+    | KeepsBarred
+    // A folder the program follows stays followed while it cannot be read, and the entry is noted.
+    // Reverted: an event about it drops it and the folders below it, and only the event of the
+    // chmod that gives the right back follows them again. Bun drops that event when it repeats the
+    // last event of the same watch within a few milliseconds, so the folders below were never
+    // followed again.
+    | KeepsUnreadable
+    // Such a folder is kept only while lstat gives the device, inode and birth time of the folder
+    // the program follows there. Reverted: it is kept whatever folder is there now, so a folder
+    // that another one replaced keeps its watch while the new one cannot be read.
+    | KeepsOnlySameKey
+    // An event about an entry counts as a "rename" when the program noted one for it. Reverted:
+    // without birth times, a folder made again with the same inode while the program could not read
+    // it keeps the watch of the old folder, since the event of the chmod that gives the right back
+    // is a "change".
+    | NotedRenameCounts
+    // An entry the program opens is no longer noted. Reverted: a "rename" noted for it stays after
+    // the program followed the folder anew, and without birth times each later "change" of the
+    // folder makes the program follow it anew again and report all that is in it again.
+    | NoteCleared
+    // At a "rename" of the root that its device and inode cannot tell from a new root, the program
+    // goes on while the watch of the root it started with is in the kernel's list. Reverted: it
+    // ends, so without birth times a `touch` of the root ends it on Node.js.
+    | ReadsWatches
+    // At that "rename", the program looks for the line of its root's watch. Reverted: it goes on
+    // whenever the device and inode match, so a root made again with the same inode keeps it on a
+    // dead watch.
+    | SeesWatchGone
+
+const REVERTED: Set<Fix>;
+const NO_FOLLOW: Bool = !(NoFollow in REVERTED);
+const EVICTS: Bool = !(Evicts in REVERTED);
+const LOOPS: Bool = !(Loops in REVERTED);
+const RECHECK_LOOPS: Bool = !(RecheckLoops in REVERTED);
+const BIRTH_PROOF: Bool = !(BirthProof in REVERTED);
+const NAMESAKE_IS_ENTRY: Bool = !(NamesakeIsEntry in REVERTED);
+const EACCES_SKIPPED: Bool = !(EaccesSkipped in REVERTED);
+const KEEPS_UNREACHED: Bool = !(KeepsUnreached in REVERTED);
+const ENDS_WHEN_GONE: Bool = !(EndsWhenGone in REVERTED);
+const RECHECKS: Bool = !(Rechecks in REVERTED);
+const RECHECKS_BELOW: Bool = !(RechecksBelow in REVERTED);
+const NOTED_KIND: Bool = !(NotedKind in REVERTED);
+const NOTES_UNREAD: Bool = !(NotesUnread in REVERTED);
+const NOTES_BARRED: Bool = !(NotesBarred in REVERTED);
+const KEEPS_BARRED: Bool = !(KeepsBarred in REVERTED);
+const KEEPS_UNREADABLE: Bool = !(KeepsUnreadable in REVERTED);
+const KEEPS_ONLY_SAME_KEY: Bool = !(KeepsOnlySameKey in REVERTED);
+const NOTED_RENAME_COUNTS: Bool = !(NotedRenameCounts in REVERTED);
+const NOTE_CLEARED: Bool = !(NoteCleared in REVERTED);
+const READS_WATCHES: Bool = !(ReadsWatches in REVERTED);
+const SEES_WATCH_GONE: Bool = !(SeesWatchGone in REVERTED);
 
 type Entry =
     | Missing
@@ -368,18 +401,21 @@ impl Watcher {
             let (s, from) = self.reach(parent(p));
             match from {
                 None => (s, None),
-                Some(f) => match s.open_in(f, p) {
-                    None => (s, None),
-                    Some(n) => match s.watched[p] {
-                        Some(known) => if same_key(known, n) {
-                            (s.keep(p, n), Some(n))
-                        } else {
-                            (s, None)
-                        },
-                        None => (s, None),
-                    },
-                },
+                Some(f) => s.reach_from(f, p),
             }
+        }
+    }
+
+    // The step from the open descriptor of the folder above p to the folder the program follows at
+    // p: it keeps the descriptor only when the folder there has the key of the one it follows.
+    fn reach_from(self, from: Obj, p: Place) -> (Watcher, Option<Obj>) {
+        match (self.open_in(from, p), self.watched[p]) {
+            (Some(n), Some(known)) => if same_key(known, n) {
+                (self.keep(p, n), Some(n))
+            } else {
+                (self, None)
+            },
+            _ => (self, None),
         }
     }
 
@@ -449,27 +485,30 @@ impl Watcher {
             let s = if known != None { self.unfollow(p) } else { self };
             match now {
                 None => (s, false),
-                Some(n) => {
-                    let t = s.keep(p, n);
-                    if t.ended {
-                        (t, false)
-                    } else if !t.passable[p] {
-                        (Watcher {
-                            ..t,
-                            open: t.open.update(p, None),
-                        },
-                        false)
-                    } else {
-                        (Watcher {
-                            ..t,
-                            watched: t.watched.update(p, Some(n)),
-                            anew:
-                                if known != None && kind == Rename { t.anew | {p} } else { t.anew },
-                        },
-                        true)
-                    }
-                },
+                Some(n) => s.follow(p, n, known != None && kind == Rename),
             }
+        }
+    }
+
+    // The program follows the folder n it opened at p, anew when it followed another one there at a
+    // "rename". It closes the descriptor of a folder it may not pass through.
+    fn follow(self, p: Place, n: Obj, anew: Bool) -> (Watcher, Bool) {
+        let t = self.keep(p, n);
+        if t.ended {
+            (t, false)
+        } else if !t.passable[p] {
+            (Watcher {
+                ..t,
+                open: t.open.update(p, None),
+            },
+            false)
+        } else {
+            (Watcher {
+                ..t,
+                watched: t.watched.update(p, Some(n)),
+                anew: if anew { t.anew | {p} } else { t.anew },
+            },
+            true)
         }
     }
 
@@ -532,20 +571,22 @@ impl Watcher {
             let (s, from) = self.reach(p);
             match from {
                 None => s,
-                Some(_) => if !s.readable[p] {
-                    s
-                } else {
-                    match entry_of(p) {
-                        None => s,
-                        Some(c) => if s.current(c) != None && s.watched[c] == None {
-                            let (t, found) = s.refresh(p, c, Rename, false, 0);
-                            if found { t.scan(c, depth + 1) } else { t }
-                        } else {
-                            s
-                        },
-                    }
-                },
+                Some(_) => if !s.readable[p] { s } else { s.scan_entry(p, depth) },
             }
+        }
+    }
+
+    // The program looks at the entry of p, which it can read, and follows the folder there and the
+    // folders below it if it does not follow it yet.
+    fn scan_entry(self, p: Place, depth: Nat) -> Watcher {
+        match entry_of(p) {
+            None => self,
+            Some(c) => if self.current(c) != None && self.watched[c] == None {
+                let (t, found) = self.refresh(p, c, Rename, false, 0);
+                if found { t.scan(c, depth + 1) } else { t }
+            } else {
+                self
+            },
         }
     }
 
@@ -561,30 +602,34 @@ impl Watcher {
         } else {
             let s = match self.skipped[p] {
                 None => self,
-                Some(kind) => {
-                    let t = Watcher {
-                        ..self,
-                        skipped: self.skipped.update(p, None),
-                    };
-                    match entry_of(p) {
-                        None => t,
-                        Some(c) => {
-                            let (u, found) = t.refresh(
-                                p,
-                                c,
-                                if NOTED_KIND { kind } else { Change },
-                                !RECHECKS_BELOW,
-                                depth,
-                            );
-                            if found { u.scan(c, 0) } else { u }
-                        },
-                    }
-                },
+                Some(kind) => self.recheck_entry(p, kind, depth),
             };
             match entry_of(p) {
                 Some(c) => if RECHECKS_BELOW { s.recheck_in(c, depth + 1) } else { s },
                 None => s,
             }
+        }
+    }
+
+    // The program looks again at the entry of p, for which it noted an event of this kind, and no
+    // longer notes it.
+    fn recheck_entry(self, p: Place, kind: Kind, depth: Nat) -> Watcher {
+        let t = Watcher {
+            ..self,
+            skipped: self.skipped.update(p, None),
+        };
+        match entry_of(p) {
+            None => t,
+            Some(c) => {
+                let (u, found) = t.refresh(
+                    p,
+                    c,
+                    if NOTED_KIND { kind } else { Change },
+                    !RECHECKS_BELOW,
+                    depth,
+                );
+                if found { u.scan(c, 0) } else { u }
+            },
         }
     }
 
@@ -772,23 +817,26 @@ impl Watcher {
         };
         match e {
             Itself(kind) => s.check_top(kind).seen(),
-            Entry(p, kind, by) => {
-                let up = parent(p);
-                if s.watched[up] != Some(by) || (!NAMESAKE_IS_ENTRY && p == Low) {
-                    s.seen()
-                } else {
-                    let scans = NAMESAKE_SCANNED && p == Low;
-                    let (r, read) = if scans { s.reach(Mid) } else { (s, Some(by)) };
-                    if r.ended {
-                        r.seen()
-                    } else if scans && (read == None || !r.readable[Mid] || !r.passable[Mid]) {
-                        (if NOTES_UNREAD { r.note(up, kind) } else { r }).seen()
-                    } else {
-                        let (t, found) = r.refresh(up, p, kind, RECHECKS, 0);
-                        if found { t.scan(p, 0).seen() } else { t.seen() }
-                    }
-                }
-            },
+            Entry(p, kind, by) => s.handle_entry(p, kind, by).seen(),
+        }
+    }
+
+    // The program handles an event of the watch on the folder `by` about the entry p.
+    fn handle_entry(self, p: Place, kind: Kind, by: Obj) -> Watcher {
+        let up = parent(p);
+        if self.watched[up] != Some(by) || (!NAMESAKE_IS_ENTRY && p == Low) {
+            self
+        } else {
+            let scans = NAMESAKE_SCANNED && p == Low;
+            let (r, read) = if scans { self.reach(Mid) } else { (self, Some(by)) };
+            if r.ended {
+                r
+            } else if scans && (read == None || !r.readable[Mid] || !r.passable[Mid]) {
+                if NOTES_UNREAD { r.note(up, kind) } else { r }
+            } else {
+                let (t, found) = r.refresh(up, p, kind, RECHECKS, 0);
+                if found { t.scan(p, 0) } else { t }
+            }
         }
     }
 
@@ -906,31 +954,11 @@ model watcher {
     const CHANGES = 4;
     const BIRTH = true;
     const ATTRIB_AS_RENAME = true;
-    const NO_FOLLOW = true;
-    const EVICTS = true;
+    const REVERTED = {};
     const FD_LIMIT = 1;
-    const LOOPS = true;
     const STACK = 1;
-    const RECHECK_LOOPS = true;
-    const BIRTH_PROOF = true;
-    const NAMESAKE_IS_ENTRY = true;
-    const EACCES_SKIPPED = true;
-    const KEEPS_UNREACHED = true;
-    const ENDS_WHEN_GONE = true;
-    const RECHECKS = true;
-    const RECHECKS_BELOW = true;
-    const NOTED_KIND = true;
     const NAMESAKE_SCANNED = false;
-    const NOTES_UNREAD = true;
-    const NOTES_BARRED = true;
-    const KEEPS_BARRED = true;
-    const KEEPS_UNREADABLE = true;
-    const KEEPS_ONLY_SAME_KEY = true;
-    const NOTED_RENAME_COUNTS = true;
-    const NOTE_CLEARED = true;
-    const READS_WATCHES = true;
     const REMAKES = false;
-    const SEES_WATCH_GONE = true;
     init = Watcher::init;
     next = Watcher::next;
     invariants = [
@@ -981,7 +1009,7 @@ model without_birth_times_on_node {
 // keeps it on a dead watch, and it reports nothing more.
 model follows_a_new_root {
     ..without_birth_times;
-    const SEES_WATCH_GONE = false;
+    const REVERTED = {SeesWatchGone};
     expect = invariant(Watcher::ends_with_its_root);
     invariants = [Watcher::ends_with_its_root];
     step_properties = [];
@@ -991,35 +1019,7 @@ model follows_a_new_root {
 // `touch` of the root ends it.
 model ends_at_touch_on_node {
     ..without_birth_times_on_node;
-    const READS_WATCHES = false;
-    expect = invariant(Watcher::ends_only_without_its_root);
-    invariants = [Watcher::ends_only_without_its_root];
-    step_properties = [];
-}
-
-// Round 1 of #39: opening a folder follows a link, so a command that swaps a new folder for a link
-// makes the program follow a folder outside the root.
-model follows_links {
-    ..watcher;
-    const NO_FOLLOW = false;
-    expect = invariant(Watcher::never_outside);
-    invariants = [Watcher::never_outside];
-    step_properties = [];
-}
-
-// Round 2: one descriptor stays open for each folder, and a large tree runs out of them.
-model one_descriptor_per_folder {
-    ..watcher;
-    const EVICTS = false;
-    expect = invariant(Watcher::ends_only_without_its_root);
-    invariants = [Watcher::ends_only_without_its_root];
-    step_properties = [];
-}
-
-// Round 2: a call per level of the tree overflows the stack of a deep tree.
-model recursion {
-    ..watcher;
-    const LOOPS = false;
+    const REVERTED = {ReadsWatches};
     expect = invariant(Watcher::ends_only_without_its_root);
     invariants = [Watcher::ends_only_without_its_root];
     step_properties = [];
@@ -1029,74 +1029,7 @@ model recursion {
 // folder the program followed, and nothing in it is seen.
 model inode_reuse {
     ..without_birth_times;
-    const BIRTH_PROOF = false;
-    expect = invariant(Watcher::follows_what_it_can_reach);
-    invariants = [Watcher::follows_what_it_can_reach];
-    step_properties = [];
-}
-
-// Round 3: on Node.js the entry "out" of the folder "out" is taken for the folder itself.
-model namesake_on_node {
-    ..watcher;
-    const NAMESAKE_IS_ENTRY = false;
-    expect = invariant(Watcher::follows_what_it_can_reach);
-    invariants = [Watcher::follows_what_it_can_reach];
-    step_properties = [];
-}
-
-// Round 3: a root that cannot be read for a moment ends the program.
-model eacces_ends {
-    ..watcher;
-    const EACCES_SKIPPED = false;
-    expect = invariant(Watcher::ends_only_without_its_root);
-    invariants = [Watcher::ends_only_without_its_root];
-    step_properties = [];
-}
-
-// Round 4: an event about a folder while its parent cannot be reached drops the folder.
-model drops_unreached {
-    ..watcher;
-    const KEEPS_UNREACHED = false;
-    expect = step_property(Watcher::keeps_what_it_cannot_reach);
-    invariants = [];
-    step_properties = [Watcher::keeps_what_it_cannot_reach];
-}
-
-// The program goes on after its root is gone.
-model outlives_its_root {
-    ..watcher;
-    const ENDS_WHEN_GONE = false;
-    expect = invariant(Watcher::ends_with_its_root);
-    invariants = [Watcher::ends_with_its_root];
-    step_properties = [];
-}
-
-// A folder made or replaced while the root could not be read is never followed: on Node.js the
-// event of the root itself names no entry, and nothing looks at a skipped entry again.
-model misses_after_closed_root {
-    ..watcher;
-    const RECHECKS = false;
-    expect = invariant(Watcher::follows_what_it_can_reach);
-    invariants = [Watcher::follows_what_it_can_reach];
-    step_properties = [];
-}
-
-// A recheck that keeps a folder calls the recheck of that folder, a call per level of a tree whose
-// every level was noted, so a deep tree overflows the stack when the root can be read again.
-model recheck_recursion {
-    ..watcher;
-    const RECHECK_LOOPS = false;
-    const STACK = 0;
-    expect = invariant(Watcher::ends_only_without_its_root);
-    invariants = [Watcher::ends_only_without_its_root];
-    step_properties = [];
-}
-
-// An event that keeps a folder makes the program look again only at that folder. A folder noted
-// below it, while a folder in between could not be read, is never looked at again.
-model misses_below_kept {
-    ..watcher;
-    const RECHECKS_BELOW = false;
+    const REVERTED = {BirthProof};
     expect = invariant(Watcher::follows_what_it_can_reach);
     invariants = [Watcher::follows_what_it_can_reach];
     step_properties = [];
@@ -1110,7 +1043,7 @@ model misses_below_kept {
 // without birth times does.
 model recheck_as_change {
     ..without_birth_times;
-    const NOTED_KIND = false;
+    const REVERTED = {NotedKind};
     expect = invariant(Watcher::follows_what_it_can_reach);
     invariants = [Watcher::follows_what_it_can_reach];
     step_properties = [];
@@ -1120,50 +1053,17 @@ model recheck_as_change {
 // folder itself, and the namesake is never followed.
 model namesake_on_bun {
     ..on_bun;
-    const NOTES_UNREAD = false;
+    const REVERTED = {NotesUnread};
     expect = invariant(Watcher::follows_what_it_can_reach);
     invariants = [Watcher::follows_what_it_can_reach];
     step_properties = [];
-}
-
-// An event about an entry of a folder that the program can open but not pass through drops the
-// folder it follows there, and nothing follows it again once the folder above can be passed.
-model drops_below_barred {
-    ..watcher;
-    const NOTES_BARRED = false;
-    expect = invariant(Watcher::follows_what_it_can_reach);
-    invariants = [Watcher::follows_what_it_can_reach];
-    step_properties = [];
-}
-
-// An event about a folder that cannot be passed through drops the folder and the folders below it,
-// though the program could keep them. The program follows them again once the folder can be
-// passed, so only the step property sees it.
-model drops_barred {
-    ..watcher;
-    const KEEPS_BARRED = false;
-    expect = step_property(Watcher::keeps_what_it_cannot_reach);
-    invariants = [];
-    step_properties = [Watcher::keeps_what_it_cannot_reach];
-}
-
-// An event about a folder that cannot be read drops the folder and the folders below it. The
-// program follows them again at the event of the chmod that gives the right back, which Bun may
-// drop, so only the step property sees it here. The Bun flake of "keeps following a folder when a
-// folder above cannot be read for a moment" came from it.
-model drops_unreadable {
-    ..watcher;
-    const KEEPS_UNREADABLE = false;
-    expect = step_property(Watcher::keeps_what_it_cannot_reach);
-    invariants = [];
-    step_properties = [Watcher::keeps_what_it_cannot_reach];
 }
 
 // Without birth times, a folder made again with the same inode and locked before the program looks
 // keeps the dead watch of the old folder: the "change" of the unlock cannot tell them apart.
 model unlock_keeps_old_folder {
     ..without_birth_times;
-    const NOTED_RENAME_COUNTS = false;
+    const REVERTED = {NotedRenameCounts};
     expect = invariant(Watcher::follows_what_it_can_reach);
     invariants = [Watcher::follows_what_it_can_reach];
     step_properties = [];
@@ -1174,18 +1074,8 @@ model unlock_keeps_old_folder {
 // follows is noted, so the shortest run needs five changes: remove, make, lock, unlock, touch.
 model stale_rename_note {
     ..without_birth_times;
-    const NOTE_CLEARED = false;
+    const REVERTED = {NoteCleared};
     expect = invariant(Watcher::renews_once_per_rename);
     invariants = [Watcher::renews_once_per_rename];
-    step_properties = [];
-}
-
-// Round 6 of #45: a folder the program follows and may not read is kept whatever folder is there
-// now, so a folder that another one replaced and locked before the program looks keeps its watch.
-model keeps_swapped_unreadable {
-    ..watcher;
-    const KEEPS_ONLY_SAME_KEY = false;
-    expect = invariant(Watcher::follows_only_what_is_there);
-    invariants = [Watcher::follows_only_what_is_there];
     step_properties = [];
 }

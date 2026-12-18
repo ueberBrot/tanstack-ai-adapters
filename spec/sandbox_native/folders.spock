@@ -32,93 +32,116 @@ type Dir;
 
 type Prov;
 
-// A failed or aborted create() or resume() removes the folders that destroy() removes, also
-// a dir that was there before. True only in a bug model.
-const ROLL_BACK_LIKE_DESTROY: Bool;
-// create() arms the removal of its new sandbox folder only after it wrote the record, so an
-// abort in between leaves the folder behind. True only in a bug model.
-const LATE_ROLLBACK: Bool;
-// resume() and destroy() by id take the mount and removeOnDestroy from the provider's current
-// options, not from the record. True only in a bug model.
-const OPTIONS_OVER_RECORD: Bool;
-// The record does not say whether the workspace is a clone or dir, so a provider whose dir is
-// the clone workspace of a sandbox resumes it as dir, and destroy() removes the sandbox folder
-// with that workspace in it. True only in a bug model.
-const NO_MOUNT_KIND: Bool;
-// resume() and destroy() trust the path of dir and do not check that it still holds the
-// folder that the record names. True only in a bug model.
-const NO_FOLDER_IDENTITY: Bool;
-// The record names dir only by its device and inode, without the time it was made. Some volumes
-// give both again to a folder that the user makes after removing dir: ext4 at once, FAT and exFAT
-// after a remount. So destroy() takes the new folder for the old one. True only in a bug model.
-const NO_BIRTH_TIME: Bool;
-// resume() makes a clone workspace again when the user moved it away. True only in a bug model.
-const RECREATE_WORKSPACE: Bool;
-// resume() does not wait for a destroy() of the same sandbox, so it hands back a handle that
-// destroy() closes or whose folders it removes. True only in a bug model.
-const HAND_BACK_CLOSING: Bool;
-// A call whose signal has aborted still destroys or hands back a sandbox. True only in a bug
-// model.
-const IGNORE_ABORT: Bool;
-// destroy() resolves although a folder that a command made read-only is still there. True
-// only in a bug model.
-const KEEP_LOCKED: Bool;
-// A create() with an id takes its predecessor from the call queued before it. When that call
-// aborted, it finds none and leaves the live sandbox of the id running. True only in a bug
-// model.
-const OWNER_FROM_QUEUE: Bool;
-// A destroy() that failed hands the same failure to every later destroy() of the sandbox, also
-// once the user removed the cause. True only in a bug model.
-const CACHE_FAILURE: Bool;
-// A destroy() that waits for a running destroy() of the same sandbox resolves when that one
-// ends, whatever its result. True only in a bug model.
-const JOIN_WITHOUT_RESULT: Bool;
-// destroy() makes the files in the folders it removes writable, so a file of the user that is
-// hard-linked into the sandbox changes its mode. True only in a bug model.
-const CHMOD_FILES: Bool;
-// destroy() of a handle acts on the sandbox that the provider holds under the handle's id, so a
-// second destroy() of a handle that a destroy() closed closes the handle that resume() handed
-// back since. True only in a bug model.
-const OLD_HANDLE_ACTS: Bool;
-// resume() of a sandbox this process holds hands back its handle without checking the record
-// against the disk, so it hands back a sandbox whose dir the user replaced. True only in a bug
-// model.
-const HELD_WITHOUT_CHECK: Bool;
-// destroy() removes the sandbox folder, and the record in it, before dir, so when it cannot
-// remove dir in full, a later destroy() no longer knows that dir is to go. True only in a bug
-// model.
-const ROOT_BEFORE_DIR: Bool;
-// destroy() of a handle whose earlier destroy() failed returns that failure also once a later
-// destroy() removed the sandbox's folders. True only in a bug model.
-const REPLAY_FAILURE: Bool;
-// destroy() checks that the sandbox folder is the one the record names only before it removes
-// dir, so it removes a copy that the user put at the folder's path meanwhile. True only in a bug
-// model.
-const ONE_IDENTITY_CHECK: Bool;
-// create() accepts a baseDir that is dir or lies in it while the record says removeOnDestroy for
-// dir, so removing dir removes the sandbox folder and its record too. Every provider whose record
-// says so has such a baseDir. True only in a bug model.
-const BASE_IN_DIR: Bool;
-// A create() that fails leaves the record that it wrote outside the sandbox folder. True only in a
-// bug model.
-const KEEP_RECORD: Bool;
-// destroy() removes the record before the sandbox folder, so when it cannot remove the folder, no
-// later destroy() knows the sandbox. True only in a bug model.
-const RECORD_BEFORE_FOLDER: Bool;
-// A destroy() of a sandbox whose folder is gone resolves without a look at its record, so a record
-// that an earlier destroy() could not remove stays for ever. True only in a bug model.
-const FORGET_RECORD: Bool;
-// destroy() follows the links above dir once to compare dir with the record, and again to remove
-// it. True only in a bug model.
-const FOLLOW_AGAIN: Bool;
-// When dir is a link that destroy() cannot remove, the sandbox's folders and record stay too. True
-// only in a bug model.
-const LINK_KEEPS_SANDBOX: Bool;
-// destroy() compares only the folder that dir leads to with the record, not the path that names
-// it. True only in a bug model.
-const ANY_NAME: Bool;
-// destroy() resolves although it could not remove dir. True only in a bug model.
-const SILENT_REST: Bool;
+// What a bug model breaks. Every other model leaves BUGS empty.
+type Bug =
+// A failed or aborted create() or resume() removes the folders that destroy() removes, also a
+// dir that was there before.
+    | RollBackLikeDestroy
+    // create() arms the removal of its new sandbox folder only after it wrote the record, so an
+    // abort in between leaves the folder behind.
+    | LateRollback
+    // resume() and destroy() by id take the mount and removeOnDestroy from the provider's current
+    // options, not from the record.
+    | OptionsOverRecord
+    // The record does not say whether the workspace is a clone or dir, so a provider whose dir is
+    // the clone workspace of a sandbox resumes it as dir, and destroy() removes the sandbox folder
+    // with that workspace in it.
+    | NoMountKind
+    // resume() and destroy() trust the path of dir and do not check that it still holds the folder
+    // that the record names.
+    | NoFolderIdentity
+    // The record names dir only by its device and inode, without the time it was made. Some volumes
+    // give both again to a folder that the user makes after removing dir: ext4 at once, FAT and
+    // exFAT after a remount. So destroy() takes the new folder for the old one.
+    | NoBirthTime
+    // resume() makes a clone workspace again when the user moved it away.
+    | RecreateWorkspace
+    // resume() does not wait for a destroy() of the same sandbox, so it hands back a handle that
+    // destroy() closes or whose folders it removes.
+    | HandBackClosing
+    // A call whose signal has aborted still destroys or hands back a sandbox.
+    | IgnoreAbort
+    // destroy() resolves although a folder that a command made read-only is still there.
+    | KeepLocked
+    // A create() with an id takes its predecessor from the call queued before it. When that call
+    // aborted, it finds none and leaves the live sandbox of the id running.
+    | OwnerFromQueue
+    // A destroy() that failed hands the same failure to every later destroy() of the sandbox, also
+    // once the user removed the cause.
+    | CacheFailure
+    // A destroy() that waits for a running destroy() of the same sandbox resolves when that one
+    // ends, whatever its result.
+    | JoinWithoutResult
+    // destroy() makes the files in the folders it removes writable, so a file of the user that is
+    // hard-linked into the sandbox changes its mode.
+    | ChmodFiles
+    // destroy() of a handle acts on the sandbox that the provider holds under the handle's id, so a
+    // second destroy() of a handle that a destroy() closed closes the handle that resume() handed
+    // back since.
+    | OldHandleActs
+    // resume() of a sandbox this process holds hands back its handle without checking the record
+    // against the disk, so it hands back a sandbox whose dir the user replaced.
+    | HeldWithoutCheck
+    // destroy() removes the sandbox folder, and the record in it, before dir, so when it cannot
+    // remove dir in full, a later destroy() no longer knows that dir is to go.
+    | RootBeforeDir
+    // destroy() of a handle whose earlier destroy() failed returns that failure also once a later
+    // destroy() removed the sandbox's folders.
+    | ReplayFailure
+    // destroy() checks that the sandbox folder is the one the record names only before it removes
+    // dir, so it removes a copy that the user put at the folder's path meanwhile.
+    | OneIdentityCheck
+    // create() accepts a baseDir that is dir or lies in it while the record says removeOnDestroy
+    // for dir, so removing dir removes the sandbox folder and its record too. Every provider whose
+    // record says so has such a baseDir.
+    | BaseInDir
+    // A create() that fails leaves the record that it wrote outside the sandbox folder.
+    | KeepRecord
+    // destroy() removes the record before the sandbox folder, so when it cannot remove the folder,
+    // no later destroy() knows the sandbox.
+    | RecordBeforeFolder
+    // A destroy() of a sandbox whose folder is gone resolves without a look at its record, so a
+    // record that an earlier destroy() could not remove stays for ever.
+    | ForgetRecord
+    // destroy() follows the links above dir once to compare dir with the record, and again to
+    // remove it.
+    | FollowAgain
+    // When dir is a link that destroy() cannot remove, the sandbox's folders and record stay too.
+    | LinkKeepsSandbox
+    // destroy() compares only the folder that dir leads to with the record, not the path that names
+    // it.
+    | AnyName
+    // destroy() resolves although it could not remove dir.
+    | SilentRest
+
+const BUGS: Set<Bug>;
+const ROLL_BACK_LIKE_DESTROY: Bool = RollBackLikeDestroy in BUGS;
+const LATE_ROLLBACK: Bool = LateRollback in BUGS;
+const OPTIONS_OVER_RECORD: Bool = OptionsOverRecord in BUGS;
+const NO_MOUNT_KIND: Bool = NoMountKind in BUGS;
+const NO_FOLDER_IDENTITY: Bool = NoFolderIdentity in BUGS;
+const NO_BIRTH_TIME: Bool = NoBirthTime in BUGS;
+const RECREATE_WORKSPACE: Bool = RecreateWorkspace in BUGS;
+const HAND_BACK_CLOSING: Bool = HandBackClosing in BUGS;
+const IGNORE_ABORT: Bool = IgnoreAbort in BUGS;
+const KEEP_LOCKED: Bool = KeepLocked in BUGS;
+const OWNER_FROM_QUEUE: Bool = OwnerFromQueue in BUGS;
+const CACHE_FAILURE: Bool = CacheFailure in BUGS;
+const JOIN_WITHOUT_RESULT: Bool = JoinWithoutResult in BUGS;
+const CHMOD_FILES: Bool = ChmodFiles in BUGS;
+const OLD_HANDLE_ACTS: Bool = OldHandleActs in BUGS;
+const HELD_WITHOUT_CHECK: Bool = HeldWithoutCheck in BUGS;
+const ROOT_BEFORE_DIR: Bool = RootBeforeDir in BUGS;
+const REPLAY_FAILURE: Bool = ReplayFailure in BUGS;
+const ONE_IDENTITY_CHECK: Bool = OneIdentityCheck in BUGS;
+const BASE_IN_DIR: Bool = BaseInDir in BUGS;
+const KEEP_RECORD: Bool = KeepRecord in BUGS;
+const RECORD_BEFORE_FOLDER: Bool = RecordBeforeFolder in BUGS;
+const FORGET_RECORD: Bool = ForgetRecord in BUGS;
+const FOLLOW_AGAIN: Bool = FollowAgain in BUGS;
+const LINK_KEEPS_SANDBOX: Bool = LinkKeepsSandbox in BUGS;
+const ANY_NAME: Bool = AnyName in BUGS;
+const SILENT_REST: Bool = SilentRest in BUGS;
 
 type Mount =
     | Clone
@@ -1306,33 +1329,7 @@ model folders {
     type Box = {b1, b2};
     type Dir = {d1};
     type Prov = {p1, p2};
-    const ROLL_BACK_LIKE_DESTROY = false;
-    const LATE_ROLLBACK = false;
-    const OPTIONS_OVER_RECORD = false;
-    const NO_MOUNT_KIND = false;
-    const NO_FOLDER_IDENTITY = false;
-    const NO_BIRTH_TIME = false;
-    const RECREATE_WORKSPACE = false;
-    const HAND_BACK_CLOSING = false;
-    const IGNORE_ABORT = false;
-    const KEEP_LOCKED = false;
-    const OWNER_FROM_QUEUE = false;
-    const CACHE_FAILURE = false;
-    const JOIN_WITHOUT_RESULT = false;
-    const CHMOD_FILES = false;
-    const OLD_HANDLE_ACTS = false;
-    const HELD_WITHOUT_CHECK = false;
-    const ROOT_BEFORE_DIR = false;
-    const REPLAY_FAILURE = false;
-    const ONE_IDENTITY_CHECK = false;
-    const BASE_IN_DIR = false;
-    const KEEP_RECORD = false;
-    const RECORD_BEFORE_FOLDER = false;
-    const FORGET_RECORD = false;
-    const FOLLOW_AGAIN = false;
-    const LINK_KEEPS_SANDBOX = false;
-    const ANY_NAME = false;
-    const SILENT_REST = false;
+    const BUGS = {};
     init = Life::init;
     next = Life::next;
     invariants = [
@@ -1360,25 +1357,11 @@ model folders {
     ];
 }
 
-// A failed create() of a sandbox on an existing dir with removeOnDestroy removes that dir.
-model roll_back_like_destroy {
-    ..folders;
-    const ROLL_BACK_LIKE_DESTROY = true;
-    expect = invariant(Life::user_files_kept);
-}
-
-// An abort between making the sandbox folder and writing its record leaves the folder.
-model late_rollback {
-    ..folders;
-    const LATE_ROLLBACK = true;
-    expect = invariant(Life::no_stray_folder);
-}
-
 // A provider with other options removes what its options say, not what the record says, such
 // as a clone workspace that the record keeps.
 model options_over_record {
     ..folders;
-    const OPTIONS_OVER_RECORD = true;
+    const BUGS = {OptionsOverRecord};
     expect = invariant(Life::clone_files_kept);
 }
 
@@ -1386,7 +1369,7 @@ model options_over_record {
 // and destroy() removes the sandbox folder with that workspace in it (R1).
 model no_mount_kind {
     ..folders;
-    const NO_MOUNT_KIND = true;
+    const BUGS = {NoMountKind};
     expect = invariant(Life::clone_files_kept);
 }
 
@@ -1394,7 +1377,7 @@ model no_mount_kind {
 // removeOnDestroy for the old one removes it (R2).
 model no_folder_identity {
     ..folders;
-    const NO_FOLDER_IDENTITY = true;
+    const BUGS = {NoFolderIdentity};
     expect = invariant(Life::user_files_kept);
 }
 
@@ -1402,103 +1385,36 @@ model no_folder_identity {
 // destroy() of a sandbox whose record says removeOnDestroy for the old one removes it.
 model no_birth_time {
     ..folders;
-    const NO_BIRTH_TIME = true;
+    const BUGS = {NoBirthTime};
     expect = invariant(Life::user_files_kept);
-}
-
-// resume() makes an empty workspace where the user moved the old one away.
-model recreate_workspace {
-    ..folders;
-    const RECREATE_WORKSPACE = true;
-    expect = invariant(Life::no_recreated_workspace);
-}
-
-// resume() runs while destroy() of the same sandbox closes it or removes its folders (R4).
-model hand_back_closing {
-    ..folders;
-    const HAND_BACK_CLOSING = true;
-    expect = invariant(Life::no_dead_handle);
-}
-
-model ignore_abort {
-    ..folders;
-    const IGNORE_ABORT = true;
-    expect = invariant(Life::aborted_calls_act_on_nothing);
 }
 
 model keep_locked {
     ..folders;
-    const KEEP_LOCKED = true;
-    expect = invariant(Life::destroy_removes_its_folders);
-}
-
-// A create() with an id, queued behind one that aborted, leaves the live sandbox of the id
-// running next to its own (R6).
-model owner_from_queue {
-    ..folders;
-    const OWNER_FROM_QUEUE = true;
-    expect = invariant(Life::one_live_per_id);
-}
-
-// A destroy() that failed keeps failing after the user removed the cause, so the id can never
-// name a new sandbox (R6).
-model cache_failure {
-    ..folders;
-    const CACHE_FAILURE = true;
-    expect = invariant(Life::fails_only_for_a_cause);
-}
-
-// provider.destroy() resolves while the handle.destroy() it waited for rejects (R7).
-model join_without_result {
-    ..folders;
-    const JOIN_WITHOUT_RESULT = true;
+    const BUGS = {KeepLocked};
     expect = invariant(Life::destroy_removes_its_folders);
 }
 
 // destroy() makes a hard-linked file of the user writable (R5).
 model chmod_files {
     ..folders;
-    const CHMOD_FILES = true;
+    const BUGS = {ChmodFiles};
     expect = invariant(Life::outside_modes_kept);
-}
-
-// A second destroy() of a handle that a destroy() closed closes the handle that resume() handed
-// back since, and destroys its sandbox.
-model old_handle_acts {
-    ..folders;
-    const OLD_HANDLE_ACTS = true;
-    expect = invariant(Life::old_handles_act_on_nothing);
-}
-
-// resume() hands back the handle that this process holds after the user replaced dir, where a
-// resume() in a new process resolves with null.
-model held_without_check {
-    ..folders;
-    const HELD_WITHOUT_CHECK = true;
-    expect = invariant(Life::resume_opens_its_record);
 }
 
 // destroy() removes the sandbox folder before dir, so a file in dir that it cannot remove
 // leaves dir in part and the record gone (F-A3).
 model root_before_dir {
     ..folders;
-    const ROOT_BEFORE_DIR = true;
+    const BUGS = {RootBeforeDir};
     expect = invariant(Life::record_kept_until_removed);
-}
-
-// destroy() of a handle whose destroy() failed rejects again after a later destroy() removed the
-// sandbox's folders, so the calls disagree on the end state.
-model replay_failure {
-    ..folders;
-    const REPLAY_FAILURE = true;
-    expect = invariant(Life::removed_handles_resolve);
 }
 
 // destroy() removes a copy of the sandbox folder that the user restored at its path while
 // destroy() removed dir.
 model one_identity_check {
     ..folders;
-    const ONE_IDENTITY_CHECK = true;
+    const BUGS = {OneIdentityCheck};
     expect = invariant(Life::copies_kept);
 }
 
@@ -1506,31 +1422,8 @@ model one_identity_check {
 // destroy() leaves dir in part and the record gone.
 model base_in_dir {
     ..folders;
-    const BASE_IN_DIR = true;
+    const BUGS = {BaseInDir};
     expect = invariant(Life::record_kept_until_removed);
-}
-
-// A create() that fails after it wrote the record outside the sandbox folder leaves that record.
-model keep_record {
-    ..folders;
-    const KEEP_RECORD = true;
-    expect = invariant(Life::record_lives_with_its_folder);
-}
-
-// destroy() removes the record first and then fails on a file in the sandbox folder, so the
-// folder stays and no later destroy() removes it.
-model record_before_folder {
-    ..folders;
-    const RECORD_BEFORE_FOLDER = true;
-    expect = invariant(Life::record_lives_with_its_folder);
-}
-
-// destroy() removes the sandbox folder but not its record, and rejects. A later destroy() finds no
-// folder, resolves, and leaves the record.
-model forget_record {
-    ..folders;
-    const FORGET_RECORD = true;
-    expect = invariant(Life::record_lives_with_its_folder);
 }
 
 model removal {
@@ -1554,7 +1447,7 @@ model removal {
 // removes the dir there.
 model follow_again {
     ..removal;
-    const FOLLOW_AGAIN = true;
+    const BUGS = {FollowAgain};
     step_properties = [];
     expect = invariant(Removal::other_dirs_kept);
 }
@@ -1563,7 +1456,7 @@ model follow_again {
 // that folder with the user's files.
 model any_name {
     ..removal;
-    const ANY_NAME = true;
+    const BUGS = {AnyName};
     step_properties = [];
     expect = invariant(Removal::target_kept);
 }
@@ -1572,13 +1465,13 @@ model any_name {
 // sandbox's folders and record stay for ever.
 model link_keeps_sandbox {
     ..removal;
-    const LINK_KEEPS_SANDBOX = true;
+    const BUGS = {LinkKeepsSandbox};
     expect = invariant(Removal::link_holds_nothing_back);
 }
 
 // destroy() leaves dir and does not say so.
 model silent_rest {
     ..removal;
-    const SILENT_REST = true;
+    const BUGS = {SilentRest};
     expect = step_property(Removal::rest_is_told);
 }

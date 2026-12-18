@@ -98,7 +98,7 @@ const traceOutcome = async (
     {
       model,
       ndjson: trace.toNdjson(),
-      spec: "spec/sandbox-native.spock",
+      spec: "spec/sandbox_native/provider.spock",
     },
     { rootDir: repository }
   );
@@ -922,7 +922,7 @@ const closeUpstreams = async (upstreams: Readonly<Record<Host, Upstream>>) => {
 const matches = { kind: "matches" };
 
 describe.skipIf(!isSupported)(
-  "sandbox lifecycle against spec/sandbox-native.spock",
+  "sandbox lifecycle against spec/sandbox_native/provider.spock",
   () => {
     afterAll(() => {
       const { leafActions } = coverage.snapshot();

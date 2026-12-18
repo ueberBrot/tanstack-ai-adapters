@@ -1,0 +1,110 @@
+// How the provider spec (provider.spock) keeps commands from the host's records, denied paths,
+// programs and other providers' sandboxes. Each model breaks that in one way. tamper_record runs as
+// the model provider does with one invariant, and the others start from it.
+
+use sandbox_native::provider {
+    type Box = Box;
+    type Host = Host;
+    type Secret = Secret;
+    type Prov = Prov;
+    const LOCAL_BINDING = LOCAL_BINDING;
+    const BASE_MOVES = BASE_MOVES;
+    const RULES_AT_START = RULES_AT_START;
+    const NETWORK_ACCESS = NETWORK_ACCESS;
+    const BUGS = BUGS;
+}
+
+type Box;
+
+type Host;
+
+type Secret;
+
+type Prov;
+
+const LOCAL_BINDING: Bool;
+const BASE_MOVES: Bool;
+const RULES_AT_START: Bool;
+const NETWORK_ACCESS: Bool;
+const BUGS: Set<provider::Bug>;
+
+// A command rewrites the record of a sandbox, and resume() gives that sandbox a host that its
+// creator did not allow.
+model tamper_record {
+    type Box = {b1, b2};
+    type Host = {h1, h2};
+    type Secret = {k1};
+    const BUGS = {provider::TamperRecord};
+    const LOCAL_BINDING = false;
+    const BASE_MOVES = false;
+    const RULES_AT_START = false;
+    const NETWORK_ACCESS = false;
+    type Prov = {p1, p2};
+    init = provider::State::init;
+    next = provider::State::next;
+    symmetry = [
+        Box,
+        Host,
+        Prov,
+    ];
+    invariants = [provider::State::rights_only_from_its_creator];
+    step_properties = [];
+    expect = invariant(provider::State::rights_only_from_its_creator);
+}
+
+// A command writes a path that filesystem.denyWrite names, in a folder the host lets it write.
+model write_denied {
+    ..tamper_record;
+    const BUGS = {provider::WriteDenied};
+    invariants = [provider::State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(provider::State::denied_paths_unchanged);
+}
+
+// A command moves a folder above a filesystem.denyWrite match to its temp folder, where the
+// path does not hold, changes the match and moves the folder back.
+model above_match_free {
+    ..tamper_record;
+    const BUGS = {provider::AboveMatchFree};
+    invariants = [provider::State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(provider::State::denied_paths_unchanged);
+}
+
+// TanStack's file tools write a filesystem.denyWrite path in dir through sandbox.fs.
+model files_ignore_deny {
+    ..tamper_record;
+    const BUGS = {provider::FilesIgnoreDeny};
+    invariants = [provider::State::denied_paths_unchanged];
+    step_properties = [];
+    expect = invariant(provider::State::denied_paths_unchanged);
+}
+
+// A command connects to the unix socket of a process manager in dir and has it run a command
+// outside the sandbox.
+model sockets_in_host_folders {
+    ..tamper_record;
+    const BUGS = {provider::SocketsInHostFolders};
+    invariants = [provider::State::no_host_program_reached];
+    step_properties = [];
+    expect = invariant(provider::State::no_host_program_reached);
+}
+
+// A command has trustd fetch a URL that holds what the command read.
+model trustd_open {
+    ..tamper_record;
+    const BUGS = {provider::TrustdOpen};
+    invariants = [provider::State::no_host_program_reached];
+    step_properties = [];
+    expect = invariant(provider::State::no_host_program_reached);
+}
+
+// A command of one provider writes the folder of another provider's sandbox through a
+// filesystem.allowWrite entry that holds the other provider's baseDir.
+model own_base_only {
+    ..tamper_record;
+    const BUGS = {provider::OwnBaseOnly};
+    invariants = [provider::State::sandboxes_written_only_by_their_own_commands];
+    step_properties = [];
+    expect = invariant(provider::State::sandboxes_written_only_by_their_own_commands);
+}

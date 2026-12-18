@@ -1,0 +1,163 @@
+// How the proxy of the provider spec (provider.spock) keeps sandboxes, their allow-lists and their
+// secrets apart. Each model breaks that in one way. shared_allow_list runs as the model provider
+// does, and the others start from it.
+
+use sandbox_native::provider {
+    type Box = Box;
+    type Host = Host;
+    type Secret = Secret;
+    type Prov = Prov;
+    const LOCAL_BINDING = LOCAL_BINDING;
+    const BASE_MOVES = BASE_MOVES;
+    const RULES_AT_START = RULES_AT_START;
+    const NETWORK_ACCESS = NETWORK_ACCESS;
+    const BUGS = BUGS;
+}
+
+type Box;
+
+type Host;
+
+type Secret;
+
+type Prov;
+
+const LOCAL_BINDING: Bool;
+const BASE_MOVES: Bool;
+const RULES_AT_START: Bool;
+const NETWORK_ACCESS: Bool;
+const BUGS: Set<provider::Bug>;
+
+// One sandbox reaches a host that only another sandbox allows.
+model shared_allow_list {
+    type Box = {b1, b2};
+    type Host = {h1, h2};
+    type Secret = {k1};
+    const BUGS = {provider::SharedAllowList};
+    const LOCAL_BINDING = false;
+    const BASE_MOVES = false;
+    const RULES_AT_START = false;
+    const NETWORK_ACCESS = false;
+    type Prov = {p1, p2};
+    init = provider::State::init;
+    next = provider::State::next;
+    invariants = [
+        provider::State::proxy_up_while_commands_run,
+        provider::State::proxy_up_while_live,
+        provider::State::destroyed_runs_nothing,
+        provider::State::reaches_only_its_allow_list,
+        provider::State::no_real_secret_in_env,
+        provider::State::real_secret_only_to_its_hosts,
+        provider::State::rights_only_from_its_creator,
+        provider::State::denied_paths_unchanged,
+        provider::State::sandboxes_written_only_by_their_own_commands,
+        provider::State::refuses_only_a_moved_base,
+        provider::State::no_host_program_reached,
+        provider::State::keeps_what_its_creator_allowed,
+        provider::State::blocked_list_only_of_its_own,
+        provider::State::no_private_address_reached,
+    ];
+    step_properties = [
+        provider::State::second_destroy_changes_nothing,
+        provider::State::only_live_sandboxes_reach_hosts,
+    ];
+    symmetry = [
+        Box,
+        Host,
+        Prov,
+    ];
+    expect = invariant(provider::State::reaches_only_its_allow_list);
+}
+
+// Destroying one sandbox stops the proxy under another sandbox's running command.
+model stop_on_destroy {
+    ..shared_allow_list;
+    const BUGS = {provider::StopOnDestroy};
+    invariants = [provider::State::proxy_up_while_commands_run];
+    step_properties = [];
+    expect = invariant(provider::State::proxy_up_while_commands_run);
+}
+
+// A masked secret reaches an allowed host that is not listed for it.
+model inject_all_allowed {
+    ..shared_allow_list;
+    const BUGS = {provider::InjectAllAllowed};
+    expect = invariant(provider::State::real_secret_only_to_its_hosts);
+}
+
+// A sandbox that denies a secret guesses another sandbox's placeholder, and the proxy
+// swaps in the real value for it.
+model shared_masks {
+    ..shared_allow_list;
+    const BUGS = {provider::SharedMasks};
+    expect = invariant(provider::State::real_secret_only_to_its_hosts);
+}
+
+// A denied secret passes into the sandbox with the host's environment.
+model inherit_env {
+    ..shared_allow_list;
+    const BUGS = {provider::InheritEnv};
+    expect = invariant(provider::State::no_real_secret_in_env);
+}
+
+// The proxy stops between the start and the end of provider.create(), and the new sandbox
+// is live without a proxy.
+model stop_while_creating {
+    ..shared_allow_list;
+    const BUGS = {provider::StopWhileCreating};
+    expect = invariant(provider::State::proxy_up_while_live);
+}
+
+// A command claims to be another sandbox and reaches a host that only the other sandbox
+// allows.
+model trust_claim {
+    ..shared_allow_list;
+    const BUGS = {provider::TrustClaim};
+    expect = invariant(provider::State::reaches_only_its_allow_list);
+}
+
+// The proxy follows a redirect with the swapped request, and the real value reaches a host
+// that is not listed for it.
+model follow_redirects {
+    ..shared_allow_list;
+    const BUGS = {provider::FollowRedirects};
+    expect = invariant(provider::State::real_secret_only_to_its_hosts);
+}
+
+// A command names another sandbox's channel through a loopback address on its allow-list,
+// and reaches a host that only the other sandbox allows.
+model tunnel_to_channels {
+    ..shared_allow_list;
+    const BUGS = {provider::TunnelToChannels};
+    expect = invariant(provider::State::reaches_only_its_allow_list);
+}
+
+// destroy() leaves the proxy channel open, and a process that left its group reaches an
+// allowed host after the sandbox is gone.
+model keep_channel {
+    ..shared_allow_list;
+    const BUGS = {provider::KeepChannel};
+    invariants = [];
+    step_properties = [provider::State::only_live_sandboxes_reach_hosts];
+    expect = step_property(provider::State::only_live_sandboxes_reach_hosts);
+}
+
+// A new sandbox's channel listens on the port of a destroyed sandbox's channel, and a process
+// that left the destroyed sandbox's group enters it and reaches a host on the new sandbox's
+// allow-list.
+model reuse_port {
+    ..shared_allow_list;
+    const BUGS = {provider::ReusePort};
+    invariants = [];
+    step_properties = [provider::State::only_live_sandboxes_reach_hosts];
+    expect = step_property(provider::State::only_live_sandboxes_reach_hosts);
+}
+
+// With network.allowLocalBinding, a command connects straight to another sandbox's channel and
+// reaches a host that only the other sandbox allows. This is why the option is off by default.
+model local_binding {
+    ..shared_allow_list;
+    const BUGS = {};
+    const LOCAL_BINDING = true;
+    expect = invariant(provider::State::reaches_only_its_allow_list);
+}

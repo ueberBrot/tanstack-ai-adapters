@@ -18,21 +18,21 @@
 // the Mac, so a test suite can call its own server. Seatbelt cannot limit a listener to
 // loopback, so other machines may reach it; the spec does not model them. A command can also
 // connect straight to the channel of another sandbox, which no proxy check can refuse, because
-// the request arrives on that sandbox's channel. So the option is off by default, and a model
-// below shows what it costs. Unix sockets in the sandbox's own folders reach no channel and
-// stay allowed. Those in dir or a filesystem.allowWrite entry may belong to a program of the
-// host, such as a process manager that runs commands outside the sandbox on request, so no
-// command may connect there. Seatbelt checks the socket's path only when a command connects, and
-// a command may rename what lies in those folders, so it reaches such a socket by moving it, or
-// its folder, to its temp folder first. The spec assumes that no program of the host listens in
-// dir or a filesystem.allowWrite entry, and models only the direct connect. The README names that
-// limit.
+// the request arrives on that sandbox's channel. So the option is off by default, and the model
+// local_binding in provider_proxy.spock shows what it costs. Unix sockets in the sandbox's own
+// folders reach no channel and stay allowed. Those in dir or a filesystem.allowWrite entry may
+// belong to a program of the host, such as a process manager that runs commands outside the sandbox
+// on request, so no command may connect there. Seatbelt checks the socket's path only when a
+// command connects, and a command may rename what lies in those folders, so it reaches such a
+// socket by moving it, or its folder, to its temp folder first. The spec assumes that no program of
+// the host listens in dir or a filesystem.allowWrite entry, and models only the direct connect. The
+// README names that limit.
 //
 // On macOS, programs of the host also serve commands over Mach. One of them, trustd, checks
 // certificates and fetches the URL that a certificate names, outside the sandbox and the proxy.
 // A command makes such a certificate itself, so with trustd it sends what it wants to any host,
 // also in a sandbox without network. So the profile opens trustd only with the option trustd in
-// a sandbox with network, and a model below shows what it costs.
+// a sandbox with network, and the model trustd_open in provider_host.spock shows what it costs.
 //
 // A process can leave its command's process group with setsid() and outlive destroy(). macOS
 // offers no way to find the processes of one Seatbelt sandbox without native code, so the
@@ -94,72 +94,9 @@ type Secret;
 
 type Prov;
 
-// The proxy stops the moment any sandbox is destroyed. True only in a bug model.
-const STOP_ON_DESTROY: Bool;
-// The proxy checks one allow-list, merged from every live sandbox. True only in a bug model.
-const SHARED_ALLOW_LIST: Bool;
-// The proxy puts a masked secret into requests to every allowed host, not only to the
-// hosts listed for it. True only in a bug model.
-const INJECT_ALL_ALLOWED: Bool;
-// The proxy swaps a placeholder by one table merged from every live sandbox. True only in
-// a bug model.
-const SHARED_MASKS: Bool;
-// A command inherits the host's environment, so a denied secret passes. True only in a
-// bug model. The spec models only the environment that the provider gives a command. A
-// command can also read the environment of every process of the same user, the host process
-// included, through sysctl KERN_PROCARGS2, and no Seatbelt rule stops that. So the spec
-// assumes the host process holds no denied secret in its own environment. The README names
-// that limit.
-const INHERIT_ENV: Bool;
-// The proxy trusts the sandbox that a request claims to come from. True only in a bug model.
-const TRUST_CLAIM: Bool;
-// The proxy follows a redirect itself, with the swapped request. True only in a bug model.
-const FOLLOW_REDIRECTS: Bool;
-// The proxy stops while a sandbox is still being created. True only in a bug model.
-const STOP_WHILE_CREATING: Bool;
-// The proxy connects a request to a loopback address on to another sandbox's channel. True
-// only in a bug model.
-const TUNNEL_TO_CHANNELS: Bool;
-// destroy() leaves the sandbox's proxy channel open. True only in a bug model.
-const KEEP_CHANNEL: Bool;
-// A new channel listens on the port of a channel that an earlier destroy() closed. True only
-// in a bug model.
-const REUSE_PORT: Bool;
-// A command may rewrite the record that a resumed sandbox takes its rights from. True only in
-// a bug model.
-const TAMPER_RECORD: Bool;
-// A command may write a path that filesystem.denyWrite names. True only in a bug model.
-const WRITE_DENIED: Bool;
 // network.allowLocalBinding is on, so a command may connect to every loopback port. A user's
 // choice, not a bug; its model shows what the option costs.
 const LOCAL_BINDING: Bool;
-// The provider leaves a folder above a filesystem.denyWrite match free to rename, as a `**` or a
-// `*` in a folder name would, so a command moves it to its temp folder, where the path does not
-// hold, changes the match there and moves the folder back. True only in a bug model.
-const ABOVE_MATCH_FREE: Bool;
-// sandbox.fs writes under a profile without the filesystem.denyWrite rules, so a write through
-// TanStack's file tools changes a path that filesystem.denyWrite names. True only in a bug model.
-const FILES_IGNORE_DENY: Bool;
-// Commands may connect to unix sockets in dir and the filesystem.allowWrite entries, not only in
-// the sandbox's own folders. True only in a bug model.
-const SOCKETS_IN_HOST_FOLDERS: Bool;
-// Commands may ask trustd to check a certificate. True only in a bug model.
-const TRUSTD_OPEN: Bool;
-// A provider denies writes only to the sandbox folders in its own baseDir, so a command
-// writes the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
-// True only in a bug model.
-const OWN_BASE_ONLY: Bool;
-// create() follows a baseDir that a command of another provider's sandbox replaced with a link
-// into a folder it writes. True only in a bug model.
-const BASE_FOLLOWS_LINK: Bool;
-// create() checks baseDir before it makes the sandbox folder, not after, so a link that a command
-// swaps in between still leads the folder into a folder the command writes. True only in a bug
-// model.
-const CHECK_BEFORE_MAKE: Bool;
-// A create() that refuses a baseDir keeps the folder that baseDir led to as the one it expects,
-// so once the user turned baseDir back into a folder, every later create() refuses it too. True
-// only in a bug model.
-const PIN_REFUSED_BASE: Bool;
 // A command may replace another provider's baseDir with a link. No proxy or secret action reads
 // baseDir, so only the model base_folders turns this on, with one host, to keep both models small.
 const BASE_MOVES: Bool;
@@ -170,14 +107,99 @@ const RULES_AT_START: Bool;
 // other action depends on these, so only the model network_access turns this on, without secrets
 // and with one provider, to keep every model small.
 const NETWORK_ACCESS: Bool;
-// Every live sandbox sees the blocked hosts of every other one. True only in a bug model.
-const SHARED_BLOCKED_LIST: Bool;
-// resume() forgets the adapter, so the sandbox loses its model hosts. True only in a bug model.
-const RESUME_LOSES_ADAPTER: Bool;
-// resume() allows the model hosts of every adapter. True only in a bug model.
-const RESUME_WIDENS_ADAPTER: Bool;
-// network.allow "all" lets a request reach a private address. True only in a bug model.
-const ALL_REACHES_PRIVATE: Bool;
+
+// What a bug model breaks. Every other model leaves BUGS empty.
+type Bug =
+// The proxy stops the moment any sandbox is destroyed.
+    | StopOnDestroy
+    // The proxy checks one allow-list, merged from every live sandbox.
+    | SharedAllowList
+    // The proxy puts a masked secret into requests to every allowed host, not only to the hosts
+    // listed for it.
+    | InjectAllAllowed
+    // The proxy swaps a placeholder by one table merged from every live sandbox.
+    | SharedMasks
+    // A command inherits the host's environment, so a denied secret passes. The spec models only
+    // the environment that the provider gives a command. A command can also read the environment of
+    // every process of the same user, the host process included, through sysctl KERN_PROCARGS2, and
+    // no Seatbelt rule stops that. So the spec assumes the host process holds no denied secret in
+    // its own environment. The README names that limit.
+    | InheritEnv
+    // The proxy trusts the sandbox that a request claims to come from.
+    | TrustClaim
+    // The proxy follows a redirect itself, with the swapped request.
+    | FollowRedirects
+    // The proxy stops while a sandbox is still being created.
+    | StopWhileCreating
+    // The proxy connects a request to a loopback address on to another sandbox's channel.
+    | TunnelToChannels
+    // destroy() leaves the sandbox's proxy channel open.
+    | KeepChannel
+    // A new channel listens on the port of a channel that an earlier destroy() closed.
+    | ReusePort
+    // A command may rewrite the record that a resumed sandbox takes its rights from.
+    | TamperRecord
+    // A command may write a path that filesystem.denyWrite names.
+    | WriteDenied
+    // The provider leaves a folder above a filesystem.denyWrite match free to rename, as a `**` or
+    // a `*` in a folder name would, so a command moves it to its temp folder, where the path does
+    // not hold, changes the match there and moves the folder back.
+    | AboveMatchFree
+    // sandbox.fs writes under a profile without the filesystem.denyWrite rules, so a write through
+    // TanStack's file tools changes a path that filesystem.denyWrite names.
+    | FilesIgnoreDeny
+    // Commands may connect to unix sockets in dir and the filesystem.allowWrite entries, not only
+    // in the sandbox's own folders.
+    | SocketsInHostFolders
+    // Commands may ask trustd to check a certificate.
+    | TrustdOpen
+    // A provider denies writes only to the sandbox folders in its own baseDir, so a command writes
+    // the sandboxes of another provider whose baseDir lies in its filesystem.allowWrite.
+    | OwnBaseOnly
+    // create() follows a baseDir that a command of another provider's sandbox replaced with a link
+    // into a folder it writes.
+    | BaseFollowsLink
+    // create() checks baseDir before it makes the sandbox folder, not after, so a link that a
+    // command swaps in between still leads the folder into a folder the command writes.
+    | CheckBeforeMake
+    // A create() that refuses a baseDir keeps the folder that baseDir led to as the one it expects,
+    // so once the user turned baseDir back into a folder, every later create() refuses it too.
+    | PinRefusedBase
+    // Every live sandbox sees the blocked hosts of every other one.
+    | SharedBlockedList
+    // resume() forgets the adapter, so the sandbox loses its model hosts.
+    | ResumeLosesAdapter
+    // resume() allows the model hosts of every adapter.
+    | ResumeWidensAdapter
+    // network.allow "all" lets a request reach a private address.
+    | AllReachesPrivate
+
+const BUGS: Set<Bug>;
+const STOP_ON_DESTROY: Bool = StopOnDestroy in BUGS;
+const SHARED_ALLOW_LIST: Bool = SharedAllowList in BUGS;
+const INJECT_ALL_ALLOWED: Bool = InjectAllAllowed in BUGS;
+const SHARED_MASKS: Bool = SharedMasks in BUGS;
+const INHERIT_ENV: Bool = InheritEnv in BUGS;
+const TRUST_CLAIM: Bool = TrustClaim in BUGS;
+const FOLLOW_REDIRECTS: Bool = FollowRedirects in BUGS;
+const STOP_WHILE_CREATING: Bool = StopWhileCreating in BUGS;
+const TUNNEL_TO_CHANNELS: Bool = TunnelToChannels in BUGS;
+const KEEP_CHANNEL: Bool = KeepChannel in BUGS;
+const REUSE_PORT: Bool = ReusePort in BUGS;
+const TAMPER_RECORD: Bool = TamperRecord in BUGS;
+const WRITE_DENIED: Bool = WriteDenied in BUGS;
+const ABOVE_MATCH_FREE: Bool = AboveMatchFree in BUGS;
+const FILES_IGNORE_DENY: Bool = FilesIgnoreDeny in BUGS;
+const SOCKETS_IN_HOST_FOLDERS: Bool = SocketsInHostFolders in BUGS;
+const TRUSTD_OPEN: Bool = TrustdOpen in BUGS;
+const OWN_BASE_ONLY: Bool = OwnBaseOnly in BUGS;
+const BASE_FOLLOWS_LINK: Bool = BaseFollowsLink in BUGS;
+const CHECK_BEFORE_MAKE: Bool = CheckBeforeMake in BUGS;
+const PIN_REFUSED_BASE: Bool = PinRefusedBase in BUGS;
+const SHARED_BLOCKED_LIST: Bool = SharedBlockedList in BUGS;
+const RESUME_LOSES_ADAPTER: Bool = ResumeLosesAdapter in BUGS;
+const RESUME_WIDENS_ADAPTER: Bool = ResumeWidensAdapter in BUGS;
+const ALL_REACHES_PRIVATE: Bool = AllReachesPrivate in BUGS;
 
 type Phase =
     | Absent
@@ -987,35 +1009,11 @@ model provider {
     type Box = {b1, b2};
     type Host = {h1, h2};
     type Secret = {k1};
-    const STOP_ON_DESTROY = false;
-    const SHARED_ALLOW_LIST = false;
-    const INJECT_ALL_ALLOWED = false;
-    const SHARED_MASKS = false;
-    const INHERIT_ENV = false;
-    const TRUST_CLAIM = false;
-    const FOLLOW_REDIRECTS = false;
-    const STOP_WHILE_CREATING = false;
-    const TUNNEL_TO_CHANNELS = false;
-    const KEEP_CHANNEL = false;
-    const REUSE_PORT = false;
-    const TAMPER_RECORD = false;
-    const WRITE_DENIED = false;
-    const ABOVE_MATCH_FREE = false;
-    const FILES_IGNORE_DENY = false;
-    const SOCKETS_IN_HOST_FOLDERS = false;
-    const TRUSTD_OPEN = false;
+    const BUGS = {};
     const LOCAL_BINDING = false;
-    const OWN_BASE_ONLY = false;
-    const BASE_FOLLOWS_LINK = false;
-    const CHECK_BEFORE_MAKE = false;
-    const PIN_REFUSED_BASE = false;
     const BASE_MOVES = false;
     const RULES_AT_START = false;
     const NETWORK_ACCESS = false;
-    const SHARED_BLOCKED_LIST = false;
-    const RESUME_LOSES_ADAPTER = false;
-    const RESUME_WIDENS_ADAPTER = false;
-    const ALL_REACHES_PRIVATE = false;
     type Prov = {p1, p2};
     init = State::init;
     next = State::next;
@@ -1044,172 +1042,6 @@ model provider {
         Host,
         Prov,
     ];
-}
-
-// Destroying one sandbox stops the proxy under another sandbox's running command.
-model stop_on_destroy {
-    ..provider;
-    const STOP_ON_DESTROY = true;
-    invariants = [State::proxy_up_while_commands_run];
-    step_properties = [];
-    expect = invariant(State::proxy_up_while_commands_run);
-}
-
-// One sandbox reaches a host that only another sandbox allows.
-model shared_allow_list {
-    ..provider;
-    const SHARED_ALLOW_LIST = true;
-    expect = invariant(State::reaches_only_its_allow_list);
-}
-
-// A masked secret reaches an allowed host that is not listed for it.
-model inject_all_allowed {
-    ..provider;
-    const INJECT_ALL_ALLOWED = true;
-    expect = invariant(State::real_secret_only_to_its_hosts);
-}
-
-// A sandbox that denies a secret guesses another sandbox's placeholder, and the proxy
-// swaps in the real value for it.
-model shared_masks {
-    ..provider;
-    const SHARED_MASKS = true;
-    expect = invariant(State::real_secret_only_to_its_hosts);
-}
-
-// A denied secret passes into the sandbox with the host's environment.
-model inherit_env {
-    ..provider;
-    const INHERIT_ENV = true;
-    expect = invariant(State::no_real_secret_in_env);
-}
-
-// The proxy stops between the start and the end of provider.create(), and the new sandbox
-// is live without a proxy.
-model stop_while_creating {
-    ..provider;
-    const STOP_WHILE_CREATING = true;
-    expect = invariant(State::proxy_up_while_live);
-}
-
-// A command claims to be another sandbox and reaches a host that only the other sandbox
-// allows.
-model trust_claim {
-    ..provider;
-    const TRUST_CLAIM = true;
-    expect = invariant(State::reaches_only_its_allow_list);
-}
-
-// The proxy follows a redirect with the swapped request, and the real value reaches a host
-// that is not listed for it.
-model follow_redirects {
-    ..provider;
-    const FOLLOW_REDIRECTS = true;
-    expect = invariant(State::real_secret_only_to_its_hosts);
-}
-
-// A command names another sandbox's channel through a loopback address on its allow-list,
-// and reaches a host that only the other sandbox allows.
-model tunnel_to_channels {
-    ..provider;
-    const TUNNEL_TO_CHANNELS = true;
-    expect = invariant(State::reaches_only_its_allow_list);
-}
-
-// destroy() leaves the proxy channel open, and a process that left its group reaches an
-// allowed host after the sandbox is gone.
-model keep_channel {
-    ..provider;
-    const KEEP_CHANNEL = true;
-    invariants = [];
-    step_properties = [State::only_live_sandboxes_reach_hosts];
-    expect = step_property(State::only_live_sandboxes_reach_hosts);
-}
-
-// A new sandbox's channel listens on the port of a destroyed sandbox's channel, and a process
-// that left the destroyed sandbox's group enters it and reaches a host on the new sandbox's
-// allow-list.
-model reuse_port {
-    ..provider;
-    const REUSE_PORT = true;
-    invariants = [];
-    step_properties = [State::only_live_sandboxes_reach_hosts];
-    expect = step_property(State::only_live_sandboxes_reach_hosts);
-}
-
-// A command rewrites the record of a sandbox, and resume() gives that sandbox a host that its
-// creator did not allow.
-model tamper_record {
-    ..provider;
-    const TAMPER_RECORD = true;
-    invariants = [State::rights_only_from_its_creator];
-    step_properties = [];
-    expect = invariant(State::rights_only_from_its_creator);
-}
-
-// A command writes a path that filesystem.denyWrite names, in a folder the host lets it write.
-model write_denied {
-    ..provider;
-    const WRITE_DENIED = true;
-    invariants = [State::denied_paths_unchanged];
-    step_properties = [];
-    expect = invariant(State::denied_paths_unchanged);
-}
-
-// With network.allowLocalBinding, a command connects straight to another sandbox's channel and
-// reaches a host that only the other sandbox allows. This is why the option is off by default.
-model local_binding {
-    ..provider;
-    const LOCAL_BINDING = true;
-    expect = invariant(State::reaches_only_its_allow_list);
-}
-
-// A command moves a folder above a filesystem.denyWrite match to its temp folder, where the
-// path does not hold, changes the match and moves the folder back.
-model above_match_free {
-    ..provider;
-    const ABOVE_MATCH_FREE = true;
-    invariants = [State::denied_paths_unchanged];
-    step_properties = [];
-    expect = invariant(State::denied_paths_unchanged);
-}
-
-// TanStack's file tools write a filesystem.denyWrite path in dir through sandbox.fs.
-model files_ignore_deny {
-    ..provider;
-    const FILES_IGNORE_DENY = true;
-    invariants = [State::denied_paths_unchanged];
-    step_properties = [];
-    expect = invariant(State::denied_paths_unchanged);
-}
-
-// A command connects to the unix socket of a process manager in dir and has it run a command
-// outside the sandbox.
-model sockets_in_host_folders {
-    ..provider;
-    const SOCKETS_IN_HOST_FOLDERS = true;
-    invariants = [State::no_host_program_reached];
-    step_properties = [];
-    expect = invariant(State::no_host_program_reached);
-}
-
-// A command has trustd fetch a URL that holds what the command read.
-model trustd_open {
-    ..provider;
-    const TRUSTD_OPEN = true;
-    invariants = [State::no_host_program_reached];
-    step_properties = [];
-    expect = invariant(State::no_host_program_reached);
-}
-
-// A command of one provider writes the folder of another provider's sandbox through a
-// filesystem.allowWrite entry that holds the other provider's baseDir.
-model own_base_only {
-    ..provider;
-    const OWN_BASE_ONLY = true;
-    invariants = [State::sandboxes_written_only_by_their_own_commands];
-    step_properties = [];
-    expect = invariant(State::sandboxes_written_only_by_their_own_commands);
 }
 
 // Under Bubblewrap, a command that still runs writes the sandbox that another provider made after
@@ -1264,7 +1096,7 @@ model base_folders {
 // workspace, and the other provider's next sandbox lands there.
 model base_follows_link {
     ..base_folders;
-    const BASE_FOLLOWS_LINK = true;
+    const BUGS = {BaseFollowsLink};
     invariants = [State::sandboxes_written_only_by_their_own_commands];
     step_properties = [];
     expect = invariant(State::sandboxes_written_only_by_their_own_commands);
@@ -1274,7 +1106,7 @@ model base_follows_link {
 // between the two still gets the other provider's next sandbox in its workspace (N4).
 model check_before_make {
     ..base_folders;
-    const CHECK_BEFORE_MAKE = true;
+    const BUGS = {CheckBeforeMake};
     invariants = [State::sandboxes_written_only_by_their_own_commands];
     step_properties = [];
     expect = invariant(State::sandboxes_written_only_by_their_own_commands);
@@ -1284,7 +1116,7 @@ model check_before_make {
 // refuses baseDir after the user turned it back into a folder (R10).
 model pin_refused_base {
     ..base_folders;
-    const PIN_REFUSED_BASE = true;
+    const BUGS = {PinRefusedBase};
     invariants = [State::refuses_only_a_moved_base];
     step_properties = [];
     expect = invariant(State::refuses_only_a_moved_base);
@@ -1305,7 +1137,7 @@ model network_access {
 // A command reads which host a command of another sandbox could not reach.
 model shared_blocked_list {
     ..network_access;
-    const SHARED_BLOCKED_LIST = true;
+    const BUGS = {SharedBlockedList};
     invariants = [State::blocked_list_only_of_its_own];
     step_properties = [];
     expect = invariant(State::blocked_list_only_of_its_own);
@@ -1314,7 +1146,7 @@ model shared_blocked_list {
 // A resumed sandbox no longer reaches the model host of its own adapter.
 model resume_loses_adapter {
     ..network_access;
-    const RESUME_LOSES_ADAPTER = true;
+    const BUGS = {ResumeLosesAdapter};
     invariants = [State::keeps_what_its_creator_allowed];
     step_properties = [];
     expect = invariant(State::keeps_what_its_creator_allowed);
@@ -1323,7 +1155,7 @@ model resume_loses_adapter {
 // A resumed sandbox reaches the model host of an adapter that did not create it.
 model resume_widens_adapter {
     ..network_access;
-    const RESUME_WIDENS_ADAPTER = true;
+    const BUGS = {ResumeWidensAdapter};
     invariants = [State::rights_only_from_its_creator];
     step_properties = [];
     expect = invariant(State::rights_only_from_its_creator);
@@ -1332,7 +1164,7 @@ model resume_widens_adapter {
 // With network.allow "all", a command reaches a service of the host or of its network.
 model all_reaches_private {
     ..network_access;
-    const ALL_REACHES_PRIVATE = true;
+    const BUGS = {AllReachesPrivate};
     invariants = [State::no_private_address_reached];
     step_properties = [];
     expect = invariant(State::no_private_address_reached);

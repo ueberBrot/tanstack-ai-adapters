@@ -507,7 +507,7 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
       {
         model: "removal",
         ndjson: trace.toNdjson(),
-        spec: "spec/sandbox-native-folders.spock",
+        spec: "spec/sandbox_native/folders.spock",
       },
       { rootDir: repository }
     );
@@ -542,7 +542,7 @@ const makeLinkedWorld = async (isLink: boolean, removable: boolean) => {
 const matchesAndKeeps = { kept: true, outcome: { kind: "matches" } };
 
 describe.skipIf(!isSupported)(
-  "destroy() of a dir that the user named through links, as spec/sandbox-native-folders.spock says",
+  "destroy() of a dir that the user named through links, as spec/sandbox_native/folders.spock says",
   () => {
     afterAll(() => {
       removalCoverage.assertCoverage({
