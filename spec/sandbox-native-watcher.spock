@@ -452,7 +452,7 @@ impl Watcher {
                         (Watcher {
                             ..t,
                             watched: t.watched.update(p, Some(n)),
-                            anew: if known != None { t.anew | {p} } else { t.anew },
+                            anew: if known != None && kind == Rename { t.anew | {p} } else { t.anew },
                         },
                         true)
                     }
