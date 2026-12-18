@@ -51,7 +51,6 @@ const swapWithLinksAfterDestroy = (victim: string) => `exec perl -e '
 my ($victim, $count) = @ARGV;
 my @names = map { "v_$_" } 0..29;
 sub fill { my $dir = shift; mkdir $dir; for my $name (@names) { open(my $f, ">", "$dir/$name") } }
-for my $i (0..$count - 1) { fill("d$i"); symlink($victim, "L$i"); }
 my $told;
 while (1) {
   for my $i (0..$count - 1) {
