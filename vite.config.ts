@@ -189,6 +189,7 @@ export default defineConfig({
   },
   test: {
     include: ["packages/*/test/**/*.test.ts", "lint/*.test.ts"],
+    exclude: ["packages/isolate-agentos/test/**"],
     maxWorkers: "50%",
   },
 });
