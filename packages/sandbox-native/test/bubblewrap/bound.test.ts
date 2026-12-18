@@ -223,6 +223,13 @@ const stopAfter = (line: string, command: string) =>
     yield* Scope.close(scope, Exit.void);
   }).pipe(Effect.provide(hostWithCommands));
 
+const isOnThisMachine = async (program: string) =>
+  isLinux && (await sh('command -v "$1"', [program])) !== "";
+
+const hasBash = await isOnThisMachine("/bin/bash");
+
+const hasBusybox = await isOnThisMachine("/bin/busybox");
+
 describe.skipIf(!isLinux)(
   "the start of a command against spec/sandbox-native-start.spock",
   () => {
@@ -298,18 +305,20 @@ describe.skipIf(!isLinux)(
       }
     );
 
-    it.for([
-      { program: "/bin/bash", shell: ["/bin/bash"] },
-      { program: "/bin/busybox", shell: ["/bin/busybox", "sh"] },
-    ])(
-      "runs no command and leaves no relay when the host is gone and $program is the shell",
-      async ({ program, shell }, context) => {
-        const found = await sh('command -v "$1"', [program]);
-
-        context.skip(found === "", `${program} is not on this machine`);
-
+    it.skipIf(!hasBash)(
+      "runs no command and leaves no relay when the host is gone and /bin/bash is the shell",
+      async () => {
         await expect(
-          startUnder(hosts.closed, { shell })
+          startUnder(hosts.closed, { shell: ["/bin/bash"] })
+        ).resolves.toStrictEqual(["bound"]);
+      }
+    );
+
+    it.skipIf(!hasBusybox)(
+      "runs no command and leaves no relay when the host is gone and /bin/busybox is the shell",
+      async () => {
+        await expect(
+          startUnder(hosts.closed, { shell: ["/bin/busybox", "sh"] })
         ).resolves.toStrictEqual(["bound"]);
       }
     );

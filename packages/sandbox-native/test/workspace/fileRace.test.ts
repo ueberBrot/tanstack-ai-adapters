@@ -65,6 +65,19 @@ eval {
 };
 tell_test($@);' '${victim}' ${linksPerTrial}`;
 
+const leaverEndsWithItsCommand = isLinux;
+
+const fillVictim = (folder: string, files: readonly string[]) =>
+  Effect.gen(function* writeVictimFiles() {
+    const fs = yield* FileSystem.FileSystem;
+
+    yield* fs.makeDirectory(folder, { recursive: true });
+
+    yield* Effect.forEach(files, (file) => fs.writeFileString(file, "keep"), {
+      discard: true,
+    });
+  });
+
 const pause = async (milliseconds: number) => {
   await Effect.runPromise(Effect.sleep(milliseconds));
 };
@@ -254,87 +267,74 @@ describe.skipIf(!isSupported)(
       }
     );
 
-    it("removes only its own folders on destroy(), while a process that left its group swaps folders for links", async (context) => {
-      context.skip(isLinux, "on Linux such a process ends with its command");
+    it.skipIf(leaverEndsWithItsCommand)(
+      "removes only its own folders on destroy(), while a process that left its group swaps folders for links",
+      async () => {
+        const folders = await untilTestEnds(raceFolders);
 
-      const folders = await untilTestEnds(raceFolders);
+        const victim = `${folders.root}/victim`;
+        const provider = nativeSandbox({ baseDir: `${folders.root}/boxes` });
 
-      const victim = `${folders.root}/victim`;
-      const provider = nativeSandbox({ baseDir: `${folders.root}/boxes` });
+        const trials = await Promise.all(
+          Array.from({ length: swapTrials }, async (_trialSlot, trial) => {
+            const files = Array.from(
+              { length: 30 },
+              (_, index) => `${victim}/${trial}/keep-${index}`
+            );
 
-      const trials = await Promise.all(
-        Array.from({ length: swapTrials }, async (_trialSlot, trial) => {
-          const files = Array.from(
-            { length: 30 },
-            (_, index) => `${victim}/${trial}/keep-${index}`
-          );
+            await onHost(fillVictim(`${victim}/${trial}`, files));
 
-          await onHost(
-            Effect.gen(function* fillVictim() {
-              const fs = yield* FileSystem.FileSystem;
+            const box = await provider.create({});
 
-              yield* fs.makeDirectory(`${victim}/${trial}`, {
-                recursive: true,
-              });
+            await box.process.exec("mkfifo swapped");
 
-              yield* Effect.forEach(
-                files,
-                (file) => fs.writeFileString(file, "keep"),
-                { discard: true }
-              );
-            })
-          );
+            const swapped = box.process.exec("cat swapped");
 
-          const box = await provider.create({});
+            const pids = await leaveTheGroup(
+              box,
+              swapWithLinksAfterDestroy(`${victim}/${trial}`)
+            );
 
-          await box.process.exec("mkfifo swapped");
+            await expect(swapped).resolves.toMatchObject({
+              exitCode: 0,
+              stdout: "swapped",
+            });
 
-          const swapped = box.process.exec("cat swapped");
+            const [destroyed] = await Promise.allSettled([box.destroy()]);
 
-          const pids = await leaveTheGroup(
-            box,
-            swapWithLinksAfterDestroy(`${victim}/${trial}`)
-          );
+            await pause(50);
 
-          await expect(swapped).resolves.toMatchObject({
-            exitCode: 0,
-            stdout: "swapped",
-          });
+            for (const pid of pids) {
+              stopProcess(pid);
+            }
 
-          const [destroyed] = await Promise.allSettled([box.destroy()]);
+            const left = await onHost(
+              Effect.gen(function* countVictim() {
+                const fs = yield* FileSystem.FileSystem;
 
-          await pause(50);
+                return (yield* fs.readDirectory(`${victim}/${trial}`)).length;
+              })
+            );
 
-          for (const pid of pids) {
-            stopProcess(pid);
-          }
+            return {
+              destroyed:
+                destroyed?.status === "rejected" &&
+                Predicate.isTagged(destroyed.reason, "FoldersNotRemoved")
+                  ? "FoldersNotRemoved"
+                  : destroyed?.status,
+              lost: files.length - left,
+            };
+          })
+        );
 
-          const left = await onHost(
-            Effect.gen(function* countVictim() {
-              const fs = yield* FileSystem.FileSystem;
-
-              return (yield* fs.readDirectory(`${victim}/${trial}`)).length;
-            })
-          );
-
-          return {
+        expect(trials).toStrictEqual(
+          trials.map(({ destroyed }) => ({
             destroyed:
-              destroyed?.status === "rejected" &&
-              Predicate.isTagged(destroyed.reason, "FoldersNotRemoved")
-                ? "FoldersNotRemoved"
-                : destroyed?.status,
-            lost: files.length - left,
-          };
-        })
-      );
-
-      expect(trials).toStrictEqual(
-        trials.map(({ destroyed }) => ({
-          destroyed:
-            destroyed === "fulfilled" ? "fulfilled" : "FoldersNotRemoved",
-          lost: 0,
-        }))
-      );
-    });
+              destroyed === "fulfilled" ? "fulfilled" : "FoldersNotRemoved",
+            lost: 0,
+          }))
+        );
+      }
+    );
   }
 );

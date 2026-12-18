@@ -39,6 +39,5 @@ deny = [
   "typescript/comment-vague-todo",
   "typescript/no-as-cast",
   "typescript/no-process-exit-in-library",
+  "typescript/no-skipped-tests",
 ]
-# .semguard/rules holds a copy of it that allows what the project does on purpose.
-off = ["typescript/no-skipped-tests"]
