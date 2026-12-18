@@ -6,14 +6,30 @@
 % is in .semguard/lib/allowlists.dl. An opener is a socket maker of `NodeSocket` (`make*`,
 % `layer*`, `fromDuplex`) or `NodeDatagramSocket` (`make`, `layer`, `fromSocket`), anything of
 % `NodeWS` (the `ws` package), a WebSocket maker of `effect/socket/Socket`, an HTTP client layer
-% (`FetchHttpClient` or a platform's `*HttpClient`), or the global `fetch` or `WebSocket`.
-opener("^@effect/platform-[a-z-]+/NodeSocket#(make|layer|fromDuplex)").
-opener("^@effect/platform-[a-z-]+/NodeDatagramSocket#(make|layer|fromSocket)").
-opener("^@effect/platform-[a-z-]+/NodeWS#").
-opener("^effect/socket/Socket#(makeWebSocket|fromWebSocket|layerWebSocket)").
-opener("^effect/http/FetchHttpClient#").
-opener("^@effect/platform-[a-z-]+/[A-Za-z]*HttpClient#").
-opener("^(fetch|WebSocket)$").
-may_open(Symbol) :- opens(Opener), within(Symbol, Opener).
-ref(From, To, Kind, File, Line), Kind != "use", Kind != "type", within(From, "packages/sandbox-native/src"),
-opener(Pattern), matchesRegex(To, Pattern), !may_open(From)
+% (`FetchHttpClient` or a platform's `*HttpClient`), or `fetch` or `WebSocket`, also read off
+% `globalThis`. Each is read as `Module.member` or imported by name; no-namespace-aliases keeps
+% a module from hiding behind another name, and reports `Module["member"]`.
+opener("^@effect/platform-[a-z-]+/NodeSocket$", "^(make|layer|fromDuplex)").
+opener("^@effect/platform-[a-z-]+/NodeDatagramSocket$", "^(make|layer|fromSocket)").
+opener("^@effect/platform-[a-z-]+/NodeWS$", "").
+opener("^effect/socket/Socket$", "^(makeWebSocket|fromWebSocket|layerWebSocket)").
+opener("^effect/http/FetchHttpClient$", "").
+opener("^@effect/platform-[a-z-]+/[A-Za-z]*HttpClient$", "").
+opener("^globalThis$", "^(fetch|WebSocket)$").
+named("^@effect/platform-[a-z-]+/NodeSocket#(make|layer|fromDuplex)").
+named("^@effect/platform-[a-z-]+/NodeDatagramSocket#(make|layer|fromSocket)").
+named("^@effect/platform-[a-z-]+/NodeWS#").
+named("^effect/socket/Socket#(makeWebSocket|fromWebSocket|layerWebSocket)").
+named("^effect/http/FetchHttpClient#").
+named("^@effect/platform-[a-z-]+/[A-Za-z]*HttpClient#").
+named("^(fetch|WebSocket)$").
+computed(E) :- ts:operand(E, 1, _).
+open(E, File, Line) :- ts:expr(E, _, member, Name, File, Line), !computed(E), ts:operand(E, 0, Module), ts:names(Module, Target),
+  opener(ModulePattern, NamePattern), matchesRegex(Target, ModulePattern), matchesRegex(Name, NamePattern).
+open(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, Target), named(Pattern), matchesRegex(Target, Pattern).
+inside(Symbol, Symbol) :- symbol(Symbol, _, _).
+inside(Symbol, Ancestor) :- parent(Symbol, Parent), inside(Parent, Ancestor).
+holder(E, Symbol) :- open(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
+inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+may_open(E) :- holder(E, Symbol), !inner(E, Symbol), opens(Opener), inside(Symbol, Opener).
+open(E, File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_open(E)
