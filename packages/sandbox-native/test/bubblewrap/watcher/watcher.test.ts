@@ -88,7 +88,11 @@ describe.skipIf(!isLinux).each(runtimes)(
 
           const files = yield* run(lastFiles, folder);
 
-          yield* until(...files.map((file) => file.replace(/^\//u, "")));
+          const expected = files.map((file) => file.replace(/^\//u, ""));
+
+          const seen = yield* until(...expected);
+
+          expect(seen).toStrictEqual(expect.arrayContaining(expected));
         }).pipe(
           Effect.scoped,
           Effect.timeout("2 seconds"),
