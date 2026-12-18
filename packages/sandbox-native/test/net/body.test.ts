@@ -6,7 +6,13 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { advanceBody, Framings, startBody } from "../../src/net/body.ts";
-import type { BodyFraming, BodyProgress } from "../../src/net/body.ts";
+import type {
+  BodyFraming,
+  BodyProgress,
+  BodyState,
+} from "../../src/net/body.ts";
+import type { Refusal } from "../../src/net/refusal.ts";
+import { advanceReference, startReference } from "./body.test-utils.ts";
 
 const ChunkSize = Schema.Int.check(
   Schema.isBetween({ maximum: 600, minimum: 1 })
@@ -82,6 +88,139 @@ const outcomeOf = (body: string) =>
     }
   );
 
+type Advance = (
+  state: BodyState,
+  bytes: Uint8Array
+) => Result.Result<BodyProgress, Refusal>;
+
+const trace = (
+  start: BodyState,
+  advance: Advance,
+  pieces: readonly Uint8Array[]
+) => {
+  const steps: unknown[] = [];
+  let state = start;
+
+  for (const piece of pieces) {
+    const advanced = advance(state, piece);
+
+    if (Result.isFailure(advanced)) {
+      const { reason, status } = advanced.failure;
+
+      steps.push({ reason, status });
+
+      return steps;
+    }
+
+    ({ state } = advanced.success);
+
+    steps.push(advanced.success);
+
+    if (Predicate.isTagged(state, "Done")) {
+      return steps;
+    }
+  }
+
+  return steps;
+};
+
+const traces = (framing: BodyFraming, pieces: readonly Uint8Array[]) => ({
+  read: trace(startBody(framing), advanceBody, pieces),
+  reference: trace(startReference(framing), advanceReference, pieces),
+});
+
+const sameAsReference = (
+  framing: BodyFraming,
+  pieces: readonly Uint8Array[]
+) => {
+  const { read, reference } = traces(framing, pieces);
+
+  expect(read).toStrictEqual(reference);
+};
+
+const Token = Schema.Literals([
+  "",
+  "\t",
+  "\n",
+  "\r",
+  "\r\n",
+  " ",
+  "0",
+  "00000000000000000001",
+  "1",
+  "10000000000000",
+  "1000000000000",
+  ";",
+  ";x=y",
+  "A",
+  "F",
+  "X-T: v",
+  "\u0000",
+  "\u007F",
+  "\u0080",
+  "\u00FF",
+  "a",
+  "ffffffffffff",
+  "fffffffffffff",
+  "g",
+]);
+
+const Edits = Schema.Array(
+  Schema.Tuple([
+    Schema.Int.check(Schema.isBetween({ maximum: 4000, minimum: 0 })),
+    Token,
+    Schema.Boolean,
+  ])
+).check(Schema.isMaxLength(4));
+
+const latin1 = (text: string) =>
+  Uint8Array.from(text, (character) => character.codePointAt(0) ?? 0);
+
+const edited = (
+  body: string,
+  edits: readonly (readonly [number, string, boolean])[]
+) => {
+  let text = body;
+
+  for (const [at, token, replace] of edits) {
+    const cut = at % (text.length + 1);
+
+    text = text.slice(0, cut) + token + text.slice(replace ? cut + 1 : cut);
+  }
+
+  return text;
+};
+
+const chunkedBody = (
+  chunks: readonly (readonly [number, string, boolean])[],
+  trailers: readonly string[]
+) =>
+  [
+    ...chunks.map(([length, extension, upper]) => {
+      const size = length.toString(16);
+
+      return `${upper ? size.toUpperCase() : size}${extension}\r\n${dataOf(length)}\r\n`;
+    }),
+    "0\r\n",
+    ...trailers.map((trailer) => `${trailer}\r\n`),
+    "\r\n",
+  ].join("");
+
+const samples = [
+  "1\r\na\r\n0\r\n\r\n",
+  "A ; x=y\r\n0123456789\r\n0;z\r\nX-T: v\r\nY: w\r\n\r\nextra",
+  "5\nhello\r\n0\r\n\r\n",
+  "5\r\nhelloXY0\r\n\r\n",
+  "1\r\na\rX0\r\n\r\n",
+  "1\r\na\r\r\n0\r\n\r\n",
+  "1\rX\r\na\r\n",
+  "5 x\r\nhello\r\n",
+  "0\r\n\rX",
+  "0\r\nX-T: 1\n\r\n",
+  "fffffffffffff\r\n",
+  "10000000000000\r\n",
+];
+
 const everyByte = Array.from({ length: 256 }, (_, byte) =>
   String.fromCodePoint(byte)
 );
@@ -91,16 +230,7 @@ describe("request bodies", () => {
     "ends a chunked body after its trailers, however the bytes arrive",
     [Chunks, Trailers, Extra, Cuts],
     ([chunks, trailers, extra, cuts]) => {
-      const body = [
-        ...chunks.map(([length, extension, upper]) => {
-          const size = length.toString(16);
-
-          return `${upper ? size.toUpperCase() : size}${extension}\r\n${dataOf(length)}\r\n`;
-        }),
-        "0\r\n",
-        ...trailers.map((trailer) => `${trailer}\r\n`),
-        "\r\n",
-      ].join("");
+      const body = chunkedBody(chunks, trailers);
 
       const bytes = encoder.encode(body);
 
@@ -162,4 +292,47 @@ describe("request bodies", () => {
   ])("refuses a chunked body with $name", ({ body }) => {
     expect(outcomeOf(body)).toBe("BadRequest");
   });
+
+  it.prop(
+    "reads a chunked body like the byte-at-a-time reference, however it is edited or split",
+    [Chunks, Trailers, Extra, Edits, Cuts],
+    ([chunks, trailers, extra, edits, cuts]) => {
+      sameAsReference(
+        Framings.Chunked(),
+        split(
+          latin1(edited(chunkedBody(chunks, trailers) + extra, edits)),
+          cuts
+        )
+      );
+    }
+  );
+
+  it.prop(
+    "reads a sized body like the byte-at-a-time reference, however it is split",
+    [ContentLength, Extra, Cuts],
+    ([length, extra, cuts]) => {
+      sameAsReference(
+        Framings.Length({ length }),
+        split(latin1(dataOf(length) + extra), cuts)
+      );
+    }
+  );
+
+  it.each(samples)(
+    "reads %j like the reference, split at every position",
+    (sample) => {
+      const bytes = latin1(sample);
+
+      const splits = [
+        Array.from(bytes, (_, at) => bytes.subarray(at, at + 1)),
+        ...Array.from({ length: bytes.length + 1 }, (_, at) =>
+          split(bytes, [at])
+        ),
+      ].map((pieces) => traces(Framings.Chunked(), pieces));
+
+      expect(splits.map(({ read }) => read)).toStrictEqual(
+        splits.map(({ reference }) => reference)
+      );
+    }
+  );
 });
