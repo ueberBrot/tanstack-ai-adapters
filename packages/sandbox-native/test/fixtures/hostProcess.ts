@@ -3,7 +3,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
+import { Listeners, makeSharedProxy } from "../../src/net/sharedProxy.ts";
 import type { Listener } from "../../src/net/sharedProxy.ts";
 import {
   connectRequest,
@@ -35,11 +35,11 @@ const program = Effect.gen(function* runInHost() {
   const fs = yield* FileSystem.FileSystem;
   const directory = yield* fs.makeTempDirectoryScoped();
   const proxy = yield* makeSharedProxy();
-  const channel = yield* proxy.attach(policyOf("localhost"), { _tag: "Tcp" });
+  const channel = yield* proxy.attach(policyOf("localhost"), Listeners.Tcp());
 
   const socketPath = `${directory}/proxy.sock`;
-  const overTcp = yield* tunnelThrough({ _tag: "Tcp" });
-  const overUnix = yield* tunnelThrough({ _tag: "Unix", path: socketPath });
+  const overTcp = yield* tunnelThrough(Listeners.Tcp());
+  const overUnix = yield* tunnelThrough(Listeners.Unix({ path: socketPath }));
 
   const loopbackName = yield* requestStatus(
     channel.address,

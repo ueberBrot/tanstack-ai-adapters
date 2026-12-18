@@ -1,3 +1,5 @@
+import * as Data from "effect/Data";
+import * as Match from "effect/Match";
 import * as Result from "effect/Result";
 
 import { Refusal } from "./refusal.ts";
@@ -29,6 +31,10 @@ export interface BodyProgress {
   readonly state: BodyState;
 }
 
+export const Framings = Data.taggedEnum<BodyFraming>();
+
+const State = Data.taggedEnum<BodyState>();
+
 type Step = BodyState | undefined;
 
 type LineState = Exclude<BodyState, { readonly _tag: "Data" | "Done" }>;
@@ -56,25 +62,21 @@ const hexValue = (byte: number) => {
   return lower >= 97 && lower <= 102 ? lower - 87 : undefined;
 };
 
-const lineEnd: (next: BodyState) => BodyState = (next) => ({
-  _tag: "Literal",
-  byte: lineFeed,
-  next,
-});
+const lineEnd: (next: BodyState) => BodyState = (next) =>
+  State.Literal({ byte: lineFeed, next });
 
-const chunkStart: BodyState = { _tag: "Size", digits: 0, size: 0 };
+const chunkStart: BodyState = State.Size({ digits: 0, size: 0 });
 
-const afterChunk: BodyState = {
-  _tag: "Literal",
+const afterChunk: BodyState = State.Literal({
   byte: carriageReturn,
   next: lineEnd(chunkStart),
-};
+});
 
 const afterSizeLine: (size: number) => BodyState = (size) =>
   lineEnd(
     size === 0
-      ? { _tag: "LineStart" }
-      : { _tag: "Data", chunked: true, remaining: size }
+      ? State.LineStart()
+      : State.Data({ chunked: true, remaining: size })
   );
 
 const lineByte: (byte: number, stay: BodyState, onCr: BodyState) => Step = (
@@ -91,11 +93,11 @@ const lineByte: (byte: number, stay: BodyState, onCr: BodyState) => Step = (
 
 const afterSize: (size: number, byte: number) => Step = (size, byte) => {
   if (byte === semicolon) {
-    return { _tag: "Extension", size };
+    return State.Extension({ size });
   }
 
   if (isWhitespace(byte)) {
-    return { _tag: "Whitespace", size };
+    return State.Whitespace({ size });
   }
 
   return byte === carriageReturn ? afterSizeLine(size) : undefined;
@@ -114,56 +116,45 @@ const readSize: (digits: number, size: number, byte: number) => Step = (
 
   return size >= largestSize
     ? undefined
-    : { _tag: "Size", digits: digits + 1, size: size * 16 + digit };
+    : State.Size({ digits: digits + 1, size: size * 16 + digit });
 };
 
 const afterWhitespace: (size: number, byte: number) => Step = (size, byte) => {
   if (byte === semicolon) {
-    return { _tag: "Extension", size };
+    return State.Extension({ size });
   }
 
-  return isWhitespace(byte) ? { _tag: "Whitespace", size } : undefined;
+  return isWhitespace(byte) ? State.Whitespace({ size }) : undefined;
 };
 
-const step: (state: LineState, byte: number) => Step = (state, byte) => {
-  switch (state._tag) {
-    case "Size": {
-      return readSize(state.digits, state.size, byte);
-    }
-
-    case "Whitespace": {
-      return afterWhitespace(state.size, byte);
-    }
-
-    case "Extension": {
-      return lineByte(byte, state, afterSizeLine(state.size));
-    }
-
-    case "LineStart": {
-      return lineByte(byte, { _tag: "Trailer" }, lineEnd({ _tag: "Done" }));
-    }
-
-    case "Trailer": {
-      return lineByte(byte, state, lineEnd({ _tag: "LineStart" }));
-    }
-
-    case "Literal": {
-      return byte === state.byte ? state.next : undefined;
-    }
-
-    default: {
-      return state satisfies never;
-    }
-  }
-};
+const step: (byte: number, state: LineState) => Step = Match.fn(
+  (_byte: number, state: LineState) => state
+).pipe(
+  Match.withReturnType<Step>(),
+  Match.tag("Size", (state, byte) => readSize(state.digits, state.size, byte)),
+  Match.tag("Whitespace", (state, byte) => afterWhitespace(state.size, byte)),
+  Match.tag("Extension", (state, byte) =>
+    lineByte(byte, state, afterSizeLine(state.size))
+  ),
+  Match.tag("LineStart", (_state, byte) =>
+    lineByte(byte, State.Trailer(), lineEnd(State.Done()))
+  ),
+  Match.tag("Trailer", (state, byte) =>
+    lineByte(byte, state, lineEnd(State.LineStart()))
+  ),
+  Match.tag("Literal", (state, byte) =>
+    byte === state.byte ? state.next : undefined
+  ),
+  Match.exhaustive
+);
 
 const takeData = (chunked: boolean, remaining: number, available: number) => {
   const taken = Math.min(remaining, available);
   const left = remaining - taken;
-  const done: BodyState = { _tag: "Done" };
+  const done: BodyState = State.Done();
 
   if (left > 0) {
-    return { taken, next: { _tag: "Data", remaining: left, chunked } as const };
+    return { taken, next: State.Data({ chunked, remaining: left }) };
   }
 
   return { next: chunked ? afterChunk : done, taken };
@@ -175,13 +166,13 @@ const malformed = new Refusal({
 });
 
 export const startBody: (framing: BodyFraming) => BodyState = (framing) => {
-  if (framing._tag === "Chunked") {
+  if (Framings.$is("Chunked")(framing)) {
     return chunkStart;
   }
 
   return framing.length === 0
-    ? { _tag: "Done" }
-    : { _tag: "Data", chunked: false, remaining: framing.length };
+    ? State.Done()
+    : State.Data({ chunked: false, remaining: framing.length });
 };
 
 export const advanceBody: (
@@ -191,8 +182,8 @@ export const advanceBody: (
   let current = state;
   let index = 0;
 
-  while (current._tag !== "Done" && index < bytes.length) {
-    if (current._tag === "Data") {
+  while (!State.$is("Done")(current) && index < bytes.length) {
+    if (State.$is("Data")(current)) {
       const { next, taken } = takeData(
         current.chunked,
         current.remaining,
@@ -203,7 +194,7 @@ export const advanceBody: (
 
       index += taken;
     } else {
-      const next = step(current, bytes[index] ?? 0);
+      const next = step(bytes[index] ?? 0, current);
 
       if (next === undefined) {
         return Result.fail(malformed);

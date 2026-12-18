@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 
-import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
+import { Listeners, makeSharedProxy } from "../../src/net/sharedProxy.ts";
 import { policyOf } from "../net/sharedProxy.test-utils.ts";
 
 const noTimeLeft: Clock.Clock = {
@@ -25,7 +25,7 @@ const program = Effect.gen(function* attachLate() {
   const sandbox = yield* Scope.make();
 
   yield* proxy
-    .attach(policyOf("127.0.0.1"), { _tag: "Tcp" })
+    .attach(policyOf("127.0.0.1"), Listeners.Tcp())
     .pipe(
       Scope.provide(sandbox),
       Effect.provideService(Clock.Clock, noTimeLeft)

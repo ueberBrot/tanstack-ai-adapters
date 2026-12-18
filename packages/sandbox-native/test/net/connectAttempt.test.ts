@@ -7,7 +7,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 
-import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
+import { Listeners, makeSharedProxy } from "../../src/net/sharedProxy.ts";
 import {
   connectRequest,
   echoServer,
@@ -49,7 +49,7 @@ describe("connection attempts, alone in this file because it counts every socket
 
         const channel = yield* proxy.attach(
           policyOf("direct.test", "retried.test", "127.0.0.1", "192.0.2.1"),
-          { _tag: "Tcp" }
+          Listeners.Tcp()
         );
 
         yield* Effect.sync(openSockets).pipe(

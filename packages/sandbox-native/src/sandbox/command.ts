@@ -7,10 +7,10 @@ import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 
 import { sigkill, sigterm } from "../platform/exitStatus.ts";
+import type { Network } from "../platform/network.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
 import type { Launch, LaunchOf } from "../platform/platform.ts";
-import type { Network } from "../platform/rules.ts";
 import type { makeWorkspacePaths } from "../workspace/paths.ts";
 import { commandEnvironment } from "./environment.ts";
 

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { advanceBody, startBody } from "../../src/net/body.ts";
+import { advanceBody, Framings, startBody } from "../../src/net/body.ts";
 import type { BodyFraming, BodyProgress } from "../../src/net/body.ts";
 
 const ChunkSize = Schema.Int.check(
@@ -64,7 +65,7 @@ const bodyLength = (framing: BodyFraming, pieces: readonly Uint8Array[]) => {
     length += advanced.length;
   }
 
-  return { done: state._tag === "Done", length };
+  return { done: Predicate.isTagged(state, "Done"), length };
 };
 
 const dataOf = (size: number) => "a\r\n0\r\n\r\n".repeat(size).slice(0, size);
@@ -72,7 +73,7 @@ const dataOf = (size: number) => "a\r\n0\r\n\r\n".repeat(size).slice(0, size);
 const outcomeOf = (body: string) =>
   Result.match(
     advanceBody(
-      startBody({ _tag: "Chunked" }),
+      startBody(Framings.Chunked()),
       Uint8Array.from(body, (character) => character.codePointAt(0) ?? 0)
     ),
     {
@@ -106,7 +107,7 @@ describe("request bodies", () => {
       return (
         JSON.stringify(
           bodyLength(
-            { _tag: "Chunked" },
+            Framings.Chunked(),
             split(encoder.encode(body + extra), cuts)
           )
         ) === JSON.stringify({ done: true, length: bytes.length })
@@ -120,7 +121,7 @@ describe("request bodies", () => {
     ([length, extra, cuts]) =>
       JSON.stringify(
         bodyLength(
-          { _tag: "Length", length },
+          Framings.Length({ length }),
           split(encoder.encode(dataOf(length) + extra), cuts)
         )
       ) === JSON.stringify({ done: true, length })

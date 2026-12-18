@@ -8,9 +8,11 @@ import { formatHostPort } from "effect/net/Host";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { Framings } from "../../src/net/body.ts";
 import {
   clientResponseHead,
   forwardHead,
@@ -82,14 +84,14 @@ const Headers = Schema.Array(
 
 const framings = {
   chunked: {
-    body: { _tag: "Chunked" },
+    body: Framings.Chunked(),
     headers: ["Transfer-Encoding: gzip, Chunked"],
   },
   length: {
-    body: { _tag: "Length", length: 5 },
+    body: Framings.Length({ length: 5 }),
     headers: ["Content-Length: 5", "Content-Length: 5, 5"],
   },
-  none: { body: { _tag: "Length", length: 0 }, headers: [] },
+  none: { body: Framings.Length({ length: 0 }), headers: [] },
 } as const;
 
 const textOf = (host: typeof Host.Type) => {
@@ -195,7 +197,7 @@ describe("request and response heads", () => {
       );
 
       return (
-        request._tag === "Connect" &&
+        Predicate.isTagged(request, "Connect") &&
         formatHostPort(request.destination) === authority
       );
     }
@@ -232,7 +234,7 @@ describe("request and response heads", () => {
         )
       );
 
-      if (request._tag !== "Forward") {
+      if (!Predicate.isTagged(request, "Forward")) {
         return false;
       }
 

@@ -4,7 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import type * as NetAddress from "effect/net/NetAddress";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
@@ -16,12 +16,13 @@ import { withModelHosts } from "../net/modelHosts.ts";
 import { relayPort } from "../net/reservedPorts.ts";
 import type { SharedProxy } from "../net/sharedProxy.ts";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
+import { Networks } from "../platform/network.ts";
 import { expandPaths, isRelativePattern } from "../platform/options.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
 import type { SandboxRecord } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
-import type { Network, ProfileInput } from "../platform/rules.ts";
+import type { ProfileInput } from "../platform/rules.ts";
 import { BaseFolderMoved } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../workspace/baseInDir.ts";
@@ -156,21 +157,20 @@ const hostVariables = (names: readonly string[]) =>
     ])
   ).pipe(Effect.map(Record.getSomes));
 
-const offline = { _tag: "Offline" } satisfies Network;
+const offline = Networks.Offline();
 
 const proxyNetwork = (
   address: NetAddress.SocketAddress,
   localBinding: boolean,
   bridgePorts: () => readonly number[]
 ) =>
-  (address._tag === "UnixPathAddress"
-    ? {
-        _tag: "Proxy",
+  NetAddress.isUnixPathAddress(address)
+    ? Networks.Proxy({
         port: relayPort,
         relay: { socket: address.path, bridgePorts },
         localBinding,
-      }
-    : { localBinding, _tag: "Proxy", port: address.port }) satisfies Network;
+      })
+    : Networks.Proxy({ localBinding, port: address.port });
 
 export type Place =
   | {

@@ -31,7 +31,7 @@ import { runSpockTrace } from "vitest-spock/node";
 
 import { serveConnection } from "../../src/net/connection.ts";
 import { reservedPorts } from "../../src/net/reservedPorts.ts";
-import { makeSharedProxy } from "../../src/net/sharedProxy.ts";
+import { Listeners, makeSharedProxy } from "../../src/net/sharedProxy.ts";
 import type { Listen, Listener } from "../../src/net/sharedProxy.ts";
 import {
   closedPort,
@@ -48,13 +48,13 @@ import {
   twoPieceServer,
 } from "./sharedProxy.test-utils.ts";
 
-const tcp: Listener = { _tag: "Tcp" };
+const tcp: Listener = Listeners.Tcp();
 
 const resolverOf = (hosts: Readonly<Record<string, readonly string[]>>) =>
   Effect.succeed(Result.getOrThrow(Dns.makeStatic({ hosts })));
 
 const portOf = (address: NetAddress.SocketAddress) =>
-  address._tag === "UnixPathAddress" ? 0 : address.port;
+  NetAddress.isUnixPathAddress(address) ? 0 : address.port;
 
 const listenOn = (port: number) =>
   NodeSocketServer.make({ host: "127.0.0.1", port }).pipe(
@@ -577,7 +577,7 @@ describe("shared proxy", () => {
     { listener: () => tcp, name: "TCP" },
     {
       listener: (directory: string) =>
-        ({ _tag: "Unix", path: `${directory}/proxy.sock` }) as const,
+        Listeners.Unix({ path: `${directory}/proxy.sock` }),
       name: "Unix socket",
     },
   ])(

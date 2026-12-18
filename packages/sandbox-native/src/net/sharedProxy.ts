@@ -3,12 +3,13 @@ import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import type * as Dns from "effect/net/Dns";
-import type * as NetAddress from "effect/net/NetAddress";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Ref from "effect/Ref";
@@ -28,6 +29,8 @@ import { reservedPorts } from "./reservedPorts.ts";
 export type Listener =
   | { readonly _tag: "Tcp" }
   | { readonly _tag: "Unix"; readonly path: string };
+
+export const Listeners = Data.taggedEnum<Listener>();
 
 interface Channel {
   readonly address: NetAddress.SocketAddress;
@@ -49,7 +52,7 @@ export interface SharedProxyOptions {
 
 const listenOnLoopback: Listen = (listener) =>
   NodeSocketServer.make(
-    listener._tag === "Tcp"
+    Listeners.$is("Tcp")(listener)
       ? { allowHalfOpen: true, host: "127.0.0.1", port: 0 }
       : { allowHalfOpen: true, path: listener.path }
   );
@@ -85,7 +88,7 @@ const endConnection = (connection: Socket.Socket) =>
 
 const connectOnce = (address: NetAddress.SocketAddress) =>
   NodeSocket.makeNet(
-    address._tag === "UnixPathAddress"
+    NetAddress.isUnixPathAddress(address)
       ? { path: address.path }
       : { host: "127.0.0.1", port: address.port }
   ).pipe(Effect.flatMap(Socket.readerBytes), Effect.flatten, Effect.scoped);
@@ -218,7 +221,7 @@ const attachChannel = Effect.fnUntraced(function* attach(
 
   const { address } = server;
 
-  if (address._tag === "UnixPathAddress") {
+  if (NetAddress.isUnixPathAddress(address)) {
     yield* Effect.addFinalizer(() => closeScope(socket));
   } else {
     yield* holdPort(address.port, socket);

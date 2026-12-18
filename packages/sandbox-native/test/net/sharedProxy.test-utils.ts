@@ -21,10 +21,10 @@ export const policyOf = (...entries: string[]) => ({
 });
 
 const portOf = (address: NetAddress.SocketAddress) =>
-  address._tag === "UnixPathAddress" ? 0 : address.port;
+  NetAddress.isUnixPathAddress(address) ? 0 : address.port;
 
 const connectOptions = (address: NetAddress.SocketAddress) =>
-  address._tag === "UnixPathAddress"
+  NetAddress.isUnixPathAddress(address)
     ? { allowHalfOpen: true, path: address.path }
     : {
         allowHalfOpen: true,

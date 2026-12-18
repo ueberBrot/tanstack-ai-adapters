@@ -11,7 +11,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { Listeners } from "../net/sharedProxy.ts";
 import { collectText, exitCodeOf } from "../platform/exitStatus.ts";
+import { Networks } from "../platform/network.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
 import type { Launch, LaunchOf } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
@@ -54,7 +56,7 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
 ) {
   const path = yield* Path.Path;
   const { allowWrite, network, pinned, unreadable } = rules;
-  const relay = network._tag === "Proxy" ? network.relay : undefined;
+  const relay = Networks.$is("Proxy")(network) ? network.relay : undefined;
 
   return yield* launch({
     extra: relay === undefined ? [] : ["--ro-bind", relay.socket, socketInside],
@@ -76,7 +78,7 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
             guard,
             started,
             command,
-            network._tag === "Proxy" && network.localBinding
+            Networks.$is("Proxy")(network) && network.localBinding
               ? relay.bridgePorts()
               : []
           ),
@@ -258,7 +260,7 @@ export const layer = Layer.effect(
             });
           }
 
-          return { _tag: "Unix", path: socket } as const;
+          return Listeners.Unix({ path: socket });
         })
       ),
       prepare: (rules) =>

@@ -3,6 +3,7 @@ import * as Equal from "effect/Equal";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
+import { Networks } from "../../src/platform/network.ts";
 import { commandEnvironment } from "../../src/sandbox/environment.ts";
 
 const names = [
@@ -92,7 +93,7 @@ describe("a command's environment", () => {
     "holds the given variables, the host's kept and passed ones, the defaults for the others, no denied one, and no proxy, home or temp folder but the sandbox's",
     [Input],
     ([input]) => {
-      const environment = environmentOf({ _tag: "Offline" }, input);
+      const environment = environmentOf(Networks.Offline(), input);
 
       const allowed = (name: string) =>
         !onlyFromSandbox.has(name) &&
@@ -119,7 +120,7 @@ describe("a command's environment", () => {
     "routes through the sandbox's proxy and no proxy variable of the host, with local binding $localBinding",
     ({ direct, localBinding }) => {
       const environment = environmentOf(
-        { localBinding, _tag: "Proxy", port: 4000 },
+        Networks.Proxy({ localBinding, port: 4000 }),
         { defaults: [], denyEnv: [], given: [], host: names, passEnv: names }
       );
 

@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Dns from "effect/net/Dns";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
@@ -100,7 +101,9 @@ export const startUpstream = async (
 
     return {
       events,
-      port: server.address._tag === "UnixPathAddress" ? 0 : server.address.port,
+      port: NetAddress.isUnixPathAddress(server.address)
+        ? 0
+        : server.address.port,
     };
   });
 

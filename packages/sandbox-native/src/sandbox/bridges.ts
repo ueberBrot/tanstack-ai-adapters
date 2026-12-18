@@ -16,6 +16,7 @@ import * as Result from "effect/Result";
 
 import { reportHost, reportPath } from "../net/blocked.ts";
 import { reservedPorts } from "../net/reservedPorts.ts";
+import { Networks } from "../platform/network.ts";
 import type { Sandbox } from "./sandbox.ts";
 
 const channelOf = new WeakMap<
@@ -76,7 +77,7 @@ export const bridgeMiddleware = (name: string) =>
   defineChatMiddleware({
     onConfig: (run, { systemPrompts }) =>
       run.phase === "init" &&
-      channelOf.get(getSandbox(run))?.network._tag === "Proxy"
+      Networks.$is("Proxy")(channelOf.get(getSandbox(run))?.network)
         ? { systemPrompts: [...systemPrompts, networkPrompt] }
         : undefined,
     provides: [ToolBridgeProvisionerCapability],
