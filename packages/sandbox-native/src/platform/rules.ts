@@ -17,11 +17,6 @@ export type Network =
       };
     };
 
-interface Waypoint {
-  readonly at: string;
-  readonly written: string;
-}
-
 export interface ProfileInput {
   readonly allowWrite: readonly string[];
   readonly keychain: boolean;
@@ -31,7 +26,10 @@ export interface ProfileInput {
   readonly trustd: boolean;
   readonly writable: readonly string[];
   readonly unreadable: readonly string[];
-  readonly waypoints: readonly Waypoint[];
+  readonly waypoints: readonly {
+    readonly at: string;
+    readonly written: string;
+  }[];
   readonly writeDenied: {
     readonly except: readonly string[];
     readonly paths: readonly string[];
@@ -46,7 +44,7 @@ export interface FileProfileInput {
   readonly pinned: readonly string[];
   readonly readOnly?: boolean;
   readonly unreadable: readonly string[];
-  readonly waypoints: readonly Waypoint[];
+  readonly waypoints: ProfileInput["waypoints"];
 }
 
 export const patternRegex = (pattern: string) =>
