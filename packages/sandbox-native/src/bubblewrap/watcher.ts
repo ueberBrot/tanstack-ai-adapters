@@ -2,6 +2,7 @@ export const watcher = String.raw`
 const fs = require("node:fs");
 const { basename, join } = require("node:path");
 const root = process.argv[1];
+const { O_DIRECTORY, O_NOFOLLOW, O_RDONLY } = fs.constants;
 const skipped = ["EACCES", "ELOOP", "ENAMETOOLONG", "ENOENT", "ENOTDIR"];
 let isReady = false;
 const say = (...line) => {
@@ -18,22 +19,27 @@ const unlessSkipped = (act) => {
     if (!skipped.includes(error.code)) end(error);
   }
 };
-const identityOf = (path) => {
-  const stats = unlessSkipped(() => fs.lstatSync(join(root, path), { bigint: true }));
-  return stats?.isDirectory() ? [stats.dev, stats.ino, stats.birthtimeNs].join() : undefined;
+const identityOf = (stats) => [stats.dev, stats.ino, stats.birthtimeNs].join();
+const open = (at, flags) => {
+  const fd = fs.openSync(at, O_RDONLY | O_DIRECTORY | flags);
+  return { fd, identity: identityOf(fs.fstatSync(fd, { bigint: true })) };
 };
-const follow = (path, identity) => {
-  const at = join(root, path);
+const follow = (path, { fd, identity }) => {
+  const at = "/proc/self/fd/" + fd;
   const folders = new Map();
   let hasNamesake = false;
   const refresh = (name) => {
-    const found = identityOf(join(path, name));
+    const found = unlessSkipped(() => open(join(at, name), O_NOFOLLOW));
     const known = folders.get(name);
-    if (known?.identity === found) return;
+    if (known?.identity === found?.identity) {
+      if (found) fs.closeSync(found.fd);
+      return;
+    }
     known?.close();
     folders.delete(name);
-    const folder = found && unlessSkipped(() => follow(join(path, name), found));
-    if (!folder) return;
+    if (!found) return;
+    const folder = unlessSkipped(() => follow(join(path, name), found));
+    if (!folder) return fs.closeSync(found.fd);
     folders.set(name, folder);
     folder.scan(true);
   };
@@ -46,9 +52,12 @@ const follow = (path, identity) => {
       if (isNewFolder) refresh(entry.name);
     }
   };
+  const isGone = () =>
+    unlessSkipped(() => identityOf(fs.statSync(root, { bigint: true }))) !== identity;
   const watcher = fs.watch(at, (type, name) => {
+    if (name === null) return scan(false);
     if (name === basename(at)) {
-      if (path === "" && identityOf("") !== identity) end("the folder is gone");
+      if (path === "" && isGone()) end("the folder is gone");
       const hadNamesake = hasNamesake;
       scan(false);
       if (!hadNamesake && !hasNamesake) return;
@@ -59,12 +68,13 @@ const follow = (path, identity) => {
   watcher.on("error", end);
   const close = () => {
     watcher.close();
+    fs.closeSync(fd);
     for (const folder of folders.values()) folder.close();
   };
   return { close, identity, scan };
 };
 try {
-  follow("", identityOf("")).scan(true);
+  follow("", open(root, 0)).scan(true);
 } catch (error) {
   end(error);
 }
