@@ -1626,6 +1626,10 @@ describe.skipIf(!isLinux).each(runtimes)(
 
             yield* watching.until("a/k/file");
 
+            yield* run('touch "$1/a/settled"', folder);
+
+            yield* watching.until("a/settled");
+
             const before = watching.events.length;
 
             yield* run(
