@@ -492,6 +492,48 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     }
   );
 
+  it.skipIf(isLinux)(
+    "ends a command on kill() with the number 7 of SIGEMT on macOS, which Node.js does not name, with the exit code 0 as in localProcessSandbox",
+    async () => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await child.kill(7);
+
+        await expect(child.wait()).resolves.toBe(0);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
+  it.each(["SIGBREAK", isLinux ? "SIGINFO" : "SIGPWR"] as const)(
+    "rejects kill() with the name %s, which names no signal on this system, and sends no signal",
+    async (name) => {
+      const box = await nativeSandbox().create({});
+
+      try {
+        const child = await box.process.spawn("echo started; exec sleep 300");
+
+        await textUntil(child, "started\n");
+
+        await expect(child.kill(name)).rejects.toThrow(
+          `no signal with the name ${name}`
+        );
+
+        await child.kill("SIGKILL");
+
+        await expect(child.wait()).resolves.toBe(137);
+      } finally {
+        await box.destroy();
+      }
+    }
+  );
+
   it("keeps a byte order mark at the start of a file in fs.read() and in the output of exec(), but not in the streams of spawn()", async () => {
     const box = await nativeSandbox().create({});
 
