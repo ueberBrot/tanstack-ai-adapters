@@ -380,6 +380,21 @@ describe("the gate on a watch call between die and explain", () => {
       counts: false,
       name: "does not count a share when no watcher died",
     },
+    {
+      actions: [
+        "start",
+        "ready",
+        "die",
+        "explain",
+        "start",
+        "ready",
+        "die",
+        "share",
+        "explain",
+      ],
+      counts: true,
+      name: "counts a share between a later die and its explain",
+    },
   ])("$name", ({ actions, counts }) => {
     expect(watchesBetweenDeathAndExplain(actions)).toBe(counts);
   });
