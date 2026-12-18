@@ -1,0 +1,288 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { findSpockBinary } from "vitest-spock/node";
+
+import { hostWithCommands } from "../sandbox.test-utils.ts";
+
+const repository = new URL("../../../..", import.meta.url).pathname;
+
+const spock = findSpockBinary({ rootDir: repository }) ?? "spock";
+
+interface Node {
+  readonly text: string;
+  readonly fields: ReadonlyMap<string, Node>;
+  readonly items: readonly Node[];
+}
+
+const node = (
+  text: string,
+  fields: ReadonlyMap<string, Node> = new Map(),
+  items: readonly Node[] = []
+) => ({ fields, items, text }) satisfies Node;
+
+const nothing = node("");
+
+const lexeme = /(?<lexeme>"(?:[^"\\]|\\.)*"|[{}()[\],:])/u;
+
+const readProgram = (text: string) => {
+  const tokens = text
+    .split(lexeme)
+    .map((token) => token.trim())
+    .filter((token) => token !== "");
+
+  let at = 0;
+
+  const isNext = (mark: string) => tokens[at] === mark;
+
+  const take = () => {
+    at += 1;
+
+    return tokens[at - 1] ?? "";
+  };
+
+  const skip = (mark: string) => {
+    if (isNext(mark)) {
+      at += 1;
+    }
+  };
+
+  const until = <A>(close: string, entry: () => A) => {
+    const entries: A[] = [];
+
+    while (at < tokens.length && !isNext(close)) {
+      entries.push(entry());
+
+      skip(",");
+    }
+
+    skip(close);
+
+    return entries;
+  };
+
+  const value: () => Node = () => {
+    const token = take();
+
+    if (token === "[" || token === "(") {
+      return node(token, new Map(), until(token === "[" ? "]" : ")", value));
+    }
+
+    if (isNext("{")) {
+      skip("{");
+
+      return node(
+        token,
+        new Map(
+          until("}", () => {
+            const key = take();
+
+            skip(":");
+
+            return [key, value()] as const;
+          })
+        )
+      );
+    }
+
+    if (isNext("(")) {
+      skip("(");
+
+      return node(token, new Map(), until(")", value));
+    }
+
+    return node(token);
+  };
+
+  const program = value();
+
+  return { program, unread: tokens.length - at };
+};
+
+const field = (value: Node | undefined, key: string) =>
+  value?.fields.get(key) ?? nothing;
+
+const withoutModule = (text: string) =>
+  text.replaceAll(/\b[a-z_][\da-z_]*::/gu, "");
+
+const nameOf = (value: Node) =>
+  withoutModule(field(value, "name").text).replaceAll('"', "");
+
+const indexOf = (value: Node | undefined) => Number(value?.items[0]?.text);
+
+const settingsOf = (program: Node) => {
+  const tys = field(program, "tys").items;
+
+  const ids = new Map([
+    ["ActionId", field(program, "actions").items.map(nameOf)],
+    ["ConstId", field(program, "consts").items.map(nameOf)],
+    ["FnId", field(program, "fns").items.map(nameOf)],
+    ["TypeId", field(program, "types").items.map(nameOf)],
+  ]);
+
+  const resolve: (value: Node) => Node = (value) => {
+    const names = ids.get(value.text);
+
+    if (names !== undefined) {
+      return node(value.text, new Map(), [node(names[indexOf(value)] ?? "?")]);
+    }
+
+    if (value.text === "Ty") {
+      return resolve(tys[indexOf(value)] ?? nothing);
+    }
+
+    return node(
+      withoutModule(value.text),
+      new Map(
+        [...value.fields].flatMap(([key, inner]) =>
+          key === "span" ? [] : [[key, resolve(inner)] as const]
+        )
+      ),
+      value.items.map(resolve)
+    );
+  };
+
+  const constants = ids.get("ConstId") ?? [];
+
+  const bindsItsNamesake = (constant: Node) => {
+    const bound = field(field(constant, "value").items[0], "kind");
+
+    return (
+      bound.text === "Const" &&
+      constants[indexOf(bound.items[0])] === nameOf(constant)
+    );
+  };
+
+  return new Map([
+    ["state", resolve(field(program, "state"))],
+    ...field(program, "types").items.map(
+      (type) => [`type ${nameOf(type)}`, resolve(type)] as const
+    ),
+    ...field(program, "consts").items.flatMap((constant) =>
+      bindsItsNamesake(constant)
+        ? []
+        : [
+            [
+              `const ${nameOf(constant)}`,
+              resolve(field(constant, "value")),
+            ] as const,
+          ]
+    ),
+    ...[...field(program, "model").fields].flatMap(([key, inner]) =>
+      key === "name" || key === "span"
+        ? []
+        : [[`model ${key}`, resolve(inner)] as const]
+    ),
+  ]);
+};
+
+const lowered = (spec: string, model: string) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.string(
+        ChildProcess.make(spock, ["x", "ir", spec, "--model", model], {
+          cwd: repository,
+        })
+      )
+    ),
+    Effect.map(readProgram)
+  );
+
+const modelSettings = [
+  "assumptions",
+  "constraints",
+  "deadlock",
+  "fairness",
+  "hidden",
+  "inductive",
+  "init",
+  "invariants",
+  "next",
+  "properties",
+  "step_constraints",
+  "step_properties",
+  "symmetry",
+  "terminal",
+  "view",
+].map((setting) => `model ${setting}`);
+
+describe("a model that copies the base model of another spec file", () => {
+  it.each([
+    {
+      consts: ["BUGS"],
+      copy: ["spec/sandbox_native/provider_host.spock", "tamper_record"],
+      model: ["invariants", "step_properties"],
+      source: ["spec/sandbox_native/provider.spock", "provider"],
+    },
+    {
+      consts: ["BUGS"],
+      copy: ["spec/sandbox_native/provider_proxy.spock", "shared_allow_list"],
+      model: [],
+      source: ["spec/sandbox_native/provider.spock", "provider"],
+    },
+    {
+      consts: ["BUGS"],
+      copy: [
+        "spec/sandbox_native/folders_calls.spock",
+        "roll_back_like_destroy",
+      ],
+      model: [],
+      source: ["spec/sandbox_native/folders.spock", "folders"],
+    },
+    {
+      consts: ["REVERTED"],
+      copy: ["spec/sandbox_native/watcher_fixes.spock", "follows_links"],
+      model: ["invariants", "step_properties"],
+      source: ["spec/sandbox_native/watcher.spock", "watcher"],
+    },
+  ] as const)(
+    "$copy.1 in $copy.0 keeps every setting of $source.1 but its own flags",
+    async ({ consts, copy, model, source }) => {
+      const [copied, original] = await Effect.runPromise(
+        Effect.all([
+          lowered(copy[0], copy[1]),
+          lowered(source[0], source[1]),
+        ]).pipe(Effect.provide(hostWithCommands))
+      );
+
+      const copiedSettings = settingsOf(copied.program);
+      const originalSettings = settingsOf(original.program);
+
+      const own = new Set([
+        ...consts.map((name) => `const ${name}`),
+        ...model.map((name) => `model ${name}`),
+      ]);
+
+      const shared = [...originalSettings].filter(
+        ([setting]) => !own.has(setting)
+      );
+
+      expect([copied.unread, original.unread]).toStrictEqual([0, 0]);
+
+      expect(
+        [...originalSettings.keys()]
+          .filter((setting) => setting.startsWith("model "))
+          .toSorted()
+      ).toStrictEqual(modelSettings);
+
+      expect(originalSettings.get("model init")?.items[0]?.text).toMatch(
+        /::init$/u
+      );
+
+      expect([...copiedSettings.keys()].toSorted()).toStrictEqual(
+        [...originalSettings.keys()].toSorted()
+      );
+
+      for (const [setting, value] of shared) {
+        expect.soft(copiedSettings.get(setting), setting).toStrictEqual(value);
+      }
+
+      for (const setting of own) {
+        expect
+          .soft(copiedSettings.get(setting), setting)
+          .not.toStrictEqual(originalSettings.get(setting));
+      }
+    }
+  );
+});

@@ -1,6 +1,7 @@
 // The fixes of the watcher program (watcher.spock) that a file system with birth times shows on
 // Node.js. Each model reverts one of them. follows_links runs as the model watcher does, and the
 // others start from it.
+// packages/sandbox-native/test/workspace/specCopies.test.ts fails when its settings drift.
 
 use sandbox_native::watcher {
     const GENS = GENS;

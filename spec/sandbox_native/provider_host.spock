@@ -1,6 +1,7 @@
 // How the provider spec (provider.spock) keeps commands from the host's records, denied paths,
 // programs and other providers' sandboxes. Each model breaks that in one way. tamper_record runs as
 // the model provider does with one invariant, and the others start from it.
+// packages/sandbox-native/test/workspace/specCopies.test.ts fails when its settings drift.
 
 use sandbox_native::provider {
     type Box = Box;

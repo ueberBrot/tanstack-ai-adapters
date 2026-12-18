@@ -159,7 +159,7 @@ quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packag
 % A folder that the sandbox may refuse to make; the test reads the word it echoes when it worked.
 quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "denies a filesystem.denyWrite pattern in any case on a case-sensitive volume, as Seatbelt compares paths, and only in its own case on Linux").
 % Reads of denied keys, which must fail; the test reads the keys that reached stdout.
-quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "hands out no sandbox that can read the file of a secrets.deny.files entry that leads through $name, also once a command tried to lead it elsewhere, as spec/sandbox-native-allow-write.spock says").
+quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "hands out no sandbox that can read the file of a secrets.deny.files entry that leads through $name, also once a command tried to lead it elsewhere, as spec/sandbox_native/allow_write.spock says").
 % A link and a folder that the sandbox may refuse; the test reads the words that the checks after them echo.
 quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/foldersAbove.test.ts", "lets no command put a link at a missing folder that a secrets.deny.files entry enters and leaves again: macOS lets it make the folder, Linux holds the folder empty").
 % Writes that the sandbox must refuse; the caller reads the word each step echoes when it worked.

@@ -53,7 +53,7 @@ const traceOutcome = async (trace: Trace) => {
     {
       model: "driver",
       ndjson: trace.toNdjson(),
-      spec: "spec/agentos-driver.spock",
+      spec: "spec/isolate_agentos/driver.spock",
     },
     { rootDir: repository }
   );
@@ -185,7 +185,7 @@ const observe = async ({ timeout = 10_000 } = {}) => {
   };
 };
 
-describe.concurrent("driver lifecycle against spec/agentos-driver.spock", () => {
+describe.concurrent("driver lifecycle against spec/isolate_agentos/driver.spock", () => {
   afterAll(() => {
     const { leafActions } = coverage.snapshot();
 

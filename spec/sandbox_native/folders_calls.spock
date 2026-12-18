@@ -1,6 +1,7 @@
 // How create(), resume() and destroy() of the folders spec (folders.spock) fail, abort, overlap and
 // keep their records. Each model breaks one of them. roll_back_like_destroy runs as the model
 // folders does, and the others start from it.
+// packages/sandbox-native/test/workspace/specCopies.test.ts fails when its settings drift.
 
 use sandbox_native::folders {
     type Box = Box;
