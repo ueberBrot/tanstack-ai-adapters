@@ -1,0 +1,48 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "b=\"${SEMGUARD_BIN:-$CLAUDE_PROJECT_DIR/node_modules/.bin/semguard}\"; [ -x \"$b\" ] || { echo \"semguard is not installed: run vp install\" >&2; exit 0; }; exec \"$b\" hook claude",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "b=\"${SEMGUARD_BIN:-$CLAUDE_PROJECT_DIR/node_modules/.bin/semguard}\"; [ -x \"$b\" ] || { echo \"semguard is not installed: run vp install\" >&2; exit 0; }; exec \"$b\" hook claude",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "b=\"${SEMGUARD_BIN:-$CLAUDE_PROJECT_DIR/node_modules/.bin/semguard}\"; [ -x \"$b\" ] || { echo \"semguard is not installed: run vp install\" >&2; exit 0; }; exec \"$b\" hook claude",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "b=\"${SEMGUARD_BIN:-$CLAUDE_PROJECT_DIR/node_modules/.bin/semguard}\"; [ -x \"$b\" ] || { echo \"semguard is not installed: run vp install\" >&2; exit 0; }; exec \"$b\" hook claude",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

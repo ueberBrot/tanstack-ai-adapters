@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "semguard": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "exec \"${SEMGUARD_BIN:-$(git rev-parse --show-toplevel)/node_modules/.bin/semguard}\" mcp"
+      ]
+    }
+  }
+}
