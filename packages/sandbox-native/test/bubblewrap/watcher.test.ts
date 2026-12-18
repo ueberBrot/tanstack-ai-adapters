@@ -1813,7 +1813,7 @@ describe.skipIf(!isLinux).each(runtimes)(
               [
                 `cd "$1" && perl -e 'for (0..19999) { open my $f, ">", "p/f" or die $!; close $f; unlink "p/f" or die $! }' &&`,
                 "touch ../fill/0 && stat -c %i p/sub && rm -rf p/sub && mkdir p/sub && stat -c %i p/sub &&",
-                "chmod 311 p",
+                "chmod 311 p && rm ../fill/1 ../fill/2",
               ].join(" "),
               folder
             );
