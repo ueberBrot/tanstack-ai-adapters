@@ -468,6 +468,14 @@ model link_chain {
     ];
 }
 
+// Each system call of the provider's lookup, as the trace of linkChain.test.ts logs it: a cross for
+// each link that the call reads or crosses, and then its end. Only a restart is not logged. A call
+// that crosses two links has no behavior here.
+model link_steps {
+    ..link_chain;
+    hidden = [ChainLookup::restart];
+}
+
 // The provider hands the whole path to one system call. A mount comes between once the call
 // crossed 9 links or more, and Linux counts more than 40.
 model kernel_chain {
@@ -476,7 +484,8 @@ model kernel_chain {
     expect = invariant(ChainLookup::never_loops);
 }
 
-// A path through 20 links passes even in one system call: Linux counts at most 39.
+// A path through 20 links passes even in one system call: Linux counts at most 40, and fails only
+// past 40.
 model twenty_links_in_one_call {
     ..kernel_chain;
     const LINKS = 20;
