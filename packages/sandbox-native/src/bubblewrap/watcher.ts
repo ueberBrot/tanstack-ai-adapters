@@ -285,7 +285,7 @@ const recheck = (folder) => {
   if (whole !== undefined) {
     names.delete(null);
     for (const name of folder.folders.keys()) {
-      if (!names.has(name)) names.set(name, whole);
+      if (whole === "rename" || !names.has(name)) names.set(name, whole);
     }
     const followed = new Set(folder.folders.values());
     if (!scan(folder, saying)) note(folder, null, "rename", saying);
