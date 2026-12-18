@@ -13,7 +13,8 @@
 // its parent ("out/out"), and a folder in the last one ("out/out/in"). A command changes the tree at any time, and each change queues an event
 // for the watch that sees it. All watches share one inotify queue, which the program reads in order;
 // the kernel drops an event that is the same as the last one queued. A command takes the right to
-// read a folder (chmod 311), never the right to pass through it.
+// read a folder (chmod 311) or only the right to pass through it (chmod 644), and gives it back. A
+// command reaches a place only through folders it may pass through.
 //
 // The program keeps 32 descriptors open, or as many as its second argument says. The model keeps
 // one, as the trace tests tell the program to, so that the tree of folders below the root already
@@ -79,6 +80,9 @@ const NAMESAKE_SCANNED: Bool;
 // A folder that the program cannot read to tell is noted. False: the event is taken for the folder
 // itself, and an entry of that name made while the folders above could not be read is missed.
 const NOTES_UNREAD: Bool;
+// An entry of a folder that the program can open but not pass through is noted, and the folder it
+// follows there is kept. False: that folder is dropped, and nothing follows it again.
+const NOTES_BARRED: Bool;
 
 type Entry =
     | Missing
@@ -105,6 +109,8 @@ type Event =
 struct Watcher {
     fs: Map<Place, Entry>,
     readable: Map<Place, Bool>,
+    // Whether a command, and the program, may pass through the folder at each place.
+    passable: Map<Place, Bool>,
     made: Map<Place, Gen>,
     // What the program follows at each place. The root is followed while the program runs.
     watched: Map<Place, Option<Obj>>,
@@ -170,9 +176,24 @@ impl Watcher {
         }
     }
 
-    // A folder that exists, that the program may read, under folders it may read.
+    // A folder that exists, that the program may read and pass through, under folders it may read
+    // and pass through. Nothing changes in a folder that cannot be passed through, and the program
+    // cannot watch it until it can.
     fn reachable(self, p: Place) -> Bool {
-        self.current(p) != None && self.readable[p] && (p == Top || self.reachable(parent(p)))
+        self.current(p) != None && self.readable[p] && self.passable[p]
+        && (p == Top || self.reachable(parent(p)))
+    }
+
+    // A command can name the place: it may pass through every folder above it.
+    fn walkable(self, p: Place) -> Bool {
+        p == Top || (self.passable[parent(p)] && self.walkable(parent(p)))
+    }
+
+    // A command can remove the place with what is in it: it may pass through each of those folders.
+    fn removable(self, p: Place) -> Bool {
+        self.walkable(p) && all q in ({p} | under(p)) {
+            self.current(q) == None || self.passable[q]
+        }
     }
 
     fn hears(self, p: Place) -> Bool {
@@ -243,7 +264,7 @@ impl Watcher {
     // A step from the descriptor of a parent folder: openat with O_NOFOLLOW. A folder that is gone
     // has no entries.
     fn open_in(self, from: Obj, c: Place) -> Option<Obj> {
-        if Some(from) != self.current(parent(c)) {
+        if Some(from) != self.current(parent(c)) || !self.passable[parent(c)] {
             None
         } else {
             match self.fs[c] {
@@ -318,7 +339,9 @@ impl Watcher {
     }
 
     // What the program does with what it opened at p: keep, drop or follow anew. When it keeps the
-    // folder after an event, it looks again at what it noted there.
+    // folder after an event, it looks again at what it noted there. The program watches a folder
+    // through its descriptor's path, so it cannot watch one it may not pass through; it follows it
+    // once the event of the unbar comes.
     fn settle(self, p: Place, now: Option<Obj>, kind: Kind, rechecks: Bool, depth: Nat) -> (
         Watcher,
         Bool
@@ -340,6 +363,12 @@ impl Watcher {
                     let t = s.keep(p, n);
                     if t.ended {
                         (t, false)
+                    } else if !t.passable[p] {
+                        (Watcher {
+                            ..t,
+                            open: t.open.update(p, None),
+                        },
+                        false)
                     } else {
                         (Watcher {
                             ..t,
@@ -366,7 +395,11 @@ impl Watcher {
                 } else {
                     s.settle(p, None, kind, rechecks, depth)
                 },
-                Some(f) => s.settle(p, s.open_in(f, p), kind, rechecks, depth),
+                Some(f) => if NOTES_BARRED && Some(f) == s.current(up) && !s.passable[up] {
+                    (s.note(up, kind), false)
+                } else {
+                    s.settle(p, s.open_in(f, p), kind, rechecks, depth)
+                },
             }
         }
     }
@@ -472,6 +505,7 @@ impl Watcher {
                     } for p: Place
                 },
             readable: {p -> true for p: Place},
+            passable: {p -> true for p: Place},
             made: {p -> 0 for p: Place},
             watched: {p -> if p == Top { Some(Own(0)) } else { None } for p: Place},
             open: {p -> None for p: Place},
@@ -497,11 +531,12 @@ impl Watcher {
     action make(self, p: Place) -> Watcher {
         require !self.ended && self.changes < CHANGES;
         require p != Top && self.fs[p] == Missing && self.current(parent(p)) != None;
-        require self.made[p] < GENS;
+        require self.walkable(p) && self.made[p] < GENS;
         let g = self.made[p] + 1;
         let s = Watcher {
             ..self,
             readable: self.readable.update(p, true),
+            passable: self.passable.update(p, true),
             made: self.made.update(p, g),
         };
         s.changed(p, self.fs.update(p, Dir(g)), Rename)
@@ -509,7 +544,7 @@ impl Watcher {
 
     action remove(self, p: Place) -> Watcher {
         require !self.ended && self.changes < CHANGES;
-        require self.fs[p] != Missing;
+        require self.fs[p] != Missing && self.removable(p);
         let gone = {p} | under(p);
         self.changed(p, {q -> if q in gone { Missing } else { self.fs[q] } for q: Place}, Rename)
     }
@@ -518,6 +553,7 @@ impl Watcher {
     action link(self, p: Place) -> Watcher {
         require !self.ended && self.changes < CHANGES;
         require p != Top && self.fs[p] != Link && self.current(parent(p)) != None;
+        require self.removable(p);
         let gone = under(p);
         self.changed(
             p,
@@ -536,7 +572,7 @@ impl Watcher {
 
     action lock(self, p: Place) -> Watcher {
         require !self.ended && self.changes < CHANGES;
-        require self.current(p) != None && self.readable[p];
+        require self.current(p) != None && self.readable[p] && self.walkable(p);
         Watcher {
             ..self,
             readable: self.readable.update(p, false),
@@ -545,7 +581,7 @@ impl Watcher {
 
     action unlock(self, p: Place) -> Watcher {
         require !self.ended && self.changes < CHANGES;
-        require self.current(p) != None && !self.readable[p];
+        require self.current(p) != None && !self.readable[p] && self.walkable(p);
         Watcher {
             ..self,
             readable: self.readable.update(p, true),
@@ -554,8 +590,27 @@ impl Watcher {
 
     action touch(self, p: Place) -> Watcher {
         require !self.ended && self.changes < CHANGES;
-        require self.current(p) != None;
+        require self.current(p) != None && self.walkable(p);
         self.changed(p, self.fs, attrib())
+    }
+
+    // A command takes the right to pass through the folder, and keeps the right to read it.
+    action bar(self, p: Place) -> Watcher {
+        require !self.ended && self.changes < CHANGES;
+        require self.current(p) != None && self.passable[p] && self.walkable(p);
+        Watcher {
+            ..self,
+            passable: self.passable.update(p, false),
+        }.changed(p, self.fs, attrib())
+    }
+
+    action unbar(self, p: Place) -> Watcher {
+        require !self.ended && self.changes < CHANGES;
+        require self.current(p) != None && !self.passable[p] && self.walkable(p);
+        Watcher {
+            ..self,
+            passable: self.passable.update(p, true),
+        }.changed(p, self.fs, attrib())
     }
 
     // The program handles the next event.
@@ -577,7 +632,7 @@ impl Watcher {
                     let (r, read) = if scans { s.reach(Mid) } else { (s, Some(by)) };
                     if r.ended {
                         r.seen()
-                    } else if scans && (read == None || !r.readable[Mid]) {
+                    } else if scans && (read == None || !r.readable[Mid] || !r.passable[Mid]) {
                         (if NOTES_UNREAD { r.note(up, kind) } else { r }).seen()
                     } else {
                         let (t, found) = r.refresh(up, p, kind, RECHECKS, 0);
@@ -597,6 +652,8 @@ impl Watcher {
                 self.lock(p),
                 self.unlock(p),
                 self.touch(p),
+                self.bar(p),
+                self.unbar(p),
             },
             self.handle(),
         }
@@ -613,8 +670,8 @@ impl Watcher {
         }
     }
 
-    // Once the events are handled, each folder that exists and can be read, under folders that can be
-    // read, is followed.
+    // Once the events are handled, each folder that exists and can be read and passed through, under
+    // folders that can be, is followed.
     fn follows_what_it_can_reach(self) -> Bool {
         self.settled()
         ==> all p in {Mid, Low, Bot} {
@@ -632,13 +689,14 @@ impl Watcher {
     }
 
     // A folder is never dropped only because its parent could not be reached: it is dropped when
-    // it is gone or another folder, when it cannot be read, or with the folder above it.
+    // it is gone or another folder, when it cannot be read or passed through, or with the folder
+    // above it.
     fn keeps_what_it_cannot_reach(self, next: Watcher) -> Bool {
         next.ended
         || all p in {Mid, Low, Bot} {
             (self.watched[p] != None && next.watched[p] == None)
             ==> (
-                self.watched[p] != next.current(p) || !next.readable[p]
+                self.watched[p] != next.current(p) || !next.readable[p] || !next.passable[p]
                 || next.watched[parent(p)] == None
             )
         }
@@ -666,6 +724,7 @@ model watcher {
     const NOTED_KIND = true;
     const NAMESAKE_SCANNED = false;
     const NOTES_UNREAD = true;
+    const NOTES_BARRED = true;
     init = Watcher::init;
     next = Watcher::next;
     invariants = [
@@ -812,9 +871,13 @@ model misses_below_kept {
     step_properties = [];
 }
 
-// Without birth times, a recheck that keeps each folder whose device and inode did not change
-// misses a folder made again with the inode of the one it follows.
-model recheck_trusts_key {
+// Without birth times, a recheck that looks at each noted entry as a "change" keeps a folder whose
+// device and inode did not change, and misses a folder made again with the inode of the one it
+// follows. This is not the code before the noted kinds: that code looked at every entry as a
+// "rename", so without birth times it followed each folder anew and reported all of its entries
+// again. The spec does not model reports, so it cannot show that; the Bun test on a file system
+// without birth times does.
+model recheck_as_change {
     ..without_birth_times;
     const NOTED_KIND = false;
     expect = invariant(Watcher::follows_what_it_can_reach);
@@ -827,6 +890,16 @@ model recheck_trusts_key {
 model namesake_on_bun {
     ..on_bun;
     const NOTES_UNREAD = false;
+    expect = invariant(Watcher::follows_what_it_can_reach);
+    invariants = [Watcher::follows_what_it_can_reach];
+    step_properties = [];
+}
+
+// An event about an entry of a folder that the program can open but not pass through drops the
+// folder it follows there, and nothing follows it again once the folder above can be passed.
+model drops_below_barred {
+    ..watcher;
+    const NOTES_BARRED = false;
     expect = invariant(Watcher::follows_what_it_can_reach);
     invariants = [Watcher::follows_what_it_can_reach];
     step_properties = [];

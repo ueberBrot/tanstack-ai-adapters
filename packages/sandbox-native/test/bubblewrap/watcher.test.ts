@@ -1034,11 +1034,13 @@ const places = ["Top", "Mid", "Low", "Bot"] as const;
 type SpecPlace = (typeof places)[number];
 
 const changeKinds = [
+  "bar",
   "link",
   "lock",
   "make",
   "remove",
   "touch",
+  "unbar",
   "unlock",
 ] as const;
 
@@ -1069,11 +1071,13 @@ const changeScriptOf = ([kind, place]: SpecChange) => {
   const path = pathOf[place];
 
   const scripts = {
+    bar: `chmod 644 ${path}`,
     link: `rm -rf ${path} && ln -sT "$1/outside" ${path}`,
     lock: `chmod 311 ${path}`,
     make: `mkdir ${path}`,
     remove: `rm -rf ${path}`,
     touch: `touch ${path}`,
+    unbar: `chmod 755 ${path}`,
     unlock: `chmod 755 ${path}`,
   };
 
@@ -1141,9 +1145,31 @@ const againstWatcherSpec = Effect.fnUntraced(function* replay(
     places.map((place) => [place, true])
   );
 
+  const passable = new Map<SpecPlace, boolean>(
+    places.map((place) => [place, true])
+  );
+
   const watching = yield* watchWith([command], `${folder}/root`, 1);
 
   const outside = yield* inodeOf(`${folder}/outside`);
+
+  const inodes = new Map<SpecPlace, number>();
+
+  const keepInodes = Effect.fnUntraced(function* statPlaces() {
+    for (const place of ["Mid", "Low", "Bot"] as const) {
+      if (isFolder(entries.get(place))) {
+        const inode = yield* Effect.option(
+          inodeOf(`${folder}/${pathOf[place]}`)
+        );
+
+        if (Option.isSome(inode)) {
+          inodes.set(place, inode.value);
+        }
+      }
+    }
+  });
+
+  yield* keepInodes();
 
   let syncs = 0;
 
@@ -1165,12 +1191,15 @@ const againstWatcherSpec = Effect.fnUntraced(function* replay(
     const followed: SpecPlace[] = [];
 
     for (const place of ["Mid", "Low", "Bot"] as const) {
-      if (!ended && isFolder(entries.get(place))) {
-        const inode = yield* inodeOf(`${folder}/${pathOf[place]}`);
+      const inode = inodes.get(place);
 
-        if (watched.has(inode)) {
-          followed.push(place);
-        }
+      if (
+        !ended &&
+        isFolder(entries.get(place)) &&
+        inode !== undefined &&
+        watched.has(inode)
+      ) {
+        followed.push(place);
       }
     }
 
@@ -1184,6 +1213,7 @@ const againstWatcherSpec = Effect.fnUntraced(function* replay(
 
   const files = () => ({
     fs: places.map((place) => [place, entries.get(place)]),
+    passable: places.map((place) => [place, passable.get(place)]),
     readable: places.map((place) => [place, readable.get(place)]),
   });
 
@@ -1208,14 +1238,18 @@ const againstWatcherSpec = Effect.fnUntraced(function* replay(
       made.set(place, (made.get(place) ?? 0) + 1);
 
       readable.set(place, true);
+
+      passable.set(place, true);
     }
 
     const entry: Entry | undefined = {
+      bar: entries.get(place),
       link: "Link" as const,
       lock: entries.get(place),
       make: { Dir: made.get(place) ?? 0 },
       remove: "Missing" as const,
       touch: entries.get(place),
+      unbar: entries.get(place),
       unlock: entries.get(place),
     }[kind];
 
@@ -1225,7 +1259,13 @@ const againstWatcherSpec = Effect.fnUntraced(function* replay(
       readable.set(place, kind === "unlock");
     }
 
+    if (kind === "bar" || kind === "unbar") {
+      passable.set(place, kind === "unbar");
+    }
+
     yield* run(changeScriptOf(change), folder);
+
+    yield* keepInodes();
 
     trace.step(kind, [place], files());
 
@@ -1273,11 +1313,11 @@ const requiredPaths = [
     ],
   },
   {
-    name: "a make below a folder locked before the make's event is handled, and then the unlock",
+    name: "a make below a folder barred before the make's event is handled, and then the unbar",
     steps: [
       isChange("make", "Bot"),
-      isChange("lock", "Mid"),
-      isChange("unlock", "Mid"),
+      isChange("bar", "Mid"),
+      isChange("unbar", "Mid"),
     ],
   },
 ];
@@ -1305,7 +1345,16 @@ describe.skipIf(!isLinux)(
   () => {
     afterAll(() => {
       coverage.assertCoverage({
-        requireActions: ["make", "remove", "link", "lock", "unlock", "touch"],
+        requireActions: [
+          "make",
+          "remove",
+          "link",
+          "lock",
+          "unlock",
+          "touch",
+          "bar",
+          "unbar",
+        ],
       });
 
       for (const { name, steps } of requiredPaths) {
@@ -1407,6 +1456,39 @@ describe.skipIf(!isLinux)(
           name: "follows a folder made again below a folder locked before the event came",
           paused: 3,
           start: ["Mid", "Low", "Bot"],
+        },
+        {
+          changes: [
+            ["remove", "Bot"],
+            ["make", "Bot"],
+            ["bar", "Mid"],
+            ["unbar", "Mid"],
+          ],
+          name: "follows a folder made again below a folder barred before the event came",
+          paused: 3,
+          start: ["Mid", "Low", "Bot"],
+        },
+        {
+          changes: [
+            ["touch", "Low"],
+            ["bar", "Mid"],
+            ["unbar", "Mid"],
+            ["touch", "Bot"],
+          ],
+          name: "keeps a folder below a folder barred before the event about it came",
+          paused: 2,
+          start: ["Mid", "Low", "Bot"],
+        },
+        {
+          changes: [
+            ["make", "Mid"],
+            ["make", "Low"],
+            ["bar", "Mid"],
+            ["unbar", "Mid"],
+          ],
+          name: "follows a folder in a new folder barred before it could be read",
+          paused: 3,
+          start: [],
         },
       ])("$name", async ({ changes, paused = 0, start }) => {
         const trace = await runTest(
