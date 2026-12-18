@@ -31,6 +31,9 @@ starter("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
 runner("packages/sandbox-native/src/sandbox/runtime.ts#runWith").
 runner("packages/sandbox-native/src/sandbox/handle.ts#makeHandle").
 
+% no-module-loading: the functions that load a module Effect has no service for.
+loader("packages/sandbox-native/src/bubblewrap/platform.ts#isSingleExecutable").
+
 % connect-chokepoint: the functions that open a socket.
 opens("packages/sandbox-native/src/net/connection.ts#connectTo").
 opens("packages/sandbox-native/src/net/sharedProxy.ts#connectOnce").

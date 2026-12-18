@@ -1,0 +1,14 @@
+% sandbox-native's src loads no module around its imports: no `getBuiltinModule`, `require` or `import()`.
+%
+% Lint bans `node:*` imports, so the code uses Effect's services, which run on Node and Bun and
+% which tests can replace. `process.getBuiltinModule`, `require` and a dynamic `import()` load the
+% same modules, and lint does not see them. A function that needs a module Effect has no service
+% for is in the `loader` list in .semguard/lib/allowlists.dl.
+load(Load, File, Line) :- ts:expr(Load, _, member, "getBuiltinModule", File, Line).
+load(Load, File, Line) :- ts:expr(Load, _, name, "require", File, Line).
+load(Load, File, Line) :- ts:expr(Load, _, member, "require", File, Line).
+load(Load, File, Line) :- ts:expr(Load, _, import, _, File, Line).
+holder(Load, Symbol) :- load(Load, _, _), symbol(Symbol, _, _), startsWith(Load, Symbol).
+inner(Load, Symbol) :- holder(Load, Symbol), holder(Load, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+may_load(Load) :- holder(Load, Symbol), !inner(Load, Symbol), loader(Symbol).
+load(Load, File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_load(Load)
