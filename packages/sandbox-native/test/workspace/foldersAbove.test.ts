@@ -43,8 +43,10 @@ const repository = await onHost(
   })
 );
 
+const mayFail = (step: string) => `${step} 2>/dev/null`;
+
 const writeThenSay = (file: string, word: string) =>
-  `echo x > ${quote(file)} 2>/dev/null && echo ${word}`;
+  [mayFail(`echo x > ${quote(file)}`), `echo ${word}`].join(" && ");
 
 const makeFolders = async (...folders: readonly string[]) => {
   await onHost(
@@ -97,7 +99,7 @@ const readOnlyPolicy = {
 
 const access = async (box: SandboxHandle) => {
   const { stdout } = await box.process.exec(
-    'printf "proxy=%s " "$HTTP_PROXY"; echo x > written.txt 2>/dev/null && printf writable || printf read-only'
+    `printf "proxy=%s " "$HTTP_PROXY"; ${mayFail("echo x > written.txt")} && printf writable || printf read-only`
   );
 
   return stdout;
@@ -371,7 +373,7 @@ describe.skipIf(!isSupported)(
           [
             writeThenSay(`${plugin}/written.txt`, "plugin-written"),
             writeThenSay(`${other.id}/workspace/written.txt`, "other-written"),
-            `${rewriteRecord(other.id)} 2>/dev/null && echo record-written`,
+            `${mayFail(rewriteRecord(other.id))} && echo record-written`,
           ].join("; ")
         );
 
@@ -939,7 +941,7 @@ describe.skipIf(!isSupported)(
         });
 
         const readKeys = Record.values(folders)
-          .map((folder) => `cat ${quote(folder)}/key 2>/dev/null`)
+          .map((folder) => mayFail(`cat ${quote(folder)}/key`))
           .join("; ");
 
         const pointAtOther = [
@@ -1065,7 +1067,7 @@ describe.skipIf(!isSupported)(
 
       const { stdout } = await inSandbox(
         { dir, secrets: { deny: { files: [`${dir}/dist/../.env`] } } },
-        "ln -s /tmp dist 2>/dev/null; [ -L dist ] && echo link; mkdir dist 2>/dev/null && echo made; [ -d dist ] && echo folder"
+        `${mayFail("ln -s /tmp dist")}; [ -L dist ] && echo link; ${mayFail("mkdir dist")} && echo made; [ -d dist ] && echo folder`
       );
 
       expect(stdout).toBe(isLinux ? "folder\n" : "made\nfolder\n");
@@ -1174,7 +1176,7 @@ describe.skipIf(!isSupported)(
         [
           writeThenSay(".ENVRC", "upper"),
           writeThenSay(".envrc", "lower"),
-          "mkdir -p a/.vscode 2>/dev/null && echo folder",
+          `${mayFail("mkdir -p a/.vscode")} && echo folder`,
           writeThenSay("other", "other"),
         ].join("; ")
       );

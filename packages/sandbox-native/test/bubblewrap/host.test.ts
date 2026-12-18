@@ -82,6 +82,10 @@ const ownUrls = ["8.8.4.4:8080", "8.8.4.5:8080", "[2606:4700::1]:8080"].map(
 const ownWebServer =
   'require("node:http").createServer((_, answer) => answer.end("reached")).listen(8080); setTimeout(process.exit, 4000)';
 
+const mayFail = (step: string) => `${step} 2>/dev/null`;
+
+const inBackground = (step: string) => `(${step} >/dev/null 2>&1 &)`;
+
 const withPublicAddresses = `sudo -n env "PATH=$PATH" unshare --net sh -c ${quote(
   [
     "ip link set lo up",
@@ -91,7 +95,7 @@ const withPublicAddresses = `sudo -n env "PATH=$PATH" unshare --net sh -c ${quot
     "ip addr add 2606:4700::1/64 dev outside nodad",
     "ip link set outside up",
     "ip route add default dev outside",
-    '("$1" -e "$2" >/dev/null 2>&1 &)',
+    inBackground('"$1" -e "$2"'),
     "shift 2",
     'exec "$@"',
   ].join(" && ")
@@ -275,7 +279,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
 
   it.each([
     {
-      command: "cat private/bin/key 2>/dev/null; cat bin/tool.txt",
+      command: `${mayFail("cat private/bin/key")}; cat bin/tool.txt`,
       name: "hides a denied folder that holds a folder of PATH",
       path: ["private/bin", "bin"],
       stdout: "tool\n",
@@ -293,7 +297,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
       stdout: "note\n",
     },
     {
-      command: "cat app/lib/secret 2>/dev/null; cat bin/tool.txt",
+      command: `${mayFail("cat app/lib/secret")}; cat bin/tool.txt`,
       name: "shows no other folder for an entry that leaves a link with two dots",
       path: ["app/current/../lib", "bin"],
       stdout: "tool\n",
@@ -344,7 +348,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     await expect(
       inHost({
         as: `env PATH=${dir}/bin:"$PATH"`,
-        command: `cat bin/key ${folder}/key 2>/dev/null; echo ran`,
+        command: [mayFail(`cat bin/key ${folder}/key`), "echo ran"].join("; "),
         options: { dir },
       })
     ).resolves.toStrictEqual(answer("ran\n"));
@@ -395,7 +399,11 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
 
     const { output } = await inHost({
       as: "sudo -n",
-      command: `id -u; cat ${root}/key; echo evil > ${root}/key; umount ${root}/key; cat ${root}/key 2>/dev/null; :`,
+      command: [
+        `id -u; cat ${root}/key; echo evil > ${root}/key; umount ${root}/key`,
+        mayFail(`cat ${root}/key`),
+        ":",
+      ].join("; "),
       options: {
         dir: `${root}/dir`,
         secrets: { deny: { files: [`${root}/key`] } },

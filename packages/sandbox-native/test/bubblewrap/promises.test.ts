@@ -5,6 +5,8 @@ import { isLinux } from "../platform.test-utils.ts";
 import { startUpstream } from "../sandbox.test-utils.ts";
 import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
 
+const mayFail = (step: string) => `${step} 2>/dev/null`;
+
 const names = (text: string) => text.split("\n").filter(Boolean);
 
 const connectTo = (path: string) =>
@@ -26,7 +28,7 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
       [
         "for path in .envrc .github/workflows secrets; do",
         '  echo evil > $path; echo evil > $path/x; rm -rf $path; mv $path "$TMPDIR"',
-        "done 2>/dev/null",
+        mayFail("done"),
         "git status --porcelain --untracked-files=all",
         "git add -A && git diff --cached --name-only",
       ].join("\n")

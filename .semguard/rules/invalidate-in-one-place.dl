@@ -1,4 +1,4 @@
-% `RcMap.invalidate` is called once in sandbox-native's src: in `makeFolderWatch` of workspace/watch.ts.
+% `RcMap.invalidate` is called once in sandbox-native's src: in `makeFolderWatch` of workspace/watch.ts, through one `Effect.cached`.
 %
 % The map of watchers forgets a watcher in one place: the `forget` that `makeFolderWatch` hands to
 % each watcher, which runs once, from the step in which its events end. In #39 a dead watcher was
@@ -6,9 +6,42 @@
 % got no events. A second `invalidate` of the same root, anywhere or later, can also take the next
 % watcher, a living one, out of the map. spec/sandbox-native-watch.spock models the one place.
 % `invalidate` counts as a member of the `effect/RcMap` namespace, called or passed on, or as a
-% name imported from it. subpath-imports and no-namespace-aliases keep it under its own name.
+% name imported from it. subpath-imports and no-namespace-aliases keep it under its own name. Two
+% of them count as two, also on one line: the rule compares the expressions, not their lines.
+%
+% `makeFolderWatch` hands its `invalidate` to `watchRecursively` as its second argument, the
+% parameter `forget`. That function uses `forget` once, as the one argument of `Effect.cached`
+% (a member of `effect/Effect` or the name imported from it), yielded into a `const` in its own
+% body: `forgetOnce`, which runs `forget` at most once however many steps end. The rule finds the
+% parameter by its name, `forget`, the second of a function of `watchRecursively` in watch.ts. So
+% a `forget` used another way, cached twice, or cached inside a callback is reported at the use.
+% An `invalidate` handed to anything else, or a `forget` renamed or left unused, is reported at
+% the `invalidate`. Several `invalidate` of `makeFolderWatch` are reported once, at the last.
 invalidate(E, File, Line) :- ts:expr(E, _, member, "invalidate", File, Line), ts:operand(E, 0, Module), ts:names(Module, "effect/RcMap").
 invalidate(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, "effect/RcMap#invalidate").
 in_place(E) :- invalidate(E, _, _), startsWith(E, "packages/sandbox-native/src/workspace/watch.ts#makeFolderWatch~").
+handed(E) :- in_place(E), ts:expr(Call, _, call, _, _, _), ts:operand(Call, 0, E), ts:argument(Outer, 1, Call),
+  ts:expr(Outer, _, call, "watchRecursively", _, _).
+forget(B, Fn) :- ts:binding(B, Fn, param, "forget", "packages/sandbox-native/src/workspace/watch.ts", _), ts:param(Fn, 1, B),
+  startsWith(Fn, "packages/sandbox-native/src/workspace/watch.ts#watchRecursively~").
+forget_use(E, Fn, File, Line) :- forget(B, Fn), ts:expr(E, _, name, _, File, Line), ts:names(E, B).
+cached(Call) :- ts:expr(Call, _, call, _, _, _), ts:operand(Call, 0, Member), ts:expr(Member, _, member, "cached", _, _),
+  ts:operand(Member, 0, Module), ts:names(Module, "effect/Effect").
+cached(Call) :- ts:expr(Call, _, call, _, _, _), ts:operand(Call, 0, Name), ts:expr(Name, _, name, _, _, _),
+  ts:names(Name, "effect/Effect#cached").
+once(E) :- forget_use(E, Fn, _, _), ts:argument(Call, 0, E), cached(Call), ts:expr(Call, Fn, call, _, _, _),
+  ts:expr(Yield, Fn, yield, _, _, _), ts:operand(Yield, 0, Call), ts:binding_init(Once, Yield), ts:binding(Once, Fn, const, _, _, _).
+used(File) :- forget_use(_, _, File, _).
+start(E, Start) :- invalidate(E, _, _), ts:expr_node(E, Node), ts:node_span(Node, Start, _).
+start(E, Start) :- forget_use(E, _, _, _), ts:expr_node(E, Node), ts:node_span(Node, Start, _).
+earlier(A, B) :- start(A, StartA), start(B, StartB), StartA < StartB.
+second(E) :- in_place(E), in_place(Other), Other != E.
+before_another(E) :- in_place(E), in_place(Other), earlier(E, Other).
+cached_twice(Fn) :- forget_use(E, Fn, _, _), once(E), forget_use(Other, Fn, _, _), once(Other), Other != E.
+cached_before(E) :- forget_use(E, Fn, _, _), once(E), forget_use(Other, Fn, _, _), once(Other), earlier(E, Other).
 invalidate(E, File, Line), startsWith(File, "packages/sandbox-native/src/"), !in_place(E);
-invalidate(E, File, Line), in_place(E), invalidate(_, File, Before), Before < Line
+invalidate(E, File, Line), second(E), !before_another(E);
+invalidate(E, File, Line), in_place(E), !second(E), !handed(E);
+invalidate(E, File, Line), in_place(E), !second(E), !used(File);
+forget_use(E, _, File, Line), !once(E);
+forget_use(E, Fn, File, Line), once(E), cached_twice(Fn), !cached_before(E)

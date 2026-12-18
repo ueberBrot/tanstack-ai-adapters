@@ -18,6 +18,8 @@ import {
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import { hostWithPlatform, inSequence, onHost } from "../sandbox.test-utils.ts";
 
+const mayFail = (step: string) => `${step} 2>/dev/null`;
+
 const writeHost = async (files: Readonly<Record<string, string>>) => {
   await onHost(
     Effect.gen(function* write() {
@@ -401,7 +403,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
 
       try {
         const { stdout } = await box.process.exec(
-          'for at in "$HOME" "$TMPDIR" .sandboxes/other; do echo x > "$at/file" && echo written; done 2>/dev/null; cat .sandboxes/other/file'
+          `${mayFail('for at in "$HOME" "$TMPDIR" .sandboxes/other; do echo x > "$at/file" && echo written; done')}; cat .sandboxes/other/file`
         );
 
         expect(stdout).toBe("written\nwritten\nkeep");

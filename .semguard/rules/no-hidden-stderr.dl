@@ -1,23 +1,28 @@
-% A test's shell string sends stderr to /dev/null, or closes it, only in a function or file of the `quiet` list.
+% A test's shell string sends stderr to /dev/null, or closes it, only in a function of the `quiet` list.
 %
 % The swapper of the destroy race in test/workspace/fileRace.test.ts died at its first line on the
 % macOS runner, and its error went to /dev/null. CI stayed green three times while the race never
 % ran. An error a test hides is an error nobody reads. A shell string of packages/*/test hides
-% stderr with `2>/dev/null`, `2>>/dev/null`, `&>/dev/null`, `>/dev/null 2>&1`, `2>&-`, or perl's
-% `open STDERR, ">", "/dev/null"`. The `quiet` list in .semguard/lib/allowlists.dl names each
-% function or file that may, and why. A function counts by its own name, the innermost one that
-% holds the string; a file counts for every string in it. Send a helper's errors to a file or a
-% FIFO the test reads instead, as the swapper now does.
+% stderr with `2>/dev/null`, `2>>/dev/null`, `2>|/dev/null`, `&>/dev/null`, `>&/dev/null`,
+% `>/dev/null 2>&1`, or `2>&-`, also with space after the `>` or with `/dev/null` in quotes. Perl
+% hides it with `open STDERR, ">", "/dev/null"` or `close STDERR`. The `quiet` list in
+% .semguard/lib/allowlists.dl names each function that may, and why. A function counts by its own
+% name, the innermost one that holds the string. The list names no file: a string outside such a
+% function is checked wherever it is. Send a helper's errors to a file or a FIFO the test reads
+% instead, as the swapper now does.
 text(E, T, File, Line) :- ts:expr(E, _, string, T, File, Line).
 text(E, T, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, _, T, _).
 hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
-  matchesRegex(T, "(^|[^0-9>&])(2|&)>>?\s*(/dev/null|&-)").
+  matchesRegex(T, "(^|[^0-9>&])(2|&)>[>|]?\s*([\x22']?/dev/null|&-)").
 hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
-  matchesRegex(T, ">>?\s*/dev/null\s+2>&1").
+  matchesRegex(T, ">&\s*[\x22']?/dev/null").
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  matchesRegex(T, ">[>|]?\s*[\x22']?/dev/null[\x22']?\s+2>&1").
 hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
   matchesRegex(T, "open\s*\(?\s*STDERR\b[^;]*/dev/null").
+hides(E, File, Line) :- text(E, T, File, Line), startsWith(File, "packages/"), contains(File, "/test/"),
+  matchesRegex(T, "close\s*\(?\s*STDERR\b").
 holder(E, Symbol) :- hides(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
 inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
 may_hide(E) :- holder(E, Symbol), !inner(E, Symbol), quiet(Symbol).
-may_hide(E) :- hides(E, File, _), quiet(File).
 hides(E, File, Line), !may_hide(E)
