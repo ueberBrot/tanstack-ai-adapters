@@ -1,5 +1,6 @@
 import { describe, it } from "@effect/vitest";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import { systemFailure } from "../../src/platform/systemFailure.ts";
@@ -20,6 +21,7 @@ const Reason = Schema.Literals([
 ]);
 
 const Details = Schema.Struct({
+  cause: Schema.optional(Schema.Unknown),
   description: Schema.optional(Schema.String),
   method: Schema.String,
   module: Schema.String,
@@ -27,19 +29,39 @@ const Details = Schema.Struct({
   syscall: Schema.optional(Schema.String),
 });
 
-const fields = ({ message, reason }: PlatformError.PlatformError) =>
-  JSON.stringify([
-    message,
-    reason instanceof PlatformError.SystemError,
-    Object.entries(reason),
-  ]);
+type GivenDetails = typeof Details.Type;
+
+const keeps = (system: PlatformError.SystemError, details: GivenDetails) =>
+  [
+    [system.module, details.module],
+    [system.method, details.method],
+    [system.pathOrDescriptor, details.pathOrDescriptor],
+    [system.description, details.description],
+    [system.syscall, details.syscall],
+    [system.cause, details.cause],
+  ].every(([kept, given]) => Object.is(kept, given));
+
+const partsOf = (reason: string, details: GivenDetails) => [
+  `${reason}: ${details.module}.${details.method}`,
+  details.pathOrDescriptor === undefined
+    ? ""
+    : ` (${details.pathOrDescriptor})`,
+  (details.description ?? "") === "" ? "" : `: ${details.description}`,
+];
 
 describe("a system failure", () => {
   it.prop(
-    "is the PlatformError that Effect's systemError builds for the same reason and details",
+    "keeps its reason and details, and names them in its message",
     [Reason, Details],
-    ([reason, details]) =>
-      fields(systemFailure(reason, details)) ===
-      fields(PlatformError.systemError({ _tag: reason, ...details }))
+    ([reason, details]) => {
+      const { message, reason: system } = systemFailure(reason, details);
+
+      return (
+        system instanceof PlatformError.SystemError &&
+        Predicate.isTagged(system, reason) &&
+        keeps(system, details) &&
+        partsOf(reason, details).every((part) => message.includes(part))
+      );
+    }
   );
 });
