@@ -19,5 +19,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["lint", "vite.config.ts"]
+  "include": ["lint", "programs", "vite.config.ts"]
 }
