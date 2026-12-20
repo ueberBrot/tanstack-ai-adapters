@@ -46,7 +46,7 @@ const repository = onHost(
 const writeThenSay = (file: string, word: string) =>
   [mayFail(`echo x > ${quote(file)}`), `echo ${word}`].join(" && ");
 
-const makeFolders = Effect.fnUntraced(function* makeFolders(
+const createFolders = Effect.fnUntraced(function* createFolders(
   ...folders: readonly string[]
 ) {
   yield* onHost(
@@ -150,7 +150,7 @@ describe.skipIf(!isSupported)(
 
         const entry = `${writable}/a/b`;
 
-        yield* makeFolders(entry, target);
+        yield* createFolders(entry, target);
 
         const both = { filesystem: { allowWrite: [writable, entry] } };
         const writableOnly = { filesystem: { allowWrite: [writable] } };
@@ -193,7 +193,7 @@ describe.skipIf(!isSupported)(
 
         const dir = `${writable}/a/work`;
 
-        yield* makeFolders(writable, `${root}/dir/real/work`, target);
+        yield* createFolders(writable, `${root}/dir/real/work`, target);
 
         yield* linkTo(`${root}/dir/real`, `${writable}/a`);
 
@@ -238,7 +238,7 @@ describe.skipIf(!isSupported)(
 
         const baseDir = `${writable}/boxes`;
 
-        yield* makeFolders(baseDir, target);
+        yield* createFolders(baseDir, target);
 
         const others = { baseDir, removeOnDestroy: false };
         const options = { ...others, filesystem: { allowWrite: [writable] } };
@@ -331,7 +331,7 @@ describe.skipIf(!isSupported)(
           removeOnDestroy: false,
         };
 
-        yield* makeFolders(options.baseDir, target);
+        yield* createFolders(options.baseDir, target);
 
         const provider = nativeSandbox(options);
 
@@ -423,7 +423,7 @@ describe.skipIf(!isSupported)(
         const baseDir = `${writable}/boxes`;
         const plugin = `${root}/named/code/tanstack-sandbox-plugin`;
 
-        yield* makeFolders(baseDir, plugin);
+        yield* createFolders(baseDir, plugin);
 
         const provider = nativeSandbox({
           baseDir,
@@ -462,7 +462,7 @@ describe.skipIf(!isSupported)(
         const dir = `${root}/inside/work`;
         const cache = `${dir}/node_modules/.cache/tool`;
 
-        yield* makeFolders(cache);
+        yield* createFolders(cache);
 
         const result = yield* Effect.promise(
           async () =>
@@ -493,7 +493,10 @@ describe.skipIf(!isSupported)(
         const dir = `${writable}/work`;
         const link = `${writable}/cache-link`;
 
-        yield* makeFolders(`${dir}/node_modules/.cache/tool`, `${target}/tool`);
+        yield* createFolders(
+          `${dir}/node_modules/.cache/tool`,
+          `${target}/tool`
+        );
 
         yield* onHost(
           Effect.gen(function* makeLink() {
@@ -549,7 +552,7 @@ const parts = 5;
 const entriesPerPart = 8;
 
 const entryAlong = (steps: typeof EntryPath.Type) =>
-  Effect.gen(function* makeWorld() {
+  Effect.gen(function* createWorld() {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
@@ -751,7 +754,7 @@ describe.skipIf(!isSupported)(
         const dir = `${root}/dotdot/work`;
         const outside = `${root}/dotdot/outside`;
 
-        yield* makeFolders(`${dir}/node_modules/.cache`, outside);
+        yield* createFolders(`${dir}/node_modules/.cache`, outside);
 
         yield* linkTo(`${dir}/node_modules`, `${outside}/modules`);
 
@@ -782,7 +785,7 @@ describe.skipIf(!isSupported)(
 
         const via = `${root}/relink/via`;
 
-        yield* makeFolders(
+        yield* createFolders(
           `${root}/relink/one/deep`,
           folders.f1,
           `${root}/relink/two/deep`,
@@ -895,7 +898,7 @@ describe.skipIf(!isSupported)(
       const folders = { f1: `${world}/project`, f2: `${world}/other` };
       const link = `${world}/area/link`;
 
-      yield* makeFolders(...Record.values(folders), `${world}/area`);
+      yield* createFolders(...Record.values(folders), `${world}/area`);
 
       yield* linkTo(folders.f1, link);
 
@@ -1032,7 +1035,7 @@ describe.skipIf(!isSupported)(
         const moved = `${world}/${moves}`;
         const isChain = moves === "chain";
 
-        yield* makeFolders(
+        yield* createFolders(
           `${world}/area`,
           ...Record.values(folders).map((folder) => `${folder}/sub`)
         );
@@ -1175,7 +1178,7 @@ describe.skipIf(!isSupported)(
         const config = `${world}/config`;
         const key = isLinux ? `${world}/new/key` : `${config}/key`;
 
-        yield* makeFolders(`${world}/old`, `${world}/new`);
+        yield* createFolders(`${world}/old`, `${world}/new`);
 
         yield* linkTo(`${world}/old`, config);
 
@@ -1196,7 +1199,7 @@ describe.skipIf(!isSupported)(
             )
           );
 
-          yield* makeFolders(config);
+          yield* createFolders(config);
         }
 
         yield* onHost(
@@ -1218,7 +1221,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* letsNoCommandPut() {
         const dir = `${root}/missing-${uuidV4Unsafe()}`;
 
-        yield* makeFolders(dir);
+        yield* createFolders(dir);
 
         const { stdout } = yield* Effect.promise(
           async () =>
@@ -1237,7 +1240,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* grantsAFolderThat() {
         const world = `${root}/twice-${uuidV4Unsafe()}`;
 
-        yield* makeFolders(`${world}/area`, `${world}/target`);
+        yield* createFolders(`${world}/area`, `${world}/target`);
 
         if (!isLinux) {
           yield* linkTo(`${world}/target`, `${world}/area/link`);
@@ -1268,7 +1271,7 @@ describe.skipIf(!isSupported)(
     ) {
       const world = `${root}/chain-${uuidV4Unsafe()}`;
 
-      yield* makeFolders(`${world}/project`);
+      yield* createFolders(`${world}/project`);
 
       yield* onHost(chainOfLinks(`${world}/project`, `${world}/dir`, links));
 
@@ -1324,7 +1327,7 @@ describe.skipIf(!isSupported)(
     it.live(
       "keeps dir read-only under a file write deny when an entry differs from it only in case, also on a case-sensitive volume, where Seatbelt still matches paths without case and Linux tells the two folders apart",
       Effect.fnUntraced(function* keepsDirReadOnly() {
-        yield* makeFolders(`${volume}/Work`, `${volume}/work`);
+        yield* createFolders(`${volume}/Work`, `${volume}/work`);
 
         const box = yield* destroyWhenScopeCloses(
           async () =>
@@ -1353,7 +1356,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* deniesAFilesystemDenywrite() {
         const dir = `${volume}/deny-case`;
 
-        yield* makeFolders(dir);
+        yield* createFolders(dir);
 
         const { stdout } = yield* Effect.promise(
           async () =>

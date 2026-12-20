@@ -192,7 +192,7 @@ const removeKept = (kept: string) =>
     })
   ).pipe(Effect.orDie);
 
-const makeKept = () =>
+const createKept = () =>
   Effect.acquireRelease(
     onHost(
       Effect.gen(function* makeFolder() {
@@ -1063,7 +1063,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* drivesTwoSandboxesOn() {
         const upstreams = yield* bothUpstreams();
 
-        const kept = yield* makeKept();
+        const kept = yield* createKept();
 
         const run = observe(upstreams, kept);
 
@@ -1112,7 +1112,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* refusesATunnelInto() {
         const upstreams = yield* bothUpstreams();
 
-        const kept = yield* makeKept();
+        const kept = yield* createKept();
 
         const run = observe(upstreams, kept);
 
@@ -1172,7 +1172,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* keepsTheRecordOf() {
         const upstreams = yield* bothUpstreams();
 
-        const kept = yield* makeKept();
+        const kept = yield* createKept();
 
         const run = observe(upstreams, kept);
 
@@ -1214,9 +1214,9 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* keepsAFilesystemDenywrite() {
         const upstreams = yield* bothUpstreams();
 
-        const kept = yield* makeKept();
+        const kept = yield* createKept();
 
-        const dir = yield* makeKept();
+        const dir = yield* createKept();
 
         const run = observe(upstreams, kept, dir);
 
@@ -1247,7 +1247,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* keepsACommandOf() {
         const upstreams = yield* bothUpstreams();
 
-        const kept = yield* makeKept();
+        const kept = yield* createKept();
 
         const run = observe(upstreams, kept);
 
@@ -1282,7 +1282,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* keepsACommandOut() {
         const upstreams = yield* bothUpstreams();
 
-        const kept = yield* makeKept();
+        const kept = yield* createKept();
 
         const run = observe(upstreams, kept);
 
@@ -1331,7 +1331,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* refusesACreateWhose() {
         const upstreams = yield* bothUpstreams();
 
-        const kept = yield* makeKept();
+        const kept = yield* createKept();
 
         const run = observe(upstreams, kept);
 
@@ -1362,7 +1362,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* opensTheModelHost() {
         const upstream = yield* startUpstream("127.0.0.1", "upstream");
 
-        const baseDir = yield* makeKept();
+        const baseDir = yield* createKept();
 
         const run = observeNetwork(upstream.port, baseDir, ["127.0.0.1"]);
 
@@ -1405,7 +1405,7 @@ describe.skipIf(!isSupported)(
       Effect.fnUntraced(function* keepsASandboxThat() {
         const upstream = yield* startUpstream("127.0.0.1", "upstream");
 
-        const baseDir = yield* makeKept();
+        const baseDir = yield* createKept();
 
         const run = observeNetwork(upstream.port, baseDir, "all");
 

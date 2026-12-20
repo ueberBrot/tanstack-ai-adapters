@@ -11,7 +11,7 @@ import { launch } from "../../src/bubblewrap/launch.ts";
 import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
-import { makeVisibleFolder } from "./linux.test-utils.ts";
+import { createVisibleFolder } from "./linux.test-utils.ts";
 
 const Part = Schema.Literals(["a", "b"]);
 
@@ -91,7 +91,7 @@ const attackWith = Effect.fnUntraced(function* attackCase(
   rulesApply: boolean
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const temp = yield* makeVisibleFolder;
+  const temp = yield* createVisibleFolder;
   const root = `${temp}/root`;
   const other = `${temp}/other`;
   const secretPath = pathOf(secret);

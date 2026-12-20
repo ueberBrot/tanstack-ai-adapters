@@ -265,10 +265,10 @@ const removeWorld = (root: string) =>
     root,
   ]).pipe(Effect.orDie);
 
-const makeWorld = Effect.fnUntraced(function* makeWorld() {
+const createWorld = Effect.fnUntraced(function* createWorld() {
   const root = yield* Effect.acquireRelease(
     onHost(
-      Effect.gen(function* makeFolders() {
+      Effect.gen(function* createFolders() {
         const fs = yield* FileSystem.FileSystem;
 
         return yield* fs.realPath(
@@ -1440,7 +1440,7 @@ const runAgainstSpec = Effect.fnUntraced(function* runAgainstSpec({
   ops,
   options,
 }: typeof Run.Type) {
-  const root = yield* makeWorld();
+  const root = yield* createWorld();
 
   const world = observe(root, options);
 

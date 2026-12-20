@@ -22,7 +22,7 @@ export const sh = (script: string, args: readonly string[] = []) =>
     Effect.provide(hostWithCommands)
   );
 
-export const makeVisibleFolder = FileSystem.FileSystem.pipe(
+export const createVisibleFolder = FileSystem.FileSystem.pipe(
   Effect.flatMap((fs) =>
     fs.makeTempDirectoryScoped({
       directory: "/var/tmp",
@@ -32,7 +32,7 @@ export const makeVisibleFolder = FileSystem.FileSystem.pipe(
 );
 
 export const visibleFolder = withHostFileSystem(
-  makeVisibleFolder.pipe(
+  createVisibleFolder.pipe(
     Effect.tap((folder) =>
       Effect.addFinalizer(() =>
         sh('sudo -n chown -hR "$(id -u)" "$1"; chmod -R u+rwX "$1"', [

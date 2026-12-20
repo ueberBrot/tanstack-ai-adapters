@@ -57,7 +57,7 @@ const casesPerRun = 6;
 
 const parts = 4;
 
-const makeWorld = Effect.fnUntraced(function* world(linked: boolean) {
+const createWorld = Effect.fnUntraced(function* world(linked: boolean) {
   const fs = yield* FileSystem.FileSystem;
 
   const root = yield* fs.realPath(
@@ -112,7 +112,7 @@ const outcomeOf = (input: typeof PathCase.Type) =>
     Effect.gen(function* runCase() {
       const { linked, workspaceRoot } = input;
       const fs = yield* FileSystem.FileSystem;
-      const { project, root } = yield* makeWorld(linked);
+      const { project, root } = yield* createWorld(linked);
 
       const spell = (
         { above, after, first, second }: typeof Denied.Type,
