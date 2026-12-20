@@ -10,7 +10,7 @@ import { runSpockTrace } from "vitest-spock/node";
 import { launch } from "../../../src/bubblewrap/launch.ts";
 import { throughRelay } from "../../../src/bubblewrap/relay.ts";
 import { answerStart } from "../../../src/bubblewrap/start.ts";
-import { isLinux } from "../../platform.test-utils.ts";
+import { isLinux, isSupported } from "../../platform.test-utils.ts";
 import {
   eventually,
   hostWithCommands,
@@ -250,6 +250,26 @@ const hasBash =
 const hasBusybox =
   isLinux &&
   (await Effect.runPromise(sh('command -v "$1"', ["/bin/busybox"]))) !== "";
+
+describe.skipIf(!isSupported)("cancelling a pending Bubblewrap startup", () => {
+  it.live("kills the waiting process before its process scope closes", () =>
+    Effect.gen(function* cancelStartup() {
+      const handle = yield* ChildProcess.make("/bin/sleep", ["30"], {
+        additionalFds: { fd5: { type: "output" }, fd6: { type: "input" } },
+      });
+
+      expect(yield* handle.isRunning).toBeTruthy();
+
+      yield* Effect.scoped(
+        Effect.forkScoped(answerStart(handle), { startImmediately: true })
+      );
+
+      expect(yield* handle.isRunning).toBeFalsy();
+
+      expect(yield* handle.exitStatus).toHaveProperty("signal", "SIGKILL");
+    }).pipe(Effect.provide(hostWithCommands))
+  );
+});
 
 describe.skipIf(!isLinux)(
   "the start of a command against spec/sandbox_native/start.spock",
