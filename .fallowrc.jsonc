@@ -1,6 +1,8 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "supportEntry": [
+    "programs/bubblewrap/relay.ts",
+    "programs/bubblewrap/watcher.ts",
     "packages/isolate-agentos/bench/run.ts",
     "packages/isolate-agentos/bench/worker.ts",
     "packages/sandbox-native/test/fixtures/bridgeHost.ts",

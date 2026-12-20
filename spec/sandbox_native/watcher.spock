@@ -1,4 +1,4 @@
-// The program that follows the folders of fs.watch on Linux (packages/sandbox-native/src/bubblewrap/watcher.ts).
+// The program that follows the folders of fs.watch on Linux (programs/bubblewrap/watcher.ts).
 //
 // The program watches its root folder and every folder below it, each with its own inotify watch.
 // It reaches a folder step by step from the root, opening each step without following a link and

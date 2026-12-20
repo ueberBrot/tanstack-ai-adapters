@@ -26,7 +26,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "vp pack src/Seatbelt.ts src/Bubblewrap.ts --no-exports"
+    "build": "vpx ../../programs/build.ts && vp pack src/Seatbelt.ts src/Bubblewrap.ts --no-exports"
   },
   "devDependencies": {
     "@effect/platform-node-shared": "catalog:",

@@ -1,5 +1,6 @@
 node_modules/
 dist/
+/packages/sandbox-native/programs.json
 coverage/
 .fallow/
 .DS_Store

@@ -230,6 +230,7 @@ export default defineConfig({
     "*": "vp check --fix",
   },
   test: {
+    globalSetup: ["./programs/build.ts"],
     include: ["packages/*/test/**/*.test.ts", "lint/*.test.ts"],
     exclude: [...configDefaults.exclude, "packages/isolate-agentos/test/**"],
     maxWorkers: "50%",

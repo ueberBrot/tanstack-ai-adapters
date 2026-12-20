@@ -4,7 +4,7 @@
   "license": "ISC",
   "type": "module",
   "scripts": {
-    "prepare": "vp config --no-agent",
+    "prepare": "vp config --no-agent && vpx ./programs/build.ts",
     "release": "vp run -r build && changeset publish"
   },
   "devDependencies": {

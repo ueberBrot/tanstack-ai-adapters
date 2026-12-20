@@ -285,7 +285,7 @@ describe.skipIf(!isLinux)("sandbox.fs of bubblewrapSandbox()", () => {
         await box.fs.watch?.(".", () => {});
       });
 
-      yield* sh('pkill -KILL -f "[s]ay.*$1"', [dir]);
+      yield* sh('pkill -KILL -f -- " -e .* $1 [0-9]+$"', [dir]);
 
       yield* Effect.promise(async () => {
         await expect
