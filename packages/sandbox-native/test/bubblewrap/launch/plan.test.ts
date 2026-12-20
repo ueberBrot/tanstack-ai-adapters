@@ -81,7 +81,10 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
     readable: [],
     sockets: [],
     unreadable: under(unreadable),
-    waypoints: under(waypoints).map((at) => ({ at, written: at })),
+    waypoints: waypoints.map((name) => ({
+      at: `${root}/${name}`,
+      written: `/as/written/${name}`,
+    })),
     writable: [root],
     writeDenied: {
       except: [],
@@ -98,10 +101,14 @@ const tagsIn = (
   places: Effect.Success<ReturnType<typeof planIn>>
 ) =>
   Record.fromEntries(
-    places
-      .filter(([at]) => at.startsWith(root))
-      .map(([at, { _tag }]) => [at.slice(root.length + 1), _tag])
+    places.map(([at, { _tag }]) => [
+      isIn(root, at) ? at.slice(root.length + 1) : at,
+      _tag,
+    ])
   );
+
+const linkRefusal = (target: string, link: string) =>
+  `${JSON.stringify(target)} leads through the symbolic link ${JSON.stringify(link)}`;
 
 const socketPlan: PlanInput = {
   allowWrite: [],
@@ -258,7 +265,12 @@ describe("the places of a command", () => {
     {
       denied: { allowWrite: ["src", "gone"], everything: true },
       name: "leaves out an allowWrite entry that does not exist",
-      places: { "": "Write", src: "Write" },
+      places: {
+        "": "Write",
+        "/run": "Private",
+        "/tmp": "Private",
+        src: "Write",
+      },
     },
     {
       denied: {
@@ -292,60 +304,77 @@ describe("the places of a command", () => {
     readonly denied: Denied;
     readonly link: string;
     readonly name: string;
+    readonly target: (root: string) => string;
     readonly to: string;
   }>([
     {
       denied: { patterns: ["link/app.ts"] },
       link: "link",
       name: "a denied path that leads through a link in a writable folder",
+      target: (root) => `${root}/link/app.ts`,
       to: "src",
     },
     {
       denied: { waypoints: ["link"] },
       link: "link",
       name: "a dir or allowWrite entry that leads through a link in a writable folder",
+      target: () => "/as/written/link",
       to: "src",
     },
     {
       denied: { unreadable: ["link"] },
       link: "link",
       name: "a secret that is a link in a writable folder",
+      target: (root) => `${root}/link`,
       to: "gone",
     },
   ])(
-    "refuses $name",
-    Effect.fnUntraced(function* refuses({ denied, link, to }) {
-      const refused = yield* onHost(
+    "refuses $name, and names both",
+    Effect.fnUntraced(function* refuses({ denied, link, target, to }) {
+      const { refused, why } = yield* onHost(
         Effect.gen(function* plan() {
           const fs = yield* FileSystem.FileSystem;
           const root = yield* workspace;
 
           yield* fs.symlink(`${root}/${to}`, `${root}/${link}`);
 
-          return (yield* Effect.flip(planIn(root, denied))).message;
+          return {
+            refused: yield* Effect.flip(planIn(root, denied)),
+            why: linkRefusal(target(root), `${root}/${link}`),
+          };
         }).pipe(Effect.scoped)
       );
 
-      expect(refused).toContain("leads through the symbolic link");
+      expect(refused).toBeInstanceOf(RulesRefused);
+
+      expect(refused.message).toContain(why);
     })
   );
 
   it.live(
     "refuses a writable folder that was replaced with a link",
     Effect.fnUntraced(function* refusesAWritableFolder() {
-      const refused = yield* onHost(
+      const { moved, refused } = yield* onHost(
         Effect.gen(function* plan() {
           const fs = yield* FileSystem.FileSystem;
           const root = yield* workspace;
 
-          yield* fs.symlink(`${root}/src`, `${root}/moved`);
+          const link = `${root}/moved`;
 
-          return (yield* Effect.flip(planIn(root, { allowWrite: ["moved"] })))
-            .message;
+          yield* fs.symlink(`${root}/src`, link);
+
+          return {
+            moved: JSON.stringify(link),
+            refused: yield* Effect.flip(
+              planIn(root, { allowWrite: ["moved"] })
+            ),
+          };
         }).pipe(Effect.scoped)
       );
 
-      expect(refused).toContain("no longer leads");
+      expect(refused).toBeInstanceOf(RulesRefused);
+
+      expect(refused.message).toContain(`bubblewrap: ${moved} no longer leads`);
     })
   );
 
@@ -383,7 +412,7 @@ describe("the places of a command", () => {
   it.live(
     "follows a link outside the writable folders and refuses a loop of links",
     Effect.fnUntraced(function* followsALinkOutside() {
-      const { loop, through } = yield* onHost(
+      const { loop, through, why } = yield* onHost(
         Effect.gen(function* plan() {
           const fs = yield* FileSystem.FileSystem;
           const root = yield* workspace;
@@ -399,13 +428,16 @@ describe("the places of a command", () => {
           const denying = (path: string) => planIn(root, { outside: [path] });
 
           return {
-            loop: (yield* Effect.flip(denying(`${outside}/loop/x`))).message,
+            loop: yield* Effect.flip(denying(`${outside}/loop/x`)),
             through: tagsIn(root, yield* denying(`${outside}/to/src/app.ts`)),
+            why: linkRefusal(`${outside}/loop/x`, `${outside}/loop`),
           };
         }).pipe(Effect.scoped)
       );
 
-      expect(loop).toContain("leads through the symbolic link");
+      expect(loop).toBeInstanceOf(RulesRefused);
+
+      expect(loop.message).toContain(why);
 
       expect(through).toStrictEqual({
         "": "Write",
