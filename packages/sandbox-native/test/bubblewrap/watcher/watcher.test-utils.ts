@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { keptOpen, watcher } from "../../../src/bubblewrap/watcher/watcher.ts";
+import { keptOpen, watcher } from "../../../src/bubblewrap/watcher.ts";
 import { isLinux } from "../../platform.test-utils.ts";
 import { hostWithCommands } from "../../sandbox.test-utils.ts";
 
@@ -198,6 +198,17 @@ const actAfterOpen = (act: string) =>
   [
     'const fs = require("node:fs");',
     "const open = fs.openSync;",
+    "const watch = fs.watch;",
+    "if (process.versions.bun) {",
+    "  let sawRename = false;",
+    "  fs.watch = (path, listener) => watch(path, (type, name) => {",
+    '    if (type === "rename" && name === "x") {',
+    "      if (sawRename) return;",
+    "      sawRename = true;",
+    "    }",
+    "    listener(type, name);",
+    "  });",
+    "}",
     "let isDone = false;",
     "fs.openSync = (path, ...rest) => {",
     "  try {",

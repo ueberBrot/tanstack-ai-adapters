@@ -1,4 +1,4 @@
-// The program that follows the folders of fs.watch on Linux (packages/sandbox-native/src/bubblewrap/watcher/watcher.ts).
+// The program that follows the folders of fs.watch on Linux (packages/sandbox-native/src/bubblewrap/watcher.ts).
 //
 // The program watches its root folder and every folder below it, each with its own inotify watch.
 // It reaches a folder step by step from the root, opening each step without following a link and
@@ -21,8 +21,10 @@
 // program cannot open its root and notes what it could not look at. No event reaches the root when
 // that folder can be passed through again, so the program looks at those notes again at the next
 // event of any of its watches after it can open its root. Until then, a folder made in that time
-// is not followed.
-
+// is not followed. On Bun, a folder that can be read but not passed through cannot be looked into
+// to tell an event of the folder about itself from one about an entry of the folder's own name, so
+// the program reports such an event as an entry.
+//
 // Without birth times, the root's device and inode cannot tell a "rename" of the root itself from
 // the root made again with the same inode. When it starts, the program keeps the line of its root's
 // watch in the kernel's list of its inotify watches (/proc/self/fdinfo): removing a folder removes
@@ -31,9 +33,20 @@
 // READS_WATCHES models that. The models without birth times also make the root again after it is
 // gone, with the same device and inode, so that only the line tells the new root from the old one.
 //
-// This model tracks followed folders. watcher_events.spock checks the number of reports
-// when a queued entry change has the same name as the root.
-
+// The model has no entry named like the root, and it does not model what the program reports. On
+// Bun the program cannot tell an event of the root about itself from one about an entry of the
+// root's own name. When it cannot look into the root, it reports such an event as an entry at once,
+// and checks the root as at an event of the root itself, so that a root made again unreadable ends
+// it. Without the line, only a namesake it saw before, or one lstat finds, lets it go on there. A
+// "rename" of that name that finds no such entry may be a namesake made and removed, so the program
+// reports it and checks the root in the same way. Without birth times and without the line, that
+// check ends the program: it cannot tell such a namesake from the root made again with the same
+// inode. When a scan finds the namesake of the root gone first, the program reports the removal.
+// It skips the next matching "rename" for a few milliseconds. Bun can drop that event, so the
+// mark must expire even when no event arrives. The model omits this timing. On Bun, an
+// entry named like a folder below the root that is made and removed before the program looks is not
+// reported. The Bun tests check the rest.
+//
 // The program keeps 32 descriptors open, or as many as its second argument says. The model keeps
 // one, as the trace tests tell the program to, so that the tree of folders below the root already
 // needs the program to close one.
@@ -60,7 +73,7 @@ const ATTRIB_AS_RENAME: Bool;
 const FD_LIMIT: Nat;
 // The levels of calls the stack holds, in a model that reverts Loops or RecheckLoops.
 const STACK: Nat;
-// The runtime reports an event of a folder about itself under the folder's own name, as Bun fs.watch did,
+// The runtime reports an event of a folder about itself under the folder's own name, as Bun does,
 // so the program reads the folder to tell such an event from one about an entry of that name.
 const NAMESAKE_SCANNED: Bool;
 // A command makes the root again after it is gone. The new root is not watched.
@@ -115,7 +128,7 @@ type Fix =
     | KeepsBarred
     // A folder the program follows stays followed while it cannot be read, and the entry is noted.
     // Reverted: an event about it drops it and the folders below it, and only the event of the
-    // chmod that gives the right back follows them again. Bun fs.watch dropped that event when it repeated the
+    // chmod that gives the right back follows them again. Bun drops that event when it repeats the
     // last event of the same watch within a few milliseconds, so the folders below were never
     // followed again.
     | KeepsUnreadable
@@ -961,10 +974,12 @@ model watcher {
     deadlock = false;
 }
 
-// Bun reads inotify directly. An attribute change is a "change" and a self event has no name.
+// The program run by Bun, which reports a change of attributes as "change", and an event of a
+// folder about itself under the folder's name.
 model on_bun {
     ..watcher;
     const ATTRIB_AS_RENAME = false;
+    const NAMESAKE_SCANNED = true;
 }
 
 // A file system without birth times, watched on Bun, which reports a change of attributes as
@@ -974,6 +989,7 @@ model without_birth_times {
     const CHANGES = 5;
     const BIRTH = false;
     const ATTRIB_AS_RENAME = false;
+    const NAMESAKE_SCANNED = true;
     const REMAKES = true;
 }
 
@@ -1033,11 +1049,10 @@ model recheck_as_change {
     step_properties = [];
 }
 
-// With Bun fs.watch, an event about the namesake of a folder that the program cannot read is taken for the
+// On Bun, an event about the namesake of a folder that the program cannot read is taken for the
 // folder itself, and the namesake is never followed.
 model namesake_on_bun {
     ..on_bun;
-    const NAMESAKE_SCANNED = true;
     const REVERTED = {NotesUnread};
     expect = invariant(Watcher::follows_what_it_can_reach);
     invariants = [Watcher::follows_what_it_can_reach];
