@@ -11,6 +11,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Record from "effect/Record";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { signalNumbers } from "../../src/platform/exitStatus.ts";
@@ -72,6 +73,19 @@ const textUntil = Effect.fnUntraced(function* textUntil(
 });
 
 const unset = (name: string) => ["${", name, "-none}"].join("");
+
+const EnvValue = Schema.Array(
+  Schema.Literals(["v", " ", "'", '"', "\n", "$HOME", "=", "é", "😀", "\\"])
+).check(Schema.isMaxLength(8));
+
+const EnvChanges = Schema.Struct({
+  create: EnvValue,
+  set: Schema.optionalKey(EnvValue),
+  exec: EnvValue,
+  spawn: EnvValue,
+});
+
+const tokenPair = (value: string) => ({ TOKEN: value, TOKEN_COPY: value });
 
 const signalsWithCrashReportOnMacos = [
   "ABRT",
@@ -316,6 +330,68 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
       await box.destroy();
     }
   });
+
+  it.live.prop(
+    "keeps denied names out of exec and spawn and confines each call's environment to that command",
+    [EnvChanges],
+    ([changes]) =>
+      Effect.gen(function* commandEnvironments() {
+        const created = changes.create.join("");
+        const saved = changes.set?.join("") ?? created;
+        const exec = changes.exec.join("");
+        const spawn = changes.spawn.join("");
+
+        const box = yield* destroyWhenScopeCloses(
+          async () =>
+            await nativeSandbox({
+              passEnv: ["VITEST_POOL_ID"],
+              secrets: { deny: { env: ["TOKEN", "VITEST_POOL_ID"] } },
+            }).create({ env: tokenPair(created) })
+        );
+
+        if (changes.set !== undefined) {
+          yield* Effect.promise(async () => {
+            await box.env.set(tokenPair(saved));
+          });
+        }
+
+        const command = `printf '%s|%s|%s!' "${unset("VITEST_POOL_ID")}" "${unset("TOKEN")}" "${unset("TOKEN_COPY")}"`;
+
+        const child = yield* Effect.promise(
+          async () =>
+            await box.process.spawn(command, {
+              env: tokenPair(spawn),
+            })
+        );
+
+        const [spawned, code, ran] = yield* Effect.all(
+          [
+            textUntil(child, "!"),
+            Effect.promise(async () => await child.wait()),
+            Effect.promise(
+              async () =>
+                await box.process.exec(command, {
+                  env: tokenPair(exec),
+                })
+            ),
+          ],
+          { concurrency: "unbounded" }
+        );
+
+        const later = yield* Effect.promise(
+          async () => await output(box, command)
+        );
+
+        expect([spawned, code, ran.stdout, ran.exitCode, later]).toStrictEqual([
+          `none|none|${spawn}!`,
+          0,
+          `none|none|${exec}!`,
+          0,
+          `none|none|${saved}!`,
+        ]);
+      }),
+    { arbitrary: { runs: 8 } }
+  );
 
   it.live(
     "gives a command its folder, its input and the variables of create(), env.set() and the call",

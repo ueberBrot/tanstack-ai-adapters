@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, it } from "@effect/vitest";
 import * as Equal from "effect/Equal";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -32,7 +32,9 @@ const names = [
   "SSL_CERT_FILE",
 ] as const;
 
-const Names = Schema.Array(Schema.Literals(names));
+const Names: Schema.Schema<readonly string[]> = Schema.Array(
+  Schema.Literals(names)
+);
 
 const Input = Schema.Struct({
   defaults: Names,
@@ -113,25 +115,57 @@ describe("a command's environment", () => {
     }
   );
 
-  it.each([
-    { direct: "", localBinding: false },
-    { direct: "localhost,127.0.0.1,::1", localBinding: true },
-  ])(
-    "routes through the sandbox's proxy and no proxy variable of the host, with local binding $localBinding",
-    ({ direct, localBinding }) => {
-      const environment = environmentOf(
-        Networks.Proxy({ localBinding, port: 4000 }),
-        { defaults: [], denyEnv: [], given: [], host: names, passEnv: names }
+  it.prop(
+    "ignores proxy overrides in any letter case without removing similarly named variables",
+    [
+      Schema.Array(Schema.Boolean).check(
+        Schema.isMinLength("NODE_USE_ENV_PROXY".length)
+      ),
+    ],
+    ([lower]) => {
+      const mixed = [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "NODE_USE_ENV_PROXY",
+      ].map((name) =>
+        name.replaceAll(/[A-Z]/gu, (letter: string, i: number) =>
+          lower[i] === true ? letter.toLowerCase() : letter
+        )
       );
 
-      expect(environment).toStrictEqual({
+      const host = [...names, ...mixed];
+
+      const input = {
+        defaults: mixed,
+        denyEnv: [],
+        given: mixed,
+        passEnv: host,
+        host,
+      };
+
+      const kept = {
         ...variables(
           "host",
           names.filter((name) => !onlyFromSandbox.has(name))
         ),
         ...fromSandbox,
-        ...proxyVariables(direct),
-      });
+      };
+
+      return [
+        { network: Networks.Offline(), expected: kept },
+        {
+          network: Networks.Proxy({ localBinding: false, port: 4000 }),
+          expected: { ...kept, ...proxyVariables("") },
+        },
+        {
+          network: Networks.Proxy({ localBinding: true, port: 4000 }),
+          expected: { ...kept, ...proxyVariables("localhost,127.0.0.1,::1") },
+        },
+      ].every(({ network, expected }) =>
+        Equal.equals(environmentOf(network, input), expected)
+      );
     }
   );
 });
