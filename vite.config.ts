@@ -12,11 +12,14 @@ const landminesRules = Object.fromEntries(
   Object.keys(landmines.rules).map((rule) => [rule, "error"] as const)
 );
 
-const nodeBuiltIns = (...allowed: string[]) => ({
+const childMessage =
+  "Use only the Node APIs allowed for this helper. Keep the Effect runtime out of the child bundle.";
+
+const nodeBuiltIns = (message: string, ...allowed: string[]) => ({
   patterns: [
     {
       group: ["node:*", ...allowed.map((name) => `!node:${name}`), "node:*/**"],
-      message: "Use the Effect equivalent of this Node.js built-in.",
+      message,
     },
   ],
 });
@@ -44,6 +47,11 @@ const processEnv = {
   object: "process",
   property: "env",
 };
+
+const childGlobals = [...hostGlobals, processEnv].map((rule) => ({
+  ...rule,
+  message: childMessage,
+}));
 
 const processEnvWriters = [
   "packages/isolate-agentos/src/isolate-driver.ts",
@@ -122,8 +130,22 @@ export default defineConfig({
             "error",
             { message: buffer, name: "Buffer" },
           ],
-          "no-restricted-imports": ["error", nodeBuiltIns()],
+          "no-restricted-imports": [
+            "error",
+            nodeBuiltIns("Use the Effect equivalent of this Node.js built-in."),
+          ],
           "no-restricted-properties": ["error", ...hostGlobals, processEnv],
+        },
+      },
+      {
+        files: ["programs/bubblewrap/**"],
+        rules: {
+          "no-restricted-globals": [
+            "error",
+            { message: childMessage, name: "Buffer" },
+          ],
+          "no-restricted-imports": ["error", nodeBuiltIns(childMessage)],
+          "no-restricted-properties": ["error", ...childGlobals],
         },
       },
       {
@@ -134,8 +156,7 @@ export default defineConfig({
         rules: {
           "no-restricted-properties": [
             "error",
-            ...hostGlobals.filter(({ property }) => property !== "argv"),
-            processEnv,
+            ...childGlobals.filter(({ property }) => property !== "argv"),
           ],
         },
       },
@@ -144,7 +165,7 @@ export default defineConfig({
         rules: {
           "no-restricted-imports": [
             "error",
-            nodeBuiltIns("fs", "path", "process"),
+            nodeBuiltIns(childMessage, "fs", "path", "process"),
           ],
         },
       },
@@ -153,7 +174,7 @@ export default defineConfig({
         rules: {
           "no-restricted-imports": [
             "error",
-            nodeBuiltIns("buffer", "fs", "net", "process"),
+            nodeBuiltIns(childMessage, "buffer", "fs", "net", "process"),
           ],
         },
       },
@@ -162,7 +183,9 @@ export default defineConfig({
           "programs/bubblewrap/reports.ts",
           "programs/bubblewrap/watcher.ts",
         ],
-        rules: { "no-restricted-imports": ["error", nodeBuiltIns("fs")] },
+        rules: {
+          "no-restricted-imports": ["error", nodeBuiltIns(childMessage, "fs")],
+        },
       },
       {
         files: ["packages/**"],
