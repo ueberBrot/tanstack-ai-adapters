@@ -41,9 +41,9 @@
 // "rename" of that name that finds no such entry may be a namesake made and removed, so the program
 // reports it and checks the root in the same way. Without birth times and without the line, that
 // check ends the program: it cannot tell such a namesake from the root made again with the same
-// inode. When a scan finds the namesake of the root gone first, it reports the removal and checks
-// the root in the same way, and the "rename" of that removal, still queued, reports it again: Bun
-// may drop that "rename", so nothing can wait for it to clear a mark. One case stays: on Bun, an
+// inode. When a scan finds the namesake of the root gone first, the program reports the removal.
+// It skips the next matching "rename" for a few milliseconds. Bun can drop that event, so the
+// mark must expire even when no event arrives. The model omits this timing. On Bun, an
 // entry named like a folder below the root that is made and removed before the program looks is not
 // reported. The Bun tests check the rest.
 //

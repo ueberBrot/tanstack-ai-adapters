@@ -15,6 +15,7 @@ import {
   ready,
   run,
   runTest,
+  watchActingAfterOpen,
   watchWith,
   watchWithoutWatchList,
   withoutBirthTimes,
@@ -662,7 +663,7 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     it.live(
-      "reports the removal of an entry named like its folder that is gone before it looks at an event of its folder",
+      "reports a namesake removal once when a scan sees it before the rename event",
       Effect.fnUntraced(function* reportsTheRemovalOf() {
         const events = yield* runTest(
           Effect.gen(function* removeNamesakeUnseen() {
@@ -694,7 +695,337 @@ describe.skipIf(!isLinux).each(runtimes)(
           })
         );
 
+        expect(events.filter((event) => event === "rename root")).toStrictEqual(
+          ["rename root"]
+        );
+      })
+    );
+
+    it.live(
+      "keeps distinct removals and creations of the root's namesake in order",
+      Effect.fnUntraced(function* reportDistinctRenames() {
+        const events = yield* runTest(
+          Effect.gen(function* remakeNamesake() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* fs.makeDirectory(`${folder}/root/root`, { recursive: true });
+
+            const watching = yield* watchWith([command], `${folder}/root`);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              'cd "$1/root" && chmod 755 . && rmdir root && touch a && mkdir root && touch b && rmdir root && touch end',
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("end");
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(
+          events.filter((event) => event.startsWith("rename "))
+        ).toStrictEqual([
+          "rename root",
+          "rename a",
+          "rename root",
+          "rename b",
+          "rename root",
+          "rename end",
+        ]);
+      })
+    );
+
+    it.live.skipIf(name !== "Bun")(
+      "reports a later namesake removal even if Bun dropped the earlier event",
+      Effect.fnUntraced(function* reportsAnEntryNamed() {
+        const events = yield* runTest(
+          Effect.gen(function* findGoneTwice() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/root`);
+
+            const watching = yield* watchWith([command], `${folder}/root`);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              'cd "$1" && mkdir root/root && rmdir root/root && chmod 644 root',
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("root");
+
+            yield* run(
+              'cd "$1" && sleep 0.1 && chmod 755 root && touch root/found',
+              folder
+            );
+
+            yield* watching.until("found");
+
+            yield* Effect.sleep("50 millis");
+
+            const before = watching.events.length;
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              'cd "$1" && mkdir root/root && rmdir root/root && touch root/end',
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("end");
+
+            return watching.events.slice(before);
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
         expect(events).toContain("rename root");
+      })
+    );
+
+    it.live(
+      "reports each new folder once when a scan precedes its rename event",
+      Effect.fnUntraced(function* reportsANewFolder() {
+        const events = yield* runTest(
+          Effect.gen(function* findBeforeEvent() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* fs.makeDirectory(`${folder}/x`);
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(
+              'cd "$1" && chmod 755 . x && mkdir new x/new && touch end',
+              folder
+            );
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("end", "x/new");
+
+            yield* run('sleep 0.05 && touch "$1/later"', folder);
+
+            yield* watching.until("later");
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(events.filter((event) => event.endsWith("new"))).toStrictEqual([
+          "rename new",
+          "rename x/new",
+        ]);
+      })
+    );
+
+    it.live.each([
+      {
+        when: "the folder disappears after the watcher opens it",
+        before: "mkdir x",
+        act: "fs.rmdirSync(path);",
+        after: "touch end",
+        last: "end",
+      },
+      {
+        when: "a scan finds the folder before its removal",
+        before: "chmod 755 . && mkdir x",
+        act: "fs.rmdirSync(path);",
+        after: "touch end",
+        last: "end",
+      },
+      {
+        when: "the folder is replaced after the watcher opens it",
+        before: "mkdir x",
+        act: "fs.rmdirSync(path); fs.mkdirSync(path);",
+        after: "touch x/file",
+        last: "x/file",
+      },
+      {
+        when: "the folder returns after the watcher finds it missing",
+        before: "mkdir x && rmdir x",
+        act: "fs.mkdirSync(path);",
+        after: "touch x/file",
+        last: "x/file",
+      },
+    ])(
+      "reports changes when $when",
+      Effect.fnUntraced(function* reportAfterOpen({
+        before,
+        act,
+        after,
+        last,
+      }) {
+        const events = yield* runTest(
+          Effect.gen(function* changeDuringOpen() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+            const watching = yield* watchActingAfterOpen(command, folder, act);
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run(`cd "$1" && ${before}`, folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("x");
+
+            yield* run(`cd "$1" && sleep 0.05 && ${after}`, folder);
+
+            yield* watching.until(last);
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(events).toContain(`rename ${last}`);
+
+        expect(
+          events.filter((event) => event === "rename x").length
+        ).toBeGreaterThanOrEqual(2);
+      })
+    );
+
+    it.live.skipIf(name !== "Bun")(
+      "reports a namesake created inside an unreadable folder once on Bun",
+      Effect.fnUntraced(function* reportsAnEntryNamed() {
+        const events = yield* runTest(
+          Effect.gen(function* makeNamesakeLocked() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('chmod -R u+rwx "$1"', folder))
+            );
+
+            yield* fs.makeDirectory(`${folder}/a`);
+
+            const watching = yield* watchWith([command], folder);
+
+            yield* watching.until(ready);
+
+            yield* run('chmod 311 "$1/a"', folder);
+
+            yield* watching.until("a");
+
+            yield* run('mkdir "$1/a/a"', folder);
+
+            yield* watching.until("a/a");
+
+            yield* run('sleep 0.05 && touch "$1/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(events.filter((event) => event === "rename a/a")).toStrictEqual([
+          "rename a/a",
+        ]);
+      })
+    );
+
+    it.live.skipIf(name !== "Bun")(
+      "reports a folder once when Bun can read it on retry",
+      Effect.fnUntraced(function* reportsANewFolder() {
+        const events = yield* runTest(
+          Effect.gen(function* unlockOnceRefused() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            const watching = yield* watchActingAfterOpen(
+              command,
+              folder,
+              "fs.chmodSync(path, 0o755);"
+            );
+
+            yield* watching.until(ready);
+
+            process.kill(watching.pid, "SIGSTOP");
+
+            yield* run('cd "$1" && mkdir x && chmod 000 x', folder);
+
+            process.kill(watching.pid, "SIGCONT");
+
+            yield* watching.until("x");
+
+            yield* run('cd "$1" && sleep 0.05 && touch x/file', folder);
+
+            yield* watching.until("x/file");
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(events.filter((event) => event === "rename x")).toStrictEqual([
+          "rename x",
+        ]);
+      })
+    );
+
+    it.live(
+      "reports one final removal after repeated replacements of the root's namesake",
+      Effect.fnUntraced(function* reportFinalRemoval() {
+        const events = yield* runTest(
+          Effect.gen(function* remakeNamesakeRightAfter() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* fs.makeDirectory(`${folder}/root/root`, { recursive: true });
+
+            const watching = yield* watchWith([command], `${folder}/root`);
+
+            yield* watching.until(ready);
+
+            yield* run(
+              'cd "$1/root" && for at in 1 2 3 4 5 6 7 8 9 10; do rmdir root && mkdir root && sleep 0.02; done; touch made',
+              folder
+            );
+
+            yield* watching.until("made");
+
+            const before = watching.events.length;
+
+            yield* run(
+              'cd "$1/root" && rmdir root && sleep 0.05 && touch end',
+              folder
+            );
+
+            yield* watching.until("end");
+
+            return watching.events.slice(before);
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(events.filter((event) => event === "rename root")).toStrictEqual(
+          ["rename root"]
+        );
       })
     );
 
