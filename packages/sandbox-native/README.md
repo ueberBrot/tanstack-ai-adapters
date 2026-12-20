@@ -111,6 +111,8 @@ Commands reach the network only through a proxy in your process. It forwards a r
 - **`network.allow` with a list.** `hosts` has lists for common tools: `claudeCode`, `codex`, `github`, `grokBuild` and `npm`. Combine them with your own entries, for example `allow: [...hosts.npm, ...hosts.github, "*.example.com"]`.
 - **`network.allow: "all"`.** It allows every public host on every port. It never allows an address of your own computer, or a private, link-local or cloud metadata address, also not through a name that resolves to one.
 
+When you call `resume()` for a sandbox with network access, use the same `network.allow`, `network.allowLocalBinding` and, on macOS, `trustd` settings as at creation. Host order and duplicates do not matter. A different policy or an older record without these settings makes `resume()` return `null`. You can still call `destroy()` by ID. Before downgrading, destroy sandboxes created with this version. Older versions cannot read the new network records or reliably protect those folders on Linux.
+
 A sandbox keeps the model hosts of the adapter that created it, also after `resume()`. When a thread changes its adapter and keeps its sandbox, list the hosts of the second adapter in `network.allow`. When you create a sandbox before the run with `ensure()`, pass it the `adapterName`, or list the hosts.
 
 To close the network, set `policy: { capabilities: { network: "deny" } }`. Then commands reach nothing, the model host included.

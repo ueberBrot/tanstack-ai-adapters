@@ -207,6 +207,30 @@ describe('allow: "all"', () => {
 });
 
 describe("the hosts of a harness adapter", () => {
+  const adapters = [
+    { adapter: "claude-code", added: hosts.claudeCode },
+    { adapter: "codex", added: hosts.codex },
+    { adapter: "grok-build", added: hosts.grokBuild },
+  ] as const;
+
+  it.each(adapters)(
+    "cannot be changed through the exported $adapter list",
+    ({ adapter, added: list }) => {
+      const [original] = list;
+
+      try {
+        Reflect.set(list, 0, "other.test");
+
+        const allow = withModelHosts([], Option.some(adapter));
+
+        expect(allowsHost({ allow }, hostOf("other.test"))).toBeFalsy();
+        expect(allowsHost({ allow }, hostOf(original))).toBeTruthy();
+      } finally {
+        Reflect.set(list, 0, original);
+      }
+    }
+  );
+
   it("have entries that the allow-list takes", () => {
     const entries = Object.values(hosts).flat();
 
@@ -215,11 +239,7 @@ describe("the hosts of a harness adapter", () => {
     ).toStrictEqual([]);
   });
 
-  it.each([
-    { adapter: "claude-code", added: hosts.claudeCode },
-    { adapter: "codex", added: hosts.codex },
-    { adapter: "grok-build", added: hosts.grokBuild },
-  ] as const)(
+  it.each(adapters)(
     "add those of $adapter to the list, and nothing to all or without an adapter",
     ({ adapter, added }) => {
       const { allow } = policyOf("example.com");

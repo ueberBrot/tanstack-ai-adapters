@@ -2,7 +2,11 @@ import { beforeAll, describe, expect, it } from "@effect/vitest";
 import { chat, toolDefinition } from "@tanstack/ai";
 import { claudeCodeText } from "@tanstack/ai-claude-code";
 import { codexText } from "@tanstack/ai-codex";
-import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
+import {
+  defineSandbox,
+  SandboxCapability,
+  withSandbox,
+} from "@tanstack/ai-sandbox";
 import * as Config from "effect/Config";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -45,6 +49,12 @@ const harnesses = [
     keychain: false,
   },
 ];
+
+describe.each(harnesses)("$cli", ({ adapter }) => {
+  it("accepts the installed sandbox capability", () => {
+    expect(adapter.requires).toContain(SandboxCapability);
+  });
+});
 
 const live = Effect.runSync(Config.String("LIVE").pipe(Config.withDefault("")));
 

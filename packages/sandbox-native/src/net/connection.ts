@@ -341,7 +341,9 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
 });
 
 const reportPage = ({ blocked }: ConnectionContext, request: ProxyRequest) =>
-  Predicate.isTagged(request, "Forward") && request.path === reportPath
+  Predicate.isTagged(request, "Forward") &&
+  request.method === "GET" &&
+  request.path === reportPath
     ? blocked.pipe(Effect.map(blockedReport))
     : Effect.fail(
         new Refusal({

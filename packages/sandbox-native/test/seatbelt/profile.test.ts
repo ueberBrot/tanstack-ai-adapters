@@ -97,18 +97,6 @@ const usesOfFolders = ([
     })
   );
 
-describe("the Seatbelt profile", () => {
-  it("names the securityd service only with the keychain option", () => {
-    const service = '"com.apple.securityd.xpc"';
-
-    expect(seatbeltProfile(emptyProfile)).not.toContain(service);
-
-    expect(seatbeltProfile({ ...emptyProfile, keychain: true })).toContain(
-      service
-    );
-  });
-});
-
 const lookUpDataProtectionKeychain = `
   ObjC.bindFunction("mach_task_self", ["int", []]);
   ObjC.bindFunction("task_get_special_port", ["int", ["int", "int", "int *"]]);

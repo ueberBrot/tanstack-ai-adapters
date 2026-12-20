@@ -20,3 +20,7 @@ allowBuilds:
   isolated-vm: false
 minimumReleaseAgeStrict: true
 dedupePeers: true
+packageExtensions:
+  "@tanstack/ai-sandbox@1.7.3":
+    dependencies:
+      "@tanstack/ai-harness": ^0.9.0

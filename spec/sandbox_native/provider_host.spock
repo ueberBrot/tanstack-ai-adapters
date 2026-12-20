@@ -12,6 +12,7 @@ use sandbox_native::provider {
     const BASE_MOVES = BASE_MOVES;
     const RULES_AT_START = RULES_AT_START;
     const NETWORK_ACCESS = NETWORK_ACCESS;
+    const MASKING = MASKING;
     const BUGS = BUGS;
 }
 
@@ -27,6 +28,7 @@ const LOCAL_BINDING: Bool;
 const BASE_MOVES: Bool;
 const RULES_AT_START: Bool;
 const NETWORK_ACCESS: Bool;
+const MASKING: Bool;
 const BUGS: Set<provider::Bug>;
 
 // A command rewrites the record of a sandbox, and resume() gives that sandbox a host that its
@@ -40,6 +42,7 @@ model tamper_record {
     const BASE_MOVES = false;
     const RULES_AT_START = false;
     const NETWORK_ACCESS = false;
+    const MASKING = false;
     type Prov = {p1, p2};
     init = provider::State::init;
     next = provider::State::next;

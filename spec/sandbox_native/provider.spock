@@ -72,11 +72,10 @@
 // that the host adds during a command; the spec assumes that the host adds none, and the README
 // names that limit.
 //
-// Each sandbox lists its secrets. A denied secret never enters the sandbox. A masked secret
-// enters it as a placeholder, and the proxy swaps the placeholder for the real value only
-// in requests to the hosts that the sandbox lists for that secret. The spec assumes a
-// command can guess a placeholder, so the swap must not rely on the placeholder staying
-// secret.
+// Both providers keep secrets.deny.env names out of command environments. Secrets passed
+// explicitly under other names are ordinary data and outside these invariants.
+// Only hypothetical_masking and its bug models consider a proxy that swaps a placeholder for
+// a secret on requests to designated hosts. Commands can guess placeholders in those models.
 //
 // A sandbox also allows the model hosts of the harness adapter that created it. Its record
 // names the adapter, so resume() allows the same hosts. With network.allow "all" a sandbox
@@ -107,6 +106,8 @@ const RULES_AT_START: Bool;
 // other action depends on these, so only the model network_access turns this on, without secrets
 // and with one provider, to keep every model small.
 const NETWORK_ACCESS: Bool;
+// The runtime has no placeholder substitution.
+const MASKING: Bool;
 
 // What a bug model breaks. Every other model leaves BUGS empty.
 type Bug =
@@ -307,7 +308,7 @@ fn hosts() -> Set<Host> {
 
 fn rules() -> Set<Rule> {
     let denied: Set<Rule> = {Denied};
-    denied | {Masked(hs) for hs in hosts().subsets()}
+    if MASKING { denied | {Masked(hs) for hs in hosts().subsets()} } else { denied }
 }
 
 impl State {
@@ -478,9 +479,12 @@ impl State {
         require self.command[b] == Running;
         require p == Plain
         || p in self.env[b]
-        || exists s: Secret {
-            p == Placeholder(s)
-        };
+        || (
+            MASKING
+            && exists s: Secret {
+                p == Placeholder(s)
+            }
+        );
         Self {
             ..self,
             command:
@@ -520,7 +524,7 @@ impl State {
         }
     }
 
-    // The proxy sends the request on to its host, with masked secrets swapped in.
+    // Only the hypothetical proxy substitutes secrets when forwarding a request.
     action forward(self, b: Box) -> State {
         require self.proxy == Up;
         require let Waiting(r) = self.command[b];
@@ -891,9 +895,8 @@ impl State {
         }
     }
 
-    // No real secret value is in a sandbox's environment. Responses are not modelled: a
-    // listed host that echoes a request header hands the real value back to the command.
-    // The README names that limit.
+    // Responses are outside the model. With hypothetical masking an echoing host could
+    // send the substituted value back to the command.
     fn no_real_secret_in_env(self) -> Bool {
         all b: Box {
             all s: Secret {
@@ -1014,6 +1017,7 @@ model provider {
     const BASE_MOVES = false;
     const RULES_AT_START = false;
     const NETWORK_ACCESS = false;
+    const MASKING = false;
     type Prov = {p1, p2};
     init = State::init;
     next = State::next;
@@ -1042,6 +1046,11 @@ model provider {
         Host,
         Prov,
     ];
+}
+
+model hypothetical_masking {
+    ..provider;
+    const MASKING = true;
 }
 
 // Under Bubblewrap, a command that still runs writes the sandbox that another provider made after

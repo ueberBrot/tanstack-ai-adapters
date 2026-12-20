@@ -906,9 +906,17 @@ const observeNetwork = (
   const senders = new Map<Host, Box>();
 
   const output = async (box: Box, command: string) => {
-    const result = await boxes.get(box)?.process.exec(command);
+    const handle = boxes.get(box);
 
-    return result?.stdout ?? "";
+    if (handle === undefined) {
+      throw new Error(`${box} was not created`);
+    }
+
+    const { exitCode, stdout } = await handle.process.exec(command);
+
+    expect(exitCode).toBe(0);
+
+    return stdout;
   };
 
   const blockedOf = async (box: Box) => {
@@ -941,16 +949,15 @@ const observeNetwork = (
       Effect.gen(function* create() {
         trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
 
-        const handle = yield* Effect.promise(
+        const handle = yield* destroyWhenScopeCloses(
           async () => await provider.create(input)
         );
 
         boxes.set(box, handle);
 
-        const record = yield* recordOf(handle.id);
-
         trace.step("create", [box], {
-          [`adapter[${box}]`]: record.includes('"claude-code"') ? ["h2"] : [],
+          [`adapter[${box}]`]:
+            input.adapterName === "claude-code" ? ["h2"] : [],
           [`everything[${box}]`]: allow === "all",
           [`phase[${box}]`]: "Live",
           [`record[${box}]`]: allow === "all" ? hostNames : ["h1"],
@@ -970,24 +977,37 @@ const observeNetwork = (
           await output(
             box,
             hostNames
-              .map((host) => `curl -s ${plainHttpUrl(names[host])}`)
-              .join(";")
+              .map(
+                (host) =>
+                  `curl -s -o /dev/null -w '%{http_code} ' ${plainHttpUrl(names[host])}`
+              )
+              .join(" && ")
           )
       );
 
-      if (stdout.includes("upstream")) {
+      if (stdout.includes("200")) {
         trace.step("reach_private", [box]);
+      } else {
+        expect(stdout).toBe("403 403 ");
       }
 
       trace.step("finish", [box]);
     }),
-    request: Effect.fnUntraced(function* request(box: Box, host: Host) {
+    request: Effect.fnUntraced(function* request(
+      box: Box,
+      host: Host,
+      claim: Box = box
+    ) {
       trace.step("run", [box]);
 
-      trace.step("send", [box, host, "Plain", box]);
+      trace.step("send", [box, host, "Plain", claim]);
 
       const stdout = yield* Effect.promise(
-        async () => await output(box, `curl -s ${plainHttpUrl(names[host])}`)
+        async () =>
+          await output(
+            box,
+            `curl -s -H 'X-Sandbox: ${claim}' ${plainHttpUrl(names[host])}`
+          )
       );
 
       if (stdout === "upstream") {
@@ -1011,7 +1031,7 @@ const observeNetwork = (
     resumeInNewProvider: Effect.fnUntraced(function* resumeInNewProvider(
       box: Box
     ) {
-      const handle = yield* Effect.promise(
+      const handle = yield* destroyWhenScopeCloses(
         async () =>
           await newProvider().resume({
             id: boxes.get(box)?.id ?? "",
@@ -1358,7 +1378,7 @@ describe.skipIf(!isSupported)(
     );
 
     it.live(
-      "opens the model host of its adapter to one sandbox, also after resume() in a new provider, and names the blocked host only to the other sandbox that asked for it",
+      "uses the channel despite a forged sandbox header for adapter access and blocked reports, also after resume()",
       Effect.fnUntraced(function* opensTheModelHost() {
         const upstream = yield* startUpstream("127.0.0.1", "upstream");
 
@@ -1370,11 +1390,11 @@ describe.skipIf(!isSupported)(
 
         yield* run.create("b2", {});
 
-        yield* run.request("b1", "h2");
+        yield* run.request("b1", "h2", "b2");
 
         yield* run.request("b2", "h1");
 
-        yield* run.request("b2", "h2");
+        yield* run.request("b2", "h2", "b1");
 
         yield* run.destroy("b1");
 
@@ -1388,7 +1408,7 @@ describe.skipIf(!isSupported)(
 
         yield* run.resumeInNewProvider("b2");
 
-        yield* run.request("b2", "h2");
+        yield* run.request("b2", "h2", "b1");
 
         yield* run.destroy("b2");
 
@@ -1420,6 +1440,8 @@ describe.skipIf(!isSupported)(
         yield* run.reachPrivate("b1");
 
         yield* run.destroy("b1");
+
+        expect(yield* upstream.seen).toBe(0);
 
         expect(yield* traceOutcome(run.trace, "network_access")).toStrictEqual(
           matches
