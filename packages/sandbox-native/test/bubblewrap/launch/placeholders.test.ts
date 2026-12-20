@@ -51,7 +51,7 @@ const planOf = (root: string, pattern: string) =>
     writeDenied: { except: [], paths: [], patterns: [pattern], roots: [root] },
   });
 
-const makeProject = Effect.fnUntraced(function* project(owned: boolean) {
+const createProject = Effect.fnUntraced(function* project(owned: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
 
@@ -67,7 +67,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps({
   steps,
 }: typeof Run.Type) {
   const fs = yield* FileSystem.FileSystem;
-  const root = yield* makeProject(owned);
+  const root = yield* createProject(owned);
   const at = `${root}/${denied}`;
   const holders = new Map<string, Command>();
 
@@ -377,7 +377,7 @@ describe.skipIf(!isLinux)(
 
     const holdWithoutLook = Effect.gen(function* holdWithoutLook() {
       const fs = yield* FileSystem.FileSystem;
-      const root = yield* makeProject(false);
+      const root = yield* createProject(false);
       const scope = yield* Scope.make();
 
       let isLocked = true;
@@ -412,7 +412,7 @@ describe.skipIf(!isLinux)(
 
     const runFreely = Effect.gen(function* runFreely() {
       const fs = yield* FileSystem.FileSystem;
-      const root = yield* makeProject(false);
+      const root = yield* createProject(false);
 
       yield* fs.makeDirectory(`${root}/empty`);
 

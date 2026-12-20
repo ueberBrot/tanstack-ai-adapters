@@ -1,4 +1,4 @@
-import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -9,6 +9,10 @@ const holdOf = {
 };
 
 const standInMode = 0o1700;
+
+const holdId = SecureRandom.SecureRandom.use((random) => random.uuidV4()).pipe(
+  Effect.provide(SecureRandom.layerWebCrypto)
+);
 
 export const coverMode = "1555";
 
@@ -53,7 +57,7 @@ export const hold = ({ at, keep }: Placeholder) =>
 
       const held = path.join(
         at,
-        `${keep ? holdOf.keep : holdOf.remove}${uuidV4Unsafe()}`
+        `${keep ? holdOf.keep : holdOf.remove}${yield* holdId}`
       );
 
       yield* fs.makeDirectory(held, { mode: standInMode, recursive: true });

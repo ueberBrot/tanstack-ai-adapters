@@ -14,7 +14,7 @@ const pause = async (milliseconds: number) => {
 };
 
 const root = await onHost(
-  Effect.gen(function* makeFolders() {
+  Effect.gen(function* createFolders() {
     const fs = yield* FileSystem.FileSystem;
 
     const folder = yield* fs.realPath(

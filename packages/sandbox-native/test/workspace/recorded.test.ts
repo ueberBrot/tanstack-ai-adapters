@@ -49,9 +49,9 @@ interface World {
   readonly root: string;
 }
 
-const makeWorld = Effect.fnUntraced(function* makeWorld() {
+const createWorld = Effect.fnUntraced(function* createWorld() {
   const root = yield* onHost(
-    Effect.gen(function* makeFolders() {
+    Effect.gen(function* createFolders() {
       const fs = yield* FileSystem.FileSystem;
 
       return yield* fs.realPath(
@@ -97,7 +97,7 @@ interface Restart {
 const afterRestart = Effect.fnUntraced(function* afterRestart(
   scenario: Restart
 ) {
-  const world = yield* makeWorld();
+  const world = yield* createWorld();
 
   const box = yield* Effect.promise(
     async () =>
@@ -332,7 +332,7 @@ describe.skipIf(!isSupported)(
     it.live.each(["", "/"])(
       "removes a dir that is a link, also with %j after it, keeps the folder it leads to, and makes dir again at the next create(), as localProcessSandbox does",
       Effect.fnUntraced(function* removesADirThat(after) {
-        const world = yield* makeWorld();
+        const world = yield* createWorld();
 
         const link = `${world.root}/link`;
 
@@ -377,7 +377,7 @@ describe.skipIf(!isSupported)(
     it.live(
       "removes dir and the sandbox folder through the handle that create() returned, also when the record on disk is gone",
       Effect.fnUntraced(function* removesDirAndThe() {
-        const world = yield* makeWorld();
+        const world = yield* createWorld();
 
         yield* Effect.addFinalizer(() =>
           sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
@@ -405,11 +405,11 @@ describe.skipIf(!isSupported)(
 
 const removalCoverage = createCoverageTracker();
 
-const makeLinkedWorld = Effect.fnUntraced(function* makeLinkedWorld(
+const createLinkedWorld = Effect.fnUntraced(function* createLinkedWorld(
   isLink: boolean,
   removable: boolean
 ) {
-  const { base, root } = yield* makeWorld();
+  const { base, root } = yield* createWorld();
 
   yield* sh(
     [
@@ -609,7 +609,7 @@ describe.skipIf(!isSupported)(
     it.live(
       "removes the sandbox's own folders and rejects when dir is a link that it cannot remove, and resolves the next time",
       Effect.fnUntraced(function* removesTheSandboxS() {
-        const world = yield* makeLinkedWorld(true, false);
+        const world = yield* createLinkedWorld(true, false);
 
         expect(yield* world.destroy()).toContain(`${world.root}/one/dir`);
 
@@ -622,7 +622,7 @@ describe.skipIf(!isSupported)(
     it.live(
       "keeps the record when it cannot remove a dir that is a folder, so the next destroy() removes the rest",
       Effect.fnUntraced(function* keepsTheRecordWhen() {
-        const world = yield* makeLinkedWorld(false, false);
+        const world = yield* createLinkedWorld(false, false);
 
         expect(yield* world.destroy()).toContain(`${world.root}/one/dir`);
 
@@ -637,7 +637,7 @@ describe.skipIf(!isSupported)(
     it.live(
       "keeps a linked dir and the folder behind it when the provider names that folder",
       Effect.fnUntraced(function* keepsALinkedDir() {
-        const world = yield* makeLinkedWorld(true, true);
+        const world = yield* createLinkedWorld(true, true);
 
         yield* world.destroyByTarget();
 
@@ -648,7 +648,7 @@ describe.skipIf(!isSupported)(
     it.live.each([{ isLink: false }, { isLink: true }])(
       "removes the dir that it compared with the record, not the one that a link above dir leads to meanwhile (dir is a link itself: $isLink)",
       Effect.fnUntraced(function* removesTheDirThat({ isLink }) {
-        const world = yield* makeLinkedWorld(isLink, true);
+        const world = yield* createLinkedWorld(isLink, true);
 
         expect(yield* world.destroyWhileLinkMoves()).toBeTruthy();
 
@@ -677,7 +677,7 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
   it.live(
     "keeps the folder that the user made again at the path of dir, which got the device and inode of the old one",
     Effect.fnUntraced(function* keepsTheFolderThat() {
-      const world = yield* makeWorld();
+      const world = yield* createWorld();
 
       const dir = `${mount}/project`;
 
@@ -733,7 +733,7 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
   it.live(
     "resumes and removes dir after a remount that changed nothing",
     Effect.fnUntraced(function* resumesAndRemovesDir() {
-      const world = yield* makeWorld();
+      const world = yield* createWorld();
 
       const dir = `${mount}/kept`;
 

@@ -48,6 +48,12 @@ const documentedDenyFiles = [
 const decoded = (options: NativeSandboxOptions) =>
   Result.getOrThrow(native.decodeOptions(options));
 
+const refusalOf = (options: NativeSandboxOptions) =>
+  Result.match(native.decodeOptions(options), {
+    onFailure: ({ message }) => message,
+    onSuccess: () => "accepted",
+  });
+
 const expandedIn = (home: string, options: NativeSandboxOptions) =>
   expandPaths(decoded(options)).pipe(
     Effect.provide([UserDirectories.layer, Path.layer]),
@@ -105,12 +111,13 @@ describe("nativeSandbox() options", () => {
       );
 
       return (
+        config.keychain === (keychain && !isLinux) &&
         config.denyFiles.join("\n") ===
-        [
-          ...documentedDenyFiles,
-          ...(keychain || isLinux ? [] : ["~/Library/Keychains"]),
-          ...paths,
-        ].join("\n")
+          [
+            ...documentedDenyFiles,
+            ...(keychain || isLinux ? [] : ["~/Library/Keychains"]),
+            ...paths,
+          ].join("\n")
       );
     }
   );
@@ -194,31 +201,42 @@ describe("nativeSandbox() options", () => {
   );
 
   it.each([
-    "../outside",
-    "a//b",
-    "./a",
-    "a/",
-    "/abs/*.env",
-    "~/a?",
-    'a"b',
-    "a[b]",
-    String.raw`a\b`,
-    "a\nb",
-    "x".repeat(151),
-    "a\0b",
-    "/a\uD800",
-  ])("refuses the filesystem.denyWrite entry %j", (entry) => {
-    expect(
-      Result.isFailure(
-        native.decodeOptions({ filesystem: { denyWrite: [entry] } })
-      )
-    ).toBeTruthy();
+    ["../outside", "without empty parts, . or .."],
+    ["a//b", "without empty parts, . or .."],
+    ["./a", "without empty parts, . or .."],
+    ["a/", "without empty parts, . or .."],
+    ["/abs/*.env", "* works only in the last name of a pattern relative to"],
+    ["~/a?", "? is not supported"],
+    ['a"b', "a pattern cannot contain"],
+    ["a[b]", "a pattern cannot contain"],
+    [String.raw`a\b`, "a pattern cannot contain"],
+    ["a\nb", "a pattern cannot contain"],
+    ["x".repeat(151), "a pattern has at most 150 characters"],
+    ["a\0b", "a path cannot contain a NUL character"],
+    ["/a\uD800", "a path must be well-formed Unicode"],
+  ])("refuses the filesystem.denyWrite entry %j and says why", (entry, why) => {
+    expect(refusalOf({ filesystem: { denyWrite: [entry] } })).toContain(why);
+  });
+
+  it("accepts a filesystem.denyWrite pattern of 150 characters", () => {
+    const denyWrite = ["x".repeat(150)];
+
+    expect(decoded({ filesystem: { denyWrite } }).denyWrite).toStrictEqual(
+      denyWrite
+    );
   });
 
   it.prop(
-    "refuses an environment name a shell cannot set",
+    "refuses an environment name a shell cannot set in every option that takes one",
     [BadEnvName],
-    ([name]) => Result.isFailure(native.decodeOptions({ passEnv: [name] }))
+    ([name]) =>
+      [
+        { passEnv: [name] },
+        { scrubEnv: [name] },
+        { secrets: { deny: { env: [name] } } },
+      ].every((options) =>
+        refusalOf(options).includes("an environment variable name has only")
+      )
   );
 
   it("parses the allow-list into the sandbox's policy", () => {
@@ -253,8 +271,23 @@ describe("nativeSandbox() options", () => {
     }
   );
 
-  it.each(["project", "/a\0b", "/a\uD800"])("refuses the dir %j", (dir) => {
-    expect(() => nativeSandbox({ dir })).toThrow(TypeError);
+  it.each([
+    ["project", "a path must be absolute or start with ~/"],
+    ["/a\0b", "a path cannot contain a NUL character"],
+    ["/a\uD800", "a path must be well-formed Unicode"],
+  ])("refuses the path %j in every option that takes one", (path, why) => {
+    expect(() => nativeSandbox({ dir: path })).toThrow(TypeError);
+
+    const refusals = [
+      { dir: path },
+      { baseDir: path },
+      { filesystem: { allowWrite: [path] } },
+      { secrets: { deny: { files: [path] } } },
+    ].map(refusalOf);
+
+    expect(refusals.filter((refusal) => !refusal.includes(why))).toStrictEqual(
+      []
+    );
   });
 
   it("refuses an option it does not know", () => {

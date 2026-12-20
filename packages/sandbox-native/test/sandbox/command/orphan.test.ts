@@ -72,7 +72,7 @@ describe.skipIf(!isSupported)("a process that leaves its group", () => {
   beforeAll(
     Effect.fnUntraced(function* setUp() {
       kept = yield* onHost(
-        Effect.gen(function* makeKept() {
+        Effect.gen(function* createKept() {
           const fs = yield* FileSystem.FileSystem;
 
           return yield* fs.realPath(

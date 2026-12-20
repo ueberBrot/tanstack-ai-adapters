@@ -25,7 +25,7 @@ import {
   startUpstream,
 } from "../../sandbox.test-utils.ts";
 import {
-  makeVisibleFolder,
+  createVisibleFolder,
   sandboxOf,
   sh,
   visibleFolder,
@@ -56,7 +56,7 @@ const startAfter = Effect.fnUntraced(function* startAfter({
 }: ChangedStart) {
   return yield* Effect.gen(function* changeBeforeStart() {
     const fs = yield* FileSystem.FileSystem;
-    const temp = yield* makeVisibleFolder;
+    const temp = yield* createVisibleFolder;
     const world = { folder: `${temp}/folder`, outside: `${temp}/outside` };
 
     const onHost = (script: string) =>

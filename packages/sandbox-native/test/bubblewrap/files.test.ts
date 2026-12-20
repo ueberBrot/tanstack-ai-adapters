@@ -14,7 +14,7 @@ import { Platform } from "../../src/platform/platform.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { hostWithCommands, spyOnConsoleLog } from "../sandbox.test-utils.ts";
 import {
-  makeVisibleFolder,
+  createVisibleFolder,
   sandboxOf,
   sh,
   visibleFolder,
@@ -40,7 +40,7 @@ const existsWhile = Effect.fnUntraced(
   }: Disturbance) {
     const fs = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const folder = yield* fs.realPath(yield* makeVisibleFolder);
+    const folder = yield* fs.realPath(yield* createVisibleFolder);
 
     yield* fs.writeFileString(`${folder}/file`, "text");
 

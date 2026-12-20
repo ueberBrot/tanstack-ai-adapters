@@ -1,10 +1,8 @@
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as ChildProcess from "effect/process/ChildProcess";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
@@ -126,6 +124,20 @@ const startUnder = Effect.fnUntraced(function* startUnder(
     .filter((line) => /^(?:answer|bound|closed|left|ok|ran)$/u.test(line));
 });
 
+const underEachHost = (shell: readonly string[]) =>
+  Effect.all(
+    {
+      closed: startUnder(hosts.closed, { shell }),
+      living: startUnder(hosts.living, { shell }),
+    },
+    { concurrency: "unbounded" }
+  );
+
+const onlyForTheLiving = {
+  closed: ["bound"],
+  living: ["bound", "ok", "answer", "ran", "left"],
+};
+
 const startOfTrace = () =>
   createTrace({
     host: true,
@@ -198,37 +210,38 @@ const againstSpec = async (host: Host, seen: readonly string[]) => {
   return await outcomeOf("start", trace);
 };
 
-const stopAfter = (line: string, command: string) =>
+const processesWith = (marker: string) =>
+  sh(`pgrep -fc "[${marker.slice(0, 1)}]${marker.slice(1)}"`).pipe(
+    Effect.map(Number)
+  );
+
+const stopAfter = (line: string, marker: string) =>
   Effect.gen(function* stopWhenSeen() {
     const {
       args,
       argv: [program = "", ...rest],
       options,
-    } = yield* slowLaunch({ command, patience: 200 });
+    } = yield* slowLaunch({ command: `echo ${marker}`, patience: 200 });
 
-    const scope = yield* Scope.make();
+    const handle = yield* ChildProcess.make(program, rest, {
+      ...options,
+      additionalFds: {
+        ...options.additionalFds,
+        fd4: { stream: Stream.encodeText(Stream.make(args)), type: "input" },
+      },
+    });
 
-    yield* Effect.gen(function* startThenStop() {
-      const handle = yield* ChildProcess.make(program, rest, {
-        ...options,
-        additionalFds: {
-          ...options.additionalFds,
-          fd4: { stream: Stream.encodeText(Stream.make(args)), type: "input" },
-        },
-      });
+    yield* Effect.forkScoped(answerStart(handle));
 
-      yield* Effect.forkScoped(answerStart(handle));
+    const seen = yield* handle.stdout.pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      Stream.takeUntil((said) => said === line),
+      Stream.runCollect
+    );
 
-      yield* handle.stdout.pipe(
-        Stream.decodeText,
-        Stream.splitLines,
-        Stream.takeUntil((seen) => seen === line),
-        Stream.runDrain
-      );
-    }).pipe(Scope.provide(scope));
-
-    yield* Scope.close(scope, Exit.void);
-  }).pipe(Effect.provide(hostWithCommands));
+    return { before: yield* processesWith(marker), seen };
+  }).pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
 const hasBash =
   isLinux &&
@@ -291,15 +304,19 @@ describe.skipIf(!isLinux)(
       Effect.fnUntraced(function* leavesNothingWhenThe(line) {
         const marker = `stopped-${uuidV4Unsafe()}`;
 
-        yield* stopAfter(line, `echo ${marker}`);
+        const { before, seen } = yield* stopAfter(line, marker);
+
+        expect(seen.at(-1)).toBe(line);
+
+        expect(before).toBeGreaterThan(0);
 
         expect(
           yield* eventually(
-            sh(`pgrep -fc "[s]${marker.slice(1)}"`),
-            (count) => count === "0\n",
+            processesWith(marker),
+            (count) => count === 0,
             "4 seconds"
           )
-        ).toBe("0\n");
+        ).toBe(0);
 
         const trace = startOfTrace()
           .step("bind_outer")
@@ -325,20 +342,20 @@ describe.skipIf(!isLinux)(
     );
 
     it.live.skipIf(!hasBash)(
-      "runs no command and leaves no relay when the host is gone and /bin/bash is the shell",
-      Effect.fnUntraced(function* runsNoCommandAnd() {
-        expect(
-          yield* startUnder(hosts.closed, { shell: ["/bin/bash"] })
-        ).toStrictEqual(["bound"]);
+      "runs the command for a host that lives, and runs no command and leaves no relay when the host is gone, when /bin/bash is the shell",
+      Effect.fnUntraced(function* runsOnlyForTheLiving() {
+        expect(yield* underEachHost(["/bin/bash"])).toStrictEqual(
+          onlyForTheLiving
+        );
       })
     );
 
     it.live.skipIf(!hasBusybox)(
-      "runs no command and leaves no relay when the host is gone and /bin/busybox is the shell",
-      Effect.fnUntraced(function* runsNoCommandAnd() {
-        expect(
-          yield* startUnder(hosts.closed, { shell: ["/bin/busybox", "sh"] })
-        ).toStrictEqual(["bound"]);
+      "runs the command for a host that lives, and runs no command and leaves no relay when the host is gone, when /bin/busybox is the shell",
+      Effect.fnUntraced(function* runsOnlyForTheLiving() {
+        expect(yield* underEachHost(["/bin/busybox", "sh"])).toStrictEqual(
+          onlyForTheLiving
+        );
       })
     );
 

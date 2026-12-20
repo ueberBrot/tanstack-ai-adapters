@@ -98,7 +98,7 @@ const usesOfFolders = ([
   );
 
 describe("the Seatbelt profile", () => {
-  it("lets commands reach the data protection Keychain only with the keychain option", () => {
+  it("names the securityd service only with the keychain option", () => {
     const service = '"com.apple.securityd.xpc"';
 
     expect(seatbeltProfile(emptyProfile)).not.toContain(service);
@@ -107,6 +107,27 @@ describe("the Seatbelt profile", () => {
       service
     );
   });
+});
+
+const lookUpDataProtectionKeychain = `
+  ObjC.bindFunction("mach_task_self", ["int", []]);
+  ObjC.bindFunction("task_get_special_port", ["int", ["int", "int", "int *"]]);
+  ObjC.bindFunction("bootstrap_look_up", ["int", ["int", "char *", "int *"]]);
+  const bootstrapPort = 4;
+  const launchd = Ref("int");
+  $.task_get_special_port($.mach_task_self(), bootstrapPort, launchd);
+  $.bootstrap_look_up(launchd[0], "com.apple.securityd.xpc", Ref("int"));
+`;
+
+const lookUps = { denied: "1100\n", found: "0\n" };
+
+const lookUpWith = Effect.fnUntraced(function* lookUpWith(keychain: boolean) {
+  const { stdout } = yield* fileCommandRunner(
+    underProfile(seatbeltProfile({ ...emptyProfile, keychain })),
+    "/"
+  )(["osascript", "-l", "JavaScript", "-e", lookUpDataProtectionKeychain]);
+
+  return new TextDecoder().decode(stdout);
 });
 
 const FolderName = Schema.Literals([
@@ -151,13 +172,41 @@ const writesBelowEntry = ([entryNames, belowNames]: typeof NamesCase.Type) =>
         ])
       );
 
-      return (exitCode === 0) === !belowNames.some(isSandboxFolderName);
+      const denied = belowNames.findIndex(isSandboxFolderName);
+
+      const made =
+        denied === -1
+          ? [...belowNames, "written"]
+          : belowNames.slice(0, denied);
+
+      const left = yield* fs.readDirectory(entry, { recursive: true });
+
+      return (
+        (exitCode === 0) === (denied === -1) &&
+        left.join("\n") ===
+          made.map((_name, at) => made.slice(0, at + 1).join("/")).join("\n")
+      );
     })
   );
 
 describe.skipIf(process.platform !== "darwin")(
   "the Seatbelt profile under sandbox-exec",
   () => {
+    it.effect(
+      "lets commands reach the data protection Keychain only with the keychain option",
+      Effect.fnUntraced(function* reachesTheKeychain() {
+        const seen = yield* Effect.all({
+          with: lookUpWith(true),
+          without: lookUpWith(false),
+        }).pipe(Effect.provide(hostWithPlatform));
+
+        expect(seen).toStrictEqual({
+          with: lookUps.found,
+          without: lookUps.denied,
+        });
+      })
+    );
+
     it.effect.prop(
       "keeps every folder under its own rules, whatever its name contains",
       [
