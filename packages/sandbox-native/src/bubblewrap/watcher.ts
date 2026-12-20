@@ -91,6 +91,10 @@ const note = (folder, name, type = "rename", saying) => {
     says.set(folder, saying);
   }
 };
+const needsRecheck = (folder, name) => {
+  const names = noted.get(folder);
+  return names?.has(name) || names?.has(null);
+};
 const unnote = (folder) => {
   const names = noted.get(folder);
   if (names === undefined) return;
@@ -207,7 +211,7 @@ const unfollow = (folder) => {
 const watch = (folder, fd) => {
   folder.watcher = fs.watch(inFd(fd), (type, name) => {
     changed(folder, type, name);
-    if (isBun && type === "rename" && name !== null && name !== "." && !noted.get(folder)?.has(name)) {
+    if (isBun && type === "rename" && name !== null && name !== "." && !needsRecheck(folder, name)) {
       later.push([folder, name, "rename"]);
     }
     retry();
@@ -386,7 +390,7 @@ const retry = () => {
   const each = later.splice(0);
   setTimeout(() => {
     for (const [parent, name, reason] of each) {
-      if (parent.isClosed || (reason === "detached" && !noted.get(parent)?.has(name))) continue;
+      if (parent.isClosed || (reason === "detached" && !needsRecheck(parent, name))) continue;
       const before = parent.folders.get(name);
       const found = refresh(parent, name, before ? "change" : "rename")?.found;
       if (found) left.push(["scan", found, "all"]);
