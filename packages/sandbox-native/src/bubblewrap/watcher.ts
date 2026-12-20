@@ -207,7 +207,9 @@ const unfollow = (folder) => {
 const watch = (folder, fd) => {
   folder.watcher = fs.watch(inFd(fd), (type, name) => {
     changed(folder, type, name);
-    if (isBun && type === "rename" && name !== null && name !== ".") later.push([folder, name]);
+    if (isBun && type === "rename" && name !== null && name !== "." && !noted.get(folder)?.has(name)) {
+      later.push([folder, name, "rename"]);
+    }
     retry();
   });
   folder.watcher.on("error", end);
@@ -232,7 +234,7 @@ const refresh = (parent, name, type) => {
   const names = noted.get(parent);
   const kind = names?.get(name) === "rename" ? "rename" : type;
   if (fd !== undefined && names?.delete(name) && names.size === 0) unnote(parent);
-  if (isBun && isLocked) later.push([parent, name, true]);
+  if (isBun && isLocked) later.push([parent, name, "locked"]);
   if (known === undefined && fd === undefined) return;
   if (known && identity && isSame(known.identity, identity, kind)) {
     fs.closeSync(fd);
@@ -254,6 +256,7 @@ const refresh = (parent, name, type) => {
   keep(folder, fd);
   if (!unlessSkipped(() => watch(folder, fd))) {
     forget(folder);
+    if (isBun && !isRefused) later.push([parent, name, "detached"]);
     top.isUnreached = true;
     return note(parent, name, kind);
   }
@@ -382,14 +385,16 @@ const retry = () => {
   if (later.length === 0) return;
   const each = later.splice(0);
   setTimeout(() => {
-    for (const [parent, name, isSaid = false] of each) {
-      if (parent.isClosed || (!isSaid && noted.get(parent)?.has(name))) continue;
-      const wasFollowed = parent.folders.has(name);
-      const found = refresh(parent, name, wasFollowed ? "change" : "rename")?.found;
+    for (const [parent, name, reason] of each) {
+      if (parent.isClosed || (reason === "detached" && !noted.get(parent)?.has(name))) continue;
+      const before = parent.folders.get(name);
+      const found = refresh(parent, name, before ? "change" : "rename")?.found;
       if (found) left.push(["scan", found, "all"]);
-      const isFollowed = parent.folders.has(name);
-      if (name === parent.ownName && (wasFollowed || isFollowed)) parent.hasNamesake = isFollowed;
-      if (isFollowed !== wasFollowed && !isSaid) sayEarly(below(parent.path, name));
+      const after = parent.folders.get(name);
+      if (name === parent.ownName && (before || after)) parent.hasNamesake = after !== undefined;
+      if (reason === "detached" || (reason === "rename" && before !== after)) {
+        sayEarly(below(parent.path, name));
+      }
     }
     later.length = 0;
     drain();
