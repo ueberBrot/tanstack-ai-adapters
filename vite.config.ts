@@ -12,10 +12,14 @@ const landminesRules = Object.fromEntries(
   Object.keys(landmines.rules).map((rule) => [rule, "error"] as const)
 );
 
-const nodeBuiltIns = {
-  group: ["node:*", "node:*/**"],
-  message: "Use the Effect equivalent of this Node.js built-in.",
-};
+const nodeBuiltIns = (...allowed: string[]) => ({
+  patterns: [
+    {
+      group: ["node:*", ...allowed.map((name) => `!node:${name}`), "node:*/**"],
+      message: "Use the Effect equivalent of this Node.js built-in.",
+    },
+  ],
+});
 
 const buffer = "Use effect/Bytes, TextEncoder or TextDecoder.";
 
@@ -112,15 +116,53 @@ export default defineConfig({
     overrides: [
       ...publicApiDocs,
       {
-        files: ["lint/**", "packages/**", "vite.config.ts"],
+        files: ["lint/**", "packages/**", "programs/**", "vite.config.ts"],
         rules: {
           "no-restricted-globals": [
             "error",
             { message: buffer, name: "Buffer" },
           ],
-          "no-restricted-imports": ["error", { patterns: [nodeBuiltIns] }],
+          "no-restricted-imports": ["error", nodeBuiltIns()],
           "no-restricted-properties": ["error", ...hostGlobals, processEnv],
         },
+      },
+      {
+        files: [
+          "programs/bubblewrap/folders.ts",
+          "programs/bubblewrap/relay.ts",
+        ],
+        rules: {
+          "no-restricted-properties": [
+            "error",
+            ...hostGlobals.filter(({ property }) => property !== "argv"),
+            processEnv,
+          ],
+        },
+      },
+      {
+        files: ["programs/bubblewrap/folders.ts"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            nodeBuiltIns("fs", "path", "process"),
+          ],
+        },
+      },
+      {
+        files: ["programs/bubblewrap/relay.ts"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            nodeBuiltIns("buffer", "fs", "net", "process"),
+          ],
+        },
+      },
+      {
+        files: [
+          "programs/bubblewrap/reports.ts",
+          "programs/bubblewrap/watcher.ts",
+        ],
+        rules: { "no-restricted-imports": ["error", nodeBuiltIns("fs")] },
       },
       {
         files: ["packages/**"],
@@ -193,6 +235,16 @@ export default defineConfig({
     },
   },
   pack: {
+    hooks: {
+      "build:prepare": async ({ options }) => {
+        if (options.pkg?.name === "@ueberbrot/tanstack-ai-sandbox-native") {
+          const { default: buildPrograms } =
+            await import("./programs/build.ts");
+
+          await buildPrograms();
+        }
+      },
+    },
     attw: { level: "error", profile: "esm-only" },
     dts: { generator: "tsrs" },
     exports: true,
