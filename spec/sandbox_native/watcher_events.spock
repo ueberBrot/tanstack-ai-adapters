@@ -1,0 +1,76 @@
+// A folder and an entry with the same name. A change to the folder itself can
+// prompt a scan before a queued entry event arrives. No queue overflow here.
+type Pending = | Quiet | Queued | Scanned
+
+const COUNT_SCAN: Bool;
+const DROP_NEXT: Bool;
+
+struct Reports {
+    changes: Nat,
+    reports: Nat,
+    pending: Pending,
+}
+
+impl Reports {
+    action init() -> Reports {
+        Reports { changes: 0, reports: 0, pending: Quiet }
+    }
+
+    action change(self) -> Reports {
+        require self.pending == Quiet;
+        require self.changes < 3;
+        Self {
+            ..self,
+            changes: self.changes + 1,
+            pending: Queued,
+        }
+    }
+
+    action scan(self) -> Reports {
+        require self.pending == Queued;
+        Self {
+            ..self,
+            reports: if COUNT_SCAN { self.reports + 1 } else { self.reports },
+            pending: Scanned,
+        }
+    }
+
+    action deliver(self) -> Reports {
+        require self.pending != Quiet;
+        Self {
+            ..self,
+            reports: if DROP_NEXT && self.changes == 2 { self.reports } else { self.reports + 1 },
+            pending: Quiet,
+        }
+    }
+
+    action next(self) -> Reports {
+        any { self.change(), self.scan(), self.deliver() }
+    }
+
+    fn once_per_change(self) -> Bool {
+        self.pending == Quiet ==> self.reports == self.changes
+    }
+}
+
+model entry_reports {
+    const COUNT_SCAN = false;
+    const DROP_NEXT = false;
+    init = Reports::init;
+    next = Reports::next;
+    invariants = [Reports::once_per_change];
+    hidden = [Reports::scan];
+    deadlock = false;
+}
+
+model scan_and_callback {
+    ..entry_reports;
+    const COUNT_SCAN = true;
+    expect = invariant(Reports::once_per_change);
+}
+
+model drops_recreation {
+    ..entry_reports;
+    const DROP_NEXT = true;
+    expect = invariant(Reports::once_per_change);
+}
