@@ -24,12 +24,12 @@ class TooManyLinks extends Data.TaggedError("TooManyLinks")<{
   readonly written: string;
 }> {}
 
-const notAFolder = (at: string) =>
+const notAFolder = (at: string, written: string) =>
   systemFailure("BadResource", {
     module: "FileSystem",
     method: "lstat",
     pathOrDescriptor: at,
-    description: "a name follows something that is not a folder",
+    description: `${JSON.stringify(written)} leads through a path that is not a folder`,
   });
 
 interface Trail {
@@ -83,7 +83,7 @@ export const followLinks = Effect.fnUntraced(function* lookup(written: string) {
     const step = yield* stepFrom(typeIfThere, here);
 
     if (Predicate.isTagged(step, "NotFolder")) {
-      return yield* notAFolder(step.at);
+      return yield* notAFolder(step.at, written);
     }
 
     if (Predicate.isTagged(step, "TooManyLinks")) {

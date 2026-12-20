@@ -8,7 +8,8 @@ import * as Predicate from "effect/Predicate";
 
 import { typeLookup, walkTo } from "../../src/bubblewrap/walk.ts";
 import { pathOnDisk } from "../../src/workspace/links.ts";
-import { hostWithCommands } from "../sandbox.test-utils.ts";
+import { deniedPaths } from "../../src/workspace/paths.ts";
+import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
 
 const outcome = (
   effect: Effect.Effect<
@@ -33,6 +34,27 @@ const walked = Effect.fnUntraced(function* walkedTo(link: string) {
 });
 
 describe("a symbolic link whose target names something below a file, or goes up from one", () => {
+  it.live("names both the denied path and the file blocking it", () =>
+    Effect.gen(function* deniedBelowFile() {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const file = `${root}/file`;
+      const written = `${root}/alias/secret`;
+
+      yield* fs.writeFileString(file, "");
+
+      yield* fs.symlink(file, `${root}/alias`);
+
+      const error = yield* Effect.flip(deniedPaths([written]));
+
+      expect(error).toHaveProperty("reason._tag", "BadResource");
+
+      expect(error).toHaveProperty("reason.pathOrDescriptor", file);
+
+      expect(error.message).toContain(written);
+    }).pipe(Effect.provide(hostWithPlatform))
+  );
+
   it.live.each([
     "file/../folder",
     "file/folder",
