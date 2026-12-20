@@ -1,9 +1,11 @@
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
+import { networkGrantOf } from "../platform/record.ts";
 import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
 import type { BaseFolder } from "./baseFolder.ts";
 import { typeIfThere } from "./disk.ts";
@@ -133,6 +135,13 @@ export const resumableRecord = Effect.fnUntraced(function* findResumable(
 
   if (Option.isNone(record)) {
     return record;
+  }
+
+  if (
+    record.value.network &&
+    !Equal.equals(record.value.networkGrant, networkGrantOf(config))
+  ) {
+    return Option.none<SandboxRecord>();
   }
 
   const { own, whole } = yield* assess(config, record.value);

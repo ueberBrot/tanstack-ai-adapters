@@ -186,6 +186,12 @@ describe("the list of blocked hosts", () => {
               listed.address,
               pageOf(`${reserved}:${upstream.port}`)
             ),
+            methods: yield* Effect.forEach(["POST", "HEAD"], (method) =>
+              requestStatus(
+                closed.address,
+                `${method} http://${reserved}/blocked HTTP/1.1\r\n\r\n`
+              )
+            ),
             open: yield* exchange(
               open.address,
               pageOf(`${reserved.toUpperCase()}.`)
@@ -212,6 +218,7 @@ describe("the list of blocked hosts", () => {
         answer: page,
         connects: [404, 404],
         listed: page,
+        methods: [404, 404],
         open: page,
         others: [404, 404, 404],
       });

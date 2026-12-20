@@ -1,7 +1,11 @@
 import * as Data from "effect/Data";
+import * as Match from "effect/Match";
+import * as Host from "effect/net/Host";
 import * as Schema from "effect/Schema";
 
 import { Adapter } from "../net/policy/modelHosts.ts";
+import type { HostPattern } from "../net/policy/policy.ts";
+import type { SandboxConfig } from "./options.ts";
 
 export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
   readonly provider: string;
@@ -19,11 +23,36 @@ export const FolderIdentity = Schema.Struct({
   inode: Schema.BigIntFromString,
 });
 
+const NetworkGrant = Schema.Struct({
+  allow: Schema.Union([Schema.Literal("all"), Schema.Array(Schema.String)]),
+  localBinding: Schema.Boolean,
+  trustd: Schema.Boolean,
+});
+
+const patternName = Match.type<HostPattern>().pipe(
+  Match.tag("Exact", ({ host }) => Host.formatHost(host)),
+  Match.tag("Subdomains", ({ parent }) => `*.${parent}`),
+  Match.exhaustive
+);
+
+export const networkGrantOf = ({
+  policy: { allow },
+  localBinding,
+  trustd,
+}: SandboxConfig) =>
+  ({
+    allow:
+      allow === "all" ? allow : [...new Set(allow.map(patternName))].toSorted(),
+    localBinding,
+    trustd,
+  }) satisfies typeof NetworkGrant.Type;
+
 const RecordFields = Schema.Struct({
   adapter: Schema.OptionFromOptionalKey(Adapter),
   dir: Schema.OptionFromOptionalKey(Schema.String),
   mount: Schema.Literals(["Clone", "Direct"]),
   network: Schema.Boolean,
+  networkGrant: Schema.optional(NetworkGrant),
   removeOnDestroy: Schema.Boolean,
   root: Schema.String,
   rootFolder: FolderIdentity,

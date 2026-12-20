@@ -20,6 +20,7 @@ import { Networks } from "../platform/network.ts";
 import { expandPaths, isRelativePattern } from "../platform/options.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
+import { networkGrantOf } from "../platform/record.ts";
 import type { SandboxRecord } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import type { ProfileInput } from "../platform/rules.ts";
@@ -244,6 +245,7 @@ const placeFolders = Effect.fnUntraced(function* placeSandbox(
     ...access,
     dir: yield* pathOfDir(config),
     mount: Option.isSome(config.dir) ? "Direct" : "Clone",
+    networkGrant: access.network ? networkGrantOf(config) : undefined,
     removeOnDestroy: config.removeOnDestroy,
     root,
     rootFolder: yield* identityOf(root),

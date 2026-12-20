@@ -10,6 +10,7 @@ import type { BlockedRequest } from "../../../src/net/BlockedRequest.ts";
 import { hosts } from "../../../src/net/policy/Hosts.ts";
 import { quote } from "../../native.test-utils.ts";
 import {
+  isLinux,
   isSupported,
   native,
   nativeSandbox,
@@ -17,6 +18,7 @@ import {
 import type { NativeSandboxOptions } from "../../platform.test-utils.ts";
 import {
   destroyAll,
+  destroyWhenScopeCloses,
   hostWithCommands,
   plainHttpUrl,
   recordOf,
@@ -43,6 +45,19 @@ const provider = (options: NativeSandboxOptions = {}) =>
 const RecordJson = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.Unknown)
 );
+
+const rewriteRecord = (id: string, record: typeof RecordJson.Type) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.exitCode(
+        ChildProcess.make("/bin/sh", [
+          "-c",
+          native.writeRecord(quote(id), JSON.stringify(record)),
+        ])
+      )
+    ),
+    Effect.provide(hostWithCommands)
+  );
 
 const readBlocked = "curl -s http://tanstack-sandbox.internal/blocked";
 
@@ -155,8 +170,124 @@ describe.skipIf(!isSupported)("the network of a sandbox", () => {
     }
   );
 
+  it.live.each([
+    { before: { allow: ["listed.test"] }, after: { allow: "all" } },
+    { before: { allow: "all" }, after: { allow: ["listed.test"] } },
+    { before: { allow: ["listed.test"] }, after: { allow: ["other.test"] } },
+    { before: {}, after: { allowLocalBinding: true } },
+  ] as const)(
+    "refuses resume when network changes from $before to $after and keeps the original grant",
+    Effect.fnUntraced(function* incompatible({ before, after }) {
+      const baseDir = yield* emptyFolder();
+      const creator = nativeSandbox({ baseDir, network: before });
+      const other = nativeSandbox({ baseDir, network: after });
+      const original = nativeSandbox({ baseDir, network: before });
+
+      const { id } = yield* destroyWhenScopeCloses(
+        async () => await creator.create({})
+      );
+
+      expect(
+        yield* destroyWhenScopeCloses(async () => await other.resume({ id }))
+      ).toBeNull();
+
+      expect(
+        yield* destroyWhenScopeCloses(async () => await original.resume({ id }))
+      ).not.toBeNull();
+    })
+  );
+
+  it.live.skipIf(isLinux)(
+    "refuses to add trustd on resume but still destroys the sandbox by id",
+    Effect.fnUntraced(function* trustd() {
+      const baseDir = yield* emptyFolder();
+      const later = nativeSandbox({ baseDir, trustd: true });
+
+      const { id } = yield* destroyWhenScopeCloses(
+        async () => await nativeSandbox({ baseDir }).create({})
+      );
+
+      expect(
+        yield* Effect.promise(async () => await later.resume({ id }))
+      ).toBeNull();
+
+      yield* Effect.promise(async () => {
+        await later.destroy({ id });
+      });
+
+      expect(
+        yield* withHostFileSystem(
+          FileSystem.FileSystem.use((fs) => fs.exists(id))
+        )
+      ).toBeFalsy();
+    })
+  );
+
   it.live(
-    "opens a record that names no adapter, as the records of an earlier version",
+    "resumes equivalent lists regardless of spelling, order and duplicates",
+    Effect.fnUntraced(function* equivalent() {
+      const baseDir = yield* emptyFolder();
+
+      const creator = nativeSandbox({
+        baseDir,
+        network: { allow: ["*.TEST.", "127.0.0.1", "*.test"] },
+      });
+
+      const later = nativeSandbox({
+        baseDir,
+        network: { allow: ["[::ffff:127.0.0.1]", "*.test"] },
+      });
+
+      const { id } = yield* destroyWhenScopeCloses(
+        async () => await creator.create({})
+      );
+
+      expect(
+        yield* destroyWhenScopeCloses(async () => await later.resume({ id }))
+      ).not.toBeNull();
+    })
+  );
+
+  it.live.each([true, false])(
+    "only resumes an older record without a grant when offline and can still destroy it (offline %s)",
+    Effect.fnUntraced(function* older(offline) {
+      const baseDir = yield* emptyFolder();
+
+      const box = yield* destroyWhenScopeCloses(
+        async () =>
+          await nativeSandbox({ baseDir }).create(
+            offline ? { policy: { capabilities: { network: "deny" } } } : {}
+          )
+      );
+
+      const { networkGrant, ...earlier } = Schema.decodeUnknownSync(RecordJson)(
+        yield* recordOf(box.id)
+      );
+
+      expect(yield* rewriteRecord(box.id, earlier)).toBe(0);
+
+      const later = nativeSandbox({ baseDir, network: { allow: "all" } });
+
+      const resumed = yield* Effect.promise(
+        async () => await later.resume({ id: box.id })
+      );
+
+      yield* Effect.promise(async () => {
+        await later.destroy({ id: box.id });
+      });
+
+      expect(resumed !== null).toBe(offline);
+
+      expect(
+        yield* withHostFileSystem(
+          FileSystem.FileSystem.use((fs) => fs.exists(box.id))
+        )
+      ).toBeFalsy();
+    })
+  );
+
+  it.live(
+    "opens a record with a network grant and no adapter",
     Effect.fnUntraced(function* opensARecordThat() {
       const options = { baseDir: yield* emptyFolder(), removeOnDestroy: false };
 
@@ -172,17 +303,7 @@ describe.skipIf(!isSupported)("the network of a sandbox", () => {
         yield* recordOf(box.id)
       );
 
-      yield* ChildProcessSpawner.ChildProcessSpawner.pipe(
-        Effect.flatMap((spawner) =>
-          spawner.exitCode(
-            ChildProcess.make("/bin/sh", [
-              "-c",
-              native.writeRecord(quote(box.id), JSON.stringify(earlier)),
-            ])
-          )
-        ),
-        Effect.provide(hostWithCommands)
-      );
+      expect(yield* rewriteRecord(box.id, earlier)).toBe(0);
 
       const resumed = yield* Effect.promise(
         async () => await provider(options).resume({ id: box.id })
