@@ -25,10 +25,6 @@ jobs:
       # A download is faster than the GitHub cache here, and nobody can tamper with it.
       - &setup
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        # pnpm waits a day before it takes a new version, and 26.15.1 fixes CVE-2026-143945.
-        # Remove this once 26.15.1 is a day old, on 2026-12-19.
-        env:
-          pnpm_config_minimum_release_age_exclude: '["node@26.15.1"]'
         with:
           cache: false
           require-lockfile: true
