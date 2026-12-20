@@ -194,6 +194,34 @@ export const watchWithoutWatchList = Effect.fnUntraced(
   }
 );
 
+const actAfterOpen = (act: string) =>
+  [
+    'const fs = require("node:fs");',
+    "const open = fs.openSync;",
+    "let isDone = false;",
+    "fs.openSync = (path, ...rest) => {",
+    "  try {",
+    "    return open(path, ...rest);",
+    "  } finally {",
+    '    if (!isDone && String(path).endsWith("/x")) {',
+    "      isDone = true;",
+    `      ${act}`,
+    "    }",
+    "  }",
+    "};",
+  ].join("\n");
+
+export const watchActingAfterOpen = Effect.fnUntraced(
+  function* startActingAfterOpen(command: string, folder: string, act: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const aside = yield* fs.makeTempDirectoryScoped();
+
+    yield* fs.writeFileString(`${aside}/act.cjs`, actAfterOpen(act));
+
+    return yield* watchWith([command, "-r", `${aside}/act.cjs`], folder);
+  }
+);
+
 export const lastFiles = [
   'cd "$1" && chmod -R u+rwx . &&',
   "find . -type d -exec sh -c 'for at; do touch \"$at/last\"; done' sh {} + &&",
