@@ -33,19 +33,15 @@
 // READS_WATCHES models that. The models without birth times also make the root again after it is
 // gone, with the same device and inode, so that only the line tells the new root from the old one.
 //
-// The model has no entry named like the root, and it does not model what the program reports. On
-// Bun the program cannot tell an event of the root about itself from one about an entry of the
-// root's own name. When it cannot look into the root, it reports such an event as an entry at once,
-// and checks the root as at an event of the root itself, so that a root made again unreadable ends
-// it. Without the line, only a namesake it saw before, or one lstat finds, lets it go on there. A
-// "rename" of that name that finds no such entry may be a namesake made and removed, so the program
-// reports it and checks the root in the same way. Without birth times and without the line, that
-// check ends the program: it cannot tell such a namesake from the root made again with the same
-// inode. When a scan finds the namesake of the root gone first, the program reports the removal.
-// It skips the next matching "rename" for a few milliseconds. Bun can drop that event, so the
-// mark must expire even when no event arrives. The model omits this timing. On Bun, an
-// entry named like a folder below the root that is made and removed before the program looks is not
-// reported. The Bun tests check the rest.
+// The model has no entry named like the root, and it does not model what the program reports.
+// reports.spock does. On Bun the program cannot tell an event of the root about itself from one about
+// an entry of the root's own name. When it cannot look into the root, it reports such an event as an
+// entry at once, and checks the root as at an event of the root itself, so that a root made again
+// unreadable ends it. Without the line, only a namesake it saw before, or one lstat finds, lets it go
+// on there. A "rename" of that name that finds no such entry may be a namesake made and removed, so
+// the program checks the root in the same way. Without birth times and without the line, that check
+// ends the program: it cannot tell such a namesake from the root made again with the same inode. The
+// Bun tests check the rest.
 //
 // The program keeps 32 descriptors open, or as many as its second argument says. The model keeps
 // one, as the trace tests tell the program to, so that the tree of folders below the root already

@@ -16,6 +16,8 @@ import {
   run,
   runTest,
   watchActingAfterOpen,
+  watchActingAtReports,
+  watchActingBeforeTimer,
   watchWith,
   watchWithoutWatchList,
   withoutBirthTimes,
@@ -801,6 +803,136 @@ describe.skipIf(!isLinux).each(runtimes)(
         expect(events).toContain("rename root");
       })
     );
+
+    it.live.each([
+      {
+        acts: ['fs.unlinkSync(at("x"));'],
+        change: "the removal of a link",
+        make: 'ln -s nowhere "$1/x"',
+        reports: ["rename x", "rename x"],
+      },
+      {
+        acts: ['fs.rmdirSync(at("x"));'],
+        change: "the removal of a folder",
+        make: 'mkdir "$1/x"',
+        reports: ["rename x", "rename x"],
+      },
+      {
+        acts: ['fs.renameSync(at("../other"), at("x"));'],
+        change: "another file moved to the name of a file",
+        make: 'mv "$1/../first" "$1/x"',
+        reports: ["rename x", "rename x"],
+      },
+      {
+        acts: ['fs.appendFileSync(at("x"), "more");'],
+        change: "a write",
+        make: 'mv "$1/../first" "$1/x"',
+        reports: ["rename x", "change x"],
+      },
+      {
+        acts: [
+          'fs.appendFileSync(at("x"), "more");',
+          'fs.appendFileSync(at("x"), "again");',
+        ],
+        change: "a write right after the report of another write",
+        make: 'mv "$1/../first" "$1/x"',
+        reports: ["rename x", "change x", "change x"],
+      },
+      {
+        acts: [
+          'fs.chmodSync(at("x"), 0o600);',
+          'fs.chmodSync(at("x"), 0o640);',
+        ],
+        change: "a second change of the mode of a folder",
+        make: 'mkdir "$1/x"',
+        reports:
+          name === "Bun"
+            ? ["rename x", "change x", "change x"]
+            : ["rename x", "rename x", "rename x"],
+      },
+    ])(
+      "reports $change that comes right after the report before it",
+      Effect.fnUntraced(function* reportsASecondChange({
+        acts,
+        make,
+        reports,
+      }) {
+        const events = yield* runTest(
+          Effect.gen(function* changeAtReport() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* run(
+              'cd "$1" && mkdir root && echo first > first && echo other > other',
+              folder
+            );
+
+            const watching = yield* watchActingAtReports(
+              command,
+              `${folder}/root`,
+              acts
+            );
+
+            yield* watching.until(ready);
+
+            yield* run(make, `${folder}/root`);
+
+            yield* run('sleep 0.05 && touch "$1/root/end"', folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(events.filter((event) => event.endsWith(" x"))).toStrictEqual(
+          reports
+        );
+      })
+    );
+
+    describe.skipIf(name !== "Bun")("before the second look, on Bun", () => {
+      it.live.each([
+        { act: 'fs.rmdirSync(at("x"));', change: "removed", make: "mkdir" },
+        { act: 'fs.unlinkSync(at("x"));', change: "removed", make: "ln -s a" },
+        {
+          act: 'fs.unlinkSync(at("x")); fs.mkdirSync(at("x"));',
+          change: "replaced by a folder",
+          make: "ln -s a",
+        },
+      ])(
+        "reports an entry made with $make and $change just before the second look once more",
+        Effect.fnUntraced(function* reportsOnceMore({ act, make }) {
+          const events = yield* runTest(
+            Effect.gen(function* changeBeforeSecondLook() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
+
+              const watching = yield* watchActingBeforeTimer(
+                command,
+                folder,
+                act
+              );
+
+              yield* watching.until(ready);
+
+              yield* run(`${make} "$1/x"`, folder);
+
+              yield* run('sleep 0.05 && touch "$1/end"', folder);
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(events.filter((event) => event.endsWith(" x"))).toStrictEqual([
+            "rename x",
+            "rename x",
+          ]);
+        })
+      );
+    });
 
     it.live(
       "reports each new folder once when a scan precedes its rename event",

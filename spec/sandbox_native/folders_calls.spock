@@ -37,6 +37,7 @@ model roll_back_like_destroy {
         folders::Life::removed_handles_resolve,
         folders::Life::copies_kept,
         folders::Life::resume_opens_its_record,
+        folders::Life::resume_finds_what_opens,
         folders::Life::aborted_calls_act_on_nothing,
         folders::Life::destroy_removes_its_folders,
         folders::Life::outside_modes_kept,

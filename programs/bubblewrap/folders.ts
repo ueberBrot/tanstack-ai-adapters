@@ -16,6 +16,8 @@ export interface Folder {
   isClosed?: boolean;
 }
 
+export type Entry = ReturnType<typeof entryIn>;
+
 export interface Child extends Folder {
   readonly parent: Folder;
 }
@@ -92,6 +94,16 @@ const inodeIdentity = ({ birthtimeNs, dev, ino }: fs.BigIntStats) => ({
   isProof: birthtimeNs !== 0n,
   key: [dev, ino, birthtimeNs].join(","),
 });
+
+const missing = { isProof: true, key: "", version: "" };
+
+const entryIn = (stats: fs.BigIntStats) => {
+  const { ctimeNs, gid, mode, size, uid } = stats;
+  const { isProof, key } = inodeIdentity(stats);
+  const version = stats.isDirectory() ? [mode, uid, gid] : [ctimeNs, size];
+
+  return { isProof, key, version: version.join(",") };
+};
 
 const identityAt = (fd: number) =>
   inodeIdentity(fs.fstatSync(fd, { bigint: true }));
@@ -353,6 +365,25 @@ const start = (watch: (folder: Folder, fd: number) => fs.FSWatcher) => {
   fs.closeSync(fd);
 };
 
+const lookAt = (folder: Folder, name: string) =>
+  within(folder, (at) => {
+    try {
+      return entryIn(fs.lstatSync(inFd(at, name), { bigint: true }));
+    } catch (error) {
+      if (!(error instanceof Error)) {
+        return end(String(error));
+      }
+
+      if (gone.includes(codeOf(error))) {
+        return missing;
+      }
+
+      skip(error);
+
+      return null;
+    }
+  });
+
 const resetRefused = () => {
   isRefused = false;
 };
@@ -396,5 +427,7 @@ export const folders = {
   isSame,
   identityAt,
   openChild,
+  lookAt,
+  missing,
   start,
 };

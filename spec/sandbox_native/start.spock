@@ -319,6 +319,14 @@ model says_too_early {
     expect = property(Start::nothing_outlives_the_host);
 }
 
+// The same bug, seen earlier: the command runs before the system would end it with the host.
+model runs_unbound {
+    ..start;
+    const WAITS = false;
+    properties = [];
+    expect = invariant(Start::runs_only_bound);
+}
+
 // The script takes the open files of a dying host for a host that lives.
 model trusts_open_files {
     ..start;

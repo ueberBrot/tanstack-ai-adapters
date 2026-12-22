@@ -1,4 +1,4 @@
-import type { Folder, EventType } from "./folders.ts";
+import type { EventType, Folder } from "./folders.ts";
 
 export type Saying = "all" | "folders";
 

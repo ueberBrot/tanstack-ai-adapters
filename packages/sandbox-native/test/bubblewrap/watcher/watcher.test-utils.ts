@@ -151,9 +151,11 @@ export const runTest = <A, E>(
   >
 ) => program.pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
+const requireFs = 'const fs = require("node:fs");';
+
 const hideWatchList = (code: string, log: string, passing: number) =>
   [
-    'const fs = require("node:fs");',
+    requireFs,
     "const read = fs.readFileSync;",
     `let passing = ${passing};`,
     "fs.readFileSync = (path, ...rest) => {",
@@ -196,7 +198,7 @@ export const watchWithoutWatchList = Effect.fnUntraced(
 
 const actAfterOpen = (act: string) =>
   [
-    'const fs = require("node:fs");',
+    requireFs,
     "const open = fs.openSync;",
     "const watch = fs.watch;",
     "if (process.versions.bun) {",
@@ -222,16 +224,67 @@ const actAfterOpen = (act: string) =>
     "};",
   ].join("\n");
 
-export const watchActingAfterOpen = Effect.fnUntraced(
-  function* startActingAfterOpen(command: string, folder: string, act: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const aside = yield* fs.makeTempDirectoryScoped();
+const inFolder =
+  "const [, folder] = process.argv; const at = (name) => folder + '/' + name;";
 
-    yield* fs.writeFileString(`${aside}/act.cjs`, actAfterOpen(act));
+const actAtReport = (acts: readonly string[]) =>
+  [
+    requireFs,
+    "const write = fs.writeSync;",
+    inFolder,
+    `const acts = ${JSON.stringify(acts)};`,
+    "fs.writeSync = (fd, line, ...rest) => {",
+    "  const written = write(fd, line, ...rest);",
+    '  if (fd === 1 && JSON.parse(line)[1] === "x") eval(acts.shift());',
+    "  return written;",
+    "};",
+  ].join("\n");
 
-    return yield* watchWith([command, "-r", `${aside}/act.cjs`], folder);
-  }
-);
+const actBeforeTimer = (act: string) =>
+  [
+    requireFs,
+    inFolder,
+    "const later = globalThis.setTimeout;",
+    "let isDone = false;",
+    "globalThis.setTimeout = (run, ...rest) => later(() => {",
+    '  if (!isDone && fs.readdirSync(folder).includes("x")) {',
+    "    isDone = true;",
+    `    ${act}`,
+    "  }",
+    "  run();",
+    "}, ...rest);",
+  ].join("\n");
+
+const watchPreloading = Effect.fnUntraced(function* startPreloading(
+  command: string,
+  folder: string,
+  script: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const aside = yield* fs.makeTempDirectoryScoped();
+
+  yield* fs.writeFileString(`${aside}/act.cjs`, script);
+
+  return yield* watchWith([command, "-r", `${aside}/act.cjs`], folder);
+});
+
+export const watchActingAtReports = (
+  command: string,
+  folder: string,
+  acts: readonly string[]
+) => watchPreloading(command, folder, actAtReport(acts));
+
+export const watchActingBeforeTimer = (
+  command: string,
+  folder: string,
+  act: string
+) => watchPreloading(command, folder, actBeforeTimer(act));
+
+export const watchActingAfterOpen = (
+  command: string,
+  folder: string,
+  act: string
+) => watchPreloading(command, folder, actAfterOpen(act));
 
 export const lastFiles = [
   'cd "$1" && chmod -R u+rwx . &&',

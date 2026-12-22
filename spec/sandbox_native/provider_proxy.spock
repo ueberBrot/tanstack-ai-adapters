@@ -60,6 +60,7 @@ model shared_allow_list {
         provider::State::keeps_what_its_creator_allowed,
         provider::State::blocked_list_only_of_its_own,
         provider::State::no_private_address_reached,
+        provider::State::blocks_only_what_is_not_allowed,
     ];
     step_properties = [
         provider::State::second_destroy_changes_nothing,
@@ -71,6 +72,21 @@ model shared_allow_list {
         Prov,
     ];
     expect = invariant(provider::State::reaches_only_its_allow_list);
+}
+
+// A sandbox cannot reach a host on its own allow-list, because another sandbox does not allow it.
+model intersects_allow_lists {
+    ..shared_allow_list;
+    const BUGS = {provider::IntersectsAllowLists};
+    expect = invariant(provider::State::blocks_only_what_is_not_allowed);
+}
+
+// A second destroy() of one sandbox stops the proxy of the others.
+model releases_proxy_twice {
+    ..shared_allow_list;
+    const BUGS = {provider::ReleasesProxyTwice};
+    invariants = [];
+    expect = step_property(provider::State::second_destroy_changes_nothing);
 }
 
 // Destroying one sandbox stops the proxy under another sandbox's running command.
@@ -119,6 +135,7 @@ model stop_while_creating {
 model trust_claim {
     ..shared_allow_list;
     const BUGS = {provider::TrustClaim};
+    invariants = [provider::State::reaches_only_its_allow_list];
     expect = invariant(provider::State::reaches_only_its_allow_list);
 }
 
