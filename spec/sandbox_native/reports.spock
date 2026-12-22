@@ -40,8 +40,22 @@
 // write can get no report. "Once" is only said of a "rename": the second look reports a write whose
 // event is still in the queue, and the event reports it again.
 //
-// The model leaves out folders that the program cannot read, file systems without birth times, the mode
-// of a folder in the folder and what such a folder holds. The tests of watcher.test.ts check those.
+// A command can lock the folder while the program handles an event, and unlock it again at once. The
+// program then has nothing to compare the entry with. So the second look takes it for a changed one,
+// follows it and reports it again, also when nothing changed: a second report does no harm, and a
+// missing one does. While the folder stays locked, the program keeps the second look until it can
+// look, for at most 256 entries of a folder (`mostHeld` in looks.ts). An entry beyond those that is
+// removed before the folder is unlocked can get no report of that.
+//
+// Three rare cases stay open, which need a change within the moment of one system call or a kernel
+// that refuses a watch. A folder that the runtime could not watch once, and that is removed and made
+// again meanwhile, is followed without a second report. A file that a command is still writing at the
+// first look can show the same size and time at the second one, so the last bytes wait for the event
+// of the write. A folder that is locked between two system calls of the program under Node.js is
+// followed again only at the next event of its parent.
+//
+// The model leaves out folders that stay locked, file systems without birth times, the mode of a
+// folder in the folder and what such a folder holds. The tests of watcher.test.ts check those.
 
 // How the entry is named.
 type Name =
@@ -58,6 +72,8 @@ const BUN: Bool;
 const PROMPT: Bool;
 // The kernel counts the time of change in steps, and no write in this model outlasts one.
 const STEPS: Bool;
+// The folder can be locked while the program handles an event, and is unlocked before the next tick.
+const LOCKS: Bool;
 // How often commands make, replace or remove the entry, write it, and change the folder's mode.
 const CHANGES: Nat;
 const WRITES: Nat;
@@ -88,6 +104,10 @@ type Bug =
     | SkipsWritten
     // The program trusts the time of change where the kernel counts it in steps.
     | TrustsSteps
+    // The program takes an entry that it could not look at for an unchanged one.
+    | TrustsUnseen
+    // The program keeps a mark when it reports an entry that it could not look at.
+    | KeepsUnseenMark
 
 const BUGS: Set<Bug>;
 const KEEPS_MARK: Bool = KeepsMark in BUGS;
@@ -100,6 +120,8 @@ const LOOKS_ONLY_AT_FOLDERS: Bool = LooksOnlyAtFolders in BUGS;
 const LOOKS_ONLY_AFTER_RENAME: Bool = LooksOnlyAfterRename in BUGS;
 const SKIPS_WRITTEN: Bool = SkipsWritten in BUGS;
 const TRUSTS_STEPS: Bool = TrustsSteps in BUGS;
+const TRUSTS_UNSEEN: Bool = TrustsUnseen in BUGS;
+const KEEPS_UNSEEN_MARK: Bool = KeepsUnseenMark in BUGS;
 
 type Gen = 0..=CHANGES;
 
@@ -130,6 +152,8 @@ struct Mark {
 // The program is going to look at the entry again, and remembers it as it was at the last event.
 struct Look {
     left: Ticks,
+    // The program could look at the entry at the last event.
+    seen: Bool,
     entry: Entry,
     written: 0..=WRITES,
 }
@@ -482,13 +506,25 @@ impl Reports {
         && (is_rename(e) || !LOOKS_ONLY_AFTER_RENAME)
     }
 
+    // The program cannot look into the folder. It reports the event as it is, follows nothing new and
+    // drops the mark, since the reader may have seen another entry than the marked one.
+    fn handled_unseen(self, e: Event) -> Reports {
+        let s = Reports {
+            ..self,
+            mark: if KEEPS_UNSEEN_MARK { self.mark } else { None },
+        };
+        if e == Mode { self } else if is_rename(e) { s.say(s.mark) } else { s.tell() }
+    }
+
     action handle(self) -> Reports {
         require self.pending.len() > 0;
         let e = self.pending.head();
-        let s = Reports {
+        let seen = one_of(if LOCKS { {true, false} } else { {true} });
+        let next = Reports {
             ..self,
             pending: self.pending.tail(),
-        }.handled(e);
+        };
+        let s = if seen { next.handled(e) } else { next.handled_unseen(e) };
         Self {
             ..s,
             heard: if is_rename(e) { self.heard + 1 } else { self.heard },
@@ -496,6 +532,7 @@ impl Reports {
                 if self.looks_after(e) {
                     Some(Look {
                         left: if LOOKS_TOO_EARLY { 0 } else { AFTER },
+                        seen,
                         entry: self.entry,
                         written: self.written,
                     })
@@ -512,7 +549,8 @@ impl Reports {
         || (self.followed == None && was != self.entry && !LOOKS_ONLY_AT_FOLDERS)
     }
 
-    // The program looks at the entry again, and reports it when it changed since the last event.
+    // The program looks at the entry again, and reports it when it changed since the last event or
+    // when it could not look at it then.
     action look_again(self) -> Reports {
         require let Some(was) = self.look;
         require was.left == 0;
@@ -521,7 +559,16 @@ impl Reports {
             look: None,
             had: NAME != Other && self.entry != Missing,
         };
-        if self.is_other(was.entry) {
+        if !was.seen {
+            if TRUSTS_UNSEEN {
+                Self {
+                    ..self,
+                    look: None,
+                }
+            } else {
+                s.say_early()
+            }
+        } else if self.is_other(was.entry) {
             s.say_early()
         } else if self.entry != Missing
         && was.entry == self.entry
@@ -620,6 +667,11 @@ impl Reports {
         (self.settled() && self.entry != Missing) ==> self.read_written == self.written
     }
 
+    // The program follows the folder that is there.
+    fn follows_the_last_folder(self) -> Bool {
+        self.settled() ==> self.followed == folder_in(self.entry)
+    }
+
     // An entry that is made, replaced or removed more than a few milliseconds after the last report
     // gets a report, also when it is gone again before the program looks. One that comes sooner may
     // share the mark of that report.
@@ -644,6 +696,7 @@ model reports_on_bun {
     const BUN = true;
     const PROMPT = true;
     const STEPS = false;
+    const LOCKS = false;
     const CHANGES = 3;
     const WRITES = 2;
     const MODES = 1;
@@ -654,6 +707,7 @@ model reports_on_bun {
     invariants = [
         Reports::tells_the_last_entry,
         Reports::tells_the_last_write,
+        Reports::follows_the_last_folder,
         Reports::tells_each_late_change,
         Reports::tells_each_event,
         Reports::tells_nothing_twice,
@@ -664,6 +718,19 @@ model reports_on_bun {
 model steps_on_bun {
     ..reports_on_bun;
     const STEPS = true;
+}
+
+// The program reports an entry that it could not see again, so it can report one twice here.
+model locks_on_bun {
+    ..reports_on_bun;
+    const LOCKS = true;
+    invariants = [
+        Reports::tells_the_last_entry,
+        Reports::tells_the_last_write,
+        Reports::follows_the_last_folder,
+        Reports::tells_each_late_change,
+        Reports::tells_each_event,
+    ];
 }
 
 model root_name_on_bun {
@@ -677,6 +744,7 @@ model below_name_on_bun {
     invariants = [
         Reports::tells_the_last_entry,
         Reports::tells_the_last_write,
+        Reports::follows_the_last_folder,
         Reports::tells_nothing_twice,
     ];
 }
@@ -702,6 +770,7 @@ model run_on_bun {
     invariants = [
         Reports::tells_the_last_entry,
         Reports::tells_the_last_write,
+        Reports::follows_the_last_folder,
         Reports::tells_each_event,
     ];
     hidden = [
@@ -724,6 +793,7 @@ model below_name_run_on_bun {
     invariants = [
         Reports::tells_the_last_entry,
         Reports::tells_the_last_write,
+        Reports::follows_the_last_folder,
     ];
 }
 

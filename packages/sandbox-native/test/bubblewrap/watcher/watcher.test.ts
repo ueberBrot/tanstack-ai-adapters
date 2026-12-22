@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -21,7 +21,8 @@ import {
   readableAtEnd,
   afterSlowTimers,
   watchWithTimeInSteps,
-  watchDroppingRenamesActingBeforeTimer,
+  watchDropping,
+  watchTellingTimers,
   watchWithoutListActingBeforeTimer,
   watchWith,
   watchWithoutWatchList,
@@ -211,49 +212,59 @@ describe.skipIf(!isLinux).each(runtimes)(
       })
     );
 
-    it.live(
-      "goes on when it looks again at each level of a deep tree it skipped while it could not read its folder",
-      Effect.fnUntraced(function* goesOnWhenIt() {
-        const depth = 5000;
+    describe("a deep tree it skipped while it could not read its folder", () => {
+      const depth = 5000;
+      let folder: string;
+      let watching: Effect.Success<ReturnType<typeof watchWith>>;
 
-        const seen = yield* runTest(
-          Effect.gen(function* skipDeepTree() {
-            const fs = yield* FileSystem.FileSystem;
-            const folder = yield* fs.makeTempDirectoryScoped();
+      const changeEachLevel = Effect.gen(
+        function* changeBeforeTheWatcherLooks() {
+          const fs = yield* FileSystem.FileSystem;
 
-            yield* Effect.addFinalizer(() =>
-              Effect.ignore(run('chmod 755 "$1" && rm -rf "$1/d"', folder))
-            );
+          folder = yield* fs.makeTempDirectoryScoped();
 
-            yield* run(
-              `cd "$1" && perl -e 'for (1..${depth}) { mkdir "d" or die $!; chdir "d" or die $! }'`,
-              folder
-            );
+          yield* Effect.addFinalizer(() =>
+            Effect.ignore(run('chmod 755 "$1" && rm -rf "$1/d"', folder))
+          );
 
-            const { pid, until } = yield* watchWith([command], folder);
+          yield* run(
+            `cd "$1" && perl -e 'for (1..${depth}) { mkdir "d" or die $!; chdir "d" or die $! }'`,
+            folder
+          );
 
-            yield* until(ready);
+          watching = yield* watchWith([command], folder);
 
-            process.kill(pid, "SIGSTOP");
+          yield* watching.until(ready);
 
-            yield* run(
-              `cd "$1" && perl -e 'for (1..${depth}) { chdir "d" or die $!; utime undef, undef, "." or die $! }' && chmod 311 "$1" && touch "$1/skipped"`,
-              folder
-            );
+          process.kill(watching.pid, "SIGSTOP");
 
-            process.kill(pid, "SIGCONT");
+          yield* run(
+            `cd "$1" && perl -e 'for (1..${depth}) { chdir "d" or die $!; utime undef, undef, "." or die $! }' && chmod 311 "$1" && touch "$1/skipped"`,
+            folder
+          );
+        }
+      );
 
-            yield* until("skipped");
+      beforeAll(
+        () => changeEachLevel.pipe(Effect.provide(hostWithCommands)),
+        30_000
+      );
 
-            yield* run('chmod 755 "$1" && touch "$1/end"', folder);
+      it.live(
+        "goes on when it looks again at each level",
+        Effect.fnUntraced(function* goesOnWhenIt() {
+          process.kill(watching.pid, "SIGCONT");
 
-            return yield* until("end");
-          })
-        );
+          yield* watching.until("skipped");
 
-        expect(seen).toContain("end");
-      })
-    );
+          yield* runTest(run('chmod 755 "$1" && touch "$1/end"', folder));
+
+          const seen = yield* watching.until("end");
+
+          expect(seen).toContain("end");
+        })
+      );
+    });
 
     it.live(
       "follows a folder made below a folder that could not be passed through for a moment, when an event about that folder comes late",
@@ -601,7 +612,7 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     it.live(
-      "reports each of many files made in a folder it cannot reach only once",
+      "reports each of many files made in a folder it cannot reach once, and on Bun at most once more when it can",
       Effect.fnUntraced(function* reportsEachOfMany() {
         const files = Array.from({ length: 300 }, (_, at) => `a/f${at}`);
 
@@ -643,13 +654,17 @@ describe.skipIf(!isLinux).each(runtimes)(
           })
         );
 
-        const renamed = new Set(
-          [...files, "a/late"].map((path) => `rename ${path}`)
-        );
+        const most = name === "Bun" ? 2 : 1;
 
-        expect(events.filter((event) => renamed.has(event))).toHaveLength(
-          files.length + 1
-        );
+        const wrong = [...files, "a/late"].filter((path) => {
+          const { length } = events.filter(
+            (event) => event === `rename ${path}`
+          );
+
+          return length < 1 || length > most;
+        });
+
+        expect(wrong).toStrictEqual([]);
       })
     );
 
@@ -1084,10 +1099,10 @@ describe.skipIf(!isLinux).each(runtimes)(
 
               yield* fs.makeDirectory(`${folder}/x`);
 
-              const { until } = yield* watchDroppingRenamesActingBeforeTimer(
+              const { until } = yield* watchDropping(
                 command,
                 folder,
-                "file",
+                ["rename", "file"],
                 'fs.unlinkSync(at("x/file")); fs.chmodSync(at("x"), 0);'
               );
 
@@ -1110,6 +1125,178 @@ describe.skipIf(!isLinux).each(runtimes)(
           );
 
           expect(seen).toContain("x/file");
+        })
+      );
+
+      it.live(
+        "follows a folder made just before its parent was locked, once the parent is unlocked just before the second look",
+        Effect.fnUntraced(function* followsAfterQuickLock() {
+          const seen = yield* runTest(
+            Effect.gen(function* lockBriefly() {
+              const fs = yield* FileSystem.FileSystem;
+              const base = yield* fs.makeTempDirectoryScoped();
+              const folder = `${base}/root`;
+
+              yield* readableAtEnd(base);
+
+              yield* fs.makeDirectory(folder);
+
+              const { pid, until } = yield* watchDropping(
+                command,
+                folder,
+                ["change", "root"],
+                "fs.chmodSync(folder, 0o755);"
+              );
+
+              yield* until(ready);
+
+              process.kill(pid, "SIGSTOP");
+
+              yield* run('mkdir "$1/x" && chmod 600 "$1"', folder);
+
+              process.kill(pid, "SIGCONT");
+
+              yield* run('sleep 0.2 && touch "$1/x/file"', folder);
+
+              yield* run(afterSlowTimers, folder);
+
+              return yield* until("end");
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(seen).toContain("x/file");
+        })
+      );
+
+      it.live(
+        "reports that an entry it could not look at went, once its folder is unlocked",
+        Effect.fnUntraced(function* reportsUnseenRemoval() {
+          const events = yield* runTest(
+            Effect.gen(function* removeWhileLocked() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
+
+              yield* readableAtEnd(folder);
+
+              const watching = yield* watchDropping(command, folder, [
+                "rename",
+                "x",
+              ]);
+
+              yield* watching.until(ready);
+
+              yield* run('chmod 311 "$1" && touch "$1/x"', folder);
+
+              yield* watching.until("x");
+
+              yield* run(
+                'cd "$1" && rm x && sleep 0.05 && chmod 755 . && sleep 0.05 && touch end',
+                folder
+              );
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(events.filter((event) => event === "rename x")).toStrictEqual([
+            "rename x",
+            "rename x",
+          ]);
+        })
+      );
+
+      it.live(
+        "reports a removal right after a report of an entry it could not look at",
+        Effect.fnUntraced(function* reportsAfterUnseen() {
+          const events = yield* runTest(
+            Effect.gen(function* removeAfterUnseen() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
+              const entry = `${folder}/x`;
+
+              yield* readableAtEnd(folder);
+
+              const watching = yield* watchDropping(
+                command,
+                folder,
+                ["rename", "x", 1],
+                'fs.unlinkSync(at("x"));'
+              );
+
+              yield* watching.until(ready);
+
+              yield* fs.symlink("a", entry);
+
+              yield* watching.until("x");
+
+              yield* watching.until("x");
+
+              yield* Effect.sleep("15 millis");
+
+              process.kill(watching.pid, "SIGSTOP");
+
+              yield* fs.symlink("a", entry);
+
+              yield* fs.chmod(folder, 0o600);
+
+              process.kill(watching.pid, "SIGCONT");
+
+              yield* watching.until("x");
+
+              yield* fs.chmod(folder, 0o700);
+
+              yield* fs.remove(entry);
+
+              yield* run(afterSlowTimers, folder);
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(events.filter((event) => event === "rename x")).toHaveLength(
+            4
+          );
+        })
+      );
+
+      it.live(
+        "looks at few of the entries of a locked folder again at each event",
+        Effect.fnUntraced(function* looksAtFew() {
+          const timers = yield* runTest(
+            Effect.gen(function* writeWhileLocked() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
+
+              yield* readableAtEnd(folder);
+
+              yield* fs.makeDirectory(`${folder}/a`);
+
+              const watching = yield* watchTellingTimers(command, folder, 1);
+
+              yield* watching.until(ready);
+
+              yield* run('mkdir "$1/b"', folder);
+
+              yield* watching.until("b");
+
+              yield* run('sleep 0.03 && chmod 311 "$1"', folder);
+
+              yield* run(
+                'cd "$1/a" && for i in $(seq 50); do touch "$i"; sleep 0.01; done; touch last',
+                folder
+              );
+
+              yield* watching.until("a/last");
+
+              return Number(watching.entries.at(-1));
+            }).pipe(Effect.timeout("4 seconds"))
+          );
+
+          expect(timers).toBeLessThan(400);
         })
       );
 

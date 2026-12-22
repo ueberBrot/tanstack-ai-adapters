@@ -13,22 +13,42 @@ export type Retry = readonly [Folder, string, "detached" | "locked"];
 
 type LookAgain = (look: Look, path: string, now: Entry) => void;
 
+const mostHeld = 256;
 const looks = new Map<string, Look>();
-const held = new Map<string, Look>();
+const held = new Map<Folder, Map<string, Look>>();
+const restShare = 9;
+let isTrying = false;
+let pause = afterRepeats;
+
+const hold = (look: Look, path: string) => {
+  const each = held.get(look.folder) ?? new Map<string, Look>();
+
+  if (each.size < mostHeld || each.has(path)) {
+    each.set(path, look);
+  }
+
+  held.set(look.folder, each);
+};
 
 const lookNow = (look: Look, path: string, lookAgain: LookAgain) => {
-  if (look.folder.isClosed === true) {
+  const { folder, name } = look;
+
+  if (folder.isClosed === true) {
+    held.delete(folder);
+
     return;
   }
 
-  const now = folders.lookAt(look.folder, look.name);
+  const now = folders.lookAt(folder, name);
 
   if (now) {
+    held.get(folder)?.delete(path);
+
     lookAgain(look, path, now);
 
-    lookAtHeld(lookAgain);
+    lookAtAllHeld(folder, lookAgain);
   } else {
-    held.set(path, look);
+    hold(look, path);
   }
 };
 
@@ -44,10 +64,10 @@ const schedule = (look: Look, path: string, lookAgain: LookAgain) => {
   }, afterRepeats);
 };
 
-const lookAtHeld = (lookAgain: LookAgain) => {
-  const each = [...held];
+const lookAtAllHeld = (folder: Folder, lookAgain: LookAgain) => {
+  const each = held.get(folder) ?? [];
 
-  held.clear();
+  held.delete(folder);
 
   for (const [path, look] of each) {
     if (!looks.has(path)) {
@@ -56,12 +76,45 @@ const lookAtHeld = (lookAgain: LookAgain) => {
   }
 };
 
-export const lookLater = (look: Look, lookAgain: LookAgain) => {
+const tryHeld = (lookAgain: LookAgain) => {
+  for (const each of held.values()) {
+    const [first] = each;
+
+    if (first) {
+      const [path, look] = first;
+
+      lookNow(look, path, lookAgain);
+    }
+  }
+};
+
+const tryHeldLater = (lookAgain: LookAgain) => {
+  if (isTrying || held.size === 0) {
+    return;
+  }
+
+  isTrying = true;
+
+  setTimeout(() => {
+    isTrying = false;
+
+    const start = Date.now();
+
+    tryHeld(lookAgain);
+
+    pause = Math.max(afterRepeats, (Date.now() - start) * restShare);
+  }, pause);
+};
+
+export const lookLater = (
+  look: Look,
+  lookAgain: (look: Look, path: string, now: Entry) => void
+) => {
   if (look.name !== ".") {
     schedule(look, folders.below(look.folder.path, look.name), lookAgain);
   }
 
-  lookAtHeld(lookAgain);
+  tryHeldLater(lookAgain);
 };
 
 const retries: Retry[] = [];

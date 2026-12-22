@@ -108,7 +108,7 @@ const hasExactTimes = () => {
   return major > 6 || (major === 6 && minor >= 13);
 };
 
-let isExact: boolean | undefined;
+let isExact: boolean | null = null;
 
 const isTimeSettled = (ctimeNs: bigint) => {
   isExact ??= hasExactTimes();
@@ -285,32 +285,45 @@ const openStep = (from: number, step: Folder) => {
   return fd;
 };
 
-const pathTo = (folder: Folder) => {
-  const chain = [];
-  let at: Folder | undefined = folder;
+const startOf = (folder: Folder) => {
+  let at = folder;
 
   while (at.parent !== undefined && !open.has(at)) {
-    chain.push(at);
-
     at = at.parent;
   }
 
-  return { start: at, chain: chain.toReversed() };
+  return at;
 };
 
-const reach = (folder: Folder) => {
-  const { start, chain } = pathTo(folder);
-  let fd = start === top ? openTop() : touch(start);
+const chainTo = (folder: Folder, start: Folder) => {
+  const chain = [];
 
-  for (const step of chain) {
+  for (let at = folder; at !== start && at.parent; at = at.parent) {
+    chain.push(at);
+  }
+
+  return chain.toReversed();
+};
+
+const openSteps = (from: number, steps: readonly Folder[]) => {
+  let fd: number | null = from;
+
+  for (const step of steps) {
+    fd = openStep(fd, step);
+
     if (fd === null) {
       return null;
     }
-
-    fd = openStep(fd, step);
   }
 
   return fd;
+};
+
+const reach = (folder: Folder) => {
+  const start = startOf(folder);
+  const fd = start === top ? openTop() : touch(start);
+
+  return fd === null ? null : openSteps(fd, chainTo(folder, start));
 };
 
 const within = <T>(folder: Folder, act: (fd: number) => T) => {

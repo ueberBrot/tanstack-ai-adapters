@@ -4,6 +4,7 @@ import { folders } from "./folders.ts";
 import type { Child, Entry, EventType, Folder } from "./folders.ts";
 import { forgetRetries, lookLater, retryLater, runRetries } from "./looks.ts";
 import type { Look, Retry } from "./looks.ts";
+import { isNewly } from "./newly.ts";
 import { needsRecheck, note, resolveNote, unnote } from "./notes.ts";
 import type { Notes, Saying } from "./notes.ts";
 import { reports } from "./reports.ts";
@@ -410,23 +411,14 @@ const changed = (folder: Folder, type: EventType, name: string | null) => {
   drain();
 };
 
-const hasOwnNameTurned = (folder: Folder, name: string, now: Entry) => {
-  const had = folder.hasNamesake;
-
-  if (name === folder.ownName) {
-    folder.hasNamesake = now !== folders.missing;
-  }
-
-  return had !== folder.hasNamesake;
-};
-
 const replay = (folder: Folder, name: string) => {
   schedule(
     refresh(folder, name, folder.folders.has(name) ? "change" : "rename")
   );
 };
 
-const followAgain = ({ folder, name }: Look, now: Entry) => {
+const followAgain = (look: Look, now: Entry) => {
+  const { folder, name } = look;
   const isNoted = needsRecheck(folder, name);
   const before = folder.folders.get(name);
 
@@ -434,11 +426,17 @@ const followAgain = ({ folder, name }: Look, now: Entry) => {
     replay(folder, name);
   }
 
-  if (hasOwnNameTurned(folder, name, now)) {
+  if (isNewly(look, now)) {
     return "new";
   }
 
   return reports.followedAs(before, folder.folders.get(name), isNoted);
+};
+
+const recheckUnseenTop = ({ folder, name, was }: Look) => {
+  if (was === null && reports.isRootName(folder, name)) {
+    left.push(["recheck", folders.top]);
+  }
 };
 
 const lookAgain = (look: Look, path: string, now: Entry) => {
@@ -449,6 +447,8 @@ const lookAgain = (look: Look, path: string, now: Entry) => {
   }
 
   reports.again(path, was, now, followAgain(look, now));
+
+  recheckUnseenTop(look);
 
   drain();
 

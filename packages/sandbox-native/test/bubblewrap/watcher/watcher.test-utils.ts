@@ -231,6 +231,10 @@ const actAfterOpen = (act: string) =>
     "};",
   ].join("\n");
 
+const keepTimer = "const later = globalThis.setTimeout;";
+const keepWrite = "const write = fs.writeSync;";
+const replaceWrite = "fs.writeSync = (fd, line, ...rest) => {";
+
 const inFolder =
   "const [, folder] = process.argv; const at = (name) => folder + '/' + name;";
 
@@ -243,7 +247,7 @@ const onKernel = (release: string) => [
 ];
 
 const slowTimers = [
-  "const later = globalThis.setTimeout;",
+  keepTimer,
   "globalThis.setTimeout = (run, delay) => later(run, delay * 10);",
 ];
 
@@ -254,22 +258,26 @@ const actAtReport = (acts: readonly string[]) =>
     requireFs,
     ...onKernel("6.13.0-test"),
     ...slowTimers,
-    "const write = fs.writeSync;",
+    keepWrite,
     inFolder,
     `const acts = ${JSON.stringify(acts)};`,
-    "fs.writeSync = (fd, line, ...rest) => {",
+    replaceWrite,
     "  const written = write(fd, line, ...rest);",
     '  if (fd === 1 && JSON.parse(line)[1] === "x") eval(acts.shift());',
     "  return written;",
     "};",
   ].join("\n");
 
-const dropRepeats = (type: "change" | "rename", name: string) => [
+const dropRepeats = (
+  type: "change" | "rename",
+  name: string,
+  dropped = Number.MAX_SAFE_INTEGER
+) => [
   "const watch = fs.watch;",
   "let count = 0;",
   "if (process.versions.bun) {",
   "  fs.watch = (path, listener) => watch(path, (type, name) => {",
-  `    if (type === "${type}" && name === "${name}" && ++count > 1) return;`,
+  `    if (type === "${type}" && name === "${name}" && ++count > 1 && count < ${dropped} + 2) return;`,
   "    listener(type, name);",
   "  });",
   "}",
@@ -293,7 +301,7 @@ const withTimeInSteps = [
 const tellEntry = (path: string) =>
   [
     requireFs,
-    "const write = fs.writeSync;",
+    keepWrite,
     `const path = ${JSON.stringify(path)};`,
     "const entry = () => {",
     "  try {",
@@ -302,17 +310,32 @@ const tellEntry = (path: string) =>
     '    return "";',
     "  }",
     "};",
-    "fs.writeSync = (fd, line, ...rest) => {",
+    replaceWrite,
     "  const said = fd === 1 ? JSON.parse(line) : [];",
     "  return write(fd, said.length < 2 ? line : JSON.stringify([...said, entry()]) + '\\n', ...rest);",
     "};",
   ].join("\n");
 
+const tellTimers = [
+  requireFs,
+  keepWrite,
+  keepTimer,
+  "let count = 0;",
+  "globalThis.setTimeout = (...args) => {",
+  "  count += 1;",
+  "  return later(...args);",
+  "};",
+  replaceWrite,
+  "  const said = fd === 1 ? JSON.parse(line) : [];",
+  "  return write(fd, said.length < 2 ? line : JSON.stringify([...said, String(count)]) + '\\n', ...rest);",
+  "};",
+].join("\n");
+
 const actBeforeTimer = (act: string) =>
   [
     requireFs,
     inFolder,
-    "const later = globalThis.setTimeout;",
+    keepTimer,
     "let isDone = false;",
     "globalThis.setTimeout = (run, delay) => later(() => {",
     '  if (!isDone && fs.readdirSync(folder).includes("x")) {',
@@ -371,15 +394,21 @@ export const watchActingBeforeTimer = (
   act: string
 ) => watchPreloading(command, folder, [actBeforeTimer(act)]);
 
-export const watchDroppingRenamesActingBeforeTimer = (
+export const watchTellingTimers = (
   command: string,
   folder: string,
-  name: string,
-  act: string
+  kept: number
+) => watchPreloading(command, folder, [tellTimers], kept);
+
+export const watchDropping = (
+  command: string,
+  folder: string,
+  repeats: Parameters<typeof dropRepeats>,
+  act?: string
 ) =>
   watchPreloading(command, folder, [
-    [requireFs, ...dropRepeats("rename", name)].join("\n"),
-    actBeforeTimer(act),
+    [requireFs, ...dropRepeats(...repeats)].join("\n"),
+    ...(act === undefined ? [] : [actBeforeTimer(act)]),
   ]);
 
 export const watchWithoutListActingBeforeTimer = (

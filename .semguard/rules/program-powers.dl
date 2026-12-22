@@ -8,8 +8,10 @@
 % the provider's code needs an entry there, and a reader of that list sees all that the programs can
 % do. A module or a global of the list is only read as `Name.member`: an alias, a computed member or
 % the module handed to a function is reported, and so are an `import()`, an export of a module's names,
-% an import without names, and `constructor`, which leads to `Function`. An entry that its file no
-% longer uses is reported at the file's first line, so the list never allows more than is needed.
+% an import without names, and `constructor`, which leads to `Function`, also as a string or as a name
+% taken out of an object. A `declare` would make a global look like a name of the file, so a name
+% without a value is reported too, and so are a class, an enum and a namespace, which no program needs.
+% An entry that its file no longer uses is reported at the file's first line, so the list never allows more than is needed.
 % The programs import each other only within programs/bubblewrap/.
 % Gap: a member of a value, such as `socket.destroy()`, is not followed to its module.
 program(File) :- ts:file(File), startsWith(File, "programs/bubblewrap/").
@@ -22,10 +24,19 @@ may(E) :- outside(E, Target, File, _), read(E, Name), power(File, Target, Name).
 used(File, Target, "") :- outside(_, Target, File, _), power(File, Target, "").
 used(File, Target, Name) :- outside(E, Target, File, _), read(E, Name).
 first_line(File, Line) :- ts:file(File), ts:node(_, "Program", Line, _, _).
+valued(Name) :- ts:binding_init(Name, _).
+valued(Name) :- ts:destructures(Name, _).
+valued(Name) :- ts:assigned(Name, _).
+unneeded(declare_function). unneeded(class). unneeded(enum). unneeded(namespace).
+variable(const). variable(let). variable(var).
 passed(File, Target) :- ts:reexport(File, _, Target, _).
 outside(E, _, File, Line), !may(E);
 passed(File, Target), program(File), notStartsWith(Target, "programs/bubblewrap/"), first_line(File, Line);
 ts:node(_, "ImportDeclaration", Line, _, 1), ts:file(File), program(File);
 ts:expr(_, _, member, "constructor", File, Line), program(File);
+ts:expr(_, _, string, "constructor", File, Line), program(File);
+ts:identifier("constructor", _, File, Line), program(File);
+ts:statement(_, _, Kind, File, Line), unneeded(Kind), program(File);
+ts:binding(Name, File, Kind, _, File, Line), variable(Kind), defined_at(Name, File, _), program(File), !valued(Name);
 ts:expr(_, _, import, _, File, Line), program(File);
 power(File, Target, Name), !used(File, Target, Name), first_line(File, Line)

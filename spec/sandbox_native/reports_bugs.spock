@@ -8,6 +8,7 @@ use sandbox_native::reports {
     const BUN = BUN;
     const PROMPT = PROMPT;
     const STEPS = STEPS;
+    const LOCKS = LOCKS;
     const CHANGES = CHANGES;
     const WRITES = WRITES;
     const MODES = MODES;
@@ -19,6 +20,7 @@ const NAME: reports::Name;
 const BUN: Bool;
 const PROMPT: Bool;
 const STEPS: Bool;
+const LOCKS: Bool;
 const CHANGES: Nat;
 const WRITES: Nat;
 const MODES: Nat;
@@ -30,6 +32,7 @@ model marks_nothing {
     const BUN = true;
     const PROMPT = true;
     const STEPS = false;
+    const LOCKS = false;
     const CHANGES = 3;
     const WRITES = 2;
     const MODES = 1;
@@ -40,6 +43,7 @@ model marks_nothing {
     invariants = [
         reports::Reports::tells_the_last_entry,
         reports::Reports::tells_the_last_write,
+        reports::Reports::follows_the_last_folder,
         reports::Reports::tells_each_late_change,
         reports::Reports::tells_each_event,
         reports::Reports::tells_nothing_twice,
@@ -104,4 +108,23 @@ model trusts_steps {
     const STEPS = true;
     const BUGS = {reports::TrustsSteps};
     expect = invariant(reports::Reports::tells_the_last_write);
+}
+
+model trusts_unseen {
+    ..marks_nothing;
+    const LOCKS = true;
+    const BUGS = {reports::TrustsUnseen};
+    invariants = [reports::Reports::tells_the_last_entry];
+    expect = invariant(reports::Reports::tells_the_last_entry);
+}
+
+model leaves_unseen_folders {
+    ..trusts_unseen;
+    invariants = [reports::Reports::follows_the_last_folder];
+    expect = invariant(reports::Reports::follows_the_last_folder);
+}
+
+model keeps_unseen_mark {
+    ..trusts_unseen;
+    const BUGS = {reports::KeepsUnseenMark};
 }

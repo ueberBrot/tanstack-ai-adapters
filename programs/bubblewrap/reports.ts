@@ -33,11 +33,17 @@ const mark = (path: string, entry: Entry, owed: number) => {
   marks.set(path, { entry, owed, timer });
 };
 
+const unmark = (path: string) => {
+  clearTimeout(marks.get(path)?.timer);
+
+  marks.delete(path);
+};
+
 const isWritten = (was: Entry, now: Entry) =>
   !was.isSettled || was.version !== now.version;
 
-const isChanged = (was: Entry | null, now: Entry | null) =>
-  was !== null && now !== null && (was.key !== now.key || isWritten(was, now));
+const isChanged = (was: Entry | null, now: Entry) =>
+  was === null || was.key !== now.key || isWritten(was, now);
 
 const pay = (path: string, { entry, owed, timer }: Mark, now: Entry) => {
   if (isWritten(entry, now)) {
@@ -47,9 +53,7 @@ const pay = (path: string, { entry, owed, timer }: Mark, now: Entry) => {
   if (owed > 1) {
     marks.set(path, { timer, entry: now, owed: owed - 1 });
   } else {
-    clearTimeout(timer);
-
-    marks.delete(path);
+    unmark(path);
   }
 };
 
@@ -58,7 +62,15 @@ const sayEarly = (path: string, now: Entry | null) => {
 
   if (now) {
     mark(path, now, (marks.get(path)?.owed ?? 0) + 1);
+  } else {
+    unmark(path);
   }
+};
+
+const sayUnmarked = (type: EventType, path: string) => {
+  say(type, path);
+
+  unmark(path);
 };
 
 const isMarked = ({ entry }: Mark, now: Entry) =>
@@ -85,14 +97,20 @@ const renamed = (path: string, now: Entry | null, isFound = false) => {
   if (known && now) {
     renamedMarked(path, known, now, isFound);
   } else {
-    say("rename", path);
+    sayUnmarked("rename", path);
   }
 };
 
-const modified = (path: string, now: Entry | null) => {
+const isOther = (path: string, now: Entry) => {
   const known = marks.get(path);
 
-  if (known && now && known.entry.key !== now.key) {
+  return known !== undefined && known.entry.key !== now.key;
+};
+
+const modified = (path: string, now: Entry | null) => {
+  if (!now) {
+    sayUnmarked("change", path);
+  } else if (isOther(path, now)) {
     sayEarly(path, now);
   } else {
     say("change", path);
