@@ -4,9 +4,10 @@ import { folders } from "./folders.ts";
 import type { Child, EventType, Folder } from "./folders.ts";
 import { forgetRetries, lookLater, retryLater, runRetries } from "./looks.ts";
 import type { Look, Retry } from "./looks.ts";
-import { note, unnote, resolveNote } from "./notes.ts";
+import { needsRecheck, note, resolveNote, unnote } from "./notes.ts";
 import type { Notes, Saying } from "./notes.ts";
 import { reports } from "./reports.ts";
+import { excludeNew, includeKnown } from "./whole.ts";
 
 const isBun = process.versions["bun"] !== undefined;
 const left: (["scan", Folder, Saying] | ["recheck", Folder])[] = [];
@@ -160,6 +161,34 @@ const discover = (parent: Folder, name: string, type?: EventType) => {
   }
 };
 
+const schedule = (result: ReturnType<typeof refresh>) => {
+  if (!result) {
+    return;
+  }
+
+  if (result.found) {
+    left.push(["scan", result.found, "all"]);
+  }
+
+  if (result.kept) {
+    left.push(["recheck", result.kept]);
+  }
+};
+
+const findNamesake = (folder: Folder, type: EventType) => {
+  const { ownName } = folder;
+  const result = refresh(folder, ownName, type);
+
+  if (result?.found) {
+    reports.sayEarly(
+      folders.below(folder.path, ownName),
+      folders.lookAt(folder, ownName)
+    );
+  }
+
+  schedule(result);
+};
+
 const removedNamesake = (folder: Folder, isRename: boolean) => {
   const path = folders.below(folder.path, folder.ownName);
 
@@ -170,7 +199,7 @@ const removedNamesake = (folder: Folder, isRename: boolean) => {
   }
 
   if (folder.folders.has(folder.ownName)) {
-    discover(folder, folder.ownName, "rename");
+    findNamesake(folder, "rename");
   }
 };
 
@@ -216,22 +245,6 @@ const scan = (folder: Folder, saying?: Saying, isRename = false) => {
   }
 
   return true;
-};
-
-const includeKnown = (folder: Folder, names: Notes, whole: EventType) => {
-  for (const name of folder.folders.keys()) {
-    if (whole === "rename" || !names.has(name)) {
-      names.set(name, whole);
-    }
-  }
-};
-
-const excludeNew = (folder: Folder, names: Notes, followed: Set<Child>) => {
-  for (const [name, each] of folder.folders) {
-    if (!followed.has(each)) {
-      names.delete(name);
-    }
-  }
 };
 
 const recheckWhole = (folder: Folder, names: Notes, saying?: Saying) => {
@@ -330,20 +343,6 @@ const kindOf = (folder: Folder, name: string, type: EventType) => {
   return namesake(folder, type);
 };
 
-const schedule = (result: ReturnType<typeof refresh>) => {
-  if (!result) {
-    return;
-  }
-
-  if (result.found) {
-    left.push(["scan", result.found, "all"]);
-  }
-
-  if (result.kept) {
-    left.push(["recheck", result.kept]);
-  }
-};
-
 const entryChanged = (folder: Folder, name: string, type: EventType) => {
   const path = folders.below(folder.path, name);
   const now = folders.lookAt(folder, name);
@@ -363,7 +362,7 @@ const namesakeGone = (folder: Folder, type: EventType) => {
     folders.checkTop(type, true);
   }
 
-  schedule(refresh(folder, folder.ownName, type));
+  findNamesake(folder, type);
 };
 
 const retryTop = () => {
@@ -400,7 +399,7 @@ const rootChanged = (
   kind: Exclude<ReturnType<typeof kindOf>, "entry" | "gone">
 ) => {
   if (kind === "itself" || kind === "unseen") {
-    folders.checkTop(type);
+    folders.checkTop(type, reports.isAwaited(folders.top.ownName));
 
     if (kind === "unseen") {
       reports.renamed(folders.top.ownName, folders.missing);
@@ -435,6 +434,11 @@ const lookAgain = ({ folder, name, was }: Look, path: string) => {
 
   const now = folders.lookAt(folder, name);
   const before = folder.folders.get(name);
+  const isNoted = needsRecheck(folder, name);
+
+  if (isNoted && !reports.isChanged(was, now)) {
+    return;
+  }
 
   discover(folder, name, before ? "change" : "rename");
 
@@ -444,10 +448,10 @@ const lookAgain = ({ folder, name, was }: Look, path: string) => {
 
   const after = folder.folders.get(name);
 
-  if (before !== after) {
+  if (before !== after && !isNoted) {
     reports.sayEarly(path, now);
   } else if (was && now) {
-    reports.again(path, was, now, after !== undefined);
+    reports.again(path, was, now, after !== undefined && before === after);
   }
 
   drain();

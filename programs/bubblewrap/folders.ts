@@ -95,14 +95,39 @@ const inodeIdentity = ({ birthtimeNs, dev, ino }: fs.BigIntStats) => ({
   key: [dev, ino, birthtimeNs].join(","),
 });
 
-const missing = { isProof: true, key: "", version: "" };
+const missing = { isProof: true, isSettled: true, key: "", version: "" };
+
+const longestTick = 10;
+
+const hasExactTimes = () => {
+  const [major = 0, minor = 0] = fs
+    .readFileSync("/proc/sys/kernel/osrelease", "utf-8")
+    .split(".")
+    .map(Number);
+
+  return major > 6 || (major === 6 && minor >= 13);
+};
+
+let isExact: boolean | undefined;
+
+const isTimeSettled = (ctimeNs: bigint) => {
+  isExact ??= hasExactTimes();
+
+  return isExact || Date.now() - Number(ctimeNs / 1_000_000n) > longestTick;
+};
 
 const entryIn = (stats: fs.BigIntStats) => {
   const { ctimeNs, gid, mode, size, uid } = stats;
   const { isProof, key } = inodeIdentity(stats);
-  const version = stats.isDirectory() ? [mode, uid, gid] : [ctimeNs, size];
+  const isFolder = stats.isDirectory();
+  const version = isFolder ? [mode, uid, gid] : [ctimeNs, size];
 
-  return { isProof, key, version: version.join(",") };
+  return {
+    isProof,
+    key,
+    isSettled: isFolder || isTimeSettled(ctimeNs),
+    version: version.join(","),
+  };
 };
 
 const identityAt = (fd: number) =>

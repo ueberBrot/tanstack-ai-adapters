@@ -16,26 +16,36 @@ const say = (...line: [] | [EventType, string]) => {
 };
 
 interface Mark {
-  readonly key: string;
+  readonly entry: Entry;
   readonly owed: number;
   readonly timer: NodeJS.Timeout;
 }
 
 const marks = new Map<string, Mark>();
 
-const mark = (path: string, key: string, owed: number) => {
+const mark = (path: string, entry: Entry, owed: number) => {
   clearTimeout(marks.get(path)?.timer);
 
   const timer = setTimeout(() => {
     marks.delete(path);
   }, afterRepeats);
 
-  marks.set(path, { key, owed, timer });
+  marks.set(path, { entry, owed, timer });
 };
 
-const pay = (path: string, { key, owed, timer }: Mark) => {
+const isWritten = (was: Entry, now: Entry) =>
+  !was.isSettled || was.version !== now.version;
+
+const isChanged = (was: Entry | null, now: Entry | null) =>
+  was !== null && now !== null && (was.key !== now.key || isWritten(was, now));
+
+const pay = (path: string, { entry, owed, timer }: Mark, now: Entry) => {
+  if (isWritten(entry, now)) {
+    say("change", path);
+  }
+
   if (owed > 1) {
-    marks.set(path, { key, timer, owed: owed - 1 });
+    marks.set(path, { timer, entry: now, owed: owed - 1 });
   } else {
     clearTimeout(timer);
 
@@ -47,15 +57,20 @@ const sayEarly = (path: string, now: Entry | null) => {
   say("rename", path);
 
   if (now) {
-    mark(path, now.key, (marks.get(path)?.owed ?? 0) + 1);
+    mark(path, now, (marks.get(path)?.owed ?? 0) + 1);
   }
 };
 
 const renamed = (path: string, now: Entry | null, isFound = false) => {
   const known = marks.get(path);
 
-  if (known && now?.isProof === true && known.key === now.key && !isFound) {
-    pay(path, known);
+  if (
+    known &&
+    now?.isProof === true &&
+    known.entry.key === now.key &&
+    !isFound
+  ) {
+    pay(path, known, now);
 
     return;
   }
@@ -63,14 +78,14 @@ const renamed = (path: string, now: Entry | null, isFound = false) => {
   say("rename", path);
 
   if (known && now) {
-    mark(path, now.key, known.owed);
+    mark(path, now, known.owed);
   }
 };
 
 const modified = (path: string, now: Entry | null) => {
   const known = marks.get(path);
 
-  if (known && now && known.key !== now.key) {
+  if (known && now && known.entry.key !== now.key) {
     sayEarly(path, now);
   } else {
     say("change", path);
@@ -87,7 +102,14 @@ const unreadable = (folder: Folder, type: EventType, had: boolean) => {
     return "itself";
   }
 
-  say(type, folders.below(folder.path, name));
+  const path = folders.below(folder.path, name);
+  const now = folders.lookAt(folder, name);
+
+  if (type === "rename") {
+    renamed(path, now);
+  } else {
+    modified(path, now);
+  }
 
   updateNamesake(folder, type, isOwn, had);
 
@@ -126,13 +148,15 @@ const ready = () => {
 
 const again = (path: string, was: Entry, now: Entry, isFollowed: boolean) => {
   if (was.key === now.key) {
-    if (was.version !== now.version) {
+    if (isWritten(was, now)) {
       say("change", path);
     }
   } else if (!isFollowed) {
     sayEarly(path, now);
   }
 };
+
+const isAwaited = (path: string) => marks.has(path);
 
 const visit = (
   folder: Folder,
@@ -163,4 +187,6 @@ export const reports = {
   unreadable,
   absent,
   again,
+  isChanged,
+  isAwaited,
 };

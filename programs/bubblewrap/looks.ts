@@ -19,7 +19,7 @@ export const lookLater = (
 ) => {
   const { folder, name } = look;
 
-  if (name === "." || needsRecheck(folder, name)) {
+  if (name === ".") {
     return;
   }
 

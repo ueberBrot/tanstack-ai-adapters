@@ -7,6 +7,7 @@ use sandbox_native::reports {
     const NAME = NAME;
     const BUN = BUN;
     const PROMPT = PROMPT;
+    const STEPS = STEPS;
     const CHANGES = CHANGES;
     const WRITES = WRITES;
     const MODES = MODES;
@@ -17,6 +18,7 @@ use sandbox_native::reports {
 const NAME: reports::Name;
 const BUN: Bool;
 const PROMPT: Bool;
+const STEPS: Bool;
 const CHANGES: Nat;
 const WRITES: Nat;
 const MODES: Nat;
@@ -27,6 +29,7 @@ model marks_nothing {
     const NAME = reports::Other;
     const BUN = true;
     const PROMPT = true;
+    const STEPS = false;
     const CHANGES = 3;
     const WRITES = 2;
     const MODES = 1;
@@ -87,5 +90,18 @@ model looks_only_at_folders {
 model looks_only_after_rename {
     ..marks_nothing;
     const BUGS = {reports::LooksOnlyAfterRename};
+    expect = invariant(reports::Reports::tells_the_last_write);
+}
+
+model skips_written {
+    ..marks_nothing;
+    const BUGS = {reports::SkipsWritten};
+    expect = invariant(reports::Reports::tells_the_last_write);
+}
+
+model trusts_steps {
+    ..marks_nothing;
+    const STEPS = true;
+    const BUGS = {reports::TrustsSteps};
     expect = invariant(reports::Reports::tells_the_last_write);
 }

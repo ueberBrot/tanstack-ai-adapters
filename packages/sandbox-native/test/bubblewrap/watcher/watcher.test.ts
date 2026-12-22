@@ -18,6 +18,10 @@ import {
   watchActingAfterOpen,
   watchActingAtReports,
   watchActingBeforeTimer,
+  readableAtEnd,
+  afterSlowTimers,
+  watchWithTimeInSteps,
+  watchWithoutListActingBeforeTimer,
   watchWith,
   watchWithoutWatchList,
   withoutBirthTimes,
@@ -356,7 +360,10 @@ describe.skipIf(!isLinux).each(runtimes)(
 
             const before = watching.events.length;
 
-            yield* run('chmod 755 "$1/a" && touch "$1/a/file"', folder);
+            yield* run(
+              'sleep 0.05 && chmod 755 "$1/a" && touch "$1/a/file"',
+              folder
+            );
 
             yield* watching.until("a/file");
 
@@ -850,12 +857,30 @@ describe.skipIf(!isLinux).each(runtimes)(
             ? ["rename x", "change x", "change x"]
             : ["rename x", "rename x", "rename x"],
       },
+      {
+        acts: ['fs.chmodSync(at("x"), 0o700);'],
+        change: "the mode that lets the program read a folder again",
+        make: 'mkdir -m 300 "$1/x"',
+        reports: ["rename x", name === "Bun" ? "change x" : "rename x"],
+      },
+      {
+        acts: [
+          'fs.writeFileSync(at("x"), "third\\n", { flag: "r+" });',
+          'fs.writeFileSync(at("x"), "again\\n", { flag: "r+" });',
+        ],
+        change:
+          "a write of the same size, where the kernel counts time in steps,",
+        make: 'mv "$1/../first" "$1/x"',
+        reports: ["rename x", "change x", "change x"],
+        start: watchWithTimeInSteps,
+      },
     ])(
       "reports $change that comes right after the report before it",
       Effect.fnUntraced(function* reportsASecondChange({
         acts,
         make,
         reports,
+        start = watchActingAtReports,
       }) {
         const events = yield* runTest(
           Effect.gen(function* changeAtReport() {
@@ -867,17 +892,13 @@ describe.skipIf(!isLinux).each(runtimes)(
               folder
             );
 
-            const watching = yield* watchActingAtReports(
-              command,
-              `${folder}/root`,
-              acts
-            );
+            const watching = yield* start(command, `${folder}/root`, acts);
 
             yield* watching.until(ready);
 
             yield* run(make, `${folder}/root`);
 
-            yield* run('sleep 0.05 && touch "$1/root/end"', folder);
+            yield* run(afterSlowTimers, `${folder}/root`);
 
             yield* watching.until("end");
 
@@ -891,14 +912,51 @@ describe.skipIf(!isLinux).each(runtimes)(
       })
     );
 
+    it.live.each([
+      { entry: "file", make: "touch", remove: "rm" },
+      { entry: "folder", make: "mkdir", remove: "rmdir" },
+    ])(
+      "reports a folder made right at the report of the removal of a $entry with its folder's name",
+      Effect.fnUntraced(function* reportsMadeAtRemoval({ make, remove }) {
+        const events = yield* runTest(
+          Effect.gen(function* makeAtReport() {
+            const fs = yield* FileSystem.FileSystem;
+            const base = yield* fs.makeTempDirectoryScoped();
+            const folder = `${base}/x`;
+
+            yield* run(`mkdir "$1" && ${make} "$1/x"`, folder);
+
+            const watching = yield* watchActingAtReports(command, folder, [
+              'fs.mkdirSync(at("x"));',
+            ]);
+
+            yield* watching.until(ready);
+
+            yield* run(`${remove} "$1/x"`, folder);
+
+            yield* run(afterSlowTimers, folder);
+
+            yield* watching.until("end");
+
+            return watching.events;
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(events.filter((event) => event.endsWith(" x"))).toStrictEqual([
+          "rename x",
+          "rename x",
+        ]);
+      })
+    );
+
     describe.skipIf(name !== "Bun")("before the second look, on Bun", () => {
       it.live.each([
         { act: 'fs.rmdirSync(at("x"));', change: "removed", make: "mkdir" },
         { act: 'fs.unlinkSync(at("x"));', change: "removed", make: "ln -s a" },
         {
-          act: 'fs.unlinkSync(at("x")); fs.mkdirSync(at("x"));',
-          change: "replaced by a folder",
-          make: "ln -s a",
+          act: 'fs.renameSync(at("../other"), at("x"));',
+          change: "replaced by another folder",
+          make: "mkdir",
         },
       ])(
         "reports an entry made with $make and $change just before the second look once more",
@@ -906,7 +964,10 @@ describe.skipIf(!isLinux).each(runtimes)(
           const events = yield* runTest(
             Effect.gen(function* changeBeforeSecondLook() {
               const fs = yield* FileSystem.FileSystem;
-              const folder = yield* fs.makeTempDirectoryScoped();
+              const base = yield* fs.makeTempDirectoryScoped();
+              const folder = `${base}/root`;
+
+              yield* run('mkdir "$1/root" "$1/other"', base);
 
               const watching = yield* watchActingBeforeTimer(
                 command,
@@ -918,7 +979,7 @@ describe.skipIf(!isLinux).each(runtimes)(
 
               yield* run(`${make} "$1/x"`, folder);
 
-              yield* run('sleep 0.05 && touch "$1/end"', folder);
+              yield* run(afterSlowTimers, folder);
 
               yield* watching.until("end");
 
@@ -930,6 +991,73 @@ describe.skipIf(!isLinux).each(runtimes)(
             "rename x",
             "rename x",
           ]);
+        })
+      );
+
+      it.live(
+        "reports an entry made in an unreadable folder of its name just before the second look once",
+        Effect.fnUntraced(function* reportsNamesakeOnce() {
+          const events = yield* runTest(
+            Effect.gen(function* makeBeforeSecondLook() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
+
+              yield* readableAtEnd(folder);
+
+              yield* fs.makeDirectory(`${folder}/x`);
+
+              const watching = yield* watchActingBeforeTimer(
+                command,
+                folder,
+                'fs.mkdirSync(at("x/x"));'
+              );
+
+              yield* watching.until(ready);
+
+              yield* run('chmod 311 "$1/x"', folder);
+
+              yield* run(afterSlowTimers, folder);
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(
+            events.filter((event) => event.endsWith(" x/x"))
+          ).toStrictEqual(["rename x/x"]);
+        })
+      );
+
+      it.live.skipIf(!canMountExt4)(
+        "goes on when the root's namesake goes just before the second look, without birth times or the list of watches",
+        Effect.fnUntraced(function* goesOnWithoutNamesake() {
+          const events = yield* runTest(
+            Effect.gen(function* removeBeforeSecondLook() {
+              const folder = `${yield* withoutBirthTimes}/x`;
+
+              yield* run('mkdir -p "$1/x"', folder);
+
+              const watching = yield* watchWithoutListActingBeforeTimer(
+                command,
+                folder,
+                'fs.rmdirSync(at("x"));'
+              );
+
+              yield* watching.until(ready);
+
+              yield* run('chmod 700 "$1"', folder);
+
+              yield* run(afterSlowTimers, folder);
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(events).toContain("rename x");
         })
       );
     });
@@ -1065,7 +1193,7 @@ describe.skipIf(!isLinux).each(runtimes)(
 
             yield* watching.until("a");
 
-            yield* run('mkdir "$1/a/a"', folder);
+            yield* run('sleep 0.05 && mkdir "$1/a/a"', folder);
 
             yield* watching.until("a/a");
 

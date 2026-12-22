@@ -1,18 +1,20 @@
 % A helper program in programs/ uses only the parts of Node and of the language that its file has in the `power` list, and globals of the `pure` list.
 %
 % The two programs run as strings, outside of Effect and of every other rule here: the watcher runs
-% on the host with the user's rights and reads folders that commands write, and the relay runs next
-% to the command. So each file names what it may do in .semguard/lib/allowlists.dl: a function of a
+% with the user's rights and reads folders that commands write, and the relay runs next to the
+% command. So each file names what it may do in .semguard/lib/allowlists.dl: a function of a
 % `node:` module, a member of a global such as `process.argv`, or a name from a package. A new
 % `rmSync`, `realpathSync`, `spawn`, `connect`, `fetch`, `JSON.parse`, `Math.random` or import of
 % the provider's code needs an entry there, and a reader of that list sees all that the programs can
 % do. A module or a global of the list is only read as `Name.member`: an alias, a computed member or
-% the module handed to a function is reported, and so is an `import()`. An entry that its file no
+% the module handed to a function is reported, and so are an `import()`, an export of a module's names,
+% an import without names, and `constructor`, which leads to `Function`. An entry that its file no
 % longer uses is reported at the file's first line, so the list never allows more than is needed.
+% The programs import each other only within programs/bubblewrap/.
 % Gap: a member of a value, such as `socket.destroy()`, is not followed to its module.
 program(File) :- ts:file(File), startsWith(File, "programs/bubblewrap/").
 outside(E, Target, File, Line) :- ts:expr(E, _, name, _, File, Line), program(File), ts:names(E, Target),
-  notStartsWith(Target, "programs/"), !pure(Target).
+  notStartsWith(Target, "programs/bubblewrap/"), !pure(Target).
 computed(Member) :- ts:operand(Member, 1, _).
 read(E, Name) :- ts:operand(Member, 0, E), ts:expr(Member, _, member, Name, _, _), !computed(Member).
 may(E) :- outside(E, Target, File, _), power(File, Target, "").
@@ -20,6 +22,10 @@ may(E) :- outside(E, Target, File, _), read(E, Name), power(File, Target, Name).
 used(File, Target, "") :- outside(_, Target, File, _), power(File, Target, "").
 used(File, Target, Name) :- outside(E, Target, File, _), read(E, Name).
 first_line(File, Line) :- ts:file(File), ts:node(_, "Program", Line, _, _).
+passed(File, Target) :- ts:reexport(File, _, Target, _).
 outside(E, _, File, Line), !may(E);
+passed(File, Target), program(File), notStartsWith(Target, "programs/bubblewrap/"), first_line(File, Line);
+ts:node(_, "ImportDeclaration", Line, _, 1), ts:file(File), program(File);
+ts:expr(_, _, member, "constructor", File, Line), program(File);
 ts:expr(_, _, import, _, File, Line), program(File);
 power(File, Target, Name), !used(File, Target, Name), first_line(File, Line)

@@ -41,6 +41,7 @@ export const watchWith = Effect.fnUntraced(function* startWatcher(
   );
 
   const events: string[] = [];
+  const entries: (string | undefined)[] = [];
 
   const until = Effect.fnUntraced(function* untilReported(
     ...expected: readonly string[]
@@ -49,9 +50,11 @@ export const watchWith = Effect.fnUntraced(function* startWatcher(
     const seen: string[] = [];
 
     while (missing.size > 0) {
-      const [type, path = ready] = yield* Queue.take(lines);
+      const [type, path = ready, entry] = yield* Queue.take(lines);
 
       events.push([type, path].join(" "));
+
+      entries.push(entry);
 
       seen.push(path);
 
@@ -66,6 +69,7 @@ export const watchWith = Effect.fnUntraced(function* startWatcher(
     exitCode: handle.exitCode,
     pid: handle.pid,
     events,
+    entries,
     until,
   };
 });
@@ -78,6 +82,9 @@ export const run = (script: string, folder: string) =>
       })
     )
   );
+
+export const readableAtEnd = (folder: string) =>
+  Effect.addFinalizer(() => Effect.ignore(run('chmod -R u+rwx "$1"', folder)));
 
 export const inotifyLimits = (limit: string, value: number, command: string) =>
   [
@@ -227,9 +234,17 @@ const actAfterOpen = (act: string) =>
 const inFolder =
   "const [, folder] = process.argv; const at = (name) => folder + '/' + name;";
 
+const slowTimers = [
+  "const later = globalThis.setTimeout;",
+  "globalThis.setTimeout = (run, delay) => later(run, delay * 10);",
+];
+
+export const afterSlowTimers = 'sleep 0.2 && touch "$1/end"';
+
 const actAtReport = (acts: readonly string[]) =>
   [
     requireFs,
+    ...slowTimers,
     "const write = fs.writeSync;",
     inFolder,
     `const acts = ${JSON.stringify(acts)};`,
@@ -240,33 +255,87 @@ const actAtReport = (acts: readonly string[]) =>
     "};",
   ].join("\n");
 
+const withTimeInSteps = [
+  "const read = fs.readFileSync;",
+  "fs.readFileSync = (path, ...rest) =>",
+  '  path === "/proc/sys/kernel/osrelease" ? "6.12.9-test" : read(path, ...rest);',
+  "const look = fs.lstatSync;",
+  "let step = 0n;",
+  "fs.lstatSync = (...args) => {",
+  "  const stats = look(...args);",
+  '  if (String(args[0]).endsWith("/x")) {',
+  "    if (stats.ctimeNs - step > 8_000_000n) step = stats.ctimeNs;",
+  "    stats.ctimeNs = step;",
+  "  }",
+  "  return stats;",
+  "};",
+  "const watch = fs.watch;",
+  "let changes = 0;",
+  "if (process.versions.bun) {",
+  "  fs.watch = (path, listener) => watch(path, (type, name) => {",
+  '    if (type === "change" && name === "x" && ++changes > 1) return;',
+  "    listener(type, name);",
+  "  });",
+  "}",
+];
+
+const tellEntry = (path: string) =>
+  [
+    requireFs,
+    "const write = fs.writeSync;",
+    `const path = ${JSON.stringify(path)};`,
+    "const entry = () => {",
+    "  try {",
+    '    return fs.lstatSync(path).isDirectory() ? "folder" : fs.readFileSync(path, "utf8");',
+    "  } catch {",
+    '    return "";',
+    "  }",
+    "};",
+    "fs.writeSync = (fd, line, ...rest) => {",
+    "  const said = fd === 1 ? JSON.parse(line) : [];",
+    "  return write(fd, said.length < 2 ? line : JSON.stringify([...said, entry()]) + '\\n', ...rest);",
+    "};",
+  ].join("\n");
+
 const actBeforeTimer = (act: string) =>
   [
     requireFs,
     inFolder,
     "const later = globalThis.setTimeout;",
     "let isDone = false;",
-    "globalThis.setTimeout = (run, ...rest) => later(() => {",
+    "globalThis.setTimeout = (run, delay) => later(() => {",
     '  if (!isDone && fs.readdirSync(folder).includes("x")) {',
     "    isDone = true;",
     `    ${act}`,
     "  }",
     "  run();",
-    "}, ...rest);",
+    "}, delay * 10);",
   ].join("\n");
 
 const watchPreloading = Effect.fnUntraced(function* startPreloading(
   command: string,
   folder: string,
-  script: string
+  ...scripts: readonly string[]
 ) {
   const fs = yield* FileSystem.FileSystem;
   const aside = yield* fs.makeTempDirectoryScoped();
 
-  yield* fs.writeFileString(`${aside}/act.cjs`, script);
+  const loaded = yield* Effect.all(
+    scripts.map((script, at) => {
+      const file = `${aside}/act-${at}.cjs`;
 
-  return yield* watchWith([command, "-r", `${aside}/act.cjs`], folder);
+      return Effect.as(fs.writeFileString(file, script), ["-r", file]);
+    })
+  );
+
+  return yield* watchWith([command, ...loaded.flat()], folder);
 });
+
+export const watchTellingEntry = (
+  command: string,
+  folder: string,
+  path: string
+) => watchPreloading(command, folder, tellEntry(path));
 
 export const watchActingAtReports = (
   command: string,
@@ -274,11 +343,34 @@ export const watchActingAtReports = (
   acts: readonly string[]
 ) => watchPreloading(command, folder, actAtReport(acts));
 
+export const watchWithTimeInSteps = (
+  command: string,
+  folder: string,
+  acts: readonly string[]
+) =>
+  watchPreloading(
+    command,
+    folder,
+    [actAtReport(acts), ...withTimeInSteps].join("\n")
+  );
+
 export const watchActingBeforeTimer = (
   command: string,
   folder: string,
   act: string
 ) => watchPreloading(command, folder, actBeforeTimer(act));
+
+export const watchWithoutListActingBeforeTimer = (
+  command: string,
+  folder: string,
+  act: string
+) =>
+  watchPreloading(
+    command,
+    folder,
+    hideWatchList("EACCES", "/dev/null", 0),
+    actBeforeTimer(act)
+  );
 
 export const watchActingAfterOpen = (
   command: string,

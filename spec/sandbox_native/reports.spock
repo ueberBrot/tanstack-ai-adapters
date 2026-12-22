@@ -17,7 +17,9 @@
 // look, it can find a change whose own event is still in the queue. It reports that change at once.
 // It marks the entry as it is then, with the number of events that can still come for what it reported
 // early. A "rename" takes one of them off. The program skips it while the entry is still as marked,
-// and otherwise reports the entry, whose own event can still come. A "change" that finds another
+// and otherwise reports the entry, whose own event can still come. It reports a "change" in place of
+// the skipped event when the file was written since: a command can move it away, write it and move it
+// back. A "change" that finds another
 // entry than the marked one is an early report too. Bun can drop the event that a mark waits for, so
 // a mark expires after a few milliseconds.
 //
@@ -27,6 +29,13 @@
 // the change twice. The model late_event shows that. The model made_and_removed_below shows the other
 // limit: an entry named like its folder below the root, made and removed before the program looks,
 // gets no report, since its event looks the same as one of the folder about itself.
+//
+// The program sees that a file was written by its size and its time of change. Linux before 6.13
+// counts that time in steps of up to 10 milliseconds. There two writes can leave the same size and the
+// same time, so the second look reports a file with such a fresh time as a "change" in any case. A few
+// file systems count in steps on a newer Linux too, which the program does not know. There a second
+// write can get no report. "Once" is only said of a "rename": the second look reports a write whose
+// event is still in the queue, and the event reports it again.
 //
 // The model leaves out folders that the program cannot read, file systems without birth times, the mode
 // of a folder in the folder and what such a folder holds. The tests of watcher.test.ts check those.
@@ -44,6 +53,8 @@ const NAME: Name;
 const BUN: Bool;
 // The program handles each event and each timer before the next tick.
 const PROMPT: Bool;
+// The kernel counts the time of change in steps, and no write in this model outlasts one.
+const STEPS: Bool;
 // How often commands make, replace or remove the entry, write it, and change the folder's mode.
 const CHANGES: Nat;
 const WRITES: Nat;
@@ -69,6 +80,11 @@ type Bug =
     | LooksOnlyAtFolders
     // The program looks again only after a "rename", so a second write gets no report.
     | LooksOnlyAfterRename
+    // The program skips an event for a mark without a look at what the file holds. A file that was
+    // moved away, written and moved back gets no report.
+    | SkipsWritten
+    // The program trusts the time of change where the kernel counts it in steps.
+    | TrustsSteps
 
 const BUGS: Set<Bug>;
 const KEEPS_MARK: Bool = KeepsMark in BUGS;
@@ -79,6 +95,8 @@ const LOOKS_ONCE: Bool = LooksOnce in BUGS;
 const LOOKS_TOO_EARLY: Bool = LooksTooEarly in BUGS;
 const LOOKS_ONLY_AT_FOLDERS: Bool = LooksOnlyAtFolders in BUGS;
 const LOOKS_ONLY_AFTER_RENAME: Bool = LooksOnlyAfterRename in BUGS;
+const SKIPS_WRITTEN: Bool = SkipsWritten in BUGS;
+const TRUSTS_STEPS: Bool = TrustsSteps in BUGS;
 
 type Gen = 0..=CHANGES;
 
@@ -101,6 +119,7 @@ type Event =
 struct Mark {
     left: Ticks,
     entry: Entry,
+    written: 0..=WRITES,
     // How many events can still come for what the program reported early.
     owed: 1..=CHANGES + 1,
 }
@@ -116,6 +135,8 @@ struct Reports {
     entry: Entry,
     // How often commands wrote the entry, which stands for what is in it.
     written: 0..=WRITES,
+    // The file that a command moved away from the entry.
+    aside: Option<Gen>,
     changes: 0..=CHANGES,
     modes: 0..=MODES,
     // The events that the runtime has not read.
@@ -171,6 +192,7 @@ impl Reports {
         Reports {
             entry,
             written: 0,
+            aside: None,
             changes: 0,
             modes: 0,
             kernel: [],
@@ -225,6 +247,27 @@ impl Reports {
     action remove(self) -> Reports {
         require self.changes < CHANGES && self.entry != Missing;
         self.changed(Missing, Removed)
+    }
+
+    // A command moves the file to a name outside of the folder.
+    action move_away(self) -> Reports {
+        require self.changes < CHANGES;
+        require let File(g) = self.entry;
+        Self {
+            ..self.changed(Missing, Removed),
+            aside: Some(g),
+        }
+    }
+
+    // A command writes the file that it moved away, and moves it back.
+    action move_back(self) -> Reports {
+        require self.changes < CHANGES && self.written < WRITES && self.entry == Missing;
+        require let Some(g) = self.aside;
+        Self {
+            ..self.changed(File(g), Made),
+            aside: None,
+            written: self.written + 1,
+        }
     }
 
     // A command writes the file.
@@ -287,7 +330,7 @@ impl Reports {
         if MARKS_NOTHING || owed == 0 {
             None
         } else {
-            Some(Mark { left: AFTER, entry: self.entry, owed })
+            Some(Mark { left: AFTER, entry: self.entry, written: self.written, owed, })
         }
     }
 
@@ -311,6 +354,20 @@ impl Reports {
         }
     }
 
+    // The program takes the file for a written one. Where the kernel counts time in steps, no write
+    // shows, and the program takes every file for written.
+    fn seems_written(self, was: 0..=WRITES) -> Bool {
+        if STEPS { !TRUSTS_STEPS && folder_in(self.entry) == None } else { was != self.written }
+    }
+
+    // The file was written since the last early report.
+    fn is_written(self) -> Bool {
+        match self.mark {
+            Some(m) => self.entry != Missing && self.seems_written(m.written),
+            None => false,
+        }
+    }
+
     // One event less can come for the mark.
     fn paid(self) -> Option<Mark> {
         match self.mark {
@@ -321,6 +378,7 @@ impl Reports {
             } else {
                 Some(Mark {
                     ..m,
+                    written: self.written,
                     owed: m.owed - 1,
                 })
             },
@@ -341,10 +399,11 @@ impl Reports {
         let is_said = self.is_marked() && (!SKIPS_ONLY_FOLDERS || folder_in(self.entry) != None);
         let s = self.follow();
         if is_said {
-            Reports {
+            let paid = Reports {
                 ..s,
                 mark: self.paid(),
-            }
+            };
+            if self.is_written() && !SKIPS_WRITTEN { paid.tell() } else { paid }
         } else {
             s.say(s.marked(s.owed()))
         }
@@ -461,7 +520,9 @@ impl Reports {
         };
         if self.is_other(was.entry) {
             s.say_early()
-        } else if was.written != self.written && was.entry == self.entry {
+        } else if self.entry != Missing
+        && was.entry == self.entry
+        && self.seems_written(was.written) {
             s.tell()
         } else {
             s
@@ -530,6 +591,8 @@ impl Reports {
             self.make_file(),
             self.replace(),
             self.remove(),
+            self.move_away(),
+            self.move_back(),
             self.write(),
             self.change_mode(),
             self.read(),
@@ -577,6 +640,7 @@ model reports_on_bun {
     const NAME = Other;
     const BUN = true;
     const PROMPT = true;
+    const STEPS = false;
     const CHANGES = 3;
     const WRITES = 2;
     const MODES = 1;
@@ -592,6 +656,11 @@ model reports_on_bun {
         Reports::tells_nothing_twice,
     ];
     deadlock = false;
+}
+
+model steps_on_bun {
+    ..reports_on_bun;
+    const STEPS = true;
 }
 
 model root_name_on_bun {

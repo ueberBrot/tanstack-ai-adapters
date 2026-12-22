@@ -1,7 +1,7 @@
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
-import { describe, expect, it } from "@effect/vitest";
+import { beforeAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -100,6 +100,11 @@ const inPrograms = {
     'import * as fs from "node:fs";\nconst other = fs;\nexport const go = other;',
     'export const go = async () => await import("node:net");',
     'import { createHandle } from "../../packages/sandbox-native/src/sandbox/handle.ts";\nexport const go = createHandle;',
+    'export { rmSync } from "node:fs";',
+    'export * from "node:child_process";',
+    'import "node:child_process";',
+    "export const go = (() => 1).constructor;",
+    'import { compile } from "../build.ts";\nexport const go = compile;',
   ],
 };
 
@@ -169,6 +174,18 @@ const removedChecks = [
   },
 ];
 
+const bypass = "export const bypass = connectTo;";
+
+const powered = "programs/bubblewrap/reports.ts";
+
+const inPowered = [
+  "export const other = fs;",
+  'export const computed = fs["writeSync"];',
+  "export const remove = fs.rmSync;",
+];
+
+const unusedPower = `power("${powered}", "node:fs", "unlinkSync").`;
+
 const renamed = {
   file: `${src}/workspace/linkStep.ts`,
   find: "export const stepFrom",
@@ -197,6 +214,7 @@ const Report = Schema.fromJsonString(
           Schema.Union([Schema.String, Schema.Number])
         ),
         file: Schema.NullOr(Schema.String),
+        line: Schema.NullOr(Schema.Number),
         rule: Schema.String,
       })
     ),
@@ -245,6 +263,16 @@ const plant = Effect.fnUntraced(function* plantViolations(folder: string) {
     renamed.find,
     renamed.replacement
   );
+
+  for (const [file, added] of [
+    [connection, bypass],
+    [powered, inPowered.join("\n")],
+    [".semguard/lib/allowlists.dl", unusedPower],
+  ] as const) {
+    yield* fs.writeFileString(path.join(folder, file), `${added}\n`, {
+      flag: "a",
+    });
+  }
 });
 
 const checkPlanted = Effect.gen(function* checkACopy() {
@@ -264,6 +292,8 @@ const checkPlanted = Effect.gen(function* checkACopy() {
 
   yield* plant(folder);
 
+  const whole = yield* fs.readFileString(path.join(folder, powered));
+
   const output = yield* spawner.string(
     ChildProcess.make(
       path.join(root, "node_modules/.bin/semguard"),
@@ -272,54 +302,78 @@ const checkPlanted = Effect.gen(function* checkACopy() {
     )
   );
 
-  return yield* Schema.decodeEffect(Report)(output);
+  return {
+    ...(yield* Schema.decodeEffect(Report)(output)),
+    inPoweredFile: whole.split("\n"),
+  };
 }).pipe(Effect.scoped, Effect.provide(host));
 
 describe("the project's semguard rules", () => {
-  it.live(
-    "each report every violation planted for them",
-    Effect.fnUntraced(function* reportsEachPlanted() {
-      const { rules, violations } = yield* checkPlanted;
+  let checked: Effect.Success<typeof checkPlanted>;
 
-      const own = violations.filter(({ rule }) => !rule.includes("/"));
+  beforeAll(
+    Effect.fnUntraced(function* checkOnce() {
+      checked = yield* checkPlanted;
+    }),
+    60_000
+  );
 
-      const unreported = files.filter(
-        (planted) =>
-          !own.some(
-            ({ file, rule }) => file === planted.file && rule === planted.rule
-          )
+  it("each report every violation planted for them", () => {
+    const { inPoweredFile, rules, violations } = checked;
+
+    const own = violations.filter(({ rule }) => !rule.includes("/"));
+
+    const unreported = files.filter(
+      (planted) =>
+        !own.some(
+          ({ file, rule }) => file === planted.file && rule === planted.rule
+        )
+    );
+
+    expect.soft(unreported).toStrictEqual([]);
+
+    expect
+      .soft(
+        own
+          .filter(({ rule }) => rule === "policy-before-connect")
+          .map(({ bindings }) => String(bindings["Check"] ?? bindings["From"]))
+          .toSorted()
+      )
+      .toStrictEqual(
+        [
+          `${connection}#bypass`,
+          ...removedChecks.map(({ missing }) => missing),
+        ].toSorted()
       );
 
-      expect.soft(unreported).toStrictEqual([]);
+    expect
+      .soft(
+        own
+          .filter(
+            ({ file, rule }) => file === powered && rule === "program-powers"
+          )
+          .map(({ line }) => inPoweredFile[(line ?? 0) - 1])
+      )
+      .toStrictEqual([inPoweredFile[0], ...inPowered]);
 
-      expect
-        .soft(
-          own
-            .filter(({ rule }) => rule === "policy-before-connect")
-            .map(({ bindings }) => String(bindings["Check"]))
-            .toSorted()
-        )
-        .toStrictEqual(removedChecks.map(({ missing }) => missing).toSorted());
+    expect
+      .soft(
+        own
+          .filter(({ rule }) => rule === "allowlist-entries-exist")
+          .map(({ bindings }) => bindings["Symbol"])
+      )
+      .toStrictEqual([renamed.symbol]);
 
-      expect
-        .soft(
-          own
-            .filter(({ rule }) => rule === "allowlist-entries-exist")
-            .map(({ bindings }) => bindings["Symbol"])
-        )
-        .toStrictEqual([renamed.symbol]);
+    const planted = new Set([
+      "allowlist-entries-exist",
+      "policy-before-connect",
+      ...files.map(({ rule }) => rule),
+    ]);
 
-      const planted = new Set([
-        "allowlist-entries-exist",
-        "policy-before-connect",
-        ...files.map(({ rule }) => rule),
-      ]);
-
-      expect(
-        rules
-          .map(({ name }) => name)
-          .filter((name) => !name.includes("/") && !planted.has(name))
-      ).toStrictEqual([]);
-    })
-  );
+    expect(
+      rules
+        .map(({ name }) => name)
+        .filter((name) => !name.includes("/") && !planted.has(name))
+    ).toStrictEqual([]);
+  });
 });

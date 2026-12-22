@@ -216,6 +216,7 @@ pure("undefined").
 % name itself), or a member of it. The watcher (folders.ts, looks.ts, reports.ts, watcher.ts) only
 % reads folders, reports on stdout and ends itself. The relay listens, connects to the proxy's
 % socket and holds its descriptors.
+power("programs/bubblewrap/folders.ts", "Date", "now").
 power("programs/bubblewrap/folders.ts", "node:fs", "closeSync").
 power("programs/bubblewrap/folders.ts", "node:fs", "constants").
 power("programs/bubblewrap/folders.ts", "node:fs", "fstatSync").
