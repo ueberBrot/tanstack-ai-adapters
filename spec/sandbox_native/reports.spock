@@ -30,6 +30,9 @@
 // limit: an entry named like its folder below the root, made and removed before the program looks,
 // gets no report, since its event looks the same as one of the folder about itself.
 //
+// An entry that is made and removed again in the few milliseconds after a report, while Bun drops
+// repeats, gets no report either. A reader that looks just then sees an entry that is gone.
+//
 // The program sees that a file was written by its size and its time of change. Linux before 6.13
 // counts that time in steps of up to 10 milliseconds. There two writes can leave the same size and the
 // same time, so the second look reports a file with such a fresh time as a "change" in any case. A few

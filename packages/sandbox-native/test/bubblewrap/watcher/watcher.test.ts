@@ -21,6 +21,7 @@ import {
   readableAtEnd,
   afterSlowTimers,
   watchWithTimeInSteps,
+  watchDroppingRenamesActingBeforeTimer,
   watchWithoutListActingBeforeTimer,
   watchWith,
   watchWithoutWatchList,
@@ -291,6 +292,47 @@ describe.skipIf(!isLinux).each(runtimes)(
         );
 
         expect(seen).toContain("a/b/new/file");
+      })
+    );
+
+    it.live(
+      "follows a folder made below a folder that can be passed through again right after the report that it cannot",
+      Effect.fnUntraced(function* followsAfterQuickUnbar() {
+        const seen = yield* runTest(
+          Effect.gen(function* unbarAtReport() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* fs.makeDirectory(`${folder}/x/b`, { recursive: true });
+
+            const { pid, until } = yield* watchActingAtReports(
+              command,
+              folder,
+              ['queueMicrotask(() => fs.chmodSync(at("x"), 0o755));'],
+              1
+            );
+
+            yield* until(ready);
+
+            yield* run('mkdir "$1/c"', folder);
+
+            yield* until("c");
+
+            process.kill(pid, "SIGSTOP");
+
+            yield* run('cd "$1" && mkdir x/b/new && chmod 644 x', folder);
+
+            process.kill(pid, "SIGCONT");
+
+            yield* until("x/b/new");
+
+            yield* run('sleep 0.2 && touch "$1/x/b/new/file" "$1/end"', folder);
+
+            return yield* until("end");
+          }).pipe(Effect.timeout("2 seconds"))
+        );
+
+        expect(seen).toContain("x/b/new/file");
       })
     );
 
@@ -1027,6 +1069,47 @@ describe.skipIf(!isLinux).each(runtimes)(
           expect(
             events.filter((event) => event.endsWith(" x/x"))
           ).toStrictEqual(["rename x/x"]);
+        })
+      );
+
+      it.live(
+        "reports a removal in a folder that was locked at the second look, once it is unlocked",
+        Effect.fnUntraced(function* reportsAfterUnlock() {
+          const seen = yield* runTest(
+            Effect.gen(function* lockBeforeSecondLook() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
+
+              yield* readableAtEnd(folder);
+
+              yield* fs.makeDirectory(`${folder}/x`);
+
+              const { until } = yield* watchDroppingRenamesActingBeforeTimer(
+                command,
+                folder,
+                "file",
+                'fs.unlinkSync(at("x/file")); fs.chmodSync(at("x"), 0);'
+              );
+
+              yield* until(ready);
+
+              yield* run('touch "$1/x/file"', folder);
+
+              yield* until("x/file");
+
+              yield* run('sleep 0.2 && touch "$1/locked"', folder);
+
+              yield* until("locked");
+
+              yield* run('chmod 755 "$1/x"', folder);
+
+              yield* run(afterSlowTimers, folder);
+
+              return yield* until("end");
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(seen).toContain("x/file");
         })
       );
 
@@ -2623,7 +2706,7 @@ describe.skipIf(!isLinux).each(runtimes)(
               [
                 `cd "$1" && perl -e 'for (0..19999) { open my $f, ">", "p/f" or die $!; close $f; unlink "p/f" or die $! }' &&`,
                 "touch ../fill/0 && stat -c %i p/sub && rm -rf p/sub && mkdir p/sub && stat -c %i p/sub &&",
-                "chmod 311 p && rm ../fill/1 ../fill/2",
+                "chmod 311 p && rm ../fill/1 ../fill/2 ../fill/3",
               ].join(" "),
               folder
             );
@@ -2633,6 +2716,10 @@ describe.skipIf(!isLinux).each(runtimes)(
             yield* run('touch "$1/mark"', folder);
 
             yield* until("mark");
+
+            yield* run('sleep 0.05 && touch "$1/settled"', folder);
+
+            yield* until("settled");
 
             yield* run('chmod 755 "$1/p" && touch "$1/p/sub/file"', folder);
 
@@ -2682,7 +2769,7 @@ describe.skipIf(!isLinux).each(runtimes)(
                 'cd "$1" && chmod 311 a && chmod 700 a/k &&',
                 `perl -e 'for (0..19999) { open my $f, ">", "a/f" or die $!; close $f; unlink "a/f" or die $! }' &&`,
                 "touch ../fill/0 && stat -c %i a/k && rm -rf a/k && mkdir a/k && stat -c %i a/k &&",
-                "rm ../fill/1 ../fill/2",
+                "rm ../fill/1 ../fill/2 ../fill/3",
               ].join(" "),
               folder
             );
@@ -2692,6 +2779,10 @@ describe.skipIf(!isLinux).each(runtimes)(
             yield* run('touch "$1/mark"', folder);
 
             yield* until("mark");
+
+            yield* run('sleep 0.05 && touch "$1/settled"', folder);
+
+            yield* until("settled");
 
             yield* run('chmod 755 "$1/a" && touch "$1/a/k/file"', folder);
 

@@ -264,6 +264,17 @@ const actAtReport = (acts: readonly string[]) =>
     "};",
   ].join("\n");
 
+const dropRepeats = (type: "change" | "rename", name: string) => [
+  "const watch = fs.watch;",
+  "let count = 0;",
+  "if (process.versions.bun) {",
+  "  fs.watch = (path, listener) => watch(path, (type, name) => {",
+  `    if (type === "${type}" && name === "${name}" && ++count > 1) return;`,
+  "    listener(type, name);",
+  "  });",
+  "}",
+];
+
 const withTimeInSteps = [
   ...onKernel("6.12.9-test"),
   "const look = fs.lstatSync;",
@@ -276,14 +287,7 @@ const withTimeInSteps = [
   "  }",
   "  return stats;",
   "};",
-  "const watch = fs.watch;",
-  "let changes = 0;",
-  "if (process.versions.bun) {",
-  "  fs.watch = (path, listener) => watch(path, (type, name) => {",
-  '    if (type === "change" && name === "x" && ++changes > 1) return;',
-  "    listener(type, name);",
-  "  });",
-  "}",
+  ...dropRepeats("change", "x"),
 ];
 
 const tellEntry = (path: string) =>
@@ -322,7 +326,8 @@ const actBeforeTimer = (act: string) =>
 const watchPreloading = Effect.fnUntraced(function* startPreloading(
   command: string,
   folder: string,
-  ...scripts: readonly string[]
+  scripts: readonly string[],
+  kept = keptOpen
 ) {
   const fs = yield* FileSystem.FileSystem;
   const aside = yield* fs.makeTempDirectoryScoped();
@@ -335,55 +340,63 @@ const watchPreloading = Effect.fnUntraced(function* startPreloading(
     })
   );
 
-  return yield* watchWith([command, ...loaded.flat()], folder);
+  return yield* watchWith([command, ...loaded.flat()], folder, kept);
 });
 
 export const watchTellingEntry = (
   command: string,
   folder: string,
   path: string
-) => watchPreloading(command, folder, tellEntry(path));
+) => watchPreloading(command, folder, [tellEntry(path)]);
 
 export const watchActingAtReports = (
   command: string,
   folder: string,
-  acts: readonly string[]
-) => watchPreloading(command, folder, actAtReport(acts));
+  acts: readonly string[],
+  kept?: number
+) => watchPreloading(command, folder, [actAtReport(acts)], kept);
 
 export const watchWithTimeInSteps = (
   command: string,
   folder: string,
   acts: readonly string[]
 ) =>
-  watchPreloading(
-    command,
-    folder,
-    [actAtReport(acts), ...withTimeInSteps].join("\n")
-  );
+  watchPreloading(command, folder, [
+    [actAtReport(acts), ...withTimeInSteps].join("\n"),
+  ]);
 
 export const watchActingBeforeTimer = (
   command: string,
   folder: string,
   act: string
-) => watchPreloading(command, folder, actBeforeTimer(act));
+) => watchPreloading(command, folder, [actBeforeTimer(act)]);
+
+export const watchDroppingRenamesActingBeforeTimer = (
+  command: string,
+  folder: string,
+  name: string,
+  act: string
+) =>
+  watchPreloading(command, folder, [
+    [requireFs, ...dropRepeats("rename", name)].join("\n"),
+    actBeforeTimer(act),
+  ]);
 
 export const watchWithoutListActingBeforeTimer = (
   command: string,
   folder: string,
   act: string
 ) =>
-  watchPreloading(
-    command,
-    folder,
+  watchPreloading(command, folder, [
     hideWatchList("EACCES", "/dev/null", 0),
-    actBeforeTimer(act)
-  );
+    actBeforeTimer(act),
+  ]);
 
 export const watchActingAfterOpen = (
   command: string,
   folder: string,
   act: string
-) => watchPreloading(command, folder, actAfterOpen(act));
+) => watchPreloading(command, folder, [actAfterOpen(act)]);
 
 export const lastFiles = [
   'cd "$1" && chmod -R u+rwx . &&',

@@ -409,6 +409,10 @@ const lookAt = (folder: Folder, name: string) =>
     }
   });
 
+const isReadable = (folder: Folder) =>
+  within(folder, (at) => unlessSkipped(() => fs.readdirSync(inFd(at)))) !==
+  null;
+
 const resetRefused = () => {
   isRefused = false;
 };
@@ -453,6 +457,7 @@ export const folders = {
   identityAt,
   openChild,
   lookAt,
+  isReadable,
   missing,
   start,
 };
