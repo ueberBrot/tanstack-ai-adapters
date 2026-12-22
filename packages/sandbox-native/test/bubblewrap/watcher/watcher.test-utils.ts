@@ -234,6 +234,14 @@ const actAfterOpen = (act: string) =>
 const inFolder =
   "const [, folder] = process.argv; const at = (name) => folder + '/' + name;";
 
+const onKernel = (release: string) => [
+  "{",
+  "  const read = fs.readFileSync;",
+  "  fs.readFileSync = (path, ...rest) =>",
+  `    path === "/proc/sys/kernel/osrelease" ? "${release}" : read(path, ...rest);`,
+  "}",
+];
+
 const slowTimers = [
   "const later = globalThis.setTimeout;",
   "globalThis.setTimeout = (run, delay) => later(run, delay * 10);",
@@ -244,6 +252,7 @@ export const afterSlowTimers = 'sleep 0.2 && touch "$1/end"';
 const actAtReport = (acts: readonly string[]) =>
   [
     requireFs,
+    ...onKernel("6.13.0-test"),
     ...slowTimers,
     "const write = fs.writeSync;",
     inFolder,
@@ -256,9 +265,7 @@ const actAtReport = (acts: readonly string[]) =>
   ].join("\n");
 
 const withTimeInSteps = [
-  "const read = fs.readFileSync;",
-  "fs.readFileSync = (path, ...rest) =>",
-  '  path === "/proc/sys/kernel/osrelease" ? "6.12.9-test" : read(path, ...rest);',
+  ...onKernel("6.12.9-test"),
   "const look = fs.lstatSync;",
   "let step = 0n;",
   "fs.lstatSync = (...args) => {",

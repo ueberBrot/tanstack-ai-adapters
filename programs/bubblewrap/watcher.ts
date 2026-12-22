@@ -1,40 +1,17 @@
 import * as fs from "node:fs";
 
 import { folders } from "./folders.ts";
-import type { Child, EventType, Folder } from "./folders.ts";
+import type { Child, Entry, EventType, Folder } from "./folders.ts";
 import { forgetRetries, lookLater, retryLater, runRetries } from "./looks.ts";
 import type { Look, Retry } from "./looks.ts";
 import { needsRecheck, note, resolveNote, unnote } from "./notes.ts";
 import type { Notes, Saying } from "./notes.ts";
 import { reports } from "./reports.ts";
+import { removeChild } from "./unfollow.ts";
 import { excludeNew, includeKnown } from "./whole.ts";
 
 const isBun = process.versions["bun"] !== undefined;
 const left: (["scan", Folder, Saying] | ["recheck", Folder])[] = [];
-
-const unfollow = (folder: Folder) => {
-  const closing = [folder];
-
-  while (closing.length > 0) {
-    const next = closing.pop();
-
-    if (!next) {
-      break;
-    }
-
-    next.isClosed = true;
-
-    next.watcher?.close();
-
-    folders.forget(next);
-
-    unnote(next);
-
-    for (const child of next.folders.values()) {
-      closing.push(child);
-    }
-  }
-};
 
 const watch = (folder: Folder, fd: number) => {
   folder.watcher = fs.watch(folders.inFd(fd), (type, name) => {
@@ -54,16 +31,6 @@ const watch = (folder: Folder, fd: number) => {
   folder.watcher.on("error", folders.end);
 
   return folder.watcher;
-};
-
-const removeChild = (parent: Folder, name: string) => {
-  const known = parent.folders.get(name);
-
-  if (known) {
-    unfollow(known);
-
-    parent.folders.delete(name);
-  }
 };
 
 const follow = (
@@ -376,19 +343,28 @@ const retryTop = () => {
   }
 };
 
+const entryEvent = (
+  folder: Folder,
+  type: EventType,
+  name: string,
+  isGone: boolean
+) => {
+  if (isGone) {
+    namesakeGone(folder, type);
+  } else {
+    entryChanged(folder, name, type);
+  }
+
+  if (reports.isRootName(folder, name)) {
+    left.push(["recheck", folders.top]);
+  }
+};
+
 const route = (folder: Folder, type: EventType, name: string) => {
   const kind = kindOf(folder, name, type);
 
   if (kind === "entry" || kind === "gone") {
-    if (kind === "gone") {
-      namesakeGone(folder, type);
-    } else {
-      entryChanged(folder, name, type);
-    }
-
-    if (reports.isRootName(folder, name)) {
-      left.push(["recheck", folders.top]);
-    }
+    entryEvent(folder, type, name, kind === "gone");
   } else if (folder === folders.top) {
     rootChanged(type, kind);
   }
@@ -427,18 +403,9 @@ const changed = (folder: Folder, type: EventType, name: string | null) => {
   drain();
 };
 
-const lookAgain = ({ folder, name, was }: Look, path: string) => {
-  if (folder.isClosed === true) {
-    return;
-  }
-
-  const now = folders.lookAt(folder, name);
-  const before = folder.folders.get(name);
+const followAgain = ({ folder, name }: Look, now: Entry | null) => {
   const isNoted = needsRecheck(folder, name);
-
-  if (isNoted && !reports.isChanged(was, now)) {
-    return;
-  }
+  const before = folder.folders.get(name);
 
   discover(folder, name, before ? "change" : "rename");
 
@@ -446,13 +413,23 @@ const lookAgain = ({ folder, name, was }: Look, path: string) => {
     folder.hasNamesake = now !== folders.missing;
   }
 
-  const after = folder.folders.get(name);
+  return reports.followedAs(before, folder.folders.get(name), isNoted);
+};
 
-  if (before !== after && !isNoted) {
-    reports.sayEarly(path, now);
-  } else if (was && now) {
-    reports.again(path, was, now, after !== undefined && before === after);
+const lookAgain = (look: Look, path: string) => {
+  const { folder, name, was } = look;
+
+  if (folder.isClosed === true) {
+    return;
   }
+
+  const now = folders.lookAt(folder, name);
+
+  if (needsRecheck(folder, name) && !reports.isChanged(was, now)) {
+    return;
+  }
+
+  reports.again(path, was, now, followAgain(look, now));
 
   drain();
 

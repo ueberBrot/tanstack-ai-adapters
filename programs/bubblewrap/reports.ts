@@ -61,24 +61,31 @@ const sayEarly = (path: string, now: Entry | null) => {
   }
 };
 
+const isMarked = ({ entry }: Mark, now: Entry) =>
+  now.isProof && entry.key === now.key;
+
+const renamedMarked = (
+  path: string,
+  known: Mark,
+  now: Entry,
+  isFound: boolean
+) => {
+  if (!isFound && isMarked(known, now)) {
+    pay(path, known, now);
+  } else {
+    say("rename", path);
+
+    mark(path, now, known.owed);
+  }
+};
+
 const renamed = (path: string, now: Entry | null, isFound = false) => {
   const known = marks.get(path);
 
-  if (
-    known &&
-    now?.isProof === true &&
-    known.entry.key === now.key &&
-    !isFound
-  ) {
-    pay(path, known, now);
-
-    return;
-  }
-
-  say("rename", path);
-
   if (known && now) {
-    mark(path, now, known.owed);
+    renamedMarked(path, known, now, isFound);
+  } else {
+    say("rename", path);
   }
 };
 
@@ -92,6 +99,14 @@ const modified = (path: string, now: Entry | null) => {
   }
 };
 
+const sayOf = (type: EventType, path: string, now: Entry | null) => {
+  if (type === "rename") {
+    renamed(path, now);
+  } else {
+    modified(path, now);
+  }
+};
+
 const unreadable = (folder: Folder, type: EventType, had: boolean) => {
   const isOwn = folders.isRefused ? folders.hasOwnEntry(folder) : false;
   const name = folder.ownName;
@@ -102,14 +117,7 @@ const unreadable = (folder: Folder, type: EventType, had: boolean) => {
     return "itself";
   }
 
-  const path = folders.below(folder.path, name);
-  const now = folders.lookAt(folder, name);
-
-  if (type === "rename") {
-    renamed(path, now);
-  } else {
-    modified(path, now);
-  }
+  sayOf(type, folders.below(folder.path, name), folders.lookAt(folder, name));
 
   updateNamesake(folder, type, isOwn, had);
 
@@ -146,13 +154,38 @@ const ready = () => {
   say();
 };
 
-const again = (path: string, was: Entry, now: Entry, isFollowed: boolean) => {
+const compare = (path: string, was: Entry, now: Entry, isKept: boolean) => {
   if (was.key === now.key) {
     if (isWritten(was, now)) {
       say("change", path);
     }
-  } else if (!isFollowed) {
+  } else if (!isKept) {
     sayEarly(path, now);
+  }
+};
+
+const followedAs = (
+  before: Folder | undefined,
+  after: Folder | undefined,
+  isNoted: boolean
+) => {
+  if (before === after) {
+    return after ? "kept" : "none";
+  }
+
+  return isNoted ? "none" : "new";
+};
+
+const again = (
+  path: string,
+  was: Entry | null,
+  now: Entry | null,
+  followed: ReturnType<typeof followedAs>
+) => {
+  if (followed === "new") {
+    sayEarly(path, now);
+  } else if (was && now) {
+    compare(path, was, now, followed === "kept");
   }
 };
 
@@ -187,6 +220,7 @@ export const reports = {
   unreadable,
   absent,
   again,
+  followedAs,
   isChanged,
   isAwaited,
 };
