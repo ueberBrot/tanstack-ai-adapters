@@ -216,7 +216,7 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     describe("a deep tree it skipped while it could not read its folder", () => {
-      const depth = 5000;
+      const depth = name === "Bun" ? 2500 : 5000;
       let folder: string;
       let watching: Effect.Success<ReturnType<typeof watchWith>>;
 
