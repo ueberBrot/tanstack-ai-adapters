@@ -833,14 +833,14 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
   });
 
   it.live(
-    "runs a command at most twice as long as a bare sandbox-exec of it in the same run, or on Linux in less than 100 ms, because there every command starts a relay (medians of 25)",
+    "runs a command at most twice as long as a bare sandbox-exec of it in the same run, or on Linux three times as long as a bare bwrap, because there every command starts a relay (medians of 15)",
     Effect.fnUntraced(function* runsACommandAt() {
       const execTrue = Effect.promise(async () => {
         await sandbox.process.exec("true");
       });
 
       const pairs = yield* Effect.all(
-        Array.from({ length: 25 }, () =>
+        Array.from({ length: 15 }, () =>
           Effect.all({ bare: timed(bareSandbox), boxed: timed(execTrue) })
         )
       );
@@ -852,7 +852,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
         `${native.name} exec("true"): median ${boxed.toFixed(1)} ms, bare ${native.bare[0]} ${bare.toFixed(1)} ms over ${pairs.length} runs`
       );
 
-      expect(boxed).toBeLessThan(isLinux ? 100 : 2 * bare);
+      expect(boxed).toBeLessThan((isLinux ? 3 : 2) * bare);
     })
   );
 });

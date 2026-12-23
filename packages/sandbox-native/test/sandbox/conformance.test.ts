@@ -27,7 +27,7 @@ const createHandle = async () => {
   return { dispose: handle.destroy, handle };
 };
 
-describe("@tanstack/ai-sandbox testkit conformance", () => {
+describe.concurrent("@tanstack/ai-sandbox testkit conformance", () => {
   it.skipIf(!isSupported)(
     "declares what the conformance suites rely on: killable processes, writable stdin, no ports, snapshots or fork",
     async () => {
