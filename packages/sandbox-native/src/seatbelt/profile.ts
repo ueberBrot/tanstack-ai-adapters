@@ -160,6 +160,20 @@ const scopedRule = (
 
 const regexFilter = (pattern: string) => `(regex #"${pattern}")`;
 
+const readOnlyRules = ({
+  pinned,
+  writable,
+}: Pick<ProfileInput, "pinned" | "writable">) =>
+  pinned
+    .filter((folder) => !writable.includes(folder))
+    .flatMap((folder) =>
+      scopedRule(
+        denyWrites,
+        subpaths([folder]),
+        subpaths(writable).map((filter) => `(require-not ${filter})`)
+      )
+    );
+
 const patternRules = (
   root: string,
   pattern: string,
@@ -280,6 +294,7 @@ export const seatbeltProfile = ({
     "(allow file-read*)",
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
     ...sandboxFoldersBelow(allowWrite, writable),
+    ...readOnlyRules({ pinned, writable }),
     ...writeDeniedRules(writeDenied),
     `(deny file-write-xattr (xattr ${sbplString(recordAttribute)}))`,
     ...keepInPlace(pinned, allowWrite),

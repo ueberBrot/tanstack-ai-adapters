@@ -1351,6 +1351,43 @@ describe.skipIf(!isSupported)(
       })
     );
 
+    it.live.each([
+      { boxes: "boxes", where: "beside it" },
+      { boxes: "area/dir/boxes", where: "in it" },
+    ])(
+      "keeps dir read-only under a file write deny when an entry holds it, with the sandbox's own folders $where",
+      Effect.fnUntraced(function* keepsHeldDirReadOnly({ boxes }) {
+        const base = `${volume}/held-${boxes.replaceAll("/", "-")}`;
+        const dir = `${base}/area/dir`;
+
+        yield* createFolders(`${dir}/sub`, `${base}/${boxes}`);
+
+        const box = yield* destroyWhenScopeCloses(
+          async () =>
+            await nativeSandbox({
+              dir,
+              baseDir: `${base}/${boxes}`,
+              filesystem: { allowWrite: [`${base}/area`] },
+            }).create({ policy: { capabilities: { fileWrite: "deny" } } })
+        );
+
+        const result = yield* Effect.promise(
+          async () =>
+            await box.process.exec(
+              [
+                writeThenSay(`${dir}/file.txt`, "dir"),
+                writeThenSay(`${dir}/sub/file.txt`, "below-dir"),
+                writeThenSay(`${base}/area/file.txt`, "entry"),
+                'echo x > "$HOME/file.txt" && echo home',
+                'echo x > "$TMPDIR/file.txt" && echo temp',
+              ].join("; ")
+            )
+        );
+
+        expect(result.stdout).toBe("entry\nhome\ntemp\n");
+      })
+    );
+
     it.live(
       "denies a filesystem.denyWrite pattern in any case on a case-sensitive volume, as Seatbelt compares paths, and only in its own case on Linux",
       Effect.fnUntraced(function* deniesAFilesystemDenywrite() {

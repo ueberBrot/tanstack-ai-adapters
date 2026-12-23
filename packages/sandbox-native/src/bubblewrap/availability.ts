@@ -95,7 +95,7 @@ export const blockedBubblewrap = (stderr: string, appArmor: string) => {
   return new NativeSandboxUnavailableError(
     "blocked-user-namespaces",
     containerText.test(stderr)
-      ? `bubblewrapSandbox() cannot start bubblewrap, because this host does not let it make namespaces. In a Docker container, start the container with --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined. These options weaken the container.\nbubblewrap said: ${text}`
+      ? `bubblewrapSandbox() cannot start bubblewrap, because this host does not let it make namespaces. In a Docker container, start the container with --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined. These options weaken the container. Outside a container, some kernels stop user namespaces with a setting: sudo sysctl -w kernel.unprivileged_userns_clone=1\nbubblewrap said: ${text}`
       : `bubblewrapSandbox() cannot run a command in bubblewrap.\nbubblewrap said: ${text}`
   );
 };
