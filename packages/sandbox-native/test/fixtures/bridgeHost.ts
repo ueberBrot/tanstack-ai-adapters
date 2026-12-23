@@ -12,9 +12,11 @@ const [output = ""] = await inRun(
       toolCall(bridge, "--noproxy '*'"),
     ].join("; ");
 
-    await sandbox.process.exec(`{ ${calls}; } > answers.txt`);
+    const { stdout } = await sandbox.process.exec(
+      `{ ${calls}; } | tee answers.txt`
+    );
 
-    return await sandbox.fs.read("answers.txt");
+    return `${stdout}in the file\n${await sandbox.fs.read("answers.txt")}`;
   }
 );
 

@@ -123,8 +123,8 @@ describe.skipIf(!isSupported).each(runtimes)(
       })
     );
 
-    it("answers a command through the proxy and on its own loopback port, and lets the host read the answers in the sandbox and exit", () => {
-      expect(output).toBe("echo-ok\necho-ok\n");
+    it("answers a command through the proxy and on its own loopback port, and lets the host read the answers from the output and from a file, and exit", () => {
+      expect(output).toBe("echo-ok\necho-ok\nin the file\necho-ok\necho-ok\n");
     });
   }
 );
