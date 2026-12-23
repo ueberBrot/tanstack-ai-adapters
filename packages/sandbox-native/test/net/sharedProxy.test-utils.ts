@@ -131,6 +131,18 @@ export const stalledServer = Effect.gen(function* startStalledServer() {
   return { closed: Deferred.await(closed), port };
 });
 
+export const resettingServer = listen((pull) =>
+  pull.pipe(
+    Effect.andThen(Effect.serviceOption(NodeSocket.NetSocket)),
+    Effect.flatMap(Effect.fromOption),
+    Effect.flatMap((connection) =>
+      Effect.sync(() => {
+        connection.resetAndDestroy();
+      })
+    )
+  )
+);
+
 export const recordingServer = (response: string) =>
   Effect.gen(function* startRecordingServer() {
     const received = yield* Deferred.make<string>();

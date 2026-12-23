@@ -71,6 +71,11 @@ const relay = Effect.fnUntraced(function* relayOneWay(
   yield* copyAll(pull, writer);
 }, Effect.scoped);
 
+const closedUnanswered = new Refusal({
+  reason: "The server closed the connection before it answered",
+  status: "BadGateway",
+});
+
 const relayResponse: (
   upstream: BytePull,
   writer: Socket.Writer,
@@ -95,13 +100,7 @@ const relayResponse: (
     ),
     Effect.flatMap(
       Option.match({
-        onNone: () =>
-          Effect.fail(
-            new Refusal({
-              reason: "The server closed the connection without an answer",
-              status: "BadGateway",
-            })
-          ),
+        onNone: () => Effect.fail(closedUnanswered),
         onSome: ({ head, rest }) => {
           const { final, text } = clientResponseHead(head);
 
@@ -436,6 +435,11 @@ const handle = Effect.fnUntraced(function* handle(
         Effect.flatMap((writer) =>
           relayResponse(pullCounted, writer, maxHeadBytes, answered)
         )
+      )
+    ),
+    Effect.catchTag("SocketError", (error) =>
+      Effect.flatMap(Ref.get(answered), (final) =>
+        Effect.fail(final ? error : closedUnanswered)
       )
     )
   );

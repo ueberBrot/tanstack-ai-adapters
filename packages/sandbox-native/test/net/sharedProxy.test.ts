@@ -44,6 +44,7 @@ import {
   proxyInScope,
   proxyOf,
   recordingServer,
+  resettingServer,
   requestStatus,
   slowServer,
   stalledServer,
@@ -82,6 +83,7 @@ interface Ports {
   readonly closed: number;
   readonly cutOff: number;
   readonly mute: number;
+  readonly resetting: number;
   readonly silent: number;
   readonly talkative: number;
 }
@@ -314,6 +316,12 @@ describe("shared proxy", () => {
         `GET http://127.0.0.1:${cutOff}/ HTTP/1.1\r\n\r\n`,
     },
     {
+      expected: "502 Bad Gateway",
+      name: "a server that resets the connection before its answer",
+      request: ({ resetting }) =>
+        `GET http://127.0.0.1:${resetting}/ HTTP/1.1\r\n\r\n`,
+    },
+    {
       expected: "400 Bad Request",
       name: "a request without an absolute URI",
       request: () => "GET / HTTP/1.1\r\nHost: inside.test\r\n\r\n",
@@ -372,6 +380,7 @@ describe("shared proxy", () => {
               closed: yield* closedPort,
               cutOff: cutOff.port,
               mute: mute.port,
+              resetting: yield* resettingServer,
               silent: silent.port,
               talkative: talkative.port,
             })
