@@ -34,7 +34,7 @@ macOS needs nothing else. Linux needs bubblewrap:
 
 NixOS does not work, because it has no `/usr/bin/bwrap`.
 
-When the host cannot run the sandbox, `create()` rejects with a `NativeSandboxUnavailableError`. Its `reason` names the cause, and its `fixCommand` is the shell command that fixes the host, when there is one. Two hosts need more than the package:
+When the host cannot run the sandbox, `create()` rejects with a `NativeSandboxUnavailableError`. Its `reason` names the cause, and its `fixCommand` is the shell command that fixes the host, when there is one. Two kinds of host need more than the package:
 
 - **Ubuntu 24.04.** AppArmor there lets no program make user namespaces without a profile. Load the profile that Ubuntu ships for bubblewrap. Ubuntu 26.04 loads it by itself. The CI of this package runs this command:
 
@@ -55,6 +55,8 @@ When the host cannot run the sandbox, `create()` rejects with a `NativeSandboxUn
   ```
 
 - **Docker containers.** A default container lets bubblewrap make no namespaces. Start it with `--init --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined`. The `--security-opt` options weaken the container. Without `--init`, or another first process that collects ended processes, every command leaves a zombie process.
+
+Some kernels, such as Arch's `linux-hardened`, stop user namespaces with a setting. There, run `sudo sysctl -w kernel.unprivileged_userns_clone=1`. This is not tested.
 
 ## Usage
 
@@ -235,6 +237,7 @@ On an Apple Silicon Mac, a command takes about 15 ms (median of 25 runs of `true
 - **Your folder with `dir`.** A command can change every file there that `filesystem.denyWrite` does not name, including `.git/hooks`, `.git/config` and other files that your own tools run later. See [Your code: clone or direct mount](#your-code-clone-or-direct-mount).
 - **A folder on the way to a `filesystem.denyWrite` entry that does not exist yet (macOS).** A command cannot rename an existing folder above an entry, but where the folder is missing, it can move a prepared folder into its place, for example `.github` with a `workflows` folder inside for the entry `.github/workflows`. Name the folder itself, here `.github`, when that matters.
 - **Processes that leave their group (macOS).** A process that calls `setsid()`, for example through Perl or Node's `spawn()` with `detached: true`, escapes the group stop and survives `destroy()`. macOS offers no way to find the processes of one Seatbelt sandbox without native code, so the provider cannot stop it. Such a process keeps the rights of its profile. It can read every file that is not denied, write the workspace when that stays (`dir`, or `removeOnDestroy: false`), write the `filesystem.allowWrite` folders, and use the Keychain with `keychain: true`. Without `network.allowLocalBinding` and `trustd`, it has no network: `destroy()` closes its proxy channel, and its profile allows no other connection. With `trustd: true`, it can still have `trustd` send data to any host. With `network.allowLocalBinding`, the process keeps its listeners and its direct connections to every port of your Mac. The port of that channel stays bound in your process until 64 more sandboxes of the same provider are destroyed, so no other listener can take it meanwhile. After that, or after your process exits, a later channel or another program may listen on the same loopback port, and the process can connect to it.
+- **Locked files (macOS).** `destroy()` never removes a file with the immutable flag `uchg`, which Finder shows as Locked, so it keeps a file that you locked in `dir`. A command can set the flag too. Then `destroy()` rejects and names the file. Run `chflags -R nouchg` on the folder and call `destroy()` again.
 - **Links that are already there.** On macOS, commands cannot change a symbolic link that the path of `dir` or of a `filesystem.allowWrite`, `filesystem.denyWrite` or `secrets.deny.files` entry leads through, unless the provider drops the `allowWrite` entry, so every later sandbox gets the same folders and files. On Linux, `create()` refuses a path that leads through a symbolic link in a folder that commands may write, and names the link.
 - **Other providers' paths.** A provider keeps in place only the paths of its own sandboxes. When `filesystem.allowWrite` of one provider holds the `dir` or a `filesystem.allowWrite` entry of another provider, a command of the first can move a folder above that path, or point a link on its way elsewhere. Give each provider a `dir` and `filesystem.allowWrite` outside the others' `filesystem.allowWrite`.
 - **Case in paths (macOS).** Seatbelt compares the paths in a profile without regard to case, also on a case-sensitive volume. There, a `filesystem.allowWrite` entry also grants a folder whose path differs from it only in case, and the provider drops an entry that differs from the workspace only in case, so the policy's file write deny still holds.
