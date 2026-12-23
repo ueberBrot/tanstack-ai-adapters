@@ -198,7 +198,7 @@ The provider takes the `SandboxCreateInput` that `withSandbox()` passes:
 
 - `policy.capabilities.network: "deny"` (or a `policy.default` of `"deny"` without a network rule) gives the sandbox no network at all, the model hosts of the adapter included: no proxy channel, no proxy variables, and no network rule other than for unix sockets in the sandbox's own folders. `"allow"` and `"ask"` keep the allow-list; the harness adapter asks.
 - `adapterName` opens the model hosts of that harness adapter: `claude-code`, `codex` or `grok-build`. Any other name opens nothing. The provider keeps the name in the sandbox's record, so a resumed sandbox has the same hosts.
-- `policy.capabilities.fileWrite: "deny"` makes the workspace read-only for commands. The home and temp folders stay writable, and TanStack's own setup still writes through `sandbox.fs`, except the `filesystem.denyWrite` paths.
+- `policy.capabilities.fileWrite: "deny"` makes the workspace read-only for commands. The home and temp folders and the `filesystem.allowWrite` entries stay writable, and TanStack's own setup still writes through `sandbox.fs`, except the `filesystem.denyWrite` paths.
 - `policy.commands` is enforced by the harness adapter, as with `localProcessSandbox`, not by the provider.
 - `env`, `signal` and `workspace.root` are honored. TanStack itself sets up `workspace.source`, `setup` and `secrets` through the handle.
 - `id` names one sandbox. `create()` with the `id` of a live sandbox destroys that sandbox first. TanStack does this when an instance record is older than `lifecycle.snapshotMaxAge`. When that `destroy()` fails, `create()` rejects, and the next `create()` with the `id` tries again.
