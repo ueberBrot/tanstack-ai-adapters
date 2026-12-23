@@ -4,12 +4,12 @@
 # Research and information gathering only (no planning, no decisions): claude-haiku-5-5-low as a native subagent. Not a pstack role, kept here as a note.
 # defaults: 3
 # budget: medium (high)
-feature, refactoring: claude-opus-5-5-high
-bug-fix: claude-opus-5-5-high
-perf-issue: claude-opus-5-5-high
-hillclimb: claude-opus-5-5-high
-judgment and prose: claude-opus-5-5-high
-arena runners: claude-fable-5-2-high, claude-opus-5-5-high
-arena cross-judge pool: gpt-6.3-astra-high, claude-opus-5-5-high
-swarm workers: claude-opus-5-5-medium
-interrogate reviewers: claude-fable-5-2-high, claude-opus-5-5-high, gpt-6.3-astra-high
+feature, refactoring: claude-opus-5-6-high
+bug-fix: claude-opus-5-6-high
+perf-issue: claude-opus-5-6-high
+hillclimb: claude-opus-5-6-high
+judgment and prose: claude-opus-5-6-high
+arena runners: claude-fable-5-2-high, claude-opus-5-6-high
+arena cross-judge pool: gpt-6.3-astra-high, claude-opus-5-6-high
+swarm workers: claude-opus-5-6-medium
+interrogate reviewers: claude-fable-5-2-high, claude-opus-5-6-high, gpt-6.3-astra-high
