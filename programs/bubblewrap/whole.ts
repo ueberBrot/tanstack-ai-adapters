@@ -1,5 +1,5 @@
 import type { Child, EventType, Folder } from "./folders.ts";
-import type { Notes } from "./notes.ts";
+import type { Notes, Saying } from "./notes.ts";
 
 export const includeKnown = (
   folder: Folder,
@@ -25,8 +25,11 @@ export const excludeNew = (
   }
 };
 
-export const leaveUntold = (found: Folder | null | undefined) => {
-  if (found) {
+export const leaveUntold = (
+  found: Folder | null | undefined,
+  saying?: Saying
+) => {
+  if (found && saying === undefined) {
     found.isUntold = true;
   }
 };

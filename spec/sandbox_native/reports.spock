@@ -108,9 +108,8 @@ type Bug =
     | TrustsUnseen
     // The program keeps a mark when it reports an entry that it could not look at.
     | KeepsUnseenMark
-    // The program keeps the note of a locked folder that is gone.
-    | KeepsNote
-    // The second look takes a folder that the program follows by now for a reported one.
+    // The second look takes a folder that the program follows by now for a reported one, also when a
+    // note let the program follow it.
     | TrustsFollowed
 
 const BUGS: Set<Bug>;
@@ -126,7 +125,6 @@ const SKIPS_WRITTEN: Bool = SkipsWritten in BUGS;
 const TRUSTS_STEPS: Bool = TrustsSteps in BUGS;
 const TRUSTS_UNSEEN: Bool = TrustsUnseen in BUGS;
 const KEEPS_UNSEEN_MARK: Bool = KeepsUnseenMark in BUGS;
-const KEEPS_NOTE: Bool = KeepsNote in BUGS;
 const TRUSTS_FOLLOWED: Bool = TrustsFollowed in BUGS;
 
 type Gen = 0..=CHANGES;
@@ -180,8 +178,9 @@ struct Reports {
     recent: Option<Event>,
     // The folder that the program follows at the entry.
     followed: Option<Gen>,
-    // The entry was a locked folder. The program follows what is there at the next event of the
-    // folder about itself, and reports nothing then.
+    // The entry was a locked folder, or the program noted the whole folder of the entry. It follows
+    // what is there at the next event of the folder about itself, and reports nothing then. The note
+    // stays until the program opens a folder there.
     noted: Bool,
     // The program follows the folder without a report of it.
     untold: Bool,
@@ -549,7 +548,7 @@ impl Reports {
             pending: self.pending.tail(),
         };
         let s = if seen { next.handled(e) } else { next.handled_unseen(e) };
-        let is_resolved = seen && (e != Mode) && (self.entry != Missing || !KEEPS_NOTE);
+        let is_resolved = seen && (e != Mode) && folder_in(self.entry) != None;
         Self {
             ..s,
             heard: if is_rename(e) { self.heard + 1 } else { self.heard },

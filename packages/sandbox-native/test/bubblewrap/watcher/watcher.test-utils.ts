@@ -271,13 +271,14 @@ const actAtReport = (acts: readonly string[]) =>
 const dropRepeats = (
   type: "change" | "rename",
   name: string,
-  dropped = Number.MAX_SAFE_INTEGER
+  dropped = Number.MAX_SAFE_INTEGER,
+  passed = 1
 ) => [
   "const watch = fs.watch;",
   "let count = 0;",
   "if (process.versions.bun) {",
   "  fs.watch = (path, listener) => watch(path, (type, name) => {",
-  `    if (type === "${type}" && name === "${name}" && ++count > 1 && count < ${dropped} + 2) return;`,
+  `    if (type === "${type}" && name === "${name}" && ++count > ${passed} && count <= ${passed} + ${dropped}) return;`,
   "    listener(type, name);",
   "  });",
   "}",
@@ -316,20 +317,23 @@ const tellEntry = (path: string) =>
     "};",
   ].join("\n");
 
-const tellTimers = [
-  requireFs,
-  keepWrite,
-  keepTimer,
-  "let count = 0;",
-  "globalThis.setTimeout = (...args) => {",
-  "  count += 1;",
-  "  return later(...args);",
-  "};",
-  replaceWrite,
-  "  const said = fd === 1 ? JSON.parse(line) : [];",
-  "  return write(fd, said.length < 2 ? line : JSON.stringify([...said, String(count)]) + '\\n', ...rest);",
-  "};",
-].join("\n");
+const tellTimers = (measure: string) =>
+  [
+    requireFs,
+    keepWrite,
+    keepTimer,
+    "let measured = 0;",
+    "globalThis.setTimeout = (run, delay) => {",
+    `  measured = ${measure};`,
+    "  return later(run, delay);",
+    "};",
+    replaceWrite,
+    "  const said = fd === 1 ? JSON.parse(line) : [];",
+    "  return write(fd, said.length < 2 ? line : JSON.stringify([...said, String(measured)]) + '\\n', ...rest);",
+    "};",
+  ].join("\n");
+
+const slowClock = "let now = 0; Date.now = () => (now += 1000);";
 
 const actBeforeTimer = (act: string) =>
   [
@@ -398,7 +402,12 @@ export const watchTellingTimers = (
   command: string,
   folder: string,
   kept: number
-) => watchPreloading(command, folder, [tellTimers], kept);
+) => watchPreloading(command, folder, [tellTimers("measured + 1")], kept);
+
+export const watchTellingLongestTimer = (command: string, folder: string) =>
+  watchPreloading(command, folder, [
+    [slowClock, tellTimers("Math.max(measured, delay)")].join("\n"),
+  ]);
 
 export const watchDropping = (
   command: string,

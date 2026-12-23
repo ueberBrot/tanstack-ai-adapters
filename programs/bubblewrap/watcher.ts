@@ -110,7 +110,7 @@ const refresh = (parent: Folder, name: string, type?: EventType) => {
   }
 
   const { fd, isLocked } = opened;
-  const kind = resolveNote(parent, name, isLocked, type);
+  const kind = resolveNote(parent, name, fd, type);
 
   if (fd === null) {
     inaccessible(parent, name, isLocked);
@@ -181,7 +181,7 @@ const visit = (folder: Folder, entry: fs.Dirent, saying?: Saying) => {
   reports.visit(folder, entry.name, isNewFolder, saying);
 
   if (isNewFolder) {
-    discover(folder, entry.name);
+    leaveUntold(discover(folder, entry.name), saying);
   }
 };
 

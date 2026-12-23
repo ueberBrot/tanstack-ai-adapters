@@ -118,7 +118,7 @@ const takesWhatIsNoted = (wanted: Wanted) => {
 };
 
 const resolves = (wanted: Wanted, name: string, isOpen: boolean) => {
-  const type = resolveNote(wanted.folder, name, !isOpen, "change");
+  const type = resolveNote(wanted.folder, name, isOpen ? 1 : null, "change");
 
   const isRight = isKept(
     wanted,

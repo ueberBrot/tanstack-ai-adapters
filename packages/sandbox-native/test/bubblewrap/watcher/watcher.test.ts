@@ -23,6 +23,7 @@ import {
   watchWithTimeInSteps,
   watchDropping,
   watchDroppingChangesActingAfterOpen,
+  watchTellingLongestTimer,
   watchTellingTimers,
   watchWithoutListActingBeforeTimer,
   watchWith,
@@ -1434,6 +1435,135 @@ describe.skipIf(!isLinux).each(runtimes)(
           );
 
           expect(events).toContain("rename x/below/new/file");
+        })
+      );
+
+      it.live(
+        "reports a folder made again when the watcher noted its whole locked folder and not each name",
+        Effect.fnUntraced(function* reportsAfterWholeNote() {
+          const events = yield* runTest(
+            Effect.gen(function* act() {
+              const fs = yield* FileSystem.FileSystem;
+              const base = yield* fs.makeTempDirectoryScoped();
+              const folder = `${base}/root`;
+
+              yield* readableAtEnd(base);
+
+              yield* run('mkdir -p "$1/root/locked/p/x" "$1/root/other"', base);
+
+              const watching = yield* watchDropping(
+                command,
+                folder,
+                [["rename", "x"]],
+                "",
+                1
+              );
+
+              yield* watching.until(ready);
+
+              yield* fs.remove(`${folder}/locked/p/x`, { recursive: true });
+
+              yield* watching.until("locked/p/x");
+
+              yield* run(
+                [
+                  'cd "$1/locked/p" && mkdir x && touch ../../other/file &&',
+                  "chmod 000 ../../locked && touch $(seq 300)",
+                ].join(" "),
+                folder
+              );
+
+              yield* watching.until("locked/p/300");
+
+              yield* run('chmod 755 "$1/locked"', folder);
+
+              yield* run(afterSlowTimers, folder);
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(
+            events.filter((event) => event === "rename locked/p/x").length
+          ).toBeGreaterThan(1);
+        })
+      );
+
+      it.live(
+        "reports a folder made again when it follows that folder before the second look",
+        Effect.fnUntraced(function* reportsAfterRetry() {
+          const events = yield* runTest(
+            Effect.gen(function* act() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
+
+              yield* readableAtEnd(folder);
+
+              const watching = yield* watchDropping(
+                command,
+                folder,
+                [["rename", "x", 1, 2]],
+                ""
+              );
+
+              yield* watching.until(ready);
+
+              yield* fs.makeDirectory(`${folder}/x`, { mode: 0 });
+
+              yield* watching.until("x");
+
+              yield* run('sleep 0.01 && rmdir "$1/x"', folder);
+
+              yield* watching.until("x");
+
+              yield* fs.makeDirectory(`${folder}/x`);
+
+              yield* run(afterSlowTimers, folder);
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(
+            events.filter((event) => event === "rename x").length
+          ).toBeGreaterThan(2);
+        })
+      );
+
+      it.live(
+        "looks at a locked folder again within a second, also when each look takes long",
+        Effect.fnUntraced(function* looksWithinASecond() {
+          const longest = yield* runTest(
+            Effect.gen(function* writeWhileLocked() {
+              const fs = yield* FileSystem.FileSystem;
+              const folder = yield* fs.makeTempDirectoryScoped();
+
+              yield* readableAtEnd(folder);
+
+              yield* fs.makeDirectory(`${folder}/a`);
+
+              const watching = yield* watchTellingLongestTimer(command, folder);
+
+              yield* watching.until(ready);
+
+              yield* run('chmod 311 "$1"', folder);
+
+              yield* run(
+                'cd "$1/a" && for i in $(seq 5); do touch "$i"; sleep 0.03; done; touch last end',
+                folder
+              );
+
+              yield* watching.until("a/end");
+
+              return watching.entries.at(-1);
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(longest).toBe("1000");
         })
       );
 
