@@ -628,7 +628,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
           );
 
           const child = yield* Effect.promise(
-            async () => await box.process.spawn("echo started; exec sleep 300")
+            async () => await box.process.spawn("echo started; read -r _")
           );
 
           yield* textUntil(child, "started\n");
