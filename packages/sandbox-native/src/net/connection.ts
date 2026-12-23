@@ -95,7 +95,13 @@ const relayResponse: (
     ),
     Effect.flatMap(
       Option.match({
-        onNone: () => Effect.void,
+        onNone: () =>
+          Effect.fail(
+            new Refusal({
+              reason: "The server closed the connection without an answer",
+              status: "BadGateway",
+            })
+          ),
         onSome: ({ head, rest }) => {
           const { final, text } = clientResponseHead(head);
 

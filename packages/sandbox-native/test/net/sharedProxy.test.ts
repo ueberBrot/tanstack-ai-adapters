@@ -80,6 +80,8 @@ const longText = `HTTP/1.1 200 OK\r\nX-Fill: ${"a".repeat(20_000)}\r\n\r\n`;
 interface Ports {
   readonly channel: number;
   readonly closed: number;
+  readonly cutOff: number;
+  readonly mute: number;
   readonly silent: number;
   readonly talkative: number;
 }
@@ -301,6 +303,17 @@ describe("shared proxy", () => {
         `GET http://127.0.0.1:${talkative}/ HTTP/1.1\r\n\r\n`,
     },
     {
+      expected: "502 Bad Gateway",
+      name: "a server that closes without an answer",
+      request: ({ mute }) => `GET http://127.0.0.1:${mute}/ HTTP/1.1\r\n\r\n`,
+    },
+    {
+      expected: "502 Bad Gateway",
+      name: "a server that closes within the head of its answer",
+      request: ({ cutOff }) =>
+        `GET http://127.0.0.1:${cutOff}/ HTTP/1.1\r\n\r\n`,
+    },
+    {
       expected: "400 Bad Request",
       name: "a request without an absolute URI",
       request: () => "GET / HTTP/1.1\r\nHost: inside.test\r\n\r\n",
@@ -334,6 +347,9 @@ describe("shared proxy", () => {
           const silent = yield* recordingServer("");
           const talkative = yield* recordingServer(longText);
 
+          const mute = yield* greetingServer("");
+          const cutOff = yield* greetingServer("HTTP/1.1 200 OK\r\n");
+
           yield* talkative.answer;
 
           const proxy = yield* proxyOf({
@@ -354,6 +370,8 @@ describe("shared proxy", () => {
             request({
               channel: portOf(channel.address),
               closed: yield* closedPort,
+              cutOff: cutOff.port,
+              mute: mute.port,
               silent: silent.port,
               talkative: talkative.port,
             })
