@@ -128,3 +128,8 @@ model keeps_unseen_mark {
     ..trusts_unseen;
     const BUGS = {reports::KeepsUnseenMark};
 }
+
+model trusts_followed {
+    ..trusts_unseen;
+    const BUGS = {reports::KeepsNote, reports::TrustsFollowed};
+}

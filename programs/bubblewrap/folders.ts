@@ -14,6 +14,7 @@ export interface Folder {
   notedBelow: number;
   watcher?: fs.FSWatcher;
   isClosed?: boolean;
+  isUntold?: boolean;
 }
 
 export type Entry = ReturnType<typeof entryIn>;

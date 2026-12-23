@@ -232,6 +232,7 @@ power("programs/bubblewrap/folders.ts", "node:process#exit", "").
 power("programs/bubblewrap/folders.ts", "process", "argv").
 power("programs/bubblewrap/looks.ts", "Date", "now").
 power("programs/bubblewrap/looks.ts", "Math", "max").
+power("programs/bubblewrap/looks.ts", "Math", "min").
 power("programs/bubblewrap/looks.ts", "setTimeout", "").
 power("programs/bubblewrap/relay.ts", "effect/Function#constVoid", "").
 power("programs/bubblewrap/relay.ts", "node:buffer#Buffer", "alloc").

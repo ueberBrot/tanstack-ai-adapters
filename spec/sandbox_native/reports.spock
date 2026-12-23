@@ -45,7 +45,7 @@
 // follows it and reports it again, also when nothing changed: a second report does no harm, and a
 // missing one does. While the folder stays locked, the program keeps the second look until it can
 // look, for at most 256 entries of a folder (`mostHeld` in looks.ts). An entry beyond those that is
-// removed before the folder is unlocked can get no report of that.
+// removed, replaced or written before the folder is unlocked can get no report of that.
 //
 // Three rare cases stay open, which need a change within the moment of one system call or a kernel
 // that refuses a watch. A folder that the runtime could not watch once, and that is removed and made
@@ -108,6 +108,10 @@ type Bug =
     | TrustsUnseen
     // The program keeps a mark when it reports an entry that it could not look at.
     | KeepsUnseenMark
+    // The program keeps the note of a locked folder that is gone.
+    | KeepsNote
+    // The second look takes a folder that the program follows by now for a reported one.
+    | TrustsFollowed
 
 const BUGS: Set<Bug>;
 const KEEPS_MARK: Bool = KeepsMark in BUGS;
@@ -122,6 +126,8 @@ const SKIPS_WRITTEN: Bool = SkipsWritten in BUGS;
 const TRUSTS_STEPS: Bool = TrustsSteps in BUGS;
 const TRUSTS_UNSEEN: Bool = TrustsUnseen in BUGS;
 const KEEPS_UNSEEN_MARK: Bool = KeepsUnseenMark in BUGS;
+const KEEPS_NOTE: Bool = KeepsNote in BUGS;
+const TRUSTS_FOLLOWED: Bool = TrustsFollowed in BUGS;
 
 type Gen = 0..=CHANGES;
 
@@ -174,6 +180,11 @@ struct Reports {
     recent: Option<Event>,
     // The folder that the program follows at the entry.
     followed: Option<Gen>,
+    // The entry was a locked folder. The program follows what is there at the next event of the
+    // folder about itself, and reports nothing then.
+    noted: Bool,
+    // The program follows the folder without a report of it.
+    untold: Bool,
     // The program knows of an entry with the folder's own name.
     had: Bool,
     mark: Option<Mark>,
@@ -216,6 +227,7 @@ fn folder_in(entry: Entry) -> Option<Gen> {
 impl Reports {
     action init() -> Reports {
         let entry = one_of({Missing, Folder(0), File(0)});
+        let noted = one_of(if LOCKS && folder_in(entry) != None { {true, false} } else { {false} });
         Reports {
             entry,
             written: 0,
@@ -226,6 +238,8 @@ impl Reports {
             pending: [],
             recent: None,
             followed: folder_in(entry),
+            noted,
+            untold: false,
             had: NAME != Other && entry != Missing,
             mark: None,
             look: None,
@@ -418,6 +432,7 @@ impl Reports {
         Reports {
             ..self,
             followed: folder_in(self.entry),
+            untold: self.untold && self.followed == folder_in(self.entry),
         }
     }
 
@@ -484,13 +499,22 @@ impl Reports {
         }
     }
 
+    // The program looks at what it noted, and follows the folder there without a report.
+    fn follow_untold(self) -> Reports {
+        Reports {
+            ..self.follow(),
+            noted: false,
+            untold: self.untold || self.followed != folder_in(self.entry),
+        }
+    }
+
     fn handled(self, e: Event) -> Reports {
         if e == Mode && !BUN {
             self
         } else if BUN && NAME != Other {
             self.own_name(is_rename(e))
         } else if e == Mode {
-            self.scan()
+            if self.noted { self.follow_untold() } else { self.scan() }
         } else if is_rename(e) {
             self.renamed()
         } else {
@@ -525,9 +549,11 @@ impl Reports {
             pending: self.pending.tail(),
         };
         let s = if seen { next.handled(e) } else { next.handled_unseen(e) };
+        let is_resolved = seen && (e != Mode) && (self.entry != Missing || !KEEPS_NOTE);
         Self {
             ..s,
             heard: if is_rename(e) { self.heard + 1 } else { self.heard },
+            noted: s.noted && !is_resolved,
             look:
                 if self.looks_after(e) {
                     Some(Look {
@@ -543,10 +569,11 @@ impl Reports {
     }
 
     // The entry is another one than the look remembers. A folder counts by the one that the program
-    // follows, which a scan may have found and reported since.
+    // follows, which a scan may have found and reported since, unless it follows that one untold.
     fn is_other(self, was: Entry) -> Bool {
+        let is_told = self.followed != None && (TRUSTS_FOLLOWED || !self.untold);
         self.followed != folder_in(self.entry)
-        || (self.followed == None && was != self.entry && !LOOKS_ONLY_AT_FOLDERS)
+        || (!is_told && was != self.entry && !LOOKS_ONLY_AT_FOLDERS)
     }
 
     // The program looks at the entry again, and reports it when it changed since the last event or

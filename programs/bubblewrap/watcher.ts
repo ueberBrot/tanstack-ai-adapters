@@ -9,7 +9,7 @@ import { needsRecheck, note, resolveNote, unnote } from "./notes.ts";
 import type { Notes, Saying } from "./notes.ts";
 import { reports } from "./reports.ts";
 import { removeChild } from "./unfollow.ts";
-import { excludeNew, includeKnown } from "./whole.ts";
+import { excludeNew, includeKnown, leaveUntold } from "./whole.ts";
 
 const isBun = process.versions["bun"] !== undefined;
 const left: (["scan", Folder, Saying] | ["recheck", Folder])[] = [];
@@ -110,7 +110,7 @@ const refresh = (parent: Folder, name: string, type?: EventType) => {
   }
 
   const { fd, isLocked } = opened;
-  const kind = resolveNote(parent, name, fd, type);
+  const kind = resolveNote(parent, name, isLocked, type);
 
   if (fd === null) {
     inaccessible(parent, name, isLocked);
@@ -127,6 +127,8 @@ const discover = (parent: Folder, name: string, type?: EventType) => {
   if (found) {
     left.push(["scan", found, "all"]);
   }
+
+  return found;
 };
 
 const schedule = (result: ReturnType<typeof refresh>) => {
@@ -243,7 +245,7 @@ const revisit = (folder: Folder, names: Notes, saying?: Saying) => {
 
   for (const [name, type] of names) {
     if (name !== null) {
-      discover(folder, name, type);
+      leaveUntold(discover(folder, name, type));
     }
   }
 };
@@ -412,9 +414,12 @@ const changed = (folder: Folder, type: EventType, name: string | null) => {
 };
 
 const replay = (folder: Folder, name: string) => {
-  schedule(
-    refresh(folder, name, folder.folders.has(name) ? "change" : "rename")
-  );
+  const type = folder.folders.has(name) ? "change" : "rename";
+  const result = refresh(folder, name, type);
+
+  schedule(result);
+
+  return result?.found;
 };
 
 const followAgain = (look: Look, now: Entry) => {
@@ -439,10 +444,13 @@ const recheckUnseenTop = ({ folder, name, was }: Look) => {
   }
 };
 
+const isStillNoted = (folder: Folder, name: string) =>
+  needsRecheck(folder, name) && folder.folders.has(name);
+
 const lookAgain = (look: Look, path: string, now: Entry) => {
   const { folder, name, was } = look;
 
-  if (needsRecheck(folder, name) && !reports.isChanged(was, now)) {
+  if (isStillNoted(folder, name) && !reports.isChanged(was, now)) {
     return;
   }
 
@@ -456,13 +464,15 @@ const lookAgain = (look: Look, path: string, now: Entry) => {
 };
 
 const retryOne = ([parent, name, reason]: Retry) => {
-  replay(parent, name);
+  const found = replay(parent, name);
 
   if (reason === "detached") {
     reports.sayEarly(
       folders.below(parent.path, name),
       folders.lookAt(parent, name)
     );
+  } else {
+    leaveUntold(found);
   }
 };
 

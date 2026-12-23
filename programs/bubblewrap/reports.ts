@@ -182,13 +182,16 @@ const compare = (path: string, was: Entry, now: Entry, isKept: boolean) => {
   }
 };
 
+const isTold = (folder: Folder | undefined) =>
+  folder !== undefined && folder.isUntold !== true;
+
 const followedAs = (
   before: Folder | undefined,
   after: Folder | undefined,
   isNoted: boolean
 ) => {
   if (before === after) {
-    return after ? "kept" : "none";
+    return isTold(after) ? "told" : "none";
   }
 
   return isNoted ? "none" : "new";
@@ -203,7 +206,7 @@ const again = (
   if (followed === "new") {
     sayEarly(path, now);
   } else if (was && now) {
-    compare(path, was, now, followed === "kept");
+    compare(path, was, now, followed === "told");
   }
 };
 

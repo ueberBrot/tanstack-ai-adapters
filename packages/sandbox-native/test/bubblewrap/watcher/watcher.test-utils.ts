@@ -403,12 +403,30 @@ export const watchTellingTimers = (
 export const watchDropping = (
   command: string,
   folder: string,
-  repeats: Parameters<typeof dropRepeats>,
-  act?: string
+  repeats: readonly Parameters<typeof dropRepeats>[],
+  act?: string,
+  kept?: number
+) =>
+  watchPreloading(
+    command,
+    folder,
+    [
+      ...repeats.map((each) => [requireFs, ...dropRepeats(...each)].join("\n")),
+      ...(act === undefined ? [] : [actBeforeTimer(act)]),
+    ],
+    kept
+  );
+
+export const watchDroppingChangesActingAfterOpen = (
+  command: string,
+  folder: string,
+  act: string,
+  actLater: string
 ) =>
   watchPreloading(command, folder, [
-    [requireFs, ...dropRepeats(...repeats)].join("\n"),
-    ...(act === undefined ? [] : [actBeforeTimer(act)]),
+    actAfterOpen(act),
+    [requireFs, ...dropRepeats("change", "x")].join("\n"),
+    actBeforeTimer(actLater),
   ]);
 
 export const watchWithoutListActingBeforeTimer = (

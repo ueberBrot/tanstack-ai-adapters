@@ -22,6 +22,7 @@ import {
   afterSlowTimers,
   watchWithTimeInSteps,
   watchDropping,
+  watchDroppingChangesActingAfterOpen,
   watchTellingTimers,
   watchWithoutListActingBeforeTimer,
   watchWith,
@@ -1102,7 +1103,7 @@ describe.skipIf(!isLinux).each(runtimes)(
               const { until } = yield* watchDropping(
                 command,
                 folder,
-                ["rename", "file"],
+                [["rename", "file"]],
                 'fs.unlinkSync(at("x/file")); fs.chmodSync(at("x"), 0);'
               );
 
@@ -1144,7 +1145,7 @@ describe.skipIf(!isLinux).each(runtimes)(
               const { pid, until } = yield* watchDropping(
                 command,
                 folder,
-                ["change", "root"],
+                [["change", "root"]],
                 "fs.chmodSync(folder, 0o755);"
               );
 
@@ -1179,8 +1180,7 @@ describe.skipIf(!isLinux).each(runtimes)(
               yield* readableAtEnd(folder);
 
               const watching = yield* watchDropping(command, folder, [
-                "rename",
-                "x",
+                ["rename", "x"],
               ]);
 
               yield* watching.until(ready);
@@ -1221,7 +1221,7 @@ describe.skipIf(!isLinux).each(runtimes)(
               const watching = yield* watchDropping(
                 command,
                 folder,
-                ["rename", "x", 1],
+                [["rename", "x", 1]],
                 'fs.unlinkSync(at("x"));'
               );
 
@@ -1260,6 +1260,180 @@ describe.skipIf(!isLinux).each(runtimes)(
           expect(events.filter((event) => event === "rename x")).toHaveLength(
             4
           );
+        })
+      );
+
+      it.live(
+        "reports a removal in a locked folder it cannot reach once the folder is unlocked, also when nothing changes later",
+        Effect.fnUntraced(function* reportsWithoutLaterEvent() {
+          const events = yield* runTest(
+            Effect.gen(function* act() {
+              const fs = yield* FileSystem.FileSystem;
+              const base = yield* fs.makeTempDirectoryScoped();
+              const folder = `${base}/root`;
+
+              yield* readableAtEnd(base);
+
+              yield* run('mkdir -p "$1/root/x/below"', base);
+
+              const watching = yield* watchDropping(
+                command,
+                folder,
+                [
+                  ["rename", "file"],
+                  ["change", "x"],
+                ],
+                'if ((fs.statSync(at("x")).mode & 0o777) === 0 && globalThis.wasLocked) fs.chmodSync(at("x"), 0o755); else { isDone = false; globalThis.wasLocked = (fs.statSync(at("x")).mode & 0o777) === 0; }',
+                1
+              );
+
+              yield* watching.until(ready);
+
+              yield* fs.writeFileString(`${folder}/x/below/file`, "");
+
+              yield* watching.until("x/below/file");
+
+              yield* run(
+                'cd "$1" && rm x/below/file && mkdir other && chmod 000 x',
+                folder
+              );
+
+              yield* watching.until("other");
+
+              yield* watching.until("x/below/file");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(events).toContain("rename x/below/file");
+        })
+      );
+
+      it.live(
+        "reports a folder made again after it was locked when its parent changes before the second look",
+        Effect.fnUntraced(function* reportsRemade() {
+          const events = yield* runTest(
+            Effect.gen(function* act() {
+              const fs = yield* FileSystem.FileSystem;
+              const base = yield* fs.makeTempDirectoryScoped();
+              const folder = `${base}/root`;
+
+              yield* readableAtEnd(base);
+
+              yield* run('mkdir -p "$1/root/p/x"', base);
+
+              const watching = yield* watchDropping(
+                command,
+                folder,
+                [["rename", "x"]],
+                ""
+              );
+
+              yield* watching.until(ready);
+
+              yield* run('chmod 000 "$1/p/x" && sleep 0.2', folder);
+
+              yield* fs.remove(`${folder}/p/x`, { recursive: true });
+
+              yield* watching.until("p/x");
+
+              yield* run('mkdir "$1/p/x" && chmod 700 "$1/p"', folder);
+
+              yield* run(afterSlowTimers, folder);
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(events.filter((event) => event === "rename p/x")).toHaveLength(
+            2
+          );
+        })
+      );
+
+      it.live(
+        "follows a folder that was locked only while it began to follow it",
+        Effect.fnUntraced(function* followsAfterShortLock() {
+          const events = yield* runTest(
+            Effect.gen(function* act() {
+              const fs = yield* FileSystem.FileSystem;
+              const base = yield* fs.makeTempDirectoryScoped();
+              const folder = `${base}/root`;
+
+              yield* readableAtEnd(base);
+
+              yield* fs.makeDirectory(folder);
+
+              const watching = yield* watchDroppingChangesActingAfterOpen(
+                command,
+                folder,
+                'const x = process.argv[1] + "/x"; if ((fs.statSync(x).mode & 0o100) === 0) isDone = false; else { fs.chmodSync(x, 0); globalThis.isShut = true; }',
+                'if (globalThis.isShut) fs.chmodSync(at("x"), 0o755); else isDone = false;'
+              );
+
+              yield* watching.until(ready);
+
+              yield* run('umask 777 && mkdir "$1/x" && sleep 0.1', folder);
+
+              yield* run('chmod 755 "$1/x" && sleep 0.2', folder);
+
+              yield* run(
+                'touch "$1/x/file" && sleep 0.05 && touch "$1/end"',
+                folder
+              );
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(events).toContain("rename x/file");
+        })
+      );
+
+      it.live(
+        "follows a folder made while the root was locked for a moment, when it had reached that folder",
+        Effect.fnUntraced(function* followsBelowLockedRoot() {
+          const events = yield* runTest(
+            Effect.gen(function* act() {
+              const fs = yield* FileSystem.FileSystem;
+              const base = yield* fs.makeTempDirectoryScoped();
+              const folder = `${base}/root`;
+
+              yield* readableAtEnd(base);
+
+              yield* run('mkdir -p "$1/root/x/below"', base);
+
+              const watching = yield* watchDropping(
+                command,
+                folder,
+                [["change", "root"]],
+                "if (globalThis.wasLooked) fs.chmodSync(folder, 0o755); else { isDone = false; globalThis.wasLooked = true; }"
+              );
+
+              yield* watching.until(ready);
+
+              process.kill(watching.pid, "SIGSTOP");
+
+              yield* run('mkdir "$1/x/below/new" && chmod 600 "$1"', folder);
+
+              process.kill(watching.pid, "SIGCONT");
+
+              yield* run('sleep 0.2 && touch "$1/x/below/new/file"', folder);
+
+              yield* run(afterSlowTimers, folder);
+
+              yield* watching.until("end");
+
+              return watching.events;
+            }).pipe(Effect.timeout("2 seconds"))
+          );
+
+          expect(events).toContain("rename x/below/new/file");
         })
       );
 

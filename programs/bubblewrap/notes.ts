@@ -104,13 +104,13 @@ export const unnote = (folder: Folder) => {
   return { names, saying };
 };
 
-const deleteLast = (names: Notes, name: string, fd: number | null) =>
-  fd !== null && names.delete(name) && names.size === 0;
+const deleteLast = (names: Notes, name: string) =>
+  names.delete(name) && names.size === 0;
 
 export const resolveNote = (
   parent: Folder,
   name: string,
-  fd: number | null,
+  isLocked: boolean,
   type?: EventType
 ) => {
   const names = noted.get(parent);
@@ -121,7 +121,7 @@ export const resolveNote = (
 
   const kind = names.get(name) === "rename" ? "rename" : type;
 
-  if (deleteLast(names, name, fd)) {
+  if (!isLocked && deleteLast(names, name)) {
     unnote(parent);
   }
 

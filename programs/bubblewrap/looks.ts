@@ -17,6 +17,7 @@ const mostHeld = 256;
 const looks = new Map<string, Look>();
 const held = new Map<Folder, Map<string, Look>>();
 const restShare = 9;
+const longestPause = 1000;
 let isTrying = false;
 let pause = afterRepeats;
 
@@ -47,6 +48,8 @@ const lookNow = (look: Look, path: string, lookAgain: LookAgain) => {
     lookAgain(look, path, now);
 
     lookAtAllHeld(folder, lookAgain);
+
+    tryHeldLater(lookAgain);
   } else {
     hold(look, path);
   }
@@ -102,7 +105,10 @@ const tryHeldLater = (lookAgain: LookAgain) => {
 
     tryHeld(lookAgain);
 
-    pause = Math.max(afterRepeats, (Date.now() - start) * restShare);
+    pause = Math.min(
+      longestPause,
+      Math.max(afterRepeats, (Date.now() - start) * restShare)
+    );
   }, pause);
 };
 

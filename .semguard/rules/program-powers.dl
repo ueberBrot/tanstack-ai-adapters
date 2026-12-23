@@ -11,9 +11,12 @@
 % an import without names, and `constructor`, which leads to `Function`, also as a string or as a name
 % taken out of an object. A `declare` would make a global look like a name of the file, so a name
 % without a value is reported too, and so are a class, an enum and a namespace, which no program needs.
-% An entry that its file no longer uses is reported at the file's first line, so the list never allows more than is needed.
+% An entry that its file no longer uses is reported at the file's first line, so the list never
+% allows more than is needed.
 % The programs import each other only within programs/bubblewrap/.
-% Gap: a member of a value, such as `socket.destroy()`, is not followed to its module.
+% Gaps: a member of a value, such as `socket.destroy()`, is not followed to its module. The word
+% `constructor` is not found when it is put together from parts or written as a template, and a
+% declared global is not found when the file also assigns to it.
 program(File) :- ts:file(File), startsWith(File, "programs/bubblewrap/").
 outside(E, Target, File, Line) :- ts:expr(E, _, name, _, File, Line), program(File), ts:names(E, Target),
   notStartsWith(Target, "programs/bubblewrap/"), !pure(Target).

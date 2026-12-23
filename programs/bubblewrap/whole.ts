@@ -24,3 +24,9 @@ export const excludeNew = (
     }
   }
 };
+
+export const leaveUntold = (found: Folder | null | undefined) => {
+  if (found) {
+    found.isUntold = true;
+  }
+};
