@@ -595,9 +595,14 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     })
   );
 
-  it.live(
-    "gives a command that a signal ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
-    Effect.fnUntraced(function* givesACommandThat() {
+  it.live.each(
+    Arr.chunksOf(endingSignals, 4).map((signals) => ({
+      names: signals.join(", "),
+      signals,
+    }))
+  )(
+    "gives a command that $names ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
+    Effect.fnUntraced(function* givesACommandThat({ signals }) {
       const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
@@ -606,15 +611,18 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
         async () =>
           await output(
             box,
-            `for signal in ${endingSignals.join(" ")}; do sh -c "kill -$signal \\$\\$"; echo $?; done`
+            `for signal in ${signals.join(" ")}; do sh -c "kill -$signal \\$\\$"; echo $?; done`
           )
       );
 
       const codes = inShell.trim().split("\n").map(Number);
 
       const ended = yield* Effect.forEach(
-        Arr.zip(endingSignals, codes),
-        Effect.fnUntraced(function* each([signal, code]) {
+        Arr.zip(signals, codes),
+        Effect.fnUntraced(function* each([signal, code]: readonly [
+          string,
+          number,
+        ]) {
           const { exitCode } = yield* Effect.promise(
             async () => await box.process.exec(`kill -${signal} $$`)
           );
@@ -634,12 +642,11 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
             signal,
             killed: yield* Effect.promise(async () => await child.wait()),
           };
-        }),
-        { concurrency: 4 }
+        })
       );
 
       expect(ended).toStrictEqual(
-        endingSignals.map((signal, index) => ({
+        signals.map((signal, index) => ({
           exitCode: codes[index],
           killed: codes[index],
           signal,
