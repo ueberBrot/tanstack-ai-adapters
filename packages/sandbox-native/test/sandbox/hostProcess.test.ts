@@ -70,23 +70,6 @@ describe.each(runtimes)("proxy in a $name host process", ({ command }) => {
   });
 });
 
-describe.skipIf(!isSupported).each(runtimes)(
-  "the native sandbox in a $name host process",
-  ({ command }) => {
-    let output = "";
-
-    beforeAll(
-      Effect.fnUntraced(function* setUp() {
-        output = yield* outputOf(command, "sandboxHost.ts", "20 seconds");
-      })
-    );
-
-    it("runs a sandboxed command, reads its file and exits on its own", () => {
-      expect(output).toBe("42 42\n");
-    });
-  }
-);
-
 describe.each(runtimes)(
   "a proxy that nobody stops in a $name host process",
   ({ command }) => {
@@ -140,8 +123,8 @@ describe.skipIf(!isSupported).each(runtimes)(
       })
     );
 
-    it("answers a command through the proxy and on its own loopback port", () => {
-      expect(output).toBe("echo-ok\necho-ok\n");
+    it("answers a command through the proxy and on its own loopback port, and lets the host read the answers from the output and from a file, and exit", () => {
+      expect(output).toBe("echo-ok\necho-ok\nin the file\necho-ok\necho-ok\n");
     });
   }
 );

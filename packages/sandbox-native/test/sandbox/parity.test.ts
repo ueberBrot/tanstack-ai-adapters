@@ -595,37 +595,63 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
     })
   );
 
-  it.live.each(endingSignals)(
-    "gives a command that SIG%s ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
-    Effect.fnUntraced(function* givesACommandThat(signal) {
+  it.live.each(
+    Arr.chunksOf(endingSignals, 4).map((signals) => ({
+      names: signals.join(", "),
+      signals,
+    }))
+  )(
+    "gives a command that $names ended the exit code that a shell gives on this system, and ends one on kill() with the number of that signal",
+    Effect.fnUntraced(function* givesACommandThat({ signals }) {
       const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
       );
 
-      const inShell = Number(
-        yield* Effect.promise(
-          async () => await output(box, `sh -c 'kill -${signal} $$'; echo $?`)
-        )
+      const inShell = yield* Effect.promise(
+        async () =>
+          await output(
+            box,
+            `for signal in ${signals.join(" ")}; do sh -c "kill -$signal \\$\\$"; echo $?; done`
+          )
       );
 
-      const { exitCode } = yield* Effect.promise(
-        async () => await box.process.exec(`kill -${signal} $$`)
+      const codes = inShell.trim().split("\n").map(Number);
+
+      const ended = yield* Effect.forEach(
+        Arr.zip(signals, codes),
+        Effect.fnUntraced(function* each([signal, code]: readonly [
+          string,
+          number,
+        ]) {
+          const { exitCode } = yield* Effect.promise(
+            async () => await box.process.exec(`kill -${signal} $$`)
+          );
+
+          const child = yield* Effect.promise(
+            async () => await box.process.spawn("echo started; read -r _")
+          );
+
+          yield* textUntil(child, "started\n");
+
+          yield* Effect.promise(async () => {
+            await child.kill(code - 128);
+          });
+
+          return {
+            exitCode,
+            signal,
+            killed: yield* Effect.promise(async () => await child.wait()),
+          };
+        })
       );
 
-      const child = yield* Effect.promise(
-        async () => await box.process.spawn("echo started; exec sleep 300")
+      expect(ended).toStrictEqual(
+        signals.map((signal, index) => ({
+          exitCode: codes[index],
+          killed: codes[index],
+          signal,
+        }))
       );
-
-      yield* textUntil(child, "started\n");
-
-      yield* Effect.promise(async () => {
-        await child.kill(inShell - 128);
-      });
-
-      expect([
-        exitCode,
-        yield* Effect.promise(async () => await child.wait()),
-      ]).toStrictEqual([inShell, inShell]);
     })
   );
 

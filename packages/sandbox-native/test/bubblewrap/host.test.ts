@@ -72,6 +72,12 @@ const exists = Effect.fnUntraced(function* exists(path: string) {
   return (yield* sh('[ -e "$1" ] && echo yes', [path])) === "yes\n";
 });
 
+const folderInTmp = withHostFileSystem(
+  FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ directory: "/tmp" }))
+  )
+);
+
 const withSocketPathOf = (length: number) => (folder: string) => {
   const rest = "/é/tanstack-ai-sandbox-native/proxy-XXXXXX/socket";
   const missing = length - new TextEncoder().encode(folder + rest).length;
@@ -132,14 +138,14 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     );
 
     it.live(
-      "refuses every port on the public addresses of its own computer with allow all",
+      "refuses every port on the public addresses of its own computer with allow all, and connects to a foreign one",
       Effect.fnUntraced(function* refusesEveryPortOn() {
         const urls = [...ownUrls, plainHttpUrl("8.8.4.4:81")];
 
         expect(
           yield* inHost({
             as: withPublicAddresses,
-            command: `curl -g -s ${urls.join(" ")}`,
+            command: `curl -g -s ${urls.join(" ")}; curl -s -m 1 ${plainHttpUrl("1.1.1.1:8080")} || echo "curl $?"`,
             options: { network: { allow: "all" } },
             runtime,
           })
@@ -150,6 +156,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
               "Blocked by the sandbox network policy: 8.8.4.5 is an address of this computer\n",
               "Blocked by the sandbox network policy: 2606:4700::1 is an address of this computer\n",
               "Blocked by the sandbox network policy: 8.8.4.4 is an address of this computer\n",
+              "curl 28\n",
             ].join("")
           )
         );
@@ -171,20 +178,6 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
             runtime,
           })
         ).toStrictEqual(answer("reachedreachedreached"));
-      })
-    );
-
-    it.live(
-      "connects to a foreign public address",
-      Effect.fnUntraced(function* connectsToAForeign() {
-        expect(
-          yield* inHost({
-            as: withPublicAddresses,
-            command: `curl -s -m 1 ${plainHttpUrl("1.1.1.1:8080")} || echo "curl $?"`,
-            options: { network: { allow: "all" } },
-            runtime,
-          })
-        ).toStrictEqual(answer("curl 28\n"));
       })
     );
 
@@ -271,35 +264,28 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     })
   );
 
-  it.live.each([
-    { name: "a slash at its end", spell: (folder: string) => `${folder}/` },
-    {
-      name: "two slashes inside",
-      spell: (folder: string) => `/tmp/${folder.slice("/tmp".length)}`,
-    },
-    { name: "two slashes in front", spell: (folder: string) => `/${folder}` },
-  ])(
-    "runs the programs of a folder below /tmp that PATH spells with $name",
-    Effect.fnUntraced(function* runsTheProgramsOf({ spell }) {
-      const folder = yield* withHostFileSystem(
-        FileSystem.FileSystem.pipe(
-          Effect.flatMap((fs) =>
-            fs.makeTempDirectoryScoped({ directory: "/tmp" })
-          )
-        )
-      );
+  it.live(
+    "runs the programs of folders below /tmp that PATH spells with a slash at its end, two slashes inside and two slashes in front",
+    Effect.fnUntraced(function* runsTheProgramsOf() {
+      const folder = yield* folderInTmp;
 
       yield* sh(
-        `cd "$1" && printf '#!/bin/sh\necho found\n' > tool && chmod +x tool`,
+        `cd "$1"; for name in end inside front; do mkdir $name; printf '#!/bin/sh\necho %s\n' $name > $name/in-$name; chmod +x $name/in-$name; done`,
         [folder]
       );
 
+      const entries = [
+        `${folder}/end/`,
+        `/tmp/${folder.slice("/tmp".length)}/inside`,
+        `/${folder}/front`,
+      ];
+
       expect(
         yield* inHost({
-          as: `env PATH=${spell(folder)}:"$PATH"`,
-          command: "tool",
+          as: `env PATH=${entries.join(":")}:"$PATH"`,
+          command: "in-end; in-inside; in-front",
         })
-      ).toStrictEqual(answer("found\n"));
+      ).toStrictEqual(answer("end\ninside\nfront\n"));
     })
   );
 
@@ -331,13 +317,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
   ])(
     "$name, when PATH names it below /tmp",
     Effect.fnUntraced(function* whenPathNamesIt({ command, path, stdout }) {
-      const folder = yield* withHostFileSystem(
-        FileSystem.FileSystem.pipe(
-          Effect.flatMap((fs) =>
-            fs.makeTempDirectoryScoped({ directory: "/tmp" })
-          )
-        )
-      );
+      const folder = yield* folderInTmp;
 
       yield* sh(
         'cd "$1"; mkdir -p private/bin bin app/lib release/v1/bin; echo KEY > private/bin/key; echo tool | tee bin/tool.txt > release/v1/bin/tool.txt; echo note > release/v1/note; echo SECRET > app/lib/secret; ln -s release/v1 current; ln -s v1 release/current; ln -s ../release/v1 app/current',
@@ -363,13 +343,7 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     Effect.fnUntraced(function* showsNothingOfTmp() {
       const dir = yield* visibleFolder;
 
-      const folder = yield* withHostFileSystem(
-        FileSystem.FileSystem.pipe(
-          Effect.flatMap((fs) =>
-            fs.makeTempDirectoryScoped({ directory: "/tmp" })
-          )
-        )
-      );
+      const folder = yield* folderInTmp;
 
       yield* sh('echo SECRET > "$1/key"; ln -s "$1" "$2/bin"', [folder, dir]);
 
@@ -453,31 +427,31 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
     })
   );
 
-  it.live.each(
-    ["700", "711", "750", "755"].flatMap((mode) => [
-      { mode, as: "sudo -n", name: "root", owner: "", whose: "a user" },
-      { mode, as: "", name: "a user", owner: "sudo -n", whose: "root" },
-    ])
-  )(
-    "runs a command that cannot connect to the socket, when the host runs as $name and the socket lies in a folder of $whose with mode $mode",
-    Effect.fnUntraced(function* runsACommandThat({ as, mode, owner }) {
+  it.live.each([
+    { as: "sudo -n", name: "root", owner: "", whose: "a user" },
+    { as: "", name: "a user", owner: "sudo -n", whose: "root" },
+  ])(
+    "runs a command that cannot connect to the sockets, when the host runs as $name and the sockets lie in folders of $whose with the modes 700, 711, 750 and 755",
+    Effect.fnUntraced(function* runsACommandThat({ as, owner }) {
       const root = yield* visibleFolder;
 
-      const socket = `${root}/folder/socket`;
+      const modes = ["700", "711", "750", "755"];
+
+      const sockets = modes.map((mode) => `${root}/${mode}/socket`);
 
       yield* sh(
-        `cd "$1"; chmod 755 .; ${owner} mkdir folder; ${owner} chmod ${mode} folder`,
+        `cd "$1"; chmod 755 .; for mode in ${modes.join(" ")}; do ${owner} mkdir $mode; ${owner} chmod $mode $mode; done`,
         [root]
       );
 
-      const answers = yield* listenOn([socket], { as: owner });
+      const answers = yield* listenOn(sockets, { as: owner });
 
       const { output } = yield* inHost({
         as,
-        command: `${connectTo([socket])} | grep host; echo ran`,
+        command: `${connectTo(sockets)} | grep host; echo ran`,
       });
 
-      expect(yield* answers).toBe("host");
+      expect(yield* answers).toBe("host".repeat(modes.length));
 
       expect(output).toContain(String.raw`"stdout":"ran\n"`);
     })

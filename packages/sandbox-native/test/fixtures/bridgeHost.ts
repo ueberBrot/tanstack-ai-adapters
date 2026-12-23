@@ -7,14 +7,16 @@ import { nativeSandbox } from "../platform.test-utils.ts";
 const [output = ""] = await inRun(
   nativeSandbox({ network: { allowLocalBinding: true } }),
   async ({ bridge, sandbox }) => {
+    const calls = [
+      toolCall(bridge, "--noproxy ''"),
+      toolCall(bridge, "--noproxy '*'"),
+    ].join("; ");
+
     const { stdout } = await sandbox.process.exec(
-      [
-        toolCall(bridge, "--noproxy ''"),
-        toolCall(bridge, "--noproxy '*'"),
-      ].join("; ")
+      `{ ${calls}; } | tee answers.txt`
     );
 
-    return stdout;
+    return `${stdout}in the file\n${await sandbox.fs.read("answers.txt")}`;
   }
 );
 
