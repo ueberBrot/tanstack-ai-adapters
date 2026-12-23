@@ -1,51 +1,29 @@
 import * as fs from "node:fs";
 
 import { folders } from "./folders.ts";
-import type { Child, Folder, EventType } from "./folders.ts";
-import { note, needsRecheck, unnote, resolveNote } from "./notes.ts";
+import type { Child, Entry, EventType, Folder } from "./folders.ts";
+import { forgetRetries, lookLater, retryLater, runRetries } from "./looks.ts";
+import type { Look, Retry } from "./looks.ts";
+import { isNewly } from "./newly.ts";
+import { needsRecheck, note, resolveNote, unnote } from "./notes.ts";
 import type { Notes, Saying } from "./notes.ts";
-import { reports, afterRepeats } from "./reports.ts";
+import { reports } from "./reports.ts";
+import { removeChild } from "./unfollow.ts";
+import { excludeNew, includeKnown, leaveUntold } from "./whole.ts";
 
 const isBun = process.versions["bun"] !== undefined;
 const left: (["scan", Folder, Saying] | ["recheck", Folder])[] = [];
-const later: [Folder, string, "rename" | "detached" | "locked"][] = [];
-
-const unfollow = (folder: Folder) => {
-  const closing = [folder];
-
-  while (closing.length > 0) {
-    const next = closing.pop();
-
-    if (!next) {
-      break;
-    }
-
-    next.isClosed = true;
-
-    next.watcher?.close();
-
-    folders.forget(next);
-
-    unnote(next);
-
-    for (const child of next.folders.values()) {
-      closing.push(child);
-    }
-  }
-};
-
-const retryRename = (folder: Folder, name: string | null) => {
-  if (name !== null && name !== "." && !needsRecheck(folder, name)) {
-    later.push([folder, name, "rename"]);
-  }
-};
 
 const watch = (folder: Folder, fd: number) => {
   folder.watcher = fs.watch(folders.inFd(fd), (type, name) => {
-    changed(folder, type, name);
+    if (isBun && name !== null && folder.isClosed !== true) {
+      const was = folders.lookAt(folder, name);
 
-    if (isBun && type === "rename") {
-      retryRename(folder, name);
+      changed(folder, type, name);
+
+      lookLater({ folder, name, was }, lookAgain);
+    } else {
+      changed(folder, type, name);
     }
 
     retry();
@@ -54,16 +32,6 @@ const watch = (folder: Folder, fd: number) => {
   folder.watcher.on("error", folders.end);
 
   return folder.watcher;
-};
-
-const removeChild = (parent: Folder, name: string) => {
-  const known = parent.folders.get(name);
-
-  if (known) {
-    unfollow(known);
-
-    parent.folders.delete(name);
-  }
 };
 
 const follow = (
@@ -89,7 +57,7 @@ const follow = (
     folders.forget(folder);
 
     if (isBun && !folders.isRefused) {
-      later.push([parent, name, "detached"]);
+      retryLater([parent, name, "detached"]);
     }
 
     folders.top.isUnreached = true;
@@ -106,7 +74,7 @@ const follow = (
 
 const inaccessible = (parent: Folder, name: string, isLocked: boolean) => {
   if (isBun && isLocked) {
-    later.push([parent, name, "locked"]);
+    retryLater([parent, name, "locked"]);
   }
 
   removeChild(parent, name);
@@ -159,48 +127,82 @@ const discover = (parent: Folder, name: string, type?: EventType) => {
   if (found) {
     left.push(["scan", found, "all"]);
   }
+
+  return found;
 };
 
-const removedNamesake = (folder: Folder, isRootRename: boolean) => {
+const schedule = (result: ReturnType<typeof refresh>) => {
+  if (!result) {
+    return;
+  }
+
+  if (result.found) {
+    left.push(["scan", result.found, "all"]);
+  }
+
+  if (result.kept) {
+    left.push(["recheck", result.kept]);
+  }
+};
+
+const findNamesake = (folder: Folder, type: EventType) => {
+  const { ownName } = folder;
+  const result = refresh(folder, ownName, type);
+
+  if (result?.found) {
+    folder.hasNamesake = true;
+
+    reports.sayEarly(
+      folders.below(folder.path, ownName),
+      folders.lookAt(folder, ownName)
+    );
+  }
+
+  schedule(result);
+};
+
+const removedNamesake = (folder: Folder, isRename: boolean) => {
   const path = folders.below(folder.path, folder.ownName);
 
-  if (isRootRename) {
-    reports.say("rename", path);
+  if (isRename) {
+    reports.renamed(path, folders.missing);
   } else {
-    reports.sayEarly(path);
+    reports.sayEarly(path, folders.missing);
   }
 
   if (folder.folders.has(folder.ownName)) {
-    discover(folder, folder.ownName, "rename");
+    findNamesake(folder, "rename");
   }
 };
 
 const visit = (folder: Folder, entry: fs.Dirent, saying?: Saying) => {
   const isNewFolder = entry.isDirectory() && !folder.folders.has(entry.name);
-  const path = folders.below(folder.path, entry.name);
 
-  reports.visit(path, isNewFolder, saying);
+  reports.visit(folder, entry.name, isNewFolder, saying);
 
   if (isNewFolder) {
-    discover(folder, entry.name);
+    leaveUntold(discover(folder, entry.name), saying);
   }
 };
 
 const checkNamesake = (
   folder: Folder,
   entries: fs.Dirent[],
-  isRootRename: boolean
+  isRename: boolean
 ) => {
   const hadNamesake = folder.hasNamesake;
+  const isNamed = entries.some(({ name }) => name === folder.ownName);
 
-  folder.hasNamesake = entries.some(({ name }) => name === folder.ownName);
+  folder.hasNamesake = isNamed;
 
-  if (isBun && hadNamesake && !folder.hasNamesake) {
-    removedNamesake(folder, isRootRename);
+  if (isBun && hadNamesake && !isNamed) {
+    removedNamesake(folder, isRename);
   }
+
+  return { isNamed };
 };
 
-const scan = (folder: Folder, saying?: Saying, isRootRename = false) => {
+const scan = (folder: Folder, saying?: Saying, isRename = false) => {
   const entries = folders.within(folder, (at) =>
     folders.unlessSkipped(() =>
       fs.readdirSync(folders.inFd(at), { withFileTypes: true })
@@ -208,32 +210,16 @@ const scan = (folder: Folder, saying?: Saying, isRootRename = false) => {
   );
 
   if (entries === null) {
-    return false;
+    return null;
   }
 
-  checkNamesake(folder, entries, isRootRename);
+  const found = checkNamesake(folder, entries, isRename);
 
   for (const entry of entries) {
     visit(folder, entry, saying);
   }
 
-  return true;
-};
-
-const includeKnown = (folder: Folder, names: Notes, whole: EventType) => {
-  for (const name of folder.folders.keys()) {
-    if (whole === "rename" || !names.has(name)) {
-      names.set(name, whole);
-    }
-  }
-};
-
-const excludeNew = (folder: Folder, names: Notes, followed: Set<Child>) => {
-  for (const [name, each] of folder.folders) {
-    if (!followed.has(each)) {
-      names.delete(name);
-    }
-  }
+  return found;
 };
 
 const recheckWhole = (folder: Folder, names: Notes, saying?: Saying) => {
@@ -259,7 +245,7 @@ const revisit = (folder: Folder, names: Notes, saying?: Saying) => {
 
   for (const [name, type] of names) {
     if (name !== null) {
-      discover(folder, name, type);
+      leaveUntold(discover(folder, name, type));
     }
   }
 };
@@ -313,11 +299,13 @@ const namesake = (folder: Folder, type: EventType) => {
 
   const isRootRename = folder === folders.top && type === "rename";
 
-  if (!scan(folder, "folders", isRootRename)) {
+  const read = scan(folder, "folders", type === "rename");
+
+  if (!read) {
     return reports.unreadable(folder, type, had);
   }
 
-  return folder.hasNamesake ? "entry" : reports.absent(isRootRename, had);
+  return read.isNamed ? "entry" : reports.absent(isRootRename, had);
 };
 
 const kindOf = (folder: Folder, name: string, type: EventType) => {
@@ -332,39 +320,26 @@ const kindOf = (folder: Folder, name: string, type: EventType) => {
   return namesake(folder, type);
 };
 
-const schedule = (result: ReturnType<typeof refresh>) => {
-  if (!result) {
-    return;
-  }
-
-  if (result.found) {
-    left.push(["scan", result.found, "all"]);
-  }
-
-  if (result.kept) {
-    left.push(["recheck", result.kept]);
-  }
-};
-
-const entryChanged = (
-  folder: Folder,
-  kind: "entry" | "gone",
-  name: string,
-  type: EventType
-) => {
+const entryChanged = (folder: Folder, name: string, type: EventType) => {
   const path = folders.below(folder.path, name);
-  const wasSaid = reports.reported(folder, kind, type, path);
+  const now = reports.isAwaited(path) ? folders.lookAt(folder, name) : null;
   const result = refresh(folder, name, type);
 
-  if (kind === "entry") {
-    reports.entry(type, path, wasSaid, result === null ? null : result.kept);
+  if (type === "rename") {
+    reports.renamed(path, now, Boolean(result?.found));
+  } else {
+    reports.modified(path, now);
   }
 
   schedule(result);
+};
 
-  if (reports.isRootName(folder, name)) {
-    left.push(["recheck", folders.top]);
+const namesakeGone = (folder: Folder, type: EventType) => {
+  if (folder === folders.top) {
+    folders.checkTop(type, true);
   }
+
+  findNamesake(folder, type);
 };
 
 const retryTop = () => {
@@ -378,11 +353,28 @@ const retryTop = () => {
   }
 };
 
+const entryEvent = (
+  folder: Folder,
+  type: EventType,
+  name: string,
+  isGone: boolean
+) => {
+  if (isGone) {
+    namesakeGone(folder, type);
+  } else {
+    entryChanged(folder, name, type);
+  }
+
+  if (reports.isRootName(folder, name)) {
+    left.push(["recheck", folders.top]);
+  }
+};
+
 const route = (folder: Folder, type: EventType, name: string) => {
   const kind = kindOf(folder, name, type);
 
   if (kind === "entry" || kind === "gone") {
-    entryChanged(folder, kind, name, type);
+    entryEvent(folder, type, name, kind === "gone");
   } else if (folder === folders.top) {
     rootChanged(type, kind);
   }
@@ -393,10 +385,10 @@ const rootChanged = (
   kind: Exclude<ReturnType<typeof kindOf>, "entry" | "gone">
 ) => {
   if (kind === "itself" || kind === "unseen") {
-    folders.checkTop(type);
+    folders.checkTop(type, reports.isAwaited(folders.top.ownName));
 
     if (kind === "unseen") {
-      reports.say(type, folders.top.ownName);
+      reports.renamed(folders.top.ownName, folders.missing);
     }
 
     left.push(["recheck", folders.top]);
@@ -421,65 +413,75 @@ const changed = (folder: Folder, type: EventType, name: string | null) => {
   drain();
 };
 
-type Pending = (typeof later)[number];
+const replay = (folder: Folder, name: string) => {
+  const type = folder.folders.has(name) ? "change" : "rename";
+  const result = refresh(folder, name, type);
 
-const updatePresence = (
-  parent: Folder,
-  name: string,
-  before?: Child,
-  after?: Child
-) => {
-  if (name === parent.ownName && (before || after)) {
-    parent.hasNamesake = after !== undefined;
+  schedule(result);
+
+  return result?.found;
+};
+
+const followAgain = (look: Look, now: Entry) => {
+  const { folder, name } = look;
+  const isNoted = needsRecheck(folder, name);
+  const before = folder.folders.get(name);
+
+  if (name !== folder.ownName || folders.isReadable(folder)) {
+    replay(folder, name);
+  }
+
+  if (isNewly(look, now)) {
+    return "new";
+  }
+
+  return reports.followedAs(before, folder.folders.get(name), isNoted);
+};
+
+const recheckUnseenTop = ({ folder, name, was }: Look) => {
+  if (was === null && reports.isRootName(folder, name)) {
+    left.push(["recheck", folders.top]);
   }
 };
 
-const retryReport = ([parent, name, reason]: Pending, replaced: boolean) => {
-  if (reason === "detached" || (reason === "rename" && replaced)) {
-    reports.sayEarly(folders.below(parent.path, name));
-  }
-};
+const isStillNoted = (folder: Folder, name: string) =>
+  needsRecheck(folder, name) && folder.folders.has(name);
 
-const skipRetry = ([parent, name, reason]: Pending) =>
-  parent.isClosed === true ||
-  (reason === "detached" && !needsRecheck(parent, name));
+const lookAgain = (look: Look, path: string, now: Entry) => {
+  const { folder, name, was } = look;
 
-const retryOne = (pending: Pending) => {
-  const [parent, name] = pending;
-
-  if (skipRetry(pending)) {
+  if (isStillNoted(folder, name) && !reports.isChanged(was, now)) {
     return;
   }
 
-  const before = parent.folders.get(name);
+  reports.again(path, was, now, followAgain(look, now));
 
-  discover(parent, name, before ? "change" : "rename");
+  recheckUnseenTop(look);
 
-  const after = parent.folders.get(name);
+  drain();
 
-  updatePresence(parent, name, before, after);
+  retry();
+};
 
-  retryReport(pending, before !== after);
+const retryOne = ([parent, name, reason]: Retry) => {
+  const found = replay(parent, name);
+
+  if (reason === "detached") {
+    reports.sayEarly(
+      folders.below(parent.path, name),
+      folders.lookAt(parent, name)
+    );
+  } else {
+    leaveUntold(found);
+  }
 };
 
 const retry = () => {
-  if (later.length === 0) {
-    return;
-  }
-
-  const each = later.splice(0);
-
-  setTimeout(() => {
-    for (const pending of each) {
-      retryOne(pending);
-    }
-
-    later.length = 0;
-
+  runRetries(retryOne, () => {
     drain();
 
     retry();
-  }, afterRepeats);
+  });
 };
 
 try {
@@ -489,7 +491,7 @@ try {
 
   drain();
 
-  later.length = 0;
+  forgetRetries();
 } catch (error) {
   folders.end(String(error));
 }

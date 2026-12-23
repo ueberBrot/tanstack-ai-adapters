@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 
 import { folders } from "./folders.ts";
-import type { Folder, Child, EventType } from "./folders.ts";
+import type { Entry, EventType, Folder } from "./folders.ts";
 import type { Saying } from "./notes.ts";
 import { note } from "./notes.ts";
 
@@ -15,18 +15,114 @@ const say = (...line: [] | [EventType, string]) => {
   }
 };
 
-const early = new Map<string, NodeJS.Timeout>();
+interface Mark {
+  readonly entry: Entry;
+  readonly owed: number;
+  readonly timer: NodeJS.Timeout;
+}
 
-const sayEarly = (path: string) => {
-  say("rename", path);
+const marks = new Map<string, Mark>();
+
+const mark = (path: string, entry: Entry, owed: number) => {
+  clearTimeout(marks.get(path)?.timer);
 
   const timer = setTimeout(() => {
-    if (early.get(path) === timer) {
-      early.delete(path);
-    }
+    marks.delete(path);
   }, afterRepeats);
 
-  early.set(path, timer);
+  marks.set(path, { entry, owed, timer });
+};
+
+const unmark = (path: string) => {
+  clearTimeout(marks.get(path)?.timer);
+
+  marks.delete(path);
+};
+
+const isWritten = (was: Entry, now: Entry) =>
+  !was.isSettled || was.version !== now.version;
+
+const isChanged = (was: Entry | null, now: Entry) =>
+  was === null || was.key !== now.key || isWritten(was, now);
+
+const pay = (path: string, { entry, owed, timer }: Mark, now: Entry) => {
+  if (isWritten(entry, now)) {
+    say("change", path);
+  }
+
+  if (owed > 1) {
+    marks.set(path, { timer, entry: now, owed: owed - 1 });
+  } else {
+    unmark(path);
+  }
+};
+
+const sayEarly = (path: string, now: Entry | null) => {
+  say("rename", path);
+
+  if (now) {
+    mark(path, now, (marks.get(path)?.owed ?? 0) + 1);
+  } else {
+    unmark(path);
+  }
+};
+
+const sayUnmarked = (type: EventType, path: string) => {
+  say(type, path);
+
+  unmark(path);
+};
+
+const isMarked = ({ entry }: Mark, now: Entry) =>
+  now.isProof && entry.key === now.key;
+
+const renamedMarked = (
+  path: string,
+  known: Mark,
+  now: Entry,
+  isFound: boolean
+) => {
+  if (!isFound && isMarked(known, now)) {
+    pay(path, known, now);
+  } else {
+    say("rename", path);
+
+    mark(path, now, known.owed);
+  }
+};
+
+const renamed = (path: string, now: Entry | null, isFound = false) => {
+  const known = marks.get(path);
+
+  if (known && now) {
+    renamedMarked(path, known, now, isFound);
+  } else {
+    sayUnmarked("rename", path);
+  }
+};
+
+const isOther = (path: string, now: Entry) => {
+  const known = marks.get(path);
+
+  return known !== undefined && known.entry.key !== now.key;
+};
+
+const modified = (path: string, now: Entry | null) => {
+  if (!now) {
+    sayUnmarked("change", path);
+  } else if (isOther(path, now)) {
+    sayEarly(path, now);
+  } else {
+    say("change", path);
+  }
+};
+
+const sayOf = (type: EventType, path: string, now: Entry | null) => {
+  if (type === "rename") {
+    renamed(path, now);
+  } else {
+    modified(path, now);
+  }
 };
 
 const unreadable = (folder: Folder, type: EventType, had: boolean) => {
@@ -39,7 +135,7 @@ const unreadable = (folder: Folder, type: EventType, had: boolean) => {
     return "itself";
   }
 
-  say(type, folders.below(folder.path, name));
+  sayOf(type, folders.below(folder.path, name), folders.lookAt(folder, name));
 
   updateNamesake(folder, type, isOwn, had);
 
@@ -64,26 +160,7 @@ const absent = (isRootRename: boolean, had: boolean) => {
     return "gone";
   }
 
-  return isRootRename && !early.delete(folders.top.ownName)
-    ? "unseen"
-    : "itself";
-};
-
-const reported = (
-  folder: Folder,
-  kind: "entry" | "gone",
-  type: EventType,
-  path: string
-) => {
-  if (kind === "gone") {
-    if (folder === folders.top) {
-      folders.checkTop(type, true);
-    }
-
-    return false;
-  }
-
-  return type === "rename" && early.delete(path);
+  return isRootRename ? "unseen" : "itself";
 };
 
 const notedKind = (had: boolean, isOwn: boolean | null) =>
@@ -95,22 +172,58 @@ const ready = () => {
   say();
 };
 
-const entry = (
-  type: EventType,
-  path: string,
-  wasSaid: boolean,
-  kept: Child | null
-) => {
-  if (!(wasSaid && kept)) {
-    say(type, path);
+const compare = (path: string, was: Entry, now: Entry, isKept: boolean) => {
+  if (was.key === now.key) {
+    if (isWritten(was, now)) {
+      say("change", path);
+    }
+  } else if (!isKept) {
+    sayEarly(path, now);
   }
 };
 
-const visit = (path: string, isNewFolder: boolean, saying?: Saying) => {
+const isTold = (folder: Folder | undefined) =>
+  folder !== undefined && folder.isUntold !== true;
+
+const followedAs = (
+  before: Folder | undefined,
+  after: Folder | undefined,
+  isNoted: boolean
+) => {
+  if (before === after) {
+    return isTold(after) ? "told" : "none";
+  }
+
+  return isNoted ? "none" : "new";
+};
+
+const again = (
+  path: string,
+  was: Entry | null,
+  now: Entry | null,
+  followed: ReturnType<typeof followedAs>
+) => {
+  if (followed === "new") {
+    sayEarly(path, now);
+  } else if (was && now) {
+    compare(path, was, now, followed === "told");
+  }
+};
+
+const isAwaited = (path: string) => marks.has(path);
+
+const visit = (
+  folder: Folder,
+  name: string,
+  isNewFolder: boolean,
+  saying?: Saying
+) => {
+  const path = folders.below(folder.path, name);
+
   if (saying === "all") {
     say("rename", path);
   } else if (saying === "folders" && isNewFolder) {
-    sayEarly(path);
+    sayEarly(path, folders.lookAt(folder, name));
   }
 };
 
@@ -122,9 +235,13 @@ export const reports = {
   isRootName,
   say,
   sayEarly,
+  renamed,
+  modified,
   ready,
   unreadable,
   absent,
-  reported,
-  entry,
+  again,
+  followedAs,
+  isChanged,
+  isAwaited,
 };

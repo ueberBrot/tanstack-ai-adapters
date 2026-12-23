@@ -83,6 +83,7 @@ needs("packages/sandbox-native/src/net/connection.ts#connect", "packages/sandbox
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/policy/policy.ts#allowsHost").
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/ownAddress.ts#withoutOwnAddresses").
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/connection.ts#lookup").
+needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/reservedPorts.ts#reservedPorts").
 needs("packages/sandbox-native/src/net/connection.ts#lookup", "packages/sandbox-native/src/net/policy/policy.ts#allowsAddress").
 
 % profile-in-one-place: the files that write profile text, and what each may write ("" for all).
@@ -201,3 +202,55 @@ quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packag
 quiet_caller("packages/sandbox-native/test/workspace/spelling.test.ts#script", "packages/sandbox-native/test/workspace/spelling.test.ts", "packages/sandbox-native/test/workspace/spelling.test.ts#outcomeOf").
 % A write to another sandbox's folder, which must fail; the test reads the words it echoes when it worked.
 quiet_caller("packages/sandbox-native/test/shell.test-utils.ts#mayFail", "packages/sandbox-native/test/workspace/writeDeny.test.ts", "keeps the home and temp folder writable when $name of filesystem.denyWrite covers the folder of the sandboxes").
+
+% program-powers: the globals that only compute on their arguments.
+pure("Boolean").
+pure("Error").
+pure("Map").
+pure("Number").
+pure("Set").
+pure("String").
+pure("undefined").
+
+% program-powers: what each file of the helper programs may use: a name from outside ("" for the
+% name itself), or a member of it. The watcher (folders.ts, looks.ts, reports.ts, watcher.ts) only
+% reads folders, reports on stdout and ends itself. The relay listens, connects to the proxy's
+% socket and holds its descriptors.
+power("programs/bubblewrap/folders.ts", "Date", "now").
+power("programs/bubblewrap/folders.ts", "node:fs", "closeSync").
+power("programs/bubblewrap/folders.ts", "node:fs", "constants").
+power("programs/bubblewrap/folders.ts", "node:fs", "fstatSync").
+power("programs/bubblewrap/folders.ts", "node:fs", "lstatSync").
+power("programs/bubblewrap/folders.ts", "node:fs", "openSync").
+power("programs/bubblewrap/folders.ts", "node:fs", "readFileSync").
+power("programs/bubblewrap/folders.ts", "node:fs", "readdirSync").
+power("programs/bubblewrap/folders.ts", "node:fs", "readlinkSync").
+power("programs/bubblewrap/folders.ts", "node:fs", "statSync").
+power("programs/bubblewrap/folders.ts", "node:fs", "writeSync").
+power("programs/bubblewrap/folders.ts", "node:path#default", "basename").
+power("programs/bubblewrap/folders.ts", "node:process#exit", "").
+power("programs/bubblewrap/folders.ts", "process", "argv").
+power("programs/bubblewrap/looks.ts", "Date", "now").
+power("programs/bubblewrap/looks.ts", "Math", "max").
+power("programs/bubblewrap/looks.ts", "Math", "min").
+power("programs/bubblewrap/looks.ts", "setTimeout", "").
+power("programs/bubblewrap/relay.ts", "effect/Function#constVoid", "").
+power("programs/bubblewrap/relay.ts", "node:buffer#Buffer", "alloc").
+power("programs/bubblewrap/relay.ts", "node:buffer#Buffer", "concat").
+power("programs/bubblewrap/relay.ts", "node:buffer#Buffer", "isBuffer").
+power("programs/bubblewrap/relay.ts", "node:fs#closeSync", "").
+power("programs/bubblewrap/relay.ts", "node:fs#openSync", "").
+power("programs/bubblewrap/relay.ts", "node:fs#writeSync", "").
+power("programs/bubblewrap/relay.ts", "node:net#connect", "").
+power("programs/bubblewrap/relay.ts", "node:net#createServer", "").
+power("programs/bubblewrap/relay.ts", "node:process#exit", "").
+power("programs/bubblewrap/relay.ts", "process", "argv").
+power("programs/bubblewrap/relay.ts", "process", "on").
+power("programs/bubblewrap/reports.ts", "JSON", "stringify").
+power("programs/bubblewrap/reports.ts", "clearTimeout", "").
+power("programs/bubblewrap/reports.ts", "node:fs", "writeSync").
+power("programs/bubblewrap/reports.ts", "setTimeout", "").
+power("programs/bubblewrap/watcher.ts", "node:fs", "closeSync").
+power("programs/bubblewrap/watcher.ts", "node:fs", "readdirSync").
+power("programs/bubblewrap/watcher.ts", "node:fs", "watch").
+power("programs/bubblewrap/watcher.ts", "process", "versions").

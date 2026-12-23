@@ -259,6 +259,12 @@ describe("a model that copies the base model of another spec file", () => {
       source: ["spec/sandbox_native/folders.spock", "folders"],
     },
     {
+      consts: ["BUGS"],
+      copy: ["spec/sandbox_native/reports_bugs.spock", "marks_nothing"],
+      model: [],
+      source: ["spec/sandbox_native/reports.spock", "reports_on_bun"],
+    },
+    {
       consts: ["REVERTED"],
       copy: ["spec/sandbox_native/watcher_fixes.spock", "follows_links"],
       model: ["invariants", "step_properties"],

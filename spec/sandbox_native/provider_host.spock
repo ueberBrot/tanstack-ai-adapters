@@ -112,3 +112,12 @@ model own_base_only {
     step_properties = [];
     expect = invariant(provider::State::sandboxes_written_only_by_their_own_commands);
 }
+
+// The command of a destroyed sandbox still runs, and changes what the next resume() finds.
+model leaves_command {
+    ..tamper_record;
+    const BUGS = {provider::LeavesCommand};
+    invariants = [provider::State::destroyed_runs_nothing];
+    step_properties = [];
+    expect = invariant(provider::State::destroyed_runs_nothing);
+}

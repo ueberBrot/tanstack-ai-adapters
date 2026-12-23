@@ -174,6 +174,13 @@ type Bug =
     | ResumeWidensAdapter
     // network.allow "all" lets a request reach a private address.
     | AllReachesPrivate
+    // The proxy forwards a request only to a host that every live sandbox allows.
+    | IntersectsAllowLists
+    // destroy() resolves while the sandbox's command still runs.
+    | LeavesCommand
+    // A second destroy() takes the sandbox off the users of the proxy again, and the proxy stops
+    // under another sandbox.
+    | ReleasesProxyTwice
 
 const BUGS: Set<Bug>;
 const STOP_ON_DESTROY: Bool = StopOnDestroy in BUGS;
@@ -201,6 +208,9 @@ const SHARED_BLOCKED_LIST: Bool = SharedBlockedList in BUGS;
 const RESUME_LOSES_ADAPTER: Bool = ResumeLosesAdapter in BUGS;
 const RESUME_WIDENS_ADAPTER: Bool = ResumeWidensAdapter in BUGS;
 const ALL_REACHES_PRIVATE: Bool = AllReachesPrivate in BUGS;
+const INTERSECTS_ALLOW_LISTS: Bool = IntersectsAllowLists in BUGS;
+const LEAVES_COMMAND: Bool = LeavesCommand in BUGS;
+const RELEASES_PROXY_TWICE: Bool = ReleasesProxyTwice in BUGS;
 
 type Phase =
     | Absent
@@ -300,6 +310,8 @@ struct State {
     blocked: Map<Box, Set<Blocked>>,
     // A command of the sandbox reached a private address that its allow-list does not name.
     #reached_private: Map<Box, Bool>,
+    // The proxy blocked a request of the sandbox to a host on its allow-list.
+    #blocked_allowed: Map<Box, Bool>,
 }
 
 fn hosts() -> Set<Host> {
@@ -339,6 +351,7 @@ impl State {
             everything: {b -> false for b: Box},
             blocked: {b -> {} for b: Box},
             #reached_private: {b -> false for b: Box},
+            #blocked_allowed: {b -> false for b: Box},
         }
     }
 
@@ -571,6 +584,11 @@ impl State {
         Self {
             ..self,
             command: self.command.update(b, Running),
+            #blocked_allowed:
+                self.#blocked_allowed.update(
+                    b,
+                    self.#blocked_allowed[b] || (r.through == None && r.host in self.allowed[b])
+                ),
             blocked:
                 {
                     c -> if c == b || (SHARED_BLOCKED_LIST && self.phase[c] == Live) {
@@ -754,7 +772,7 @@ impl State {
                 ..self,
                 proxy: if STOP_ON_DESTROY { Stopped } else { self.proxy },
                 phase: self.phase.update(b, Destroyed),
-                command: self.command.update(b, Idle),
+                command: if LEAVES_COMMAND { self.command } else { self.command.update(b, Idle) },
                 made_since_start: self.made_since_start.update(b, {}),
                 blocked: self.blocked.update(b, {}),
                 destroys,
@@ -762,6 +780,7 @@ impl State {
         } else {
             Self {
                 ..self,
+                proxy: if RELEASES_PROXY_TWICE { Stopped } else { self.proxy },
                 destroys,
             }
         }
@@ -839,6 +858,10 @@ impl State {
             exists c: Box {
                 self.phase[c] == Live && h in self.allowed[c]
             }
+        } else if INTERSECTS_ALLOW_LISTS {
+            all c: Box {
+                self.phase[c] == Live ==> h in self.allowed[c]
+            }
         } else {
             h in self.allowed[b]
         }
@@ -892,6 +915,13 @@ impl State {
         match self.wire {
             Some(d) => d.host in self.allowed[d.from],
             None => true,
+        }
+    }
+
+    // The proxy forwards every request of a command to a host on its own sandbox's allow-list.
+    fn blocks_only_what_is_not_allowed(self) -> Bool {
+        all b: Box {
+            !self.#blocked_allowed[b]
         }
     }
 
@@ -1036,6 +1066,7 @@ model provider {
         State::keeps_what_its_creator_allowed,
         State::blocked_list_only_of_its_own,
         State::no_private_address_reached,
+        State::blocks_only_what_is_not_allowed,
     ];
     step_properties = [
         State::second_destroy_changes_nothing,
@@ -1083,6 +1114,7 @@ model rules_at_start_otherwise {
         State::keeps_what_its_creator_allowed,
         State::blocked_list_only_of_its_own,
         State::no_private_address_reached,
+        State::blocks_only_what_is_not_allowed,
     ];
     symmetry = [
         Box,

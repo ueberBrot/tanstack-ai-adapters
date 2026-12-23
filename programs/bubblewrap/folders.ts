@@ -14,7 +14,10 @@ export interface Folder {
   notedBelow: number;
   watcher?: fs.FSWatcher;
   isClosed?: boolean;
+  isUntold?: boolean;
 }
+
+export type Entry = ReturnType<typeof entryIn>;
 
 export interface Child extends Folder {
   readonly parent: Folder;
@@ -92,6 +95,41 @@ const inodeIdentity = ({ birthtimeNs, dev, ino }: fs.BigIntStats) => ({
   isProof: birthtimeNs !== 0n,
   key: [dev, ino, birthtimeNs].join(","),
 });
+
+const missing = { isProof: true, isSettled: true, key: "", version: "" };
+
+const longestTick = 10;
+
+const hasExactTimes = () => {
+  const [major = 0, minor = 0] = fs
+    .readFileSync("/proc/sys/kernel/osrelease", "utf-8")
+    .split(".")
+    .map(Number);
+
+  return major > 6 || (major === 6 && minor >= 13);
+};
+
+let isExact: boolean | null = null;
+
+const isTimeSettled = (ctimeNs: bigint) => {
+  isExact ??= hasExactTimes();
+
+  return isExact || Date.now() - Number(ctimeNs / 1_000_000n) > longestTick;
+};
+
+const entryIn = (stats: fs.BigIntStats) => {
+  const { ctimeNs, gid, mode, size, uid } = stats;
+  const { isProof, key } = inodeIdentity(stats);
+  const isFolder = stats.isDirectory();
+  const version = isFolder ? [mode, uid, gid] : [ctimeNs, size];
+
+  return {
+    isProof,
+    key,
+    isSettled: isFolder || isTimeSettled(ctimeNs),
+    version: version.join(","),
+  };
+};
 
 const identityAt = (fd: number) =>
   inodeIdentity(fs.fstatSync(fd, { bigint: true }));
@@ -248,32 +286,45 @@ const openStep = (from: number, step: Folder) => {
   return fd;
 };
 
-const pathTo = (folder: Folder) => {
-  const chain = [];
-  let at: Folder | undefined = folder;
+const startOf = (folder: Folder) => {
+  let at = folder;
 
   while (at.parent !== undefined && !open.has(at)) {
-    chain.push(at);
-
     at = at.parent;
   }
 
-  return { start: at, chain: chain.toReversed() };
+  return at;
 };
 
-const reach = (folder: Folder) => {
-  const { start, chain } = pathTo(folder);
-  let fd = start === top ? openTop() : touch(start);
+const chainTo = (folder: Folder, start: Folder) => {
+  const chain = [];
 
-  for (const step of chain) {
+  for (let at = folder; at !== start && at.parent; at = at.parent) {
+    chain.push(at);
+  }
+
+  return chain.toReversed();
+};
+
+const openSteps = (from: number, steps: readonly Folder[]) => {
+  let fd: number | null = from;
+
+  for (const step of steps) {
+    fd = openStep(fd, step);
+
     if (fd === null) {
       return null;
     }
-
-    fd = openStep(fd, step);
   }
 
   return fd;
+};
+
+const reach = (folder: Folder) => {
+  const start = startOf(folder);
+  const fd = start === top ? openTop() : touch(start);
+
+  return fd === null ? null : openSteps(fd, chainTo(folder, start));
 };
 
 const within = <T>(folder: Folder, act: (fd: number) => T) => {
@@ -353,6 +404,29 @@ const start = (watch: (folder: Folder, fd: number) => fs.FSWatcher) => {
   fs.closeSync(fd);
 };
 
+const lookAt = (folder: Folder, name: string) =>
+  within(folder, (at) => {
+    try {
+      return entryIn(fs.lstatSync(inFd(at, name), { bigint: true }));
+    } catch (error) {
+      if (!(error instanceof Error)) {
+        return end(String(error));
+      }
+
+      if (gone.includes(codeOf(error))) {
+        return missing;
+      }
+
+      skip(error);
+
+      return null;
+    }
+  });
+
+const isReadable = (folder: Folder) =>
+  within(folder, (at) => unlessSkipped(() => fs.readdirSync(inFd(at)))) !==
+  null;
+
 const resetRefused = () => {
   isRefused = false;
 };
@@ -396,5 +470,8 @@ export const folders = {
   isSame,
   identityAt,
   openChild,
+  lookAt,
+  isReadable,
+  missing,
   start,
 };

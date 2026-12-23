@@ -557,7 +557,7 @@ const createLinkedWorld = Effect.fnUntraced(function* createLinkedWorld(
           {
             model: "removal",
             ndjson: trace.toNdjson(),
-            spec: "spec/sandbox_native/folders.spock",
+            spec: "spec/sandbox_native/folders_removal.spock",
           },
           { rootDir: repository }
         )
@@ -596,7 +596,7 @@ const createLinkedWorld = Effect.fnUntraced(function* createLinkedWorld(
 const matchesAndKeeps = { kept: true, outcome: { kind: "matches" } };
 
 describe.skipIf(!isSupported)(
-  "destroy() of a dir that the user named through links, as spec/sandbox_native/folders.spock says",
+  "destroy() of a dir that the user named through links, as spec/sandbox_native/folders_removal.spock says",
   () => {
     afterAll(() => {
       removalCoverage.assertCoverage({

@@ -12,8 +12,20 @@ type Run;
 
 type Call;
 
-// The driver answers waiting tool calls on dispose. False only in bug models.
-const RELEASE: Bool;
+type Bug =
+// dispose() leaves the waiting tool calls without an answer.
+    | NoRelease
+    // A program that ended still fails when the VM stops it, and execute() resolves again.
+    | ReportsTwice
+    // A second dispose() starts the teardown again.
+    | DisposesAgain
+    // A program that fails after dispose() gets the disposal error, although its caller aborted it.
+    | HidesAbort
+    // A program can still run into its timeout after dispose().
+    | TimesOutLate
+
+const BUGS: Set<Bug>;
+const RELEASE: Bool = !(NoRelease in BUGS);
 
 type Phase =
     | Absent
@@ -179,15 +191,15 @@ impl State {
     action time_out(self, r: Run) -> State {
         require self.runs[r] == Running;
         require !(r in self.aborted);
-        require self.phase == Live;
+        require self.phase == Live || (TimesOutLate in BUGS && self.phase == Disposing);
         self.report(r, Timeout)
     }
 
     // A program fails after dispose(): it got the disposal error, or the VM stopped it. An
     // aborted signal wins over the disposal.
     action cut(self, r: Run) -> State {
-        require self.runs[r] == Running;
-        require !(r in self.aborted);
+        require self.runs[r] == Running || (ReportsTwice in BUGS && self.reports[r] == 1);
+        require !(r in self.aborted) || HidesAbort in BUGS;
         require self.phase == Disposing || self.phase == Disposed;
         self.report(r, DisposedError)
     }
@@ -228,6 +240,7 @@ impl State {
         } else {
             Self {
                 ..self,
+                phase: if DisposesAgain in BUGS { Disposing } else { self.phase },
                 disposes,
             }
         }
@@ -304,6 +317,28 @@ impl State {
         }
     }
 
+    fn is_cause(self, r: Run, o: Outcome) -> Bool {
+        match o {
+            Timeout => self.phase == Live && !(r in self.aborted),
+            DisposedError => self.phase in {Disposing, Disposed} && !(r in self.aborted),
+            Aborted => r in self.aborted,
+            Value => true,
+            Returned(_c) => true,
+        }
+    }
+
+    // execute() names why the program failed: the caller aborted it, or else dispose() was called, or
+    // else it ran into its timeout.
+    fn error_names_its_cause(self, next: State) -> Bool {
+        all r: Run {
+            match next.runs[r] {
+                Reported(o) => next.reports[r] > self.reports[r] ==> self.is_cause(r, o),
+                Idle => true,
+                Running => true,
+            }
+        }
+    }
+
     // Once dispose() is called, it resolves without waiting for a binding to return or a
     // program to time out.
     fn dispose_completes() -> Temporal {
@@ -314,14 +349,17 @@ impl State {
 model driver {
     type Run = {r1, r2};
     type Call = {c1, c2};
-    const RELEASE = true;
+    const BUGS = {};
     init = State::init;
     next = State::next;
     invariants = [
         State::no_result_after_dispose,
         State::reported_once,
     ];
-    step_properties = [State::second_dispose_changes_nothing];
+    step_properties = [
+        State::second_dispose_changes_nothing,
+        State::error_names_its_cause,
+    ];
 }
 
 model disposes {
@@ -335,7 +373,7 @@ model disposes {
 // the spec does not rely on that: the release alone keeps the result out.
 model no_release {
     ..driver;
-    const RELEASE = false;
+    const BUGS = {NoRelease};
     expect = invariant(State::no_result_after_dispose);
 }
 
@@ -343,7 +381,31 @@ model no_release {
 // it after its shutdown deadline.
 model no_release_hangs {
     ..disposes;
-    const RELEASE = false;
+    const BUGS = {NoRelease};
     invariants = [State::reported_once];
     expect = property(State::dispose_completes);
+}
+
+model reports_twice {
+    ..driver;
+    const BUGS = {ReportsTwice};
+    expect = invariant(State::reported_once);
+}
+
+model disposes_again {
+    ..driver;
+    const BUGS = {DisposesAgain};
+    expect = step_property(State::second_dispose_changes_nothing);
+}
+
+model hides_abort {
+    ..driver;
+    const BUGS = {HidesAbort};
+    expect = step_property(State::error_names_its_cause);
+}
+
+model times_out_late {
+    ..driver;
+    const BUGS = {TimesOutLate};
+    expect = step_property(State::error_names_its_cause);
 }

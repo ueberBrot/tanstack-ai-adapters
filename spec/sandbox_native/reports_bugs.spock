@@ -1,0 +1,135 @@
+// How the reports of the watcher program (reports.spock) go wrong. Each model breaks one of the ways in
+// which the program finds a change that Bun gives no event for, and reports no change twice.
+// marks_nothing runs as the model reports_on_bun does, and the others start from it.
+// lint/spec-copies.test.ts fails when its settings drift.
+
+use sandbox_native::reports {
+    const NAME = NAME;
+    const BUN = BUN;
+    const PROMPT = PROMPT;
+    const STEPS = STEPS;
+    const LOCKS = LOCKS;
+    const CHANGES = CHANGES;
+    const WRITES = WRITES;
+    const MODES = MODES;
+    const AFTER = AFTER;
+    const BUGS = BUGS;
+}
+
+const NAME: reports::Name;
+const BUN: Bool;
+const PROMPT: Bool;
+const STEPS: Bool;
+const LOCKS: Bool;
+const CHANGES: Nat;
+const WRITES: Nat;
+const MODES: Nat;
+const AFTER: Nat;
+const BUGS: Set<reports::Bug>;
+
+model marks_nothing {
+    const NAME = reports::Other;
+    const BUN = true;
+    const PROMPT = true;
+    const STEPS = false;
+    const LOCKS = false;
+    const CHANGES = 3;
+    const WRITES = 2;
+    const MODES = 1;
+    const AFTER = 2;
+    const BUGS = {reports::MarksNothing};
+    init = reports::Reports::init;
+    next = reports::Reports::next;
+    invariants = [
+        reports::Reports::tells_the_last_entry,
+        reports::Reports::tells_the_last_write,
+        reports::Reports::follows_the_last_folder,
+        reports::Reports::tells_each_late_change,
+        reports::Reports::tells_each_event,
+        reports::Reports::tells_nothing_twice,
+    ];
+    deadlock = false;
+    expect = invariant(reports::Reports::tells_nothing_twice);
+}
+
+model skips_while_marked {
+    ..marks_nothing;
+    const NAME = reports::Root;
+    const BUGS = {reports::SkipsWhileMarked};
+    expect = invariant(reports::Reports::tells_each_event);
+}
+
+model keeps_mark {
+    ..marks_nothing;
+    const NAME = reports::Root;
+    const CHANGES = 4;
+    const BUGS = {reports::KeepsMark};
+    expect = invariant(reports::Reports::tells_each_late_change);
+}
+
+model skips_only_folders {
+    ..marks_nothing;
+    const BUGS = {reports::SkipsOnlyFolders};
+    expect = invariant(reports::Reports::tells_nothing_twice);
+}
+
+model looks_once {
+    ..marks_nothing;
+    const BUGS = {reports::LooksOnce};
+    expect = invariant(reports::Reports::tells_the_last_entry);
+}
+
+model looks_too_early {
+    ..marks_nothing;
+    const BUGS = {reports::LooksTooEarly};
+    expect = invariant(reports::Reports::tells_the_last_entry);
+}
+
+model looks_only_at_folders {
+    ..marks_nothing;
+    const BUGS = {reports::LooksOnlyAtFolders};
+    expect = invariant(reports::Reports::tells_the_last_entry);
+}
+
+model looks_only_after_rename {
+    ..marks_nothing;
+    const BUGS = {reports::LooksOnlyAfterRename};
+    expect = invariant(reports::Reports::tells_the_last_write);
+}
+
+model skips_written {
+    ..marks_nothing;
+    const BUGS = {reports::SkipsWritten};
+    expect = invariant(reports::Reports::tells_the_last_write);
+}
+
+model trusts_steps {
+    ..marks_nothing;
+    const STEPS = true;
+    const BUGS = {reports::TrustsSteps};
+    expect = invariant(reports::Reports::tells_the_last_write);
+}
+
+model trusts_unseen {
+    ..marks_nothing;
+    const LOCKS = true;
+    const BUGS = {reports::TrustsUnseen};
+    invariants = [reports::Reports::tells_the_last_entry];
+    expect = invariant(reports::Reports::tells_the_last_entry);
+}
+
+model leaves_unseen_folders {
+    ..trusts_unseen;
+    invariants = [reports::Reports::follows_the_last_folder];
+    expect = invariant(reports::Reports::follows_the_last_folder);
+}
+
+model keeps_unseen_mark {
+    ..trusts_unseen;
+    const BUGS = {reports::KeepsUnseenMark};
+}
+
+model trusts_followed {
+    ..trusts_unseen;
+    const BUGS = {reports::TrustsFollowed};
+}

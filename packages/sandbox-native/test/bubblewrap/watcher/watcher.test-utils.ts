@@ -41,6 +41,7 @@ export const watchWith = Effect.fnUntraced(function* startWatcher(
   );
 
   const events: string[] = [];
+  const entries: (string | undefined)[] = [];
 
   const until = Effect.fnUntraced(function* untilReported(
     ...expected: readonly string[]
@@ -48,10 +49,18 @@ export const watchWith = Effect.fnUntraced(function* startWatcher(
     const missing = new Set(expected);
     const seen: string[] = [];
 
+    const tellMissing = Effect.suspend(() =>
+      Effect.logError("no report of", [...missing], "after", events.slice(-20))
+    );
+
     while (missing.size > 0) {
-      const [type, path = ready] = yield* Queue.take(lines);
+      const [type, path = ready, entry] = yield* Queue.take(lines).pipe(
+        Effect.onInterrupt(() => tellMissing)
+      );
 
       events.push([type, path].join(" "));
+
+      entries.push(entry);
 
       seen.push(path);
 
@@ -66,6 +75,7 @@ export const watchWith = Effect.fnUntraced(function* startWatcher(
     exitCode: handle.exitCode,
     pid: handle.pid,
     events,
+    entries,
     until,
   };
 });
@@ -78,6 +88,9 @@ export const run = (script: string, folder: string) =>
       })
     )
   );
+
+export const readableAtEnd = (folder: string) =>
+  Effect.addFinalizer(() => Effect.ignore(run('chmod -R u+rwx "$1"', folder)));
 
 export const inotifyLimits = (limit: string, value: number, command: string) =>
   [
@@ -151,9 +164,11 @@ export const runTest = <A, E>(
   >
 ) => program.pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
+const requireFs = 'const fs = require("node:fs");';
+
 const hideWatchList = (code: string, log: string, passing: number) =>
   [
-    'const fs = require("node:fs");',
+    requireFs,
     "const read = fs.readFileSync;",
     `let passing = ${passing};`,
     "fs.readFileSync = (path, ...rest) => {",
@@ -196,7 +211,7 @@ export const watchWithoutWatchList = Effect.fnUntraced(
 
 const actAfterOpen = (act: string) =>
   [
-    'const fs = require("node:fs");',
+    requireFs,
     "const open = fs.openSync;",
     "const watch = fs.watch;",
     "if (process.versions.bun) {",
@@ -222,16 +237,250 @@ const actAfterOpen = (act: string) =>
     "};",
   ].join("\n");
 
-export const watchActingAfterOpen = Effect.fnUntraced(
-  function* startActingAfterOpen(command: string, folder: string, act: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const aside = yield* fs.makeTempDirectoryScoped();
+const keepTimer = "const later = globalThis.setTimeout;";
+const keepWrite = "const write = fs.writeSync;";
+const replaceWrite = "fs.writeSync = (fd, line, ...rest) => {";
 
-    yield* fs.writeFileString(`${aside}/act.cjs`, actAfterOpen(act));
+const inFolder =
+  "const [, folder] = process.argv; const at = (name) => folder + '/' + name;";
 
-    return yield* watchWith([command, "-r", `${aside}/act.cjs`], folder);
-  }
-);
+const onKernel = (release: string) => [
+  "{",
+  "  const read = fs.readFileSync;",
+  "  fs.readFileSync = (path, ...rest) =>",
+  `    path === "/proc/sys/kernel/osrelease" ? "${release}" : read(path, ...rest);`,
+  "}",
+];
+
+const slowTimers = [
+  keepTimer,
+  "globalThis.setTimeout = (run, delay) => later(run, Math.max(delay, 50));",
+];
+
+export const afterSlowTimers = 'sleep 0.2 && touch "$1/end"';
+
+const atReport = (path: string, acts: readonly string[]) => [
+  keepWrite,
+  inFolder,
+  `const acts = ${JSON.stringify(acts)};`,
+  replaceWrite,
+  "  const written = write(fd, line, ...rest);",
+  `  if (fd === 1 && JSON.parse(line)[1] === ${JSON.stringify(path)}) eval(acts.shift());`,
+  "  return written;",
+  "};",
+];
+
+const actAtReport = (acts: readonly string[]) =>
+  [
+    requireFs,
+    ...onKernel("6.13.0-test"),
+    ...slowTimers,
+    ...atReport("x", acts),
+  ].join("\n");
+
+const dropRepeats = (
+  type: "change" | "rename",
+  name: string,
+  dropped = Number.MAX_SAFE_INTEGER,
+  passed = 1
+) => [
+  "const watch = fs.watch;",
+  "const dropIn = (listener, count = 0) => (type, name) => {",
+  `  if (type === "${type}" && name === "${name}" && ++count > ${passed} && count <= ${passed} + ${dropped}) return;`,
+  "  listener(type, name);",
+  "};",
+  "if (process.versions.bun) fs.watch = (path, listener) => watch(path, dropIn(listener));",
+];
+
+const withTimeInSteps = [
+  ...onKernel("6.12.9-test"),
+  "const look = fs.lstatSync;",
+  "let step = 0n;",
+  "fs.lstatSync = (...args) => {",
+  "  const stats = look(...args);",
+  '  if (String(args[0]).endsWith("/x")) {',
+  "    if (stats.ctimeNs - step > 8_000_000n) step = stats.ctimeNs;",
+  "    stats.ctimeNs = step;",
+  "  }",
+  "  return stats;",
+  "};",
+  ...dropRepeats("change", "x"),
+];
+
+const tellEntry = (path: string) =>
+  [
+    requireFs,
+    keepWrite,
+    `const path = ${JSON.stringify(path)};`,
+    "const entry = () => {",
+    "  try {",
+    '    return fs.lstatSync(path).isDirectory() ? "folder" : fs.readFileSync(path, "utf8");',
+    "  } catch {",
+    '    return "";',
+    "  }",
+    "};",
+    replaceWrite,
+    "  const said = fd === 1 ? JSON.parse(line) : [];",
+    "  return write(fd, said.length < 2 ? line : JSON.stringify([...said, entry()]) + '\\n', ...rest);",
+    "};",
+  ].join("\n");
+
+const tellTimers = (measure: string) =>
+  [
+    requireFs,
+    keepWrite,
+    keepTimer,
+    "let measured = 0;",
+    "globalThis.setTimeout = (run, delay) => {",
+    `  measured = ${measure};`,
+    "  return later(run, delay);",
+    "};",
+    replaceWrite,
+    "  const said = fd === 1 ? JSON.parse(line) : [];",
+    "  return write(fd, said.length < 2 ? line : JSON.stringify([...said, String(measured)]) + '\\n', ...rest);",
+    "};",
+  ].join("\n");
+
+const slowClock = "let now = 0; Date.now = () => (now += 1000);";
+
+const actBeforeTimer = (act: string) =>
+  [
+    requireFs,
+    inFolder,
+    keepTimer,
+    "let isDone = false;",
+    "globalThis.setTimeout = (run, delay) => later(() => {",
+    '  if (!isDone && fs.readdirSync(folder).includes("x")) {',
+    "    isDone = true;",
+    `    ${act}`,
+    "  }",
+    "  run();",
+    "}, Math.max(delay, 50));",
+  ].join("\n");
+
+const watchPreloading = Effect.fnUntraced(function* startPreloading(
+  command: string,
+  folder: string,
+  scripts: readonly string[],
+  kept = keptOpen
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const aside = yield* fs.makeTempDirectoryScoped();
+
+  const loaded = yield* Effect.all(
+    scripts.map((script, at) => {
+      const file = `${aside}/act-${at}.cjs`;
+
+      return Effect.as(fs.writeFileString(file, script), ["-r", file]);
+    })
+  );
+
+  return yield* watchWith([command, ...loaded.flat()], folder, kept);
+});
+
+export const watchTellingEntry = (
+  command: string,
+  folder: string,
+  path: string
+) => watchPreloading(command, folder, [tellEntry(path)]);
+
+export const watchActingAtReports = (
+  command: string,
+  folder: string,
+  acts: readonly string[],
+  kept?: number
+) => watchPreloading(command, folder, [actAtReport(acts)], kept);
+
+export const watchWithTimeInSteps = (
+  command: string,
+  folder: string,
+  acts: readonly string[]
+) =>
+  watchPreloading(command, folder, [
+    [actAtReport(acts), ...withTimeInSteps].join("\n"),
+  ]);
+
+export const watchActingBeforeTimer = (
+  command: string,
+  folder: string,
+  act: string
+) => watchPreloading(command, folder, [actBeforeTimer(act)]);
+
+export const watchTellingTimers = (
+  command: string,
+  folder: string,
+  kept: number
+) => watchPreloading(command, folder, [tellTimers("measured + 1")], kept);
+
+export const watchTellingLongestTimer = (command: string, folder: string) =>
+  watchPreloading(command, folder, [
+    [slowClock, tellTimers("Math.max(measured, delay)")].join("\n"),
+  ]);
+
+export const watchDropping = (
+  command: string,
+  folder: string,
+  repeats: readonly Parameters<typeof dropRepeats>[],
+  act?: string,
+  kept?: number
+) =>
+  watchPreloading(
+    command,
+    folder,
+    [
+      ...repeats.map((each) => [requireFs, ...dropRepeats(...each)].join("\n")),
+      ...(act === undefined ? [] : [actBeforeTimer(act)]),
+    ],
+    kept
+  );
+
+export const watchDroppingActingAtReports = (
+  command: string,
+  folder: string,
+  repeats: readonly Parameters<typeof dropRepeats>[],
+  path: string,
+  acts: readonly string[],
+  act = "",
+  kept?: number
+) =>
+  watchPreloading(
+    command,
+    folder,
+    [
+      ...repeats.map((each) => [requireFs, ...dropRepeats(...each)].join("\n")),
+      [requireFs, ...atReport(path, acts)].join("\n"),
+      actBeforeTimer(act),
+    ],
+    kept
+  );
+
+export const watchDroppingChangesActingAfterOpen = (
+  command: string,
+  folder: string,
+  act: string,
+  actLater: string
+) =>
+  watchPreloading(command, folder, [
+    actAfterOpen(act),
+    [requireFs, ...dropRepeats("change", "x")].join("\n"),
+    actBeforeTimer(actLater),
+  ]);
+
+export const watchWithoutListActingBeforeTimer = (
+  command: string,
+  folder: string,
+  act: string
+) =>
+  watchPreloading(command, folder, [
+    hideWatchList("EACCES", "/dev/null", 0),
+    actBeforeTimer(act),
+  ]);
+
+export const watchActingAfterOpen = (
+  command: string,
+  folder: string,
+  act: string
+) => watchPreloading(command, folder, [actAfterOpen(act)]);
 
 export const lastFiles = [
   'cd "$1" && chmod -R u+rwx . &&',
