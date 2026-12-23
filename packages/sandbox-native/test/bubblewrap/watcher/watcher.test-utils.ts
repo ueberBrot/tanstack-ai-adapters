@@ -49,8 +49,14 @@ export const watchWith = Effect.fnUntraced(function* startWatcher(
     const missing = new Set(expected);
     const seen: string[] = [];
 
+    const tellMissing = Effect.suspend(() =>
+      Effect.logError("no report of", [...missing], "after", events.slice(-20))
+    );
+
     while (missing.size > 0) {
-      const [type, path = ready, entry] = yield* Queue.take(lines);
+      const [type, path = ready, entry] = yield* Queue.take(lines).pipe(
+        Effect.onInterrupt(() => tellMissing)
+      );
 
       events.push([type, path].join(" "));
 
@@ -248,24 +254,28 @@ const onKernel = (release: string) => [
 
 const slowTimers = [
   keepTimer,
-  "globalThis.setTimeout = (run, delay) => later(run, delay * 10);",
+  "globalThis.setTimeout = (run, delay) => later(run, Math.max(delay, 50));",
 ];
 
 export const afterSlowTimers = 'sleep 0.2 && touch "$1/end"';
+
+const atReport = (path: string, acts: readonly string[]) => [
+  keepWrite,
+  inFolder,
+  `const acts = ${JSON.stringify(acts)};`,
+  replaceWrite,
+  "  const written = write(fd, line, ...rest);",
+  `  if (fd === 1 && JSON.parse(line)[1] === ${JSON.stringify(path)}) eval(acts.shift());`,
+  "  return written;",
+  "};",
+];
 
 const actAtReport = (acts: readonly string[]) =>
   [
     requireFs,
     ...onKernel("6.13.0-test"),
     ...slowTimers,
-    keepWrite,
-    inFolder,
-    `const acts = ${JSON.stringify(acts)};`,
-    replaceWrite,
-    "  const written = write(fd, line, ...rest);",
-    '  if (fd === 1 && JSON.parse(line)[1] === "x") eval(acts.shift());',
-    "  return written;",
-    "};",
+    ...atReport("x", acts),
   ].join("\n");
 
 const dropRepeats = (
@@ -275,13 +285,11 @@ const dropRepeats = (
   passed = 1
 ) => [
   "const watch = fs.watch;",
-  "let count = 0;",
-  "if (process.versions.bun) {",
-  "  fs.watch = (path, listener) => watch(path, (type, name) => {",
-  `    if (type === "${type}" && name === "${name}" && ++count > ${passed} && count <= ${passed} + ${dropped}) return;`,
-  "    listener(type, name);",
-  "  });",
-  "}",
+  "const dropIn = (listener, count = 0) => (type, name) => {",
+  `  if (type === "${type}" && name === "${name}" && ++count > ${passed} && count <= ${passed} + ${dropped}) return;`,
+  "  listener(type, name);",
+  "};",
+  "if (process.versions.bun) fs.watch = (path, listener) => watch(path, dropIn(listener));",
 ];
 
 const withTimeInSteps = [
@@ -347,7 +355,7 @@ const actBeforeTimer = (act: string) =>
     `    ${act}`,
     "  }",
     "  run();",
-    "}, delay * 10);",
+    "}, Math.max(delay, 50));",
   ].join("\n");
 
 const watchPreloading = Effect.fnUntraced(function* startPreloading(
@@ -422,6 +430,26 @@ export const watchDropping = (
     [
       ...repeats.map((each) => [requireFs, ...dropRepeats(...each)].join("\n")),
       ...(act === undefined ? [] : [actBeforeTimer(act)]),
+    ],
+    kept
+  );
+
+export const watchDroppingActingAtReports = (
+  command: string,
+  folder: string,
+  repeats: readonly Parameters<typeof dropRepeats>[],
+  path: string,
+  acts: readonly string[],
+  act = "",
+  kept?: number
+) =>
+  watchPreloading(
+    command,
+    folder,
+    [
+      ...repeats.map((each) => [requireFs, ...dropRepeats(...each)].join("\n")),
+      [requireFs, ...atReport(path, acts)].join("\n"),
+      actBeforeTimer(act),
     ],
     kept
   );

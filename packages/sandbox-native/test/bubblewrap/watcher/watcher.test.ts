@@ -22,6 +22,7 @@ import {
   afterSlowTimers,
   watchWithTimeInSteps,
   watchDropping,
+  watchDroppingActingAtReports,
   watchDroppingChangesActingAfterOpen,
   watchTellingLongestTimer,
   watchTellingTimers,
@@ -1277,12 +1278,16 @@ describe.skipIf(!isLinux).each(runtimes)(
 
               yield* run('mkdir -p "$1/root/x/below"', base);
 
-              const watching = yield* watchDropping(
+              const watching = yield* watchDroppingActingAtReports(
                 command,
                 folder,
                 [
                   ["rename", "file"],
                   ["change", "x"],
+                ],
+                "x/below/file",
+                [
+                  'fs.unlinkSync(at("x/below/file")); fs.mkdirSync(at("other")); fs.chmodSync(at("x"), 0);',
                 ],
                 'if ((fs.statSync(at("x")).mode & 0o777) === 0 && globalThis.wasLocked) fs.chmodSync(at("x"), 0o755); else { isDone = false; globalThis.wasLocked = (fs.statSync(at("x")).mode & 0o777) === 0; }',
                 1
@@ -1294,25 +1299,20 @@ describe.skipIf(!isLinux).each(runtimes)(
 
               yield* watching.until("x/below/file");
 
-              yield* run(
-                'cd "$1" && rm x/below/file && mkdir other && chmod 000 x',
-                folder
-              );
-
-              yield* watching.until("other");
-
               yield* watching.until("x/below/file");
 
               return watching.events;
             }).pipe(Effect.timeout("2 seconds"))
           );
 
-          expect(events).toContain("rename x/below/file");
+          expect(
+            events.filter((event) => event === "rename x/below/file").length
+          ).toBeGreaterThan(1);
         })
       );
 
       it.live(
-        "reports a folder made again after it was locked when its parent changes before the second look",
+        "reports a folder made again after it was locked when a folder above it changes before the second look",
         Effect.fnUntraced(function* reportsRemade() {
           const events = yield* runTest(
             Effect.gen(function* act() {
@@ -1322,24 +1322,21 @@ describe.skipIf(!isLinux).each(runtimes)(
 
               yield* readableAtEnd(base);
 
-              yield* run('mkdir -p "$1/root/p/x"', base);
+              yield* run('mkdir -p "$1/root/a/p/x"', base);
 
-              const watching = yield* watchDropping(
+              const watching = yield* watchDroppingActingAtReports(
                 command,
                 folder,
                 [["rename", "x"]],
-                ""
+                "a/p/x",
+                ["", 'fs.mkdirSync(at("a/p/x")); fs.chmodSync(at("a"), 0o700);']
               );
 
               yield* watching.until(ready);
 
-              yield* run('chmod 000 "$1/p/x" && sleep 0.2', folder);
+              yield* run('chmod 000 "$1/a/p/x" && sleep 0.2', folder);
 
-              yield* fs.remove(`${folder}/p/x`, { recursive: true });
-
-              yield* watching.until("p/x");
-
-              yield* run('mkdir "$1/p/x" && chmod 700 "$1/p"', folder);
+              yield* run('rmdir "$1/a/p/x"', folder);
 
               yield* run(afterSlowTimers, folder);
 
@@ -1349,9 +1346,9 @@ describe.skipIf(!isLinux).each(runtimes)(
             }).pipe(Effect.timeout("2 seconds"))
           );
 
-          expect(events.filter((event) => event === "rename p/x")).toHaveLength(
-            2
-          );
+          expect(
+            events.filter((event) => event === "rename a/p/x")
+          ).toHaveLength(2);
         })
       );
 
@@ -1451,10 +1448,19 @@ describe.skipIf(!isLinux).each(runtimes)(
 
               yield* run('mkdir -p "$1/root/locked/p/x" "$1/root/other"', base);
 
-              const watching = yield* watchDropping(
+              const watching = yield* watchDroppingActingAtReports(
                 command,
                 folder,
                 [["rename", "x"]],
+                "locked/p/x",
+                [
+                  [
+                    'fs.mkdirSync(at("locked/p/x"));',
+                    'fs.writeFileSync(at("other/file"), "");',
+                    'for (let file = 1; file <= 300; file += 1) fs.writeFileSync(at("locked/p/" + file), "");',
+                    'fs.chmodSync(at("locked"), 0);',
+                  ].join(" "),
+                ],
                 "",
                 1
               );
@@ -1462,16 +1468,6 @@ describe.skipIf(!isLinux).each(runtimes)(
               yield* watching.until(ready);
 
               yield* fs.remove(`${folder}/locked/p/x`, { recursive: true });
-
-              yield* watching.until("locked/p/x");
-
-              yield* run(
-                [
-                  'cd "$1/locked/p" && mkdir x && touch ../../other/file &&',
-                  "chmod 000 ../../locked && touch $(seq 300)",
-                ].join(" "),
-                folder
-              );
 
               yield* watching.until("locked/p/300");
 
@@ -1501,11 +1497,12 @@ describe.skipIf(!isLinux).each(runtimes)(
 
               yield* readableAtEnd(folder);
 
-              const watching = yield* watchDropping(
+              const watching = yield* watchDroppingActingAtReports(
                 command,
                 folder,
                 [["rename", "x", 1, 2]],
-                ""
+                "x",
+                ["", 'fs.mkdirSync(at("x"));']
               );
 
               yield* watching.until(ready);
@@ -1515,10 +1512,6 @@ describe.skipIf(!isLinux).each(runtimes)(
               yield* watching.until("x");
 
               yield* run('sleep 0.01 && rmdir "$1/x"', folder);
-
-              yield* watching.until("x");
-
-              yield* fs.makeDirectory(`${folder}/x`);
 
               yield* run(afterSlowTimers, folder);
 
