@@ -158,43 +158,43 @@ const OnBlockedType = Schema.declare(
 );
 
 const list = <S extends Schema.Top>(item: S) =>
-  Schema.optionalKey(Schema.Array(item));
+  Schema.optional(Schema.Array(item));
 
 export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
-  filesystem: Schema.optionalKey(
+  filesystem: Schema.optional(
     Schema.Struct({
       allowWrite: list(HostPath),
       denyWrite: list(DenyWrite),
     })
   ),
-  network: Schema.optionalKey(
+  network: Schema.optional(
     Schema.Struct({
-      allow: Schema.optionalKey(
+      allow: Schema.optional(
         Schema.Union([Schema.Literal("all"), Schema.Array(AllowEntry)])
       ),
-      allowLocalBinding: Schema.optionalKey(Schema.Boolean),
-      onBlocked: Schema.optionalKey(OnBlockedType),
+      allowLocalBinding: Schema.optional(Schema.Boolean),
+      onBlocked: Schema.optional(OnBlockedType),
     })
   ),
   passEnv: list(EnvName),
-  removeOnDestroy: Schema.optionalKey(Schema.Boolean),
+  removeOnDestroy: Schema.optional(Schema.Boolean),
   scrubEnv: list(EnvName),
-  secrets: Schema.optionalKey(
+  secrets: Schema.optional(
     Schema.Struct({
-      deny: Schema.optionalKey(
+      deny: Schema.optional(
         Schema.Struct({ env: list(EnvName), files: list(HostPath) })
       ),
     })
   ),
-  baseDir: Schema.optionalKey(HostPath),
-  dir: Schema.optionalKey(HostPath),
+  baseDir: Schema.optional(HostPath),
+  dir: Schema.optional(HostPath),
 });
 
 const SharedOptions = Schema.Struct(optionFields(DenyWriteEntry));
 
 interface DecodedOptions extends Readonly<typeof SharedOptions.Type> {
-  readonly keychain?: boolean;
-  readonly trustd?: boolean;
+  readonly keychain?: boolean | undefined;
+  readonly trustd?: boolean | undefined;
 }
 
 const withDefaults = ({
@@ -233,12 +233,7 @@ const withDefaults = ({
 };
 
 export const decodeWith = (
-  Options: Schema.Decoder<
-    Readonly<typeof SharedOptions.Type> & {
-      readonly keychain?: boolean;
-      readonly trustd?: boolean;
-    }
-  >,
+  Options: Schema.Decoder<DecodedOptions>,
   provider: string,
   input: Readonly<typeof SharedOptions.Encoded>
 ) =>

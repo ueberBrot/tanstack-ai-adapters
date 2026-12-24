@@ -87,6 +87,24 @@ describe("nativeSandbox() options", () => {
     }
   );
 
+  it("takes an option that is undefined as one that is not set", () => {
+    const unset = Object.fromEntries(
+      [
+        "baseDir",
+        "dir",
+        "filesystem",
+        "network",
+        "passEnv",
+        "removeOnDestroy",
+        "scrubEnv",
+        "secrets",
+        ...(isLinux ? [] : ["keychain", "trustd"]),
+      ].map((name) => [name, undefined])
+    );
+
+    expect(decoded(unset)).toStrictEqual(decoded({}));
+  });
+
   it("removes the workspace on destroy() by default only when dir is not set", () => {
     expect(
       [

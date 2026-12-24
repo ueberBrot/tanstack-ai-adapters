@@ -457,6 +457,38 @@ describe.skipIf(!isSupported)(
     );
 
     it.live(
+      "writes its own home, but not the home or the temp folder of another sandbox, when baseDir is in dir",
+      Effect.fnUntraced(function* writesOnlyItsOwnHome() {
+        const dir = `${root}/boxes-in-dir`;
+
+        yield* createFolders(dir);
+
+        const provider = nativeSandbox({ baseDir: `${dir}/.sandboxes`, dir });
+
+        const own = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const other = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const result = yield* Effect.promise(
+          async () =>
+            await own.process.exec(
+              [
+                writeThenSay(`${own.id}/home/.profile`, "own-written"),
+                writeThenSay(`${other.id}/home/.profile`, "home-written"),
+                writeThenSay(`${other.id}/tmp/written.txt`, "temp-written"),
+              ].join("; ")
+            )
+        );
+
+        expect(result.stdout).toBe("own-written\n");
+      })
+    );
+
+    it.live(
       "renames and removes node_modules in dir when filesystem.allowWrite names a folder inside it",
       Effect.fnUntraced(function* renamesAndRemovesNode() {
         const dir = `${root}/inside/work`;

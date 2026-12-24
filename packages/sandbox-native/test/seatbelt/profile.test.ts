@@ -118,6 +118,23 @@ const lookUpWith = Effect.fnUntraced(function* lookUpWith(keychain: boolean) {
   return new TextDecoder().decode(stdout);
 });
 
+const openTerminalUnder = Effect.fnUntraced(function* openTerminal(
+  profile: string
+) {
+  const { stdout } = yield* fileCommandRunner(
+    (command, options) =>
+      underProfile(profile)(command, options).pipe(
+        Effect.map((launch) => ({
+          ...launch,
+          argv: ["/usr/bin/script", "-q", "/dev/null", ...launch.argv] as const,
+        }))
+      ),
+    "/"
+  )(shell('exec 3< "$(tty)" && echo opened', []));
+
+  return new TextDecoder().decode(stdout).includes("opened");
+});
+
 const FolderName = Schema.Literals([
   "work",
   "tanstack-sandbox-Ab12Cd",
@@ -149,7 +166,11 @@ const writesBelowEntry = ([entryNames, belowNames]: typeof NamesCase.Type) =>
 
       yield* fs.makeDirectory(entry, { recursive: true });
 
-      const profile = seatbeltProfile({ ...emptyProfile, allowWrite: [entry] });
+      const profile = seatbeltProfile({
+        ...emptyProfile,
+        allowWrite: [entry],
+        writeDenied: { ...emptyProfile.writeDenied, roots: [entry] },
+      });
 
       const { exitCode } = yield* fileCommandRunner(
         underProfile(profile),
@@ -192,6 +213,18 @@ describe.skipIf(process.platform !== "darwin")(
           with: lookUps.found,
           without: lookUps.denied,
         });
+      })
+    );
+
+    it.effect(
+      "does not let commands read what a user types into a terminal",
+      Effect.fnUntraced(function* readsNoTerminal() {
+        const seen = yield* Effect.all({
+          bare: openTerminalUnder("(version 1)(allow default)"),
+          sandboxed: openTerminalUnder(seatbeltProfile(emptyProfile)),
+        }).pipe(Effect.provide(hostWithPlatform));
+
+        expect(seen).toStrictEqual({ bare: true, sandboxed: false });
       })
     );
 

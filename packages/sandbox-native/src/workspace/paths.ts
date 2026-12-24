@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Filter from "effect/Filter";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -61,7 +62,7 @@ const fewerWaypoints = Order.mapInput(
   ({ waypoints }: Lookup) => waypoints.length
 );
 
-export const addedWriteFolders = Effect.fnUntraced(function* added(
+export const addedWriteFolders = Effect.fnUntraced(function* writeFolders(
   entries: readonly string[],
   own: readonly string[]
 ) {
@@ -75,15 +76,21 @@ export const addedWriteFolders = Effect.fnUntraced(function* added(
       nameOnDisk(platform, one.end) === nameOnDisk(platform, other.end)
   );
 
-  return unique.filter(
-    (lookup) =>
-      !reaches(
-        platform,
-        path,
-        [...own, ...endsOfOthers(unique, lookup)],
-        lookup
-      )
+  const [nested, added] = Arr.partition(
+    unique,
+    Filter.fromPredicate((lookup) =>
+      reaches(platform, path, [...own, ...endsOfOthers(unique, lookup)], lookup)
+    )
   );
+
+  const areas = [...own, ...added.map(({ end }) => end)];
+
+  return {
+    added,
+    nested: nested
+      .map(({ end }) => end)
+      .filter((end) => isInAnyOnDisk(platform, path, areas, end)),
+  };
 });
 
 export const deniedPaths = Effect.fnUntraced(function* denied(

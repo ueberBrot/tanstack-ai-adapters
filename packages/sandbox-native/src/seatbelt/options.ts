@@ -11,9 +11,9 @@ import type { SeatbeltSandboxOptions } from "./SeatbeltOptions.ts";
 const Options = Schema.Struct({
   ...optionFields(DenyWriteEntry),
   keychain: Schema.Boolean.pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(false))
+    Schema.withDecodingDefault(Effect.succeed(false))
   ),
-  trustd: Schema.optionalKey(Schema.Boolean),
+  trustd: Schema.optional(Schema.Boolean),
 });
 
 export const decodeOptions = (input: SeatbeltSandboxOptions) =>

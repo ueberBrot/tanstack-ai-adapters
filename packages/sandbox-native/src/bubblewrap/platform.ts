@@ -55,7 +55,7 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
   surroundings: Parameters<LaunchOf<string>>[1]
 ) {
   const path = yield* Path.Path;
-  const { allowWrite, network, pinned, unreadable } = rules;
+  const { network, pinned, unreadable, writeDenied } = rules;
   const relay = Networks.$is("Proxy")(network) ? network.relay : undefined;
 
   return yield* launch({
@@ -64,9 +64,10 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
       ...rules,
       everything: true,
       hostPath: yield* hostPath,
-      otherSandboxes: allowWrite.length === 0 ? [] : yield* recordedRoots,
+      otherSandboxes:
+        writeDenied.roots.length === 0 ? [] : yield* recordedRoots,
       readable: [
-        ...rules.writeDenied.except.map((own) => path.dirname(own)),
+        ...writeDenied.except.map((own) => path.dirname(own)),
         ...pinned,
       ],
       unreadable: [...unreadable, yield* stateFolder],
@@ -265,7 +266,7 @@ export const layer = Layer.effect(
       ),
       prepare: (rules) =>
         onHost(
-          createAllowedFolders(rules.allowWrite).pipe(
+          createAllowedFolders(rules.writeDenied.roots).pipe(
             Effect.andThen(
               Effect.retry(tryRules(rules), {
                 times: startRetries,

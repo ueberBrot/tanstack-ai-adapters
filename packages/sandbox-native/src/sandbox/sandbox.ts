@@ -334,7 +334,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
     yield* refuseDenied(unreadable, own);
 
-    const added = yield* addedWriteFolders(config.allowWrite, own);
+    const { added, nested } = yield* addedWriteFolders(config.allowWrite, own);
 
     const listed = added.map(({ end }) => end);
 
@@ -351,16 +351,15 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
       unwritable,
     ].flatMap((lookup) => lookup.waypoints);
 
-    const hostRoots = [
-      ...(Option.isSome(config.dir) ? [workspace] : []),
-      ...listed,
-    ];
-
     const writeDenied = {
       except: [home, temp],
       paths: unwritable.paths,
       patterns: config.denyWrite.filter(isRelativePattern),
-      roots: hostRoots,
+      roots: [
+        ...(Option.isSome(config.dir) ? [workspace] : []),
+        ...listed,
+        ...nested,
+      ],
     };
 
     const rules = {

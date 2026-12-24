@@ -158,10 +158,17 @@ const existing = Effect.fnUntraced(function* existingOf(
 
 const addOwnFolders = Effect.fnUntraced(function* addOwn(
   places: Places,
-  { allowWrite, otherSandboxes, readOnly, readable, writable }: PlanInput
+  {
+    allowWrite,
+    otherSandboxes,
+    readOnly,
+    readable,
+    writable,
+    writeDenied,
+  }: PlanInput
 ) {
   const others = otherSandboxes.filter((other) =>
-    allowWrite.some((entry) => isBelow(entry, other))
+    writeDenied.roots.some((root) => isBelow(root, other))
   );
 
   const tagged = [
