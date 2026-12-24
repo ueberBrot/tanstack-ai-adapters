@@ -507,33 +507,39 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
 
 describe.skipIf(!isSupported)("fs.write of a sandbox", () => {
   it.live.each([
-    { name: "a link to it", prefix: "", written: "link" },
+    { dir: "<root>/link", named: "<root>/link" },
+    { dir: "<root>//link", named: "<root>//link" },
+    { dir: "<root>/project/../link", named: "<root>/link" },
+    { dir: "~/../../../..<root>/link", named: "~/../../../..<root>/link" },
     ...(isLinux
       ? []
       : [
           {
-            name: "the data volume of macOS",
-            prefix: "/System/Volumes/Data",
-            written: "project",
+            dir: "/System/Volumes/Data<root>/project",
+            named: "/System/Volumes/Data<root>/project",
           },
         ]),
   ])(
-    "writes to the file in dir that a path names through $name, when dir is spelled that way",
+    "writes to the file in dir $dir that a path names below $named",
     Effect.fnUntraced(
-      function* writesThroughSpelling({ prefix, written }) {
+      function* writesBelowDir({ dir, named }) {
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-        const dir = `${prefix}${root}/${written}`;
 
         yield* fs.makeDirectory(`${root}/project`);
 
         yield* fs.symlink(`${root}/project`, `${root}/link`);
 
         yield* Effect.promise(async () => {
-          const spelled = await nativeSandbox({ dir }).create({});
+          const spelled = await nativeSandbox({
+            dir: dir.replace("<root>", root),
+          }).create({});
 
           try {
-            await spelled.fs.write(`${dir}/file`, "x");
+            await spelled.fs.write(
+              `${named.replace("<root>", root)}/file`,
+              "x"
+            );
           } finally {
             await spelled.destroy();
           }

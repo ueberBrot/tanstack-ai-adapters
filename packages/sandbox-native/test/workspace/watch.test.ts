@@ -9,7 +9,6 @@ import * as Fiber from "effect/Fiber";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Record from "effect/Record";
 import * as Result from "effect/Result";
@@ -507,8 +506,7 @@ const folderWatchOf = Effect.fnUntraced(
     const watch = yield* createFolderWatch(
       yield* Effect.scope,
       yield* createWorkspacePaths(
-        "/workspace",
-        Option.none(),
+        ["/workspace"],
         watchingRoot,
         "/sandbox/home",
         []

@@ -208,16 +208,17 @@ describe.skipIf(!isSupported)("a path option", () => {
   );
 
   it.live.skipIf(isLinux)(
-    "protects the same when every option names the data volume of macOS in another case",
+    "protects the same when every option names the data volume of macOS, in its own case or another",
     Effect.fnUntraced(function* protectsOnDataVolume() {
-      const spelling = { ...clean, volume: otherCase } as const;
+      const ownCase = { ...clean, volume: dataVolume } as const;
+      const anyCase = { ...clean, volume: otherCase } as const;
 
       const input = {
         ...cleanCase,
-        allowWrite: spelling,
-        denyFiles: spelling,
-        denyWrite: spelling,
-        dir: spelling,
+        allowWrite: anyCase,
+        denyFiles: ownCase,
+        denyWrite: anyCase,
+        dir: ownCase,
       };
 
       expect(

@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
@@ -394,8 +395,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
     } satisfies FileCommands;
 
     const paths = yield* createWorkspacePaths(
-      access.workspaceRoot,
-      config.dir,
+      [...Arr.getSomes([options.dir, config.dir]), access.workspaceRoot],
       workspace,
       home,
       unreadable
