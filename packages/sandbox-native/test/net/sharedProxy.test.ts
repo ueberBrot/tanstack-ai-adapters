@@ -30,9 +30,9 @@ import type { TraceLine } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
 import { serveConnection } from "../../src/net/connection.ts";
-import { reservedPorts } from "../../src/net/reservedPorts.ts";
-import { Listeners } from "../../src/net/sharedProxy.ts";
-import type { Listen, Listener } from "../../src/net/sharedProxy.ts";
+import { Listeners } from "../../src/net/listener.ts";
+import type { Listen, Listener } from "../../src/net/listener.ts";
+import { publishedPorts, reservedPorts } from "../../src/net/reservedPorts.ts";
 import {
   closedPort,
   connectRequest,
@@ -1011,6 +1011,47 @@ describe("a channel whose server the proxy cannot unref", () => {
   );
 });
 
+const publishesFirstTwo = (opened: number[]) => () =>
+  onLoopback.pipe(
+    Effect.map((server) => {
+      const port = portOf(server.address);
+
+      if (opened.push(port) <= 2) {
+        publishedPorts.add(port);
+      }
+
+      return server;
+    })
+  );
+
+describe("a port that a sandbox on macOS published", () => {
+  it.live(
+    "belongs to no later channel, and no proxy tunnels to it, also with loopback on the list",
+    Effect.fnUntraced(function* belongsToNoChannel() {
+      const seen = yield* run(
+        Effect.gen(function* attachBesidePublished() {
+          const opened: number[] = [];
+
+          const proxy = yield* proxyOf({ listen: publishesFirstTwo(opened) });
+          const { address } = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const [first = 0] = opened;
+
+          return {
+            attached: opened.indexOf(portOf(address)),
+            free: yield* listenOn(first),
+            status: yield* requestStatus(
+              address,
+              connectRequest(`127.0.0.1:${first}`)
+            ),
+          };
+        })
+      );
+
+      expect(seen).toStrictEqual({ attached: 2, free: "taken", status: 403 });
+    })
+  );
+});
+
 describe("the probe of a channel", () => {
   it.live(
     "connects to a port that the proxy already holds, so no other channel can tunnel to it",
@@ -1089,13 +1130,15 @@ type Server = SocketServer.SocketServer["Service"];
 
 const traceAttach = Effect.fnUntraced(function* traceAttach(
   changeServer: (server: Server, probing: Deferred.Deferred<boolean>) => Server,
-  interrupts: boolean
+  interrupts: boolean,
+  published = 0
 ) {
   const probing = yield* Deferred.make<boolean>();
 
   const seen = {
     accepts: 0,
     interrupting: false,
+    listens: 0,
     port: 0,
     runs: 0,
     warnings: 0,
@@ -1176,7 +1219,15 @@ const traceAttach = Effect.fnUntraced(function* traceAttach(
 
         seen.port = portOf(changed.address);
 
-        trace.step("listen", [], observe("Listening"));
+        seen.listens += 1;
+
+        const isPublished = seen.listens <= published;
+
+        if (isPublished) {
+          publishedPorts.add(seen.port);
+        }
+
+        trace.step("listen", [isPublished], observe("Listening"));
 
         return changed;
       })
@@ -1273,7 +1324,14 @@ describe("the attach of a channel against spec/sandbox_native/proxy_probe.spock"
     ) => Server;
     readonly interrupts: boolean;
     readonly name: string;
+    readonly published?: number;
   }>([
+    {
+      change: Fn.identity,
+      interrupts: false,
+      name: "serves a third server when a sandbox published the ports of the first two",
+      published: 2,
+    },
     {
       change: Fn.identity,
       interrupts: false,
@@ -1316,13 +1374,14 @@ describe("the attach of a channel against spec/sandbox_native/proxy_probe.spock"
     },
   ])(
     "$name",
-    Effect.fnUntraced(function* test({ change, interrupts }) {
+    Effect.fnUntraced(function* test({ change, interrupts, published }) {
       const closed = yield* run(closedPort);
 
       const trace = yield* run(
         traceAttach(
           (server, probing) => change(server, { closed, probing }),
-          interrupts
+          interrupts,
+          published
         )
       );
 

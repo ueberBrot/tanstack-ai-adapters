@@ -16,6 +16,7 @@ changer("packages/sandbox-native/src/bubblewrap/platform.ts#createAllowedFolders
 changer("packages/sandbox-native/src/bubblewrap/record.ts#removeRecord").
 changer("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
 changer("packages/sandbox-native/src/bubblewrap/record.ts#writeRecord").
+changer("packages/sandbox-native/src/bubblewrap/platform.ts#socketInState").
 changer("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
 changer("packages/sandbox-native/src/workspace/baseFolder.ts#pinnedBaseFolder").
 changer("packages/sandbox-native/src/workspace/folders.ts#createRoot").
@@ -74,7 +75,7 @@ loader("packages/sandbox-native/src/bubblewrap/platform.ts#isSingleExecutable").
 
 % connect-chokepoint: the functions that open a socket.
 opens("packages/sandbox-native/src/net/connection.ts#connectTo").
-opens("packages/sandbox-native/src/net/sharedProxy.ts#connectOnce").
+opens("packages/sandbox-native/src/net/letProcessExit.ts#connectOnce").
 opens("packages/sandbox-native/src/net/ownAddress.ts#isOwnAddress").
 
 % policy-before-connect: each function and the check it must refer to.
@@ -83,6 +84,7 @@ needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/ownAddress.ts#withoutOwnAddresses").
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/connection.ts#lookup").
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/reservedPorts.ts#reservedPorts").
+needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/reservedPorts.ts#publishedPorts").
 needs("packages/sandbox-native/src/net/connection.ts#lookup", "packages/sandbox-native/src/net/policy/policy.ts#allowsAddress").
 
 % profile-in-one-place: the files that write profile text, and what each may write ("" for all).

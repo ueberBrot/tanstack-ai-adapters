@@ -3,6 +3,8 @@ import { relayPort } from "../net/reservedPorts.ts";
 
 export const socketInside = "/run/tanstack-sandbox-proxy";
 
+export const portsSocketInside = "/run/tanstack-sandbox-ports";
+
 export const relayFailure = "bubblewrap: the relay to the proxy did not start";
 
 const startRelay = [
@@ -15,6 +17,7 @@ export const throughRelay = (
   guard: string,
   started: string,
   command: string,
+  hasPublishedPorts: boolean,
   bridgePorts: readonly number[]
 ) => [
   `${guard}\n${startRelay}\n${started}\nexec /bin/sh -c "$3"`,
@@ -24,5 +27,6 @@ export const throughRelay = (
   command,
   socketInside,
   String(relayPort),
+  hasPublishedPorts ? portsSocketInside : "",
   ...bridgePorts.map(String),
 ];

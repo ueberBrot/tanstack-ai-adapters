@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 
-import { Listeners } from "../../src/net/sharedProxy.ts";
+import { Listeners } from "../../src/net/listener.ts";
 import { policyOf, proxyInScope } from "../net/sharedProxy.test-utils.ts";
 
 const noTimeLeft: Clock.Clock = {

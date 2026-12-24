@@ -1,6 +1,9 @@
+import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Host from "effect/net/Host";
+import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 
 import { Adapter } from "../net/policy/modelHosts.ts";
@@ -26,6 +29,9 @@ export const FolderIdentity = Schema.Struct({
 const NetworkGrant = Schema.Struct({
   allow: Schema.Union([Schema.Literal("all"), Schema.Array(Schema.String)]),
   localBinding: Schema.Boolean,
+  publishPorts: Schema.Array(Schema.Number).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([]))
+  ),
   trustd: Schema.Boolean,
 });
 
@@ -38,11 +44,13 @@ const patternName = Match.type<HostPattern>().pipe(
 export const networkGrantOf = ({
   policy: { allow },
   localBinding,
+  publishPorts,
   trustd,
 }: SandboxConfig) =>
   ({
     allow:
       allow === "all" ? allow : [...new Set(allow.map(patternName))].toSorted(),
+    publishPorts: Arr.sort(new Set(publishPorts), Order.Number),
     localBinding,
     trustd,
   }) satisfies typeof NetworkGrant.Type;

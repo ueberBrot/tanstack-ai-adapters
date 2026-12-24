@@ -1,7 +1,7 @@
 % Only `connectTo` in net/connection.ts opens a connection to a host that a command named.
 %
 % It runs after the allow list and the check for the computer's own addresses. `connectOnce` in
-% net/sharedProxy.ts only reaches the proxy on 127.0.0.1, and `isOwnAddress` in net/ownAddress.ts
+% net/letProcessExit.ts only reaches a server of the provider itself, and `isOwnAddress` in net/ownAddress.ts
 % only binds a datagram socket to ask whether an address is the computer's own. The `opens` list
 % is in .semguard/lib/allowlists.dl. An opener is a socket maker of `NodeSocket` (`make*`,
 % `layer*`, `fromDuplex`) or `NodeDatagramSocket` (`make`, `layer`, `fromSocket`), anything of

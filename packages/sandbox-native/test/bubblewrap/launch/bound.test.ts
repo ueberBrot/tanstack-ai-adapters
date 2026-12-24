@@ -78,7 +78,8 @@ const slowLaunch = ({
         writable: [],
         writeDenied: { except: [], paths: [], patterns: [], roots: [] },
       },
-      script: (guard, started) => throughRelay(guard, started, command, []),
+      script: (guard, started) =>
+        throughRelay(guard, started, command, false, []),
       surroundings: { cwd: "/", env: {} },
     });
 

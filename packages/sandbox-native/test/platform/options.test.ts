@@ -11,6 +11,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { HostPattern } from "../../src/net/policy/policy.ts";
+import { relayPort } from "../../src/net/reservedPorts.ts";
 import { expandPaths } from "../../src/platform/options.ts";
 import { isLinux, native, nativeSandbox } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
@@ -99,6 +100,7 @@ describe("nativeSandbox() options", () => {
           "filesystem",
           "network",
           "passEnv",
+          "publishPorts",
           "removeOnDestroy",
           "scrubEnv",
           "secrets",
@@ -314,6 +316,31 @@ describe("nativeSandbox() options", () => {
 
     expect(refusals.filter((refusal) => !refusal.includes(why))).toStrictEqual(
       []
+    );
+  });
+
+  it.each([0, -1, 1.5, 65_536, Number.NaN, Number.POSITIVE_INFINITY])(
+    "refuses the port %d in publishPorts",
+    (port) => {
+      expect(() => nativeSandbox({ publishPorts: [3000, port] })).toThrow(
+        TypeError
+      );
+
+      expect(refusalOf({ publishPorts: [port] })).toContain(
+        "a port is an integer from 1 to 65535"
+      );
+    }
+  );
+
+  it("accepts the lowest and the highest port in publishPorts", () => {
+    expect(decoded({ publishPorts: [1, 65_535] }).publishPorts).toStrictEqual([
+      1, 65_535,
+    ]);
+  });
+
+  it("refuses the port of the proxy in publishPorts on Linux, where every command has it", () => {
+    expect(refusalOf({ publishPorts: [relayPort] })).toMatch(
+      isLinux ? /61080/u : /^accepted$/u
     );
   });
 

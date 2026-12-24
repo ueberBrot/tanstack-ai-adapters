@@ -14,7 +14,10 @@ const { baseDir, url } = await Effect.runPromise(
 const sandbox = await nativeSandbox({
   baseDir,
   network: { allow: ["127.0.0.1"] },
+  publishPorts: [3000],
 }).create({});
+
+await sandbox.ports.connect(3000);
 
 const { stdout } = await sandbox.process.exec(
   `curl -s -p --max-time 1 ${url}hold; curl -s ${url}`

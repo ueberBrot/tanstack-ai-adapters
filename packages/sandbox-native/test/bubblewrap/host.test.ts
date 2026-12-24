@@ -120,7 +120,7 @@ const runtimes = [
 describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
   describe.each(runtimes)("in $name", ({ runtime }) => {
     it.live(
-      "relays a command to its proxy, exits on its own with a watcher stopped, and leaves no record and no proxy folder",
+      "relays a command to its proxy, exits on its own with a watcher stopped, and leaves no record and no folder of its proxy and its published ports",
       Effect.fnUntraced(function* relaysACommandTo() {
         const upstream = yield* startUpstream("127.0.0.1", "from the host");
 
@@ -130,7 +130,10 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
         expect(
           yield* inHost({
             command: `curl -s ${allowed}; curl -s -o /dev/null -w ' %{http_code}' ${refused}`,
-            options: { network: { allow: ["127.0.0.1"] } },
+            options: {
+              network: { allow: ["127.0.0.1"] },
+              publishPorts: [3000],
+            },
             runtime,
           })
         ).toStrictEqual(answer("from the host 403"));

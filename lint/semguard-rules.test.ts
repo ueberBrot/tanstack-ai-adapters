@@ -179,9 +179,14 @@ const removedChecks = [
     replacement: "return addresses;",
   },
   {
-    find: "reservedPorts.has(port) &&",
+    find: "reservedPorts.has(port) ||",
     missing: `${src}/net/reservedPorts.ts#reservedPorts`,
-    replacement: "port === 0 &&",
+    replacement: "port === 0 ||",
+  },
+  {
+    find: "|| publishedPorts.has(port)",
+    missing: `${src}/net/reservedPorts.ts#publishedPorts`,
+    replacement: "|| port === 0",
   },
 ];
 

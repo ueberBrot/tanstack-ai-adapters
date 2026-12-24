@@ -6,10 +6,11 @@ import {
   DenyWriteEntry,
   optionFields,
 } from "../platform/options.ts";
+import { Port } from "../platform/port.ts";
 import type { SeatbeltSandboxOptions } from "./SeatbeltOptions.ts";
 
 const Options = Schema.Struct({
-  ...optionFields(DenyWriteEntry),
+  ...optionFields(DenyWriteEntry, Port),
   keychain: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false))
   ),

@@ -72,6 +72,23 @@ export interface BubblewrapSandboxOptions {
     readonly allowLocalBinding?: boolean;
   };
   /**
+   * TCP ports of the sandbox that the host can reach, as in
+   * `dockerSandbox`, for example for the preview of a dev server.
+   * `handle.ports.connect(port)` then returns
+   * `{ url: "http://127.0.0.1:<port on the host>" }`, also when no server
+   * listens on the port yet. Defaults to none. Has no effect when the policy
+   * denies network: `connect()` then rejects.
+   *
+   * @remarks
+   * The port on the host is a free one on `127.0.0.1` that opens with the
+   * first `connect()` and closes with `destroy()`. Every program of the host
+   * can connect to it. A server must listen on `127.0.0.1`, `::1` or every
+   * address. Each command has its own loopback, so the provider asks the
+   * running commands, the newest first, which of them has a server on the
+   * port. `61080` is refused, because each command has its proxy there.
+   */
+  readonly publishPorts?: readonly number[];
+  /**
    * Host environment variables that commands get. Every command gets `PATH`,
    * `LANG` and `LC_ALL` of the host, and no other host variable unless it is
    * listed here. `HOME` is always the sandbox's own home folder.
