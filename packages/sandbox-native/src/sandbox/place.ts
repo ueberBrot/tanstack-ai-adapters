@@ -14,6 +14,7 @@ import type { SandboxRecord } from "../platform/record.ts";
 import { BaseFolderMoved } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../workspace/baseInDir.ts";
+import { CopyFailed, copyFolders } from "../workspace/copy.ts";
 import {
   createRoot,
   folderIdentity,
@@ -22,7 +23,7 @@ import {
 } from "../workspace/folders.ts";
 import type { SandboxAccess } from "../workspace/folders.ts";
 import { canonicalPath, pathOnDisk } from "../workspace/links.ts";
-import { isWithin } from "../workspace/paths.ts";
+import { isWithin, isWithinOnDisk } from "../workspace/paths.ts";
 import { pathOfDir } from "../workspace/recorded.ts";
 
 class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
@@ -34,6 +35,30 @@ class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
     return `${this.provider}: cannot set up the folders of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
   }
 }
+
+const runInRoot = Effect.fnUntraced(function* setUpInRoot(
+  root: string,
+  script: string,
+  args: readonly string[]
+) {
+  const platform = yield* Platform;
+
+  const run = fileCommandRunner(
+    platform.fileCommand({
+      folders: [root],
+      pinned: [root],
+      unreadable: [],
+      waypoints: [],
+    }),
+    "/"
+  );
+
+  const { exitCode, stderr } = yield* run(shell(script, args));
+
+  if (exitCode !== 0) {
+    yield* new FolderSetupFailed({ provider: platform.name, root, stderr });
+  }
+});
 
 const prepareScript = [
   'target="$1"; link="$2"; shift 2',
@@ -50,7 +75,6 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directories = yield* UserDirectories.UserDirectories;
-  const platform = yield* Platform;
 
   const library = path.join(home, "Library");
   const inRoot = isWithin(path, root, workspace);
@@ -59,35 +83,13 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
     ? path.join(yield* directories.home, "Library", "Keychains")
     : "";
 
-  const prepareInRoot = fileCommandRunner(
-    platform.fileCommand({
-      folders: [root],
-      pinned: [root],
-      unreadable: [],
-      waypoints: [],
-    }),
-    "/"
-  );
-
-  const prepared = yield* prepareInRoot(
-    shell(prepareScript, [
-      keychains,
-      path.join(library, "Keychains"),
-      temp,
-      library,
-      ...(inRoot && isNew ? [workspace] : []),
-    ])
-  );
-
-  if (prepared.exitCode !== 0) {
-    return yield* Effect.fail(
-      new FolderSetupFailed({
-        provider: platform.name,
-        stderr: prepared.stderr,
-        root,
-      })
-    );
-  }
+  yield* runInRoot(root, prepareScript, [
+    keychains,
+    path.join(library, "Keychains"),
+    temp,
+    library,
+    ...(inRoot && isNew ? [workspace] : []),
+  ]);
 
   if (!inRoot && isNew) {
     yield* fs.makeDirectory(yield* canonicalPath(workspace), {
@@ -104,13 +106,20 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
 
 export type Place =
   | {
-      readonly _tag: "New";
+      readonly _tag: "Copy";
       readonly access: SandboxAccess;
       readonly base: BaseFolder;
+      readonly from: SandboxRecord;
+      readonly mount: Exclude<SandboxRecord["mount"], "Direct" | "Snapshot">;
     }
   | {
       readonly _tag: "Existing";
       readonly record: SandboxRecord;
+    }
+  | {
+      readonly _tag: "New";
+      readonly access: SandboxAccess;
+      readonly base: BaseFolder;
     };
 
 export const Places = Data.taggedEnum<Place>();
@@ -145,24 +154,81 @@ const newRoot = Effect.fnUntraced(function* createRootInBase(
 const identityOf = (folder: string) =>
   Effect.flatMap(folderIdentity(folder), Effect.fromOption);
 
-export const placeFolders = Effect.fnUntraced(function* placeSandbox(
+const writeRecord = Effect.fnUntraced(function* recordPlaced(
+  config: SandboxConfig,
+  { adapter, network, workspaceRoot, writeWorkspace }: SandboxAccess,
+  placed: Pick<
+    SandboxRecord,
+    "dir" | "mount" | "removeOnDestroy" | "root" | "workspace"
+  >
+) {
+  const record = {
+    ...placed,
+    networkGrant: network ? networkGrantOf(config) : undefined,
+    rootFolder: yield* identityOf(placed.root),
+    workspaceFolder: yield* identityOf(placed.workspace),
+    adapter,
+    network,
+    workspaceRoot,
+    writeWorkspace,
+  } satisfies SandboxRecord;
+
+  yield* (yield* Platform).record.write(record);
+
+  return record;
+});
+
+const removedOnDestroy = (
+  { removeOnDestroy }: SandboxConfig,
+  mount: SandboxRecord["mount"]
+) => mount === "Fork" || (mount !== "Snapshot" && removeOnDestroy);
+
+export const placeCopy = Effect.fnUntraced(function* copyIntoNewRoot(
   config: SandboxConfig,
   access: SandboxAccess,
-  place: Place
+  base: BaseFolder,
+  from: SandboxRecord,
+  mount: Exclude<SandboxRecord["mount"], "Direct">
 ) {
-  if (Places.$is("Existing")(place)) {
-    const { record } = place;
+  const path = yield* Path.Path;
+  const platform = yield* Platform;
+  const root = yield* newRoot(config, base);
 
-    const prepared = yield* prepareFolders(
-      yield* foldersOf(record.root, Option.some(record.workspace)),
-      config.keychain,
-      false
-    );
-
-    return { ...prepared, record, root: record.root };
+  if (isWithinOnDisk(platform, path, from.workspace, root)) {
+    return yield* new CopyFailed({
+      from: from.workspace,
+      provider: platform.name,
+      reason: `the copy would lie in it, at ${JSON.stringify(root)}: choose a baseDir outside dir`,
+    });
   }
 
-  const root = yield* newRoot(config, place.base);
+  const source = yield* foldersOf(from.root, Option.some(from.workspace));
+  const { home, workspace } = yield* foldersOf(root, Option.none());
+
+  yield* runInRoot(root, 'mkdir -- "$@"', [home, workspace]);
+
+  const record = yield* writeRecord(config, access, {
+    dir: Option.none(),
+    removeOnDestroy: removedOnDestroy(config, mount),
+    mount,
+    root,
+    workspace,
+  });
+
+  yield* copyFolders(config, root, [
+    { from: source.home, to: home },
+    { from: source.workspace, to: workspace },
+  ]);
+
+  return record;
+});
+
+const placeNew = Effect.fnUntraced(function* placeInNewRoot(
+  config: SandboxConfig,
+  access: SandboxAccess,
+  base: BaseFolder
+) {
+  const root = yield* newRoot(config, base);
 
   const prepared = yield* prepareFolders(
     yield* foldersOf(root, config.dir),
@@ -170,19 +236,42 @@ export const placeFolders = Effect.fnUntraced(function* placeSandbox(
     true
   );
 
-  const record = {
-    ...access,
+  const record = yield* writeRecord(config, access, {
+    root,
     dir: yield* pathOfDir(config),
     mount: Option.isSome(config.dir) ? "Direct" : "Clone",
-    networkGrant: access.network ? networkGrantOf(config) : undefined,
     removeOnDestroy: config.removeOnDestroy,
-    root,
-    rootFolder: yield* identityOf(root),
     workspace: prepared.workspace,
-    workspaceFolder: yield* identityOf(prepared.workspace),
-  } satisfies SandboxRecord;
+  });
 
-  yield* (yield* Platform).record.write(record);
+  return { ...prepared, record, root };
+});
+
+export const placeFolders = Effect.fnUntraced(function* placeSandbox(
+  config: SandboxConfig,
+  place: Place
+) {
+  if (Places.$is("New")(place)) {
+    return yield* placeNew(config, place.access, place.base);
+  }
+
+  const record = Places.$is("Copy")(place)
+    ? yield* placeCopy(
+        config,
+        place.access,
+        place.base,
+        place.from,
+        place.mount
+      )
+    : place.record;
+
+  const { root } = record;
+
+  const prepared = yield* prepareFolders(
+    yield* foldersOf(root, Option.some(record.workspace)),
+    config.keychain,
+    false
+  );
 
   return { ...prepared, record, root };
 });

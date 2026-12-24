@@ -1,0 +1,575 @@
+// The copies of a native sandbox (packages/sandbox-native): handle.fork(), handle.snapshot(),
+// provider.restoreSnapshot() and provider.deleteSnapshot(), as one host process sees them.
+// folders.spock models create(), resume() and destroy() of the sandboxes themselves.
+//
+// Each of the three calls copies the home and workspace folders of a sandbox or a snapshot into
+// a new folder in baseDir, with a file command in a sandbox of its own that may only read the
+// source. A fork and a restored sandbox are sandboxes like any other. A snapshot is only
+// files: no command runs in it, resume() and destroy() do nothing with its id, and only
+// deleteSnapshot() removes it.
+//
+// With dir, the workspace of a sandbox is a folder of the user. A fork copies that folder into
+// its own, and never writes or removes it. A sandbox with dir makes no snapshots.
+//
+// The calls on one id wait for each other, so the source of a copy stays until the copy ends.
+// The new folder has its record before the first file is copied, because a command that starts
+// during the copy must not write it. A copy that fails, or whose signal aborts, removes its
+// folder and its record.
+//
+// A command can change the files of its own sandbox while they are copied. The spec takes the
+// copy as one step at its end, and the README names that limit.
+
+type Box;
+
+// What a bug model breaks. Every other model leaves BUGS empty.
+type Bug =
+// A copy that fails leaves its folder.
+    | KeepLeftover
+    // A copy that fails leaves its record, which on Linux lies outside the folder.
+    | KeepRecord
+    // The record is written after the files are copied, so a command that starts during the copy
+    // writes the new folder.
+    | RecordAfterCopy
+    // destroy() and deleteSnapshot() do not wait for a copy of the same id.
+    | CopyWithoutLock
+    // The copy shares its files with the source, as links would.
+    | SharedFiles
+    // The copy holds the files that secrets.deny.files names.
+    | CopiesDenied
+    // The commands of a fork have the user's dir as their workspace, or may write it.
+    | ForkWritesDir
+    // destroy() of a fork removes dir when the provider has removeOnDestroy.
+    | ForkRemovesDir
+    // resume() opens a snapshot, so commands change it.
+    | ResumeOpensSnapshot
+    // destroy() removes a snapshot.
+    | DestroyTakesSnapshot
+    // deleteSnapshot() removes a sandbox.
+    | DeleteTakesSandbox
+    // A restored sandbox has network although the snapshot or the policy of the restore denies it.
+    | RestoreWidens
+
+const BUGS: Set<Bug>;
+const KEEP_LEFTOVER: Bool = KeepLeftover in BUGS;
+const KEEP_RECORD: Bool = KeepRecord in BUGS;
+const RECORD_AFTER_COPY: Bool = RecordAfterCopy in BUGS;
+const COPY_WITHOUT_LOCK: Bool = CopyWithoutLock in BUGS;
+const SHARED_FILES: Bool = SharedFiles in BUGS;
+const COPIES_DENIED: Bool = CopiesDenied in BUGS;
+const FORK_WRITES_DIR: Bool = ForkWritesDir in BUGS;
+const FORK_REMOVES_DIR: Bool = ForkRemovesDir in BUGS;
+const RESUME_OPENS_SNAPSHOT: Bool = ResumeOpensSnapshot in BUGS;
+const DESTROY_TAKES_SNAPSHOT: Bool = DestroyTakesSnapshot in BUGS;
+const DELETE_TAKES_SANDBOX: Bool = DeleteTakesSandbox in BUGS;
+const RESTORE_WIDENS: Bool = RestoreWidens in BUGS;
+
+type Kind =
+// A sandbox that create() or restoreSnapshot() made.
+    | Own
+    | Fork
+    | Snapshot
+
+type Folder =
+    | Unused
+    // A copy of `from` runs.
+    | Copying { from: Box, kind: Kind }
+    | There(Kind)
+    // A copy failed, and its folder is still there.
+    | Leftover
+    | Gone
+
+// What a file that every sandbox writes holds.
+type Content = 0..2;
+
+struct Copies {
+    // The provider has dir.
+    with_dir: Bool,
+    // The provider has removeOnDestroy: true with dir.
+    removes_dir: Bool,
+    // What the file in dir holds, or None once destroy() removed dir.
+    dir: Option<Content>,
+    folder: Map<Box, Folder>,
+    record: Map<Box, Bool>,
+    // This process holds a handle that runs commands.
+    live: Map<Box, Bool>,
+    // What the file in the sandbox's own workspace folder holds.
+    files: Map<Box, Content>,
+    // The folder holds a file that secrets.deny.files names.
+    denied: Map<Box, Bool>,
+    network: Map<Box, Bool>,
+    // The network that the creator of the first source allowed, and the policies since.
+    #granted: Map<Box, Bool>,
+    // What the snapshot held when it was made.
+    #taken: Map<Box, Content>,
+    // A command of another sandbox changed the folder.
+    #foreign: Map<Box, Bool>,
+    // A fork wrote or removed dir.
+    #dir_lost: Bool,
+    // destroy() or deleteSnapshot() removed what the other one owns.
+    #wrong_kind: Bool,
+}
+
+impl Copies {
+    action init() -> Copies {
+        let with_dir = one_of({true, false});
+        let removes_dir = one_of({true, false});
+        require removes_dir ==> with_dir;
+        Copies {
+            with_dir,
+            removes_dir,
+            dir: if with_dir { Some(0) } else { None },
+            folder: {b -> Unused for b: Box},
+            record: {b -> false for b: Box},
+            live: {b -> false for b: Box},
+            files: {b -> 0 for b: Box},
+            denied: {b -> false for b: Box},
+            network: {b -> false for b: Box},
+            #granted: {b -> false for b: Box},
+            #taken: {b -> 0 for b: Box},
+            #foreign: {b -> false for b: Box},
+            #dir_lost: false,
+            #wrong_kind: false,
+        }
+    }
+
+    // create() makes the first sandbox. A sandbox with dir has that folder as its workspace.
+    action create(self, b: Box, network: Bool) -> Copies {
+        require all c: Box {
+            self.folder[c] == Unused
+        };
+        Self {
+            ..self,
+            folder: self.folder.update(b, There(Own)),
+            record: self.record.update(b, true),
+            live: self.live.update(b, true),
+            network: self.network.update(b, network),
+            #granted: self.#granted.update(b, network),
+        }
+    }
+
+    // A command of `b` writes its workspace.
+    action write(self, b: Box, c: Content) -> Copies {
+        require self.live[b];
+        if self.in_dir(b) {
+            Self {
+                ..self,
+                dir: Some(c),
+                #dir_lost: self.#dir_lost || self.folder[b] == There(Fork),
+            }
+        } else {
+            Self {
+                ..self,
+                files:
+                    {
+                        d -> if d == b || (SHARED_FILES && self.is_there(d)) {
+                            c
+                        } else {
+                            self.files[d]
+                        } for d: Box
+                    },
+            }
+        }
+    }
+
+    // A command that starts while `to` is copied writes it, through a filesystem.allowWrite
+    // entry that holds baseDir. Its rules know `to` only by its record. Possible only in a bug
+    // model.
+    action write_unrecorded(self, b: Box, to: Box) -> Copies {
+        require self.live[b];
+        require let Copying { from: _from, kind: _kind } = self.folder[to];
+        require !self.record[to];
+        Self {
+            ..self,
+            #foreign: self.#foreign.update(to, true),
+        }
+    }
+
+    // fork() of a live sandbox starts to copy.
+    action begin_fork(self, from: Box, to: Box) -> Copies {
+        require self.live[from];
+        require self.is_free(from);
+        require self.folder[to] == Unused;
+        self.copying(from, to, Fork, self.network[from])
+    }
+
+    action begin_snapshot(self, from: Box, to: Box) -> Copies {
+        require !self.with_dir;
+        require self.live[from];
+        require self.is_free(from);
+        require self.folder[to] == Unused;
+        self.copying(from, to, Snapshot, self.network[from])
+    }
+
+    // restoreSnapshot() starts to copy, with a policy that may deny network.
+    action begin_restore(self, from: Box, to: Box, allows: Bool) -> Copies {
+        require self.folder[from] == There(Snapshot);
+        require self.is_free(from);
+        require self.folder[to] == Unused;
+        self.copying(from, to, Own, self.network[from] && allows)
+    }
+
+    // The copy is whole, and the call resolves.
+    action finish_copy(self, to: Box) -> Copies {
+        require let Copying { from, kind } = self.folder[to];
+        let copied = self.workspace(from);
+        Self {
+            ..self,
+            folder: self.folder.update(to, There(kind)),
+            record: self.record.update(to, true),
+            live: self.live.update(to, kind != Snapshot),
+            files: self.files.update(to, copied),
+            denied: self.denied.update(to, COPIES_DENIED),
+            #taken: self.#taken.update(to, copied),
+        }
+    }
+
+    // The disk is full, a folder cannot be read, or the signal of the call aborts.
+    action fail_copy(self, to: Box) -> Copies {
+        require let Copying { from: _from, kind: _kind } = self.folder[to];
+        Self {
+            ..self,
+            folder: self.folder.update(to, if KEEP_LEFTOVER { Leftover } else { Gone }),
+            record: self.record.update(to, KEEP_RECORD),
+        }
+    }
+
+    // The process ends, and a new one starts. A process that ends during a copy leaves the
+    // folder, as one that ends during create() does. The spec leaves that out.
+    action restart(self) -> Copies {
+        require all b: Box {
+            self.is_free(b)
+        };
+        require exists b: Box {
+            self.live[b]
+        };
+        Self {
+            ..self,
+            live: {b -> false for b: Box},
+        }
+    }
+
+    // resume() opens a sandbox by its id.
+    action resume(self, b: Box) -> Copies {
+        require self.is_sandbox(b) || (RESUME_OPENS_SNAPSHOT && self.folder[b] == There(Snapshot));
+        require !self.live[b];
+        require self.is_free(b);
+        Self {
+            ..self,
+            live: self.live.update(b, true),
+        }
+    }
+
+    // resume() of a snapshot, or of what is gone, resolves with null.
+    action resume_null(self, b: Box) -> Copies {
+        require self.folder[b] == There(Snapshot) || self.folder[b] == Gone;
+        require !RESUME_OPENS_SNAPSHOT;
+        self
+    }
+
+    // destroy() of a handle or by id. removeOnDestroy is true without dir. With dir, only the
+    // sandbox that has it as its workspace removes it.
+    action destroy(self, b: Box) -> Copies {
+        require self.is_there(b) || self.folder[b] == Gone;
+        require self.is_free(b);
+        if self.folder[b] == Gone
+        || (self.folder[b] == There(Snapshot) && !DESTROY_TAKES_SNAPSHOT) {
+            self
+        } else {
+            let is_fork = self.folder[b] == There(Fork);
+            let takes_dir = self.removes_dir && (!is_fork || FORK_REMOVES_DIR);
+            Self {
+                ..self.without(b),
+                dir: if takes_dir { None } else { self.dir },
+                #dir_lost: self.#dir_lost || (takes_dir && is_fork),
+                #wrong_kind: self.#wrong_kind || self.folder[b] == There(Snapshot),
+            }
+        }
+    }
+
+    // deleteSnapshot() of any id resolves, and removes only a snapshot.
+    action delete_snapshot(self, b: Box) -> Copies {
+        require !self.with_dir;
+        require self.is_there(b) || self.folder[b] == Gone;
+        require self.is_free(b);
+        if self.folder[b] == There(Snapshot) || (DELETE_TAKES_SANDBOX && self.is_there(b)) {
+            Self {
+                ..self.without(b),
+                #wrong_kind: self.#wrong_kind || self.is_sandbox(b),
+            }
+        } else {
+            self
+        }
+    }
+
+    // restoreSnapshot() of what is no snapshot rejects.
+    action refuse_restore(self, b: Box) -> Copies {
+        require !self.with_dir;
+        require self.is_sandbox(b) || self.folder[b] == Gone;
+        self
+    }
+
+    action next(self) -> Copies {
+        any {
+            self.restart(),
+            any b: Box {
+                self.finish_copy(b),
+                self.fail_copy(b),
+                self.resume(b),
+                self.resume_null(b),
+                self.destroy(b),
+                self.delete_snapshot(b),
+                self.refuse_restore(b),
+            },
+            any b: Box,
+            c: Content {
+                self.write(b, c)
+            },
+            any b: Box,
+            network: Bool {
+                self.create(b, network)
+            },
+            any from: Box,
+            to: Box {
+                self.begin_fork(from, to),
+                self.begin_snapshot(from, to),
+                self.write_unrecorded(from, to),
+            },
+            any from: Box,
+            to: Box,
+            allows: Bool {
+                self.begin_restore(from, to, allows)
+            },
+        }
+    }
+
+    fn copying(self, from: Box, to: Box, kind: Kind, network: Bool) -> Copies {
+        Self {
+            ..self,
+            folder: self.folder.update(to, Copying { from, kind }),
+            record: self.record.update(to, !RECORD_AFTER_COPY),
+            network: self.network.update(to, network || (RESTORE_WIDENS && kind == Own)),
+            #granted: self.#granted.update(to, network),
+        }
+    }
+
+    fn without(self, b: Box) -> Copies {
+        Self {
+            ..self,
+            folder: self.folder.update(b, Gone),
+            record: self.record.update(b, false),
+            live: self.live.update(b, false),
+        }
+    }
+
+    fn is_there(self, b: Box) -> Bool {
+        self.is_sandbox(b) || self.folder[b] == There(Snapshot)
+    }
+
+    fn is_sandbox(self, b: Box) -> Bool {
+        self.folder[b] == There(Own) || self.folder[b] == There(Fork)
+    }
+
+    fn is_source_of(self, b: Box, to: Box) -> Bool {
+        exists kind: Kind {
+            self.folder[to] == Copying { from: b, kind }
+        }
+    }
+
+    // No call that copies `b` runs, so another call on `b` may start.
+    fn is_free(self, b: Box) -> Bool {
+        COPY_WITHOUT_LOCK
+        || all to: Box {
+            !self.is_source_of(b, to)
+        }
+    }
+
+    // The workspace of `b` is the user's dir.
+    fn in_dir(self, b: Box) -> Bool {
+        self.with_dir
+        && self.dir != None
+        && (self.folder[b] == There(Own) || (FORK_WRITES_DIR && self.folder[b] == There(Fork)))
+    }
+
+    fn workspace(self, b: Box) -> Content {
+        match self.dir {
+            Some(c) => if self.in_dir(b) { c } else { self.files[b] },
+            None => self.files[b],
+        }
+    }
+
+    // A command never runs in a snapshot.
+    fn snapshots_never_open(self) -> Bool {
+        all b: Box {
+            self.folder[b] == There(Snapshot) ==> !self.live[b]
+        }
+    }
+
+    // A snapshot holds what its sandbox held when it was made.
+    fn snapshots_unchanged(self) -> Bool {
+        all b: Box {
+            self.folder[b] == There(Snapshot) ==> self.files[b] == self.#taken[b]
+        }
+    }
+
+    // No command writes a folder that another sandbox is copied into.
+    fn copies_written_only_by_the_copy(self) -> Bool {
+        all b: Box {
+            !self.#foreign[b]
+        }
+    }
+
+    // A fork never writes or removes the user's dir.
+    fn dir_kept_from_forks(self) -> Bool {
+        !self.#dir_lost
+    }
+
+    // A copy that failed leaves no folder.
+    fn no_leftover(self) -> Bool {
+        all b: Box {
+            self.folder[b] != Leftover
+        }
+    }
+
+    // A folder that is there has its record, and one that is not has none.
+    fn record_lives_with_its_folder(self) -> Bool {
+        all b: Box {
+            (self.is_there(b) ==> self.record[b]) && (self.folder[b] == Gone ==> !self.record[b])
+        }
+    }
+
+    // Nothing removes the source of a copy while the copy runs.
+    fn source_stays_while_copied(self) -> Bool {
+        all b: Box,
+        to: Box {
+            self.is_source_of(b, to) ==> self.is_there(b)
+        }
+    }
+
+    // A copy leaves out the files that secrets.deny.files names.
+    fn copies_without_denied(self) -> Bool {
+        all b: Box {
+            !self.denied[b]
+        }
+    }
+
+    // destroy() removes only sandboxes, and deleteSnapshot() only snapshots.
+    fn removed_only_by_its_own_call(self) -> Bool {
+        !self.#wrong_kind
+    }
+
+    // A copy never has more network than its source and the policy of its restore.
+    fn network_never_wider(self) -> Bool {
+        all b: Box {
+            self.network[b] ==> self.#granted[b]
+        }
+    }
+
+    // What one sandbox writes changes no other one.
+    fn writes_stay_apart(self, next: Copies) -> Bool {
+        {b for b: Box if self.is_there(b) && next.files[b] != self.files[b]}.len() <= 1
+    }
+}
+
+model copies {
+    type Box = {b1, b2, b3};
+    const BUGS = {};
+    init = Copies::init;
+    next = Copies::next;
+    invariants = [
+        Copies::snapshots_never_open,
+        Copies::snapshots_unchanged,
+        Copies::copies_written_only_by_the_copy,
+        Copies::dir_kept_from_forks,
+        Copies::no_leftover,
+        Copies::record_lives_with_its_folder,
+        Copies::source_stays_while_copied,
+        Copies::copies_without_denied,
+        Copies::removed_only_by_its_own_call,
+        Copies::network_never_wider,
+    ];
+    step_properties = [Copies::writes_stay_apart];
+    symmetry = [Box];
+}
+
+model keep_leftover {
+    ..copies;
+    const BUGS = {KeepLeftover};
+    expect = invariant(Copies::no_leftover);
+}
+
+model keep_record {
+    ..copies;
+    const BUGS = {KeepRecord};
+    expect = invariant(Copies::record_lives_with_its_folder);
+}
+
+model record_after_copy {
+    ..copies;
+    const BUGS = {RecordAfterCopy};
+    expect = invariant(Copies::copies_written_only_by_the_copy);
+}
+
+model copy_without_lock {
+    ..copies;
+    const BUGS = {CopyWithoutLock};
+    expect = invariant(Copies::source_stays_while_copied);
+}
+
+// A command of the sandbox changes its snapshot through a file that both hold.
+model shared_files {
+    ..copies;
+    const BUGS = {SharedFiles};
+    invariants = [Copies::snapshots_unchanged];
+    step_properties = [];
+    expect = invariant(Copies::snapshots_unchanged);
+}
+
+// A command of a fork changes the files of the sandbox that it was made from.
+model shared_writes {
+    ..copies;
+    const BUGS = {SharedFiles};
+    invariants = [];
+    expect = step_property(Copies::writes_stay_apart);
+}
+
+model copies_denied {
+    ..copies;
+    const BUGS = {CopiesDenied};
+    expect = invariant(Copies::copies_without_denied);
+}
+
+model fork_writes_dir {
+    ..copies;
+    const BUGS = {ForkWritesDir};
+    expect = invariant(Copies::dir_kept_from_forks);
+}
+
+model fork_removes_dir {
+    ..copies;
+    const BUGS = {ForkRemovesDir};
+    expect = invariant(Copies::dir_kept_from_forks);
+}
+
+model resume_opens_snapshot {
+    ..copies;
+    const BUGS = {ResumeOpensSnapshot};
+    expect = invariant(Copies::snapshots_never_open);
+}
+
+model destroy_takes_snapshot {
+    ..copies;
+    const BUGS = {DestroyTakesSnapshot};
+    expect = invariant(Copies::removed_only_by_its_own_call);
+}
+
+model delete_takes_sandbox {
+    ..copies;
+    const BUGS = {DeleteTakesSandbox};
+    expect = invariant(Copies::removed_only_by_its_own_call);
+}
+
+model restore_widens {
+    ..copies;
+    const BUGS = {RestoreWidens};
+    expect = invariant(Copies::network_never_wider);
+}

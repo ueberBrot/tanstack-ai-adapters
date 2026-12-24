@@ -58,6 +58,24 @@ const refuseDenied = Effect.fnUntraced(function* checkDenied(
   }
 });
 
+const refuseWritableBase = Effect.fnUntraced(function* checkBaseOfSnapshots(
+  writable: readonly string[],
+  root: string
+) {
+  const path = yield* Path.Path;
+  const platform = yield* Platform;
+
+  const folder = writable.find((at) =>
+    isWithinOnDisk(platform, path, at, root)
+  );
+
+  if (folder !== undefined) {
+    yield* new RulesRefused({
+      message: `${platform.name}: ${JSON.stringify(folder)} in filesystem.allowWrite holds ${JSON.stringify(path.dirname(root))}, where snapshots: true keeps the snapshots, so a command could change one: choose a baseDir outside filesystem.allowWrite`,
+    });
+  }
+});
+
 const hostVariables = (names: readonly string[]) =>
   Effect.all(
     Record.fromIterableWith(names, (name) => [
@@ -81,7 +99,7 @@ const proxyNetwork = (
       })
     : Networks.Proxy({ localBinding, port: address.port });
 
-const openSandbox = Effect.fnUntraced(function* openSandbox(
+export const openSandbox = Effect.fnUntraced(function* openSandbox(
   options: SandboxConfig,
   place: Place
 ) {
@@ -110,7 +128,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
       Effect.transposeOption
     );
 
-    const access = Places.$is("New")(place) ? place.access : place.record;
+    const access = Places.$is("Existing")(place) ? place.record : place.access;
 
     const network = access.network
       ? yield* proxy
@@ -135,7 +153,6 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
     const { home, record, root, temp, workspace } = yield* placeFolders(
       config,
-      access,
       place
     );
 
@@ -149,9 +166,10 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
     const denied = yield* deniedPaths(config.denyFiles);
     const unreadable = denied.paths;
 
-    const unwritable = yield* deniedPaths(
-      config.denyWrite.filter((entry) => !isRelativePattern(entry))
-    );
+    const unwritable = yield* deniedPaths([
+      ...config.denyWrite.filter((entry) => !isRelativePattern(entry)),
+      ...(record.mount === "Fork" ? Option.toArray(config.dir) : []),
+    ]);
 
     const own = [workspace, home, temp];
 
@@ -160,6 +178,10 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
     const { added, nested } = yield* addedWriteFolders(config.allowWrite, own);
 
     const listed = added.map(({ end }) => end);
+
+    if (config.snapshots) {
+      yield* refuseWritableBase(listed, root);
+    }
 
     const writable = [
       ...(access.writeWorkspace ? [workspace] : []),

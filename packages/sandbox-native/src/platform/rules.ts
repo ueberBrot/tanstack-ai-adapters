@@ -32,6 +32,7 @@ export interface FileProfileInput {
   readonly folders: readonly string[];
   readonly writeDenied?: ProfileInput["writeDenied"] | undefined;
   readonly pinned: readonly string[];
+  readonly readable?: readonly string[];
   readonly readOnly?: boolean;
   readonly unreadable: readonly string[];
   readonly waypoints: ProfileInput["waypoints"];

@@ -5,6 +5,7 @@ import type {
   SandboxHandle,
   SandboxProvider,
 } from "@tanstack/ai-sandbox";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -37,6 +38,7 @@ import {
   tunnelThrough,
   UpstreamEvents,
 } from "../sandbox.test-utils.ts";
+import { forkOf, restoreWith, snapshotOf } from "./copies/copies.test-utils.ts";
 
 type Box = "b1" | "b2";
 
@@ -84,6 +86,7 @@ const bugModelOnly = [
 
 const models = [
   "base_folders",
+  "copied_access",
   "network_access",
   "provider",
   "rules_at_start",
@@ -889,7 +892,13 @@ const observeNetwork = (
   const newProvider = () =>
     sandboxResolving(
       { [modelHost]: ["127.0.0.1"] },
-      { network: { allow }, removeOnDestroy: false, baseDir }
+      {
+        fork: true,
+        network: { allow },
+        removeOnDestroy: false,
+        snapshots: true,
+        baseDir,
+      }
     );
 
   const provider = newProvider();
@@ -904,6 +913,10 @@ const observeNetwork = (
   const boxes = new Map<Box, SandboxHandle>();
 
   const senders = new Map<Host, Box>();
+
+  const adapters = new Map<Box, readonly Host[]>();
+
+  const destroyed = new Set<Box>();
 
   const output = async (box: Box, command: string) => {
     const handle = boxes.get(box);
@@ -935,7 +948,7 @@ const observeNetwork = (
   const blockedOfAll = async () =>
     Object.fromEntries(
       await Promise.all(
-        [...boxes.keys()].map(
+        Arr.difference([...boxes.keys()], [...destroyed]).map(
           async (box) => [`blocked[${box}]`, await blockedOf(box)] as const
         )
       )
@@ -945,6 +958,35 @@ const observeNetwork = (
 
   return {
     trace,
+    copy: Effect.fnUntraced(function* copy(
+      box: Box,
+      source: Box,
+      make: (
+        from: SandboxHandle,
+        restoring: SandboxProvider
+      ) => Promise<SandboxHandle>
+    ) {
+      trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
+
+      const from = boxes.get(source);
+
+      if (from === undefined) {
+        throw new Error(`${source} was not created`);
+      }
+
+      boxes.set(
+        box,
+        yield* destroyWhenScopeCloses(
+          async () => await make(from, newProvider())
+        )
+      );
+
+      trace.step("create_copy", [box, source], {
+        [`adapter[${box}]`]: adapters.get(source),
+        [`phase[${box}]`]: "Live",
+        ...(yield* Effect.promise(async () => await blockedOfAll())),
+      });
+    }),
     create: (box: Box, input: SandboxCreateInput) =>
       Effect.gen(function* create() {
         trace.step("begin_create", [box], { [`phase[${box}]`]: "Creating" });
@@ -955,17 +997,21 @@ const observeNetwork = (
 
         boxes.set(box, handle);
 
+        adapters.set(box, input.adapterName === "claude-code" ? ["h2"] : []);
+
         trace.step("create", [box], {
-          [`adapter[${box}]`]:
-            input.adapterName === "claude-code" ? ["h2"] : [],
+          [`adapter[${box}]`]: adapters.get(box),
           [`everything[${box}]`]: allow === "all",
           [`phase[${box}]`]: "Live",
-          [`record[${box}]`]: allow === "all" ? hostNames : ["h1"],
+          [`record[${box}]`]:
+            allow === "all" ? hostNames : hostNames.slice(0, allow.length),
           ...(yield* Effect.promise(async () => await blockedOfAll())),
         });
       }),
     destroy: Effect.fnUntraced(function* destroy(box: Box) {
       yield* Effect.promise(async () => await boxes.get(box)?.destroy());
+
+      destroyed.add(box);
 
       trace.step("destroy", [box], { [`phase[${box}]`]: "Destroyed" });
     }),
@@ -1044,6 +1090,8 @@ const observeNetwork = (
 
       boxes.set(box, handle);
 
+      destroyed.delete(box);
+
       trace.step("resume", [box], {
         [`phase[${box}]`]: "Live",
         ...(yield* Effect.promise(async () => await blockedOfAll())),
@@ -1060,6 +1108,8 @@ const bothUpstreams = Effect.fnUntraced(function* bothUpstreams() {
 });
 
 const matches = { kind: "matches" };
+
+const claudeCode = { adapterName: "claude-code" };
 
 describe.skipIf(!isSupported)(
   "sandbox lifecycle against spec/sandbox_native/provider.spock",
@@ -1415,6 +1465,51 @@ describe.skipIf(!isSupported)(
         yield* run.destroy("b1");
 
         expect(yield* traceOutcome(run.trace, "network_access")).toStrictEqual(
+          matches
+        );
+      })
+    );
+
+    it.live.each(
+      [
+        {
+          make: async (from: SandboxHandle) => await forkOf(from),
+          name: "fork()",
+        },
+        {
+          make: async (from: SandboxHandle, provider: SandboxProvider) => {
+            const { id } = await snapshotOf(from);
+
+            return await restoreWith(provider, { snapshotId: id });
+          },
+          name: "restoreSnapshot() in a new provider",
+        },
+      ].flatMap((copying) => [
+        { ...copying, hosts: "with the model hosts", input: claudeCode },
+        { ...copying, hosts: "without model hosts", input: {} },
+      ])
+    )(
+      "gives the sandbox of $name the hosts of its source, $hosts, and a list of blocked hosts of its own",
+      Effect.fnUntraced(function* copiesAccess({ input, make }) {
+        const upstream = yield* startUpstream("127.0.0.1", "upstream");
+        const baseDir = yield* createKept();
+        const run = observeNetwork(upstream.port, baseDir, ["127.0.0.1"]);
+
+        yield* run.create("b1", input);
+
+        yield* run.request("b1", "h2");
+
+        yield* run.copy("b2", "b1", make);
+
+        yield* run.destroy("b1");
+
+        yield* run.request("b2", "h2", "b1");
+
+        yield* run.request("b2", "h1", "b1");
+
+        yield* run.destroy("b2");
+
+        expect(yield* traceOutcome(run.trace, "copied_access")).toStrictEqual(
           matches
         );
       })

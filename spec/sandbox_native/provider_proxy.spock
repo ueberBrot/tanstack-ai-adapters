@@ -12,6 +12,7 @@ use sandbox_native::provider {
     const BASE_MOVES = BASE_MOVES;
     const RULES_AT_START = RULES_AT_START;
     const NETWORK_ACCESS = NETWORK_ACCESS;
+    const COPIES = COPIES;
     const MASKING = MASKING;
     const BUGS = BUGS;
 }
@@ -28,6 +29,7 @@ const LOCAL_BINDING: Bool;
 const BASE_MOVES: Bool;
 const RULES_AT_START: Bool;
 const NETWORK_ACCESS: Bool;
+const COPIES: Bool;
 const MASKING: Bool;
 const BUGS: Set<provider::Bug>;
 
@@ -41,6 +43,7 @@ model shared_allow_list {
     const BASE_MOVES = false;
     const RULES_AT_START = false;
     const NETWORK_ACCESS = false;
+    const COPIES = false;
     const MASKING = false;
     type Prov = {p1, p2};
     init = provider::State::init;
@@ -184,4 +187,21 @@ model local_binding {
     const BUGS = {};
     const LOCAL_BINDING = true;
     expect = invariant(provider::State::reaches_only_its_allow_list);
+}
+
+// A restored sandbox reaches the model host of an adapter that did not create its source.
+model copy_widens_adapter {
+    ..shared_allow_list;
+    type Secret = {};
+    type Prov = {p1};
+    const NETWORK_ACCESS = true;
+    const COPIES = true;
+    const BUGS = {provider::CopyWidensAdapter};
+    symmetry = [
+        Box,
+        Host,
+    ];
+    invariants = [provider::State::rights_only_from_its_creator];
+    step_properties = [];
+    expect = invariant(provider::State::rights_only_from_its_creator);
 }

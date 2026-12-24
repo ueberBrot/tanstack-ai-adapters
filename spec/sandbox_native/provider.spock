@@ -106,6 +106,10 @@ const RULES_AT_START: Bool;
 // other action depends on these, so only the model network_access turns this on, without secrets
 // and with one provider, to keep every model small.
 const NETWORK_ACCESS: Bool;
+// fork() and restoreSnapshot() make sandboxes too, with the rights of the sandbox they copy. No
+// other action depends on it, so only the model copied_access turns it on, to keep every model
+// small. folders_copies.spock models the folders of a copy.
+const COPIES: Bool;
 // The runtime has no placeholder substitution.
 const MASKING: Bool;
 
@@ -172,6 +176,11 @@ type Bug =
     | ResumeLosesAdapter
     // resume() allows the model hosts of every adapter.
     | ResumeWidensAdapter
+    // A copied sandbox forgets the adapter of its source, because restoreSnapshot() gets no name of
+    // an adapter, so it loses its model hosts.
+    | CopyLosesAdapter
+    // A copied sandbox allows the model hosts of every adapter.
+    | CopyWidensAdapter
     // network.allow "all" lets a request reach a private address.
     | AllReachesPrivate
     // The proxy forwards a request only to a host that every live sandbox allows.
@@ -207,6 +216,8 @@ const PIN_REFUSED_BASE: Bool = PinRefusedBase in BUGS;
 const SHARED_BLOCKED_LIST: Bool = SharedBlockedList in BUGS;
 const RESUME_LOSES_ADAPTER: Bool = ResumeLosesAdapter in BUGS;
 const RESUME_WIDENS_ADAPTER: Bool = ResumeWidensAdapter in BUGS;
+const COPY_LOSES_ADAPTER: Bool = CopyLosesAdapter in BUGS;
+const COPY_WIDENS_ADAPTER: Bool = CopyWidensAdapter in BUGS;
 const ALL_REACHES_PRIVATE: Bool = AllReachesPrivate in BUGS;
 const INTERSECTS_ALLOW_LISTS: Bool = IntersectsAllowLists in BUGS;
 const LEAVES_COMMAND: Bool = LeavesCommand in BUGS;
@@ -430,6 +441,36 @@ impl State {
                         self.made_since_start[c]
                     } for c: Box
                 },
+        }
+    }
+
+    // fork() of the live sandbox `t` resolves, or restoreSnapshot() of a snapshot that `t` made,
+    // which has the record of `t`. The provider is the same one, so its options are too.
+    action create_copy(self, b: Box, t: Box) -> State {
+        require COPIES;
+        require self.phase[b] == Creating;
+        require self.phase[t] == Live;
+        require let Some(provider) = self.provider[t];
+        require !self.base_moved[provider] && !self.pinned_moved[provider];
+        let adapter = if COPY_LOSES_ADAPTER {
+            {}
+        } else if COPY_WIDENS_ADAPTER {
+            hosts()
+        } else {
+            self.adapter[t]
+        };
+        Self {
+            ..self,
+            phase: self.phase.update(b, Live),
+            allowed: self.allowed.update(b, self.record[t] | adapter),
+            #granted: self.#granted.update(b, self.#granted[t]),
+            record: self.record.update(b, self.record[t]),
+            adapter: self.adapter.update(b, adapter),
+            everything: self.everything.update(b, self.everything[t]),
+            loopback: self.loopback.update(b, self.loopback[t]),
+            secrets: self.secrets.update(b, self.secrets[t]),
+            env: self.env.update(b, self.env[t]),
+            provider: self.provider.update(b, Some(provider)),
         }
     }
 
@@ -809,7 +850,11 @@ impl State {
                 self.reach_private(b),
             },
             any b: Box,
-            t: Box { self.tamper_record(b, t), self.write_other_sandbox(b, t) },
+            t: Box {
+                self.create_copy(b, t),
+                self.tamper_record(b, t),
+                self.write_other_sandbox(b, t),
+            },
             any b: Box,
             p: Prov { self.move_base(b, p), self.refuse_create(b, p) },
             any p: Prov {
@@ -1047,6 +1092,7 @@ model provider {
     const BASE_MOVES = false;
     const RULES_AT_START = false;
     const NETWORK_ACCESS = false;
+    const COPIES = false;
     const MASKING = false;
     type Prov = {p1, p2};
     init = State::init;
@@ -1209,4 +1255,19 @@ model all_reaches_private {
     invariants = [State::no_private_address_reached];
     step_properties = [];
     expect = invariant(State::no_private_address_reached);
+}
+
+// fork() and restoreSnapshot() give a sandbox the rights of the one it copies.
+model copied_access {
+    ..network_access;
+    const COPIES = true;
+}
+
+// A restored sandbox no longer reaches the model host of the adapter that made its source.
+model copy_loses_adapter {
+    ..copied_access;
+    const BUGS = {CopyLosesAdapter};
+    invariants = [State::keeps_what_its_creator_allowed];
+    step_properties = [];
+    expect = invariant(State::keeps_what_its_creator_allowed);
 }

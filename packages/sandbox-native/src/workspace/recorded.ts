@@ -1,5 +1,7 @@
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
@@ -23,6 +25,16 @@ const ownName = new RegExp(
 );
 
 const roundedByNodeNotByBun = 1;
+
+class SnapshotNotRestored extends Data.TaggedError("SnapshotNotRestored")<{
+  readonly id: string;
+  readonly provider: string;
+  readonly reason: string;
+}> {
+  override get message() {
+    return `${this.provider}: cannot restore the snapshot ${JSON.stringify(this.id)}: ${this.reason}. To start again without it, call destroy({ threadId, runId }) of your defineSandbox() definition`;
+  }
+}
 
 const recordAt = Effect.fnUntraced(function* recordOfOwnRoot(
   base: BaseFolder,
@@ -60,14 +72,39 @@ const isSameFolder = Effect.fnUntraced(function* sameFolder(
 export const pathOfDir = ({ dir }: SandboxConfig) =>
   dir.pipe(Option.map(withCanonicalParent), Effect.transposeOption);
 
+const checkFolders = (record: SandboxRecord) =>
+  Effect.all({
+    own: isSameFolder(record.root, record.rootFolder),
+    sameWorkspace: isSameFolder(record.workspace, record.workspaceFolder),
+  });
+
+const isSameMount = (
+  { dir, removeOnDestroy }: SandboxConfig,
+  record: SandboxRecord,
+  leadsTo: Option.Option<string>
+) =>
+  Match.value(record.mount).pipe(
+    Match.when(
+      "Clone",
+      () => Option.isNone(dir) && record.removeOnDestroy === removeOnDestroy
+    ),
+    Match.when(
+      "Direct",
+      () =>
+        Option.isSome(dir) &&
+        Option.contains(leadsTo, record.workspace) &&
+        record.removeOnDestroy === removeOnDestroy
+    ),
+    Match.when("Fork", () => true),
+    Match.when("Snapshot", () => false),
+    Match.exhaustive
+  );
+
 const assess = Effect.fnUntraced(function* matchRecord(
   config: SandboxConfig,
   record: SandboxRecord
 ) {
-  const [own, sameWorkspace] = yield* Effect.all([
-    isSameFolder(record.root, record.rootFolder),
-    isSameFolder(record.workspace, record.workspaceFolder),
-  ]);
+  const { own, sameWorkspace } = yield* checkFolders(record);
 
   const dir = Option.flatten(yield* Effect.option(pathOfDir(config)));
 
@@ -76,14 +113,7 @@ const assess = Effect.fnUntraced(function* matchRecord(
     Effect.option
   );
 
-  const sameMount = Option.isNone(config.dir)
-    ? record.mount === "Clone"
-    : record.mount === "Direct" && Option.contains(leadsTo, record.workspace);
-
-  const whole =
-    sameMount &&
-    sameWorkspace &&
-    record.removeOnDestroy === config.removeOnDestroy;
+  const whole = sameWorkspace && isSameMount(config, record, leadsTo);
 
   const hasBirthTime = record.workspaceFolder.born !== 0;
 
@@ -126,6 +156,11 @@ const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
   );
 });
 
+const hasSameNetwork = (
+  config: SandboxConfig,
+  { networkGrant }: SandboxRecord
+) => Equal.equals(networkGrant, networkGrantOf(config));
+
 export const resumableRecord = Effect.fnUntraced(function* findResumable(
   config: SandboxConfig,
   base: BaseFolder,
@@ -137,10 +172,7 @@ export const resumableRecord = Effect.fnUntraced(function* findResumable(
     return record;
   }
 
-  if (
-    record.value.network &&
-    !Equal.equals(record.value.networkGrant, networkGrantOf(config))
-  ) {
+  if (record.value.network && !hasSameNetwork(config, record.value)) {
     return Option.none<SandboxRecord>();
   }
 
@@ -149,6 +181,47 @@ export const resumableRecord = Effect.fnUntraced(function* findResumable(
   return own && whole && (yield* isIntact(record.value))
     ? record
     : Option.none<SandboxRecord>();
+});
+
+const snapshotAt = Effect.fnUntraced(function* recordOfSnapshot(
+  base: BaseFolder,
+  id: string
+) {
+  return (yield* recordAt(base, id)).pipe(
+    Option.filter(({ mount }) => mount === "Snapshot")
+  );
+});
+
+export const restorableRecord = Effect.fnUntraced(function* findRestorable(
+  config: SandboxConfig,
+  base: BaseFolder,
+  id: string,
+  usesNetwork: (record: SandboxRecord) => boolean
+) {
+  const { name: provider } = yield* Platform;
+  const found = yield* snapshotAt(base, id);
+
+  const refuse = (reason: string) =>
+    new SnapshotNotRestored({ id, provider, reason });
+
+  if (Option.isNone(found)) {
+    return yield* refuse("it is gone, or it is no snapshot of this baseDir");
+  }
+
+  const record = found.value;
+  const { own, sameWorkspace } = yield* checkFolders(record);
+
+  if (!own || !sameWorkspace || !(yield* isIntact(record))) {
+    return yield* refuse("its folder was changed");
+  }
+
+  if (usesNetwork(record) && !hasSameNetwork(config, record)) {
+    return yield* refuse(
+      "it was made with other network options, so use the same ones"
+    );
+  }
+
+  return record;
 });
 
 const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
@@ -160,6 +233,28 @@ const removeRoot = Effect.fnUntraced(function* removeUnlessReplaced({
   }
 
   yield* (yield* Platform).record.remove(root);
+});
+
+const forgetIfGone = Effect.fnUntraced(function* removeRecordOfGone({
+  root,
+}: SandboxRecord) {
+  if (yield* isGone(root)) {
+    yield* (yield* Platform).record.remove(root);
+  }
+});
+
+export const removeSnapshot = Effect.fnUntraced(function* removeOwnSnapshot(
+  base: BaseFolder,
+  id: string
+) {
+  const found = yield* snapshotAt(base, id);
+
+  if (Option.isSome(found)) {
+    const record = found.value;
+    const { own } = yield* checkFolders(record);
+
+    yield* own ? removeRoot(record) : forgetIfGone(record);
+  }
 });
 
 export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
@@ -175,12 +270,15 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   }
 
   const record = found.value;
+
+  if (record.mount === "Snapshot") {
+    return;
+  }
+
   const { disposable, own } = yield* assess(config, record);
 
   if (!own) {
-    if (yield* isGone(record.root)) {
-      yield* (yield* Platform).record.remove(record.root);
-    }
+    yield* forgetIfGone(record);
 
     return;
   }

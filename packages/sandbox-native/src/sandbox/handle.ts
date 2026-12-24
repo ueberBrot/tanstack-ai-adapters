@@ -27,8 +27,10 @@ import {
 import type { SandboxConfig } from "../platform/options.ts";
 import { createSandboxFs, requireExisting } from "../workspace/files.ts";
 import type { OnChange } from "../workspace/watch.ts";
+import type { forkSandbox, snapshotSandbox } from "./copies.ts";
+import { oneAtATime } from "./locks.ts";
 import { runWith } from "./runtime.ts";
-import type { Runtime } from "./runtime.ts";
+import type { Runtime, Services } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
 
 const toSignal = (
@@ -49,12 +51,12 @@ export const capabilitiesOf = (config: SandboxConfig) =>
     durableFilesystem: !config.removeOnDestroy,
     env: true,
     exec: true,
-    fork: false,
+    fork: config.fork,
     fs: true,
     killableProcesses: true,
     networkPolicy: true,
     ports: false,
-    snapshots: false,
+    snapshots: config.snapshots,
     writableStdin: true,
   }) satisfies SandboxCapabilities;
 
@@ -88,6 +90,16 @@ export interface HandleInput {
   readonly config: SandboxConfig;
   readonly createEnv: Readonly<Record<string, string>>;
   readonly destroy: () => Promise<void>;
+  readonly fork: Effect.Effect<
+    SandboxHandle,
+    Effect.Error<ReturnType<typeof forkSandbox>>,
+    Services
+  >;
+  readonly snapshot: Effect.Effect<
+    string,
+    Effect.Error<ReturnType<typeof snapshotSandbox>>,
+    Services
+  >;
   readonly isLive: () => boolean;
   readonly provider: string;
   readonly runtime: Runtime;
@@ -98,10 +110,12 @@ export const createHandle = ({
   config,
   createEnv,
   destroy,
+  fork,
   isLive,
   provider,
   runtime,
   sandbox,
+  snapshot,
 }: HandleInput) => {
   const run = runWith(runtime);
   const id = sandbox.root;
@@ -174,6 +188,25 @@ export const createHandle = ({
     } satisfies SpawnHandle;
   };
 
+  const copyWhileLive = async <A, E>(
+    capability: "fork" | "snapshots",
+    copying: Effect.Effect<A, E, Services>,
+    signal: AbortSignal | undefined
+  ) => {
+    if (!config[capability]) {
+      throw new UnsupportedCapabilityError(
+        provider,
+        capability,
+        `Set ${capability}: true in the options of ${provider}Sandbox().`
+      );
+    }
+
+    return await run(
+      oneAtATime(id, Effect.andThen(ensureLive, copying)),
+      signal
+    );
+  };
+
   const process = { exec, spawn } satisfies SandboxProcess;
 
   const fs = createSandboxFs(
@@ -210,12 +243,16 @@ export const createHandle = ({
   };
 
   return {
-    capabilities: capabilitiesOf(config),
+    capabilities: {
+      ...capabilitiesOf(config),
+      durableFilesystem: !sandbox.record.removeOnDestroy,
+    },
     env: {
       set: async (vars) => {
         await run(Ref.update(sandboxEnv, (env) => ({ ...env, ...vars })));
       },
     },
+    fork: async (options) => await copyWhileLive("fork", fork, options?.signal),
     fs: { ...fs, watch },
     git: createExecBackedGit(process, sandbox.workspace),
     ports: {
@@ -224,6 +261,11 @@ export const createHandle = ({
 
         throw new UnsupportedCapabilityError(provider, "ports");
       },
+    },
+    snapshot: async (label, options) => {
+      const root = await copyWhileLive("snapshots", snapshot, options?.signal);
+
+      return label === undefined ? { id: root } : { id: root, label };
     },
     workspaceRoot: sandbox.workspace,
     destroy,

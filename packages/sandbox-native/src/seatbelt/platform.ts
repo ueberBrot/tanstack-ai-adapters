@@ -48,6 +48,11 @@ export const layer = Layer.effect(
       },
       fileCommand: (rules) => underProfile(fileProfile(rules)),
       fileTools: {
+        copy: {
+          command: "cp -cRpP",
+          modeOf: "stat -f %Mp%Lp",
+          tidy: 'chflags -R nouchg,nouappnd "$@"',
+        },
         mkdir: (path) => ["mkdir", "-p", "--", path],
         rename: (from, to) => [
           "perl",

@@ -587,7 +587,8 @@ export const inSequence = async <A>(
 };
 
 export const providerWith = (
-  change: (platform: Platform["Service"]) => Partial<Platform["Service"]>
+  change: (platform: Platform["Service"]) => Partial<Platform["Service"]>,
+  options: NativeSandboxOptions = {}
 ) =>
   createProvider(
     native.name,
@@ -597,5 +598,5 @@ export const providerWith = (
         Platform.of({ ...platform, ...change(platform) })
       )
     ).pipe(Layer.provide(native.layer)),
-    Result.getOrThrow(native.decodeOptions({}))
+    Result.getOrThrow(native.decodeOptions(options))
   );
