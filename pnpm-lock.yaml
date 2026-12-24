@@ -186,13 +186,13 @@ catalogs:
   default:
     '@effect/platform-node':
       specifier: ^4.2.1
-      version: 4.2.1
+      version: 4.2.2
     '@effect/platform-node-shared':
       specifier: ^4.2.1
-      version: 4.2.1
+      version: 4.2.2
     '@effect/vitest':
       specifier: ^4.2.1
-      version: 4.2.1
+      version: 4.2.2
     '@tanstack/ai':
       specifier: ^1.15.0
       version: 1.15.0
@@ -210,7 +210,7 @@ catalogs:
       version: 1.7.3
     effect:
       specifier: ^4.2.1
-      version: 4.2.1
+      version: 4.2.2
     vite-plus:
       specifier: 1.11.0
       version: 1.11.0
@@ -238,10 +238,10 @@ importers:
         version: 3.2.0
       '@effect/platform-node-shared':
         specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)
+        version: 4.2.2(effect@4.2.2)
       '@effect/vitest':
         specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+        version: 4.2.2(effect@4.2.2)(vitest@5.1.2)
       '@interfere/landmines':
         specifier: ^0.4.0
         version: 0.4.0(oxlint@1.98.0)
@@ -250,7 +250,7 @@ importers:
         version: 26.6.12
       effect:
         specifier: 'catalog:'
-        version: 4.2.1
+        version: 4.2.2
       eslint:
         specifier: ^10.16.0
         version: 10.16.0(supports-color@7.2.0)
@@ -299,10 +299,10 @@ importers:
         version: 1.59.2(vitest@5.1.2)
       '@effect/platform-node':
         specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+        version: 4.2.2(effect@4.2.2)(redis@6.4.0)
       '@effect/vitest':
         specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+        version: 4.2.2(effect@4.2.2)(vitest@5.1.2)
       '@tanstack/ai':
         specifier: 'catalog:'
         version: 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
@@ -338,7 +338,7 @@ importers:
         version: 1.0.1(@tanstack/ai-sandbox@1.7.3)
       effect:
         specifier: 'catalog:'
-        version: 4.2.1
+        version: 4.2.2
       vitest-spock:
         specifier: 'catalog:'
         version: 0.18.0(vitest@5.1.2)
@@ -347,10 +347,10 @@ importers:
     devDependencies:
       '@effect/platform-node-shared':
         specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)
+        version: 4.2.2(effect@4.2.2)
       '@effect/vitest':
         specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
+        version: 4.2.2(effect@4.2.2)(vitest@5.1.2)
       '@tanstack/ai':
         specifier: 'catalog:'
         version: 1.15.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
@@ -365,7 +365,7 @@ importers:
         version: 1.7.3(@opentelemetry/api@1.10.0)(@tanstack/ai-persistence@1.2.0)(@tanstack/ai@1.15.0)(vitest@5.1.2)(zod@4.6.7)
       effect:
         specifier: 'catalog:'
-        version: 4.2.1
+        version: 4.2.2
       vitest-spock:
         specifier: 'catalog:'
         version: 0.18.0(vitest@5.1.2)
@@ -587,23 +587,23 @@ packages:
       vitest:
         optional: true
 
-  '@effect/platform-node-shared@4.2.1':
-    resolution: {integrity: sha512-c2dtjIuXQZ9O5NfizsFnV5ecIDGx/AekcS8dMXT1WVAf+hreBypVyYnpWYjkKqCxaJUqBfFkByJWsm8yruzsMQ==}
+  '@effect/platform-node-shared@4.2.2':
+    resolution: {integrity: sha512-Q61yhwkWlxfDVQnkl32talb9ZXkeE+Y9TL3l/3iOrpeaSyAz+s2m3HBKlcj9dREdtcaXc4C2IXmWpWkXw3HC5A==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
-      effect: ^4.2.1
+      effect: ^4.2.2
 
-  '@effect/platform-node@4.2.1':
-    resolution: {integrity: sha512-CnhbuIoM8oxEzgsRznv7cCyaQtN8XBMoDuUtd7z/V759GlJOBZccu6L84Su5LQb+i1ywoZQ+K2laF8ZX9v7rHQ==}
+  '@effect/platform-node@4.2.2':
+    resolution: {integrity: sha512-oZq3tVjlIdZrpBq7ZJs1t/HJwCXRqEWb9p3RI1rfNMiWCmiaohq2hSmXmTo3YxmvfFPfBWteCaJccdRuFJ86mQ==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
-      effect: ^4.2.1
+      effect: ^4.2.2
       redis: '>=5.1.0 <7.0.0'
 
-  '@effect/vitest@4.2.1':
-    resolution: {integrity: sha512-7F/u/v1xbegPssiyTjGUzpFe2U0V/+jJ4I0KgPPjdc4HNHb35fDPJBWd57Ok8GdT2EDF9n8DIa6EHMcFCCFQfg==}
+  '@effect/vitest@4.2.2':
+    resolution: {integrity: sha512-AGtOutaOrjsVsRKEcx+1cn8Q+uySJNGrXS30QlHWEs0RpphJ7oWw6Z8KC0oB2frQk/Te0zwwSBBcr307nvYpzw==}
     peerDependencies:
-      effect: ^4.2.1
+      effect: ^4.2.2
       vitest: '>=5.0.0 <6.0.0'
 
   '@emnapi/core@1.11.2':
@@ -2319,8 +2319,8 @@ packages:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
     engines: {node: '>= 0.4'}
 
-  effect@4.2.1:
-    resolution: {integrity: sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw==}
+  effect@4.2.2:
+    resolution: {integrity: sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg==}
 
   emoji-regex@8.0.0:
     resolution: {integrity: sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==}
@@ -3948,28 +3948,28 @@ snapshots:
     optionalDependencies:
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4000)
 
-  '@effect/platform-node-shared@4.2.1(effect@4.2.1)':
+  '@effect/platform-node-shared@4.2.2(effect@4.2.2)':
     dependencies:
       '@types/ws': 8.18.2
-      effect: 4.2.1
+      effect: 4.2.2
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0)':
+  '@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0)':
     dependencies:
-      '@effect/platform-node-shared': 4.2.1(effect@4.2.1)
-      effect: 4.2.1
+      '@effect/platform-node-shared': 4.2.2(effect@4.2.2)
+      effect: 4.2.2
       redis: 6.4.0(@opentelemetry/api@1.10.0)
       undici: 8.14.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.1.2)':
+  '@effect/vitest@4.2.2(effect@4.2.2)(vitest@5.1.2)':
     dependencies:
-      effect: 4.2.1
+      effect: 4.2.2
       vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.4000)
 
   '@emnapi/core@1.11.2':
@@ -5316,7 +5316,7 @@ snapshots:
       es-errors: 1.3.0
       gopd: 1.2.0
 
-  effect@4.2.1: {}
+  effect@4.2.2: {}
 
   emoji-regex@8.0.0: {}
 
