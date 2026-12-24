@@ -93,6 +93,9 @@ const nestedError = (messages: readonly string[]) =>
     Option.some(new Error(message, { cause: Option.getOrUndefined(cause) }))
   );
 
+const withoutMessage = (error: Error, code?: string) =>
+  Object.assign(error, { message: "", ...(code !== undefined && { code }) });
+
 describe.skipIf(!isSupported)("the logger option", () => {
   it.live(
     "gets a failed network.onBlocked with its reason, and the console gets nothing",
@@ -232,18 +235,28 @@ describe.skipIf(!isSupported)("the logger option", () => {
     })
   );
 
-  it.live(
-    "breaks no sandbox and no command when its warn throws",
-    Effect.fnUntraced(function* breaksNoSandbox() {
+  it.live.each([
+    [
+      "throws",
+      (calls: string[]) => (message: string) => {
+        calls.push(message);
+
+        throw new Error("the logger failed");
+      },
+    ],
+    [
+      "rejects",
+      (calls: string[]) => async (message: string) => {
+        calls.push(message);
+
+        await Promise.reject(new Error("the log service is down"));
+      },
+    ],
+  ] as const)(
+    "breaks no sandbox and no command when its warn %s",
+    Effect.fnUntraced(function* breaksNoSandbox([, warnInto]) {
       const calls: string[] = [];
-
-      const logger = {
-        warn: (message: string) => {
-          calls.push(message);
-
-          throw new Error("the logger failed");
-        },
-      };
+      const logger = { warn: warnInto(calls) };
 
       const provider = createProvider(
         native.name,
@@ -268,6 +281,31 @@ describe.skipIf(!isSupported)("the logger option", () => {
             "network.onBlocked failed",
           ]);
       });
+    })
+  );
+
+  it.live.each([
+    [
+      "the code",
+      new Error("fetch failed", {
+        cause: withoutMessage(new Error("both failed"), "ECONNREFUSED"),
+      }),
+      "fetch failed: ECONNREFUSED",
+    ],
+    ["the name", withoutMessage(new RangeError("too far")), "RangeError"],
+  ] as const)(
+    "gets %s of an error that has no message",
+    Effect.fnUntraced(function* getsMoreThanNothing([, error, reason]) {
+      const { logger, warnings } = collectWarnings();
+      const { run, runtime } = startRuntime(native.layer, logger);
+
+      yield* Effect.promise(async () => {
+        await run(Effect.logWarning("it failed", Cause.fail(error)));
+
+        await runtime.dispose();
+      });
+
+      expect(warnings).toStrictEqual([["it failed", { error: reason }]]);
     })
   );
 

@@ -4,13 +4,13 @@ import * as NodePath from "@effect/platform-node-shared/NodePath";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import type * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as Inspectable from "effect/Inspectable";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Predicate from "effect/Predicate";
-import * as Result from "effect/Result";
 
 import { SharedProxy } from "../net/sharedProxy.ts";
 import type { SandboxConfig } from "../platform/options.ts";
@@ -48,10 +48,18 @@ export const runWith =
     }
   };
 
+const ownMessageOf = (error: Error) => {
+  if (error.message !== "") {
+    return error.message;
+  }
+
+  return Predicate.hasProperty(error, "code") ? String(error.code) : error.name;
+};
+
 const messageOf = (error: Error): string =>
   Predicate.isError(error.cause)
-    ? `${error.message}: ${messageOf(error.cause)}`
-    : error.message;
+    ? `${ownMessageOf(error)}: ${messageOf(error.cause)}`
+    : ownMessageOf(error);
 
 const textOf = (message: Logger.Options<unknown>["message"]) =>
   Arr.ensure(message)
@@ -60,16 +68,18 @@ const textOf = (message: Logger.Options<unknown>["message"]) =>
 
 const warnThrough = (logger: NonNullable<SandboxConfig["logger"]>) =>
   Logger.make(({ cause, message }) => {
-    Result.try(() => {
+    const warn = async () => {
       const errors = Cause.prettyErrors(cause);
 
-      logger.warn(
+      await logger.warn(
         textOf(message),
         errors.length === 0
           ? undefined
           : { error: errors.map(messageOf).join("\n") }
       );
-    });
+    };
+
+    warn().catch(Fn.constVoid);
   });
 
 export const startRuntime = (

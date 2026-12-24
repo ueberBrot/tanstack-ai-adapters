@@ -35,7 +35,8 @@ export interface BubblewrapSandboxOptions {
   /**
    * Gets every warning of the provider, as in `localProcessSandbox`. TanStack
    * AI's loggers fit. `meta.error` holds the message of the error behind the
-   * warning, when there is one. An error that `warn` throws is ignored.
+   * warning, when there is one. An error that `warn` throws is ignored,
+   * and so is a rejected promise that it returns.
    *
    * @remarks
    * Without it, the provider writes its warnings to the console. TanStack's own
@@ -82,6 +83,8 @@ export interface BubblewrapSandboxOptions {
      * whole sandbox. While the adapter sends nothing and no tool runs, an event
      * waits for the adapter's next chunk. While 1,000 events of a run wait for
      * the reader of its stream, the provider skips further events for it.
+     * Put a middleware that drops or changes these events after the bridge
+     * middleware, or the dropped ones count as waiting.
      * Requests of the workspace setup that `withSandbox()` does give no event,
      * because it ends before the bridge middleware starts.
      */

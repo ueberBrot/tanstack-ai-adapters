@@ -25,7 +25,13 @@ export interface SandboxConfig {
     | ((blocked: BlockedRequest) => void | Promise<void>)
     | undefined;
   readonly reportBlocked: boolean;
-  readonly logger: Pick<Logger, "warn"> | undefined;
+  readonly logger:
+    | {
+        readonly warn: (
+          ...warning: Parameters<Logger["warn"]>
+        ) => void | Promise<void>;
+      }
+    | undefined;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
   readonly denyFiles: readonly string[];
