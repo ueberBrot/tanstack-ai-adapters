@@ -1,10 +1,13 @@
+import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import { sigkill, sigterm } from "../platform/exitStatus.ts";
 import type { Network } from "../platform/network.ts";
@@ -20,7 +23,7 @@ export interface CommandSettings {
   readonly cwd?: string | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
   readonly given: Readonly<Record<string, string>>;
-  readonly stdin: ChildProcess.CommandInput;
+  readonly input?: Queue.Queue<string, Cause.Done> | undefined;
 }
 
 export interface CommandRunner {
@@ -69,12 +72,23 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
   return kill;
 });
 
+const leaveOutput = Effect.fnUntraced(function* stopAndLeaveOutput(
+  child: ChildProcessHandle
+) {
+  yield* Effect.ignore(
+    child.kill({ forceKillAfter: sigtermToSigkillGrace, killSignal: "SIGTERM" })
+  );
+
+  yield* Effect.ignore(child.unref);
+});
+
 export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
   runner: CommandRunner,
   command: string,
   settings: CommandSettings
 ) {
   const { commands, config } = runner;
+  const { input } = settings;
   const { canStartAgain } = yield* Platform;
 
   const cwd =
@@ -108,10 +122,21 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
         detached: true,
         extendEnv: false,
         forceKillAfter: sigtermToSigkillGrace,
-        stdin: settings.stdin,
+        stdin:
+          input === undefined
+            ? "ignore"
+            : Stream.encodeText(Stream.fromQueue(input)),
       });
 
-      return { handle: child, kill: yield* killerOf(child) };
+      yield* Scope.addFinalizer(commandScope, leaveOutput(child));
+
+      const kill = yield* killerOf(child);
+
+      if (input !== undefined) {
+        yield* Scope.addFinalizer(commandScope, Queue.end(input));
+      }
+
+      return { handle: child, kill };
     });
 
     return {
