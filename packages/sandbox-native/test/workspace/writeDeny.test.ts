@@ -416,12 +416,115 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
     })
   );
 
+  it.live(
+    "denies a relative filesystem.denyWrite entry also in a filesystem.allowWrite entry inside dir or inside another entry, there or not",
+    Effect.fnUntraced(function* deniesInNestedEntries() {
+      const dir = `${root}/nested/dir`;
+      const free = `${root}/nested/free`;
+
+      yield* writeHost({
+        [`${dir}/packages/app/.envrc`]: "keep",
+        [`${free}/sub/.envrc`]: "keep",
+      });
+
+      yield* Effect.promise(
+        async () =>
+          await runAll(
+            {
+              dir,
+              filesystem: {
+                allowWrite: [
+                  `${dir}/packages/app`,
+                  `${dir}/packages/new`,
+                  free,
+                  `${free}/sub`,
+                ],
+                denyWrite: [".envrc"],
+              },
+            },
+            [
+              "echo x > packages/app/.envrc",
+              "mv packages moved && echo x > moved/app/.envrc; mv moved packages",
+              throughTemp("packages/app", ".envrc"),
+              "mkdir -p packages/new; echo x > packages/new/.envrc",
+              'echo x > "$FREE/sub/.envrc"',
+              throughTemp("$FREE/sub", ".envrc"),
+              'echo x > packages/app/file; echo x > packages/new/file; echo x > "$FREE/sub/file"',
+            ],
+            { FREE: free }
+          )
+      );
+
+      const folders = [
+        `${dir}/packages/app`,
+        `${dir}/packages/new`,
+        `${free}/sub`,
+      ];
+
+      expect(
+        yield* snapshot(
+          folders.flatMap((folder) => [`${folder}/.envrc`, `${folder}/file`])
+        )
+      ).toStrictEqual([
+        `${dir}/packages/app/.envrc=keep`,
+        `${dir}/packages/app/file=x\n`,
+        `${dir}/packages/new/.envrc`,
+        `${dir}/packages/new/file=x\n`,
+        `${free}/sub/.envrc=keep`,
+        `${free}/sub/file=x\n`,
+      ]);
+    })
+  );
+
   it.live.each([
-    { name: "a relative entry", rule: ".sandboxes" },
-    { name: "a relative * entry", rule: ".sandboxes/*" },
+    { change: "echo x > c", name: "a file" },
+    { change: "mkdir -p real/in && ln -s real c", name: "a link to a folder" },
+    { change: "ln -s c c", name: "a link to itself" },
+  ])(
+    "keeps a sandbox working when a command puts $name in place of a folder above a filesystem.allowWrite entry in dir, with and without filesystem.denyWrite",
+    Effect.fnUntraced(function* worksWithoutTheEntry({ change }) {
+      const dir = `${root}/replaced-${uuidV4Unsafe()}`;
+
+      yield* writeHost({ [`${dir}/c/in/file`]: "" });
+
+      const create = (denyWrite: readonly string[]) =>
+        destroyWhenScopeCloses(
+          async () =>
+            await nativeSandbox({
+              dir,
+              filesystem: { allowWrite: [`${dir}/c/in`], denyWrite },
+            }).create({})
+        );
+
+      const boxes = [yield* create([]), yield* create([".envrc"])];
+
+      const outcomes = yield* Effect.promise(async () => {
+        await boxes[0]?.process.exec(`rm -rf c && ${change}`);
+
+        return await Promise.all(
+          boxes.map(async (box) => ({
+            exists: await box.fs.exists("."),
+            ran: await box.process.exec("echo ran"),
+          }))
+        );
+      });
+
+      expect(
+        outcomes.map(({ exists, ran }) => [exists, ran.stdout])
+      ).toStrictEqual([
+        [true, "ran\n"],
+        [true, "ran\n"],
+      ]);
+    })
+  );
+
+  it.live.each([
+    { isAbsolute: false, name: "a relative entry", rule: ".sandboxes" },
+    { isAbsolute: false, name: "a relative * entry", rule: ".sandboxes/*" },
+    { isAbsolute: true, name: "an absolute entry", rule: ".sandboxes" },
   ])(
     "keeps the home and temp folder writable when $name of filesystem.denyWrite covers the folder of the sandboxes",
-    Effect.fnUntraced(function* keepsTheHomeAnd({ rule }) {
+    Effect.fnUntraced(function* keepsTheHomeAnd({ isAbsolute, rule }) {
       const dir = `${root}/covered-${uuidV4Unsafe()}`;
 
       yield* writeHost({ [`${dir}/.sandboxes/other/file`]: "keep" });
@@ -430,7 +533,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
         async () =>
           await nativeSandbox({
             baseDir: `${dir}/.sandboxes`,
-            filesystem: { denyWrite: [rule] },
+            filesystem: { denyWrite: [isAbsolute ? `${dir}/${rule}` : rule] },
             dir,
           }).create({})
       );

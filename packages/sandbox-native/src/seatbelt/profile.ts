@@ -128,21 +128,23 @@ const folderCount = (path: string) =>
 const sandboxFolderBelow = (folder: string) =>
   `(regex #"^${"/[^/]+".repeat(folderCount(folder))}(/[^/]+)*/${sandboxFolderName.prefix}${nameCharacter.repeat(sandboxFolderName.randomLength)}(/|$)")`;
 
+const ignoringCase = (path: string) => path.normalize("NFD").toLowerCase();
+
 const isBelow = (folder: string, path: string) =>
-  foldersAbove(path).includes(folder);
+  foldersAbove(ignoringCase(path)).includes(ignoringCase(folder));
 
 const sandboxFoldersBelow = (
-  allowWrite: readonly string[],
+  roots: readonly string[],
   writable: readonly string[]
 ) =>
-  allowWrite.flatMap((entry) => [
+  roots.flatMap((entry) => [
     "(deny file-write*",
     requireAll,
     `    (subpath ${sbplString(entry)})`,
     `    ${sandboxFolderBelow(entry)}`,
-    ...subpaths(
-      [...allowWrite, ...writable].filter((path) => isBelow(entry, path))
-    ).map((filter) => `    (require-not ${filter})`),
+    ...subpaths(writable.filter((path) => isBelow(entry, path))).map(
+      (filter) => `    (require-not ${filter})`
+    ),
     "  ))",
   ]);
 
@@ -206,8 +208,23 @@ const writeDeniedRules = ({
     ...roots.flatMap((root) =>
       patterns.flatMap((pattern) => patternRules(root, pattern, outside))
     ),
-    ...rule(denyUnlink, literals(patterns.length === 0 ? [] : roots)),
-    ...rule(denyWrites, subpaths(paths)),
+    ...rule(
+      denyUnlink,
+      literals(
+        patterns.length === 0
+          ? []
+          : Arr.dedupe(roots.flatMap((root) => [root, ...foldersAbove(root)]))
+      )
+    ),
+    ...paths.flatMap((path) =>
+      scopedRule(
+        denyWrites,
+        subpaths([path]),
+        subpaths(except.filter((own) => isBelow(path, own))).map(
+          (filter) => `(require-not ${filter})`
+        )
+      )
+    ),
     ...rule(denyUnlink, literals(Arr.dedupe(paths.flatMap(foldersAbove)))),
   ];
 };
@@ -292,8 +309,9 @@ export const seatbeltProfile = ({
       ])
     ),
     "(allow file-read*)",
+    '(deny file-read-data (regex #"^/dev/(cu.|tty.|pty)"))',
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
-    ...sandboxFoldersBelow(allowWrite, writable),
+    ...sandboxFoldersBelow(writeDenied.roots, writable),
     ...readOnlyRules({ pinned, writable }),
     ...writeDeniedRules(writeDenied),
     `(deny file-write-xattr (xattr ${sbplString(recordAttribute)}))`,

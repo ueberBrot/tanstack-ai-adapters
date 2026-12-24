@@ -105,7 +105,9 @@ export interface BubblewrapSandboxOptions {
   readonly filesystem?: {
     /**
      * Folders and files that commands may write besides the workspace and
-     * the sandbox's temp folder, such as `~/.claude` for Claude Code.
+     * the sandbox's temp folder, such as the cache of a package manager.
+     * Leave out settings that programs outside the sandbox act on, such as
+     * `~/.claude`: a command could add a hook there that runs unconfined.
      * Commands cannot put a symbolic link in place of an entry or of a folder
      * above it. `create()` makes an entry that does not exist as a folder, so
      * create a file before you list it. A command can change such a file but

@@ -14,7 +14,7 @@ import type { FileProfileInput } from "../platform/rules.ts";
 import { pathOnDisk } from "../workspace/links.ts";
 import type { Placeholder } from "./placeholders.ts";
 import { hostSockets, isReachable, outermostClosed } from "./sockets.ts";
-import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
+import { isBelow, isIn, isRealFolder, typeLookup, walkTo } from "./walk.ts";
 import type { TypeOf } from "./walk.ts";
 
 type Place =
@@ -158,10 +158,17 @@ const existing = Effect.fnUntraced(function* existingOf(
 
 const addOwnFolders = Effect.fnUntraced(function* addOwn(
   places: Places,
-  { allowWrite, otherSandboxes, readOnly, readable, writable }: PlanInput
+  {
+    allowWrite,
+    otherSandboxes,
+    readOnly,
+    readable,
+    writable,
+    writeDenied,
+  }: PlanInput
 ) {
   const others = otherSandboxes.filter((other) =>
-    allowWrite.some((entry) => isBelow(entry, other))
+    writeDenied.roots.some((root) => isBelow(root, other))
   );
 
   const tagged = [
@@ -298,8 +305,8 @@ const denyWrites = Effect.fnUntraced(function* denyWritesOf(planner: Planner) {
   const path = yield* Path.Path;
   const { paths, patterns, roots } = planner.input.writeDenied;
 
-  for (const root of roots) {
-    if (!Option.contains(yield* planner.typeOf(root), "Directory")) {
+  for (const root of patterns.length === 0 ? [] : roots) {
+    if (!(yield* isRealFolder(planner.typeOf, root))) {
       continue;
     }
 

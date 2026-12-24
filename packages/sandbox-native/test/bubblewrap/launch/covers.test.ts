@@ -110,7 +110,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
             sockets: ["/"],
             unreadable: make === "file" ? [at] : [],
             writable: [],
-            writeDenied: { except: [], paths: [], patterns: [], roots: [] },
+            writeDenied: { except: [], paths: [], patterns: [], roots: [root] },
           },
           script: () => [],
           surroundings: { cwd: "/", env: {} },

@@ -35,6 +35,23 @@ export const typeLookup = Effect.gen(function* createTypeLookup() {
 
 export type TypeOf = Effect.Success<typeof typeLookup>;
 
+export const isRealFolder = Effect.fnUntraced(function* isFolderWithoutLinks(
+  typeOf: TypeOf,
+  folder: string
+) {
+  const names = folder.split("/").filter((name) => name !== "");
+
+  for (const depth of names.keys()) {
+    const at = `/${names.slice(0, depth + 1).join("/")}`;
+
+    if (!Option.contains(yield* typeOf(at), "Directory")) {
+      return false;
+    }
+  }
+
+  return true;
+});
+
 const missingAt = Effect.fnUntraced(function* firstMissing(
   roots: readonly string[],
   folder: string,

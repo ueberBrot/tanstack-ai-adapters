@@ -457,6 +457,110 @@ describe.skipIf(!isSupported)(
     );
 
     it.live(
+      "writes its own home, but not the home or the temp folder of another sandbox, when baseDir is in dir",
+      Effect.fnUntraced(function* writesOnlyItsOwnHome() {
+        const dir = `${root}/boxes-in-dir`;
+
+        yield* createFolders(dir);
+
+        const provider = nativeSandbox({ baseDir: `${dir}/.sandboxes`, dir });
+
+        const own = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const other = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const result = yield* Effect.promise(
+          async () =>
+            await own.process.exec(
+              [
+                writeThenSay(`${own.id}/home/.profile`, "own-written"),
+                writeThenSay(`${other.id}/home/.profile`, "home-written"),
+                writeThenSay(`${other.id}/tmp/written.txt`, "temp-written"),
+              ].join("; ")
+            )
+        );
+
+        expect(result.stdout).toBe("own-written\n");
+      })
+    );
+
+    it.live.each([
+      { name: "dir", options: (area: string) => ({ dir: area }) },
+      {
+        name: "another filesystem.allowWrite entry",
+        options: () => ({}),
+      },
+    ])(
+      "cannot write the home of another sandbox through a link that a command left at a filesystem.allowWrite entry inside $name",
+      Effect.fnUntraced(function* cannotWriteThroughEntry({ name, options }) {
+        const area = `${root}/entry-in-${name === "dir" ? "dir" : "entry"}`;
+        const cache = `${area}/cache`;
+
+        yield* createFolders(cache);
+
+        const provider = nativeSandbox({
+          baseDir: `${area}/.sandboxes`,
+          filesystem: { allowWrite: [area, cache] },
+          ...options(area),
+        });
+
+        const victim = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const planted = yield* Effect.promise(
+          async () =>
+            await victim.process.exec(
+              `rm -rf ${quote(cache)} && ln -s ${quote(victim.id)} ${quote(cache)}`
+            )
+        );
+
+        expect(planted.exitCode).toBe(0);
+
+        const later = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const result = yield* Effect.promise(
+          async () =>
+            await later.process.exec(
+              [
+                writeThenSay(`${victim.id}/home/evil`, "victim-written"),
+                writeThenSay(`${area}/file`, "area-written"),
+              ].join("; ")
+            )
+        );
+
+        expect(result.stdout).toBe("area-written\n");
+      })
+    );
+
+    it.live(
+      "writes its own home and temp folder when dir and baseDir name the same folder in different case",
+      Effect.fnUntraced(function* writesHomeInAnyCase() {
+        yield* createFolders(`${root}/Spelled`, `${root}/spelled/.sandboxes`);
+
+        const result = yield* Effect.promise(
+          async () =>
+            await inSandbox(
+              {
+                baseDir: `${root}/spelled/.sandboxes`,
+                dir: `${root}/Spelled`,
+                filesystem: { denyWrite: [`${root}/Spelled/.sandboxes`] },
+              },
+              'echo x > "$HOME/file" && echo x > "$TMPDIR/file" && echo written'
+            )
+        );
+
+        expect(result.stdout).toBe("written\n");
+      })
+    );
+
+    it.live(
       "renames and removes node_modules in dir when filesystem.allowWrite names a folder inside it",
       Effect.fnUntraced(function* renamesAndRemovesNode() {
         const dir = `${root}/inside/work`;

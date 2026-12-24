@@ -100,7 +100,12 @@ const startAfter = Effect.fnUntraced(function* startAfter({
             sockets: [],
             unreadable: [],
             writable: [],
-            writeDenied: { except: [], paths: [], patterns: [], roots: [] },
+            writeDenied: {
+              except: [],
+              paths: [],
+              patterns: [],
+              roots: [world.folder],
+            },
             ...rules(world),
           },
           script: (guard, started) => [

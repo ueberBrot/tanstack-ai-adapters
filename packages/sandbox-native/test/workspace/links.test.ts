@@ -8,7 +8,7 @@ import * as Predicate from "effect/Predicate";
 
 import { typeLookup, walkTo } from "../../src/bubblewrap/walk.ts";
 import { pathOnDisk } from "../../src/workspace/links.ts";
-import { deniedPaths } from "../../src/workspace/paths.ts";
+import { addedWriteFolders, deniedPaths } from "../../src/workspace/paths.ts";
 import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
 
 const outcome = (
@@ -53,6 +53,29 @@ describe("a symbolic link whose target names something below a file, or goes up 
 
       expect(error.message).toContain(written);
     }).pipe(Effect.provide(hostWithPlatform))
+  );
+
+  it.live(
+    "gives an entry inside a folder of the sandbox the relative deny rules, but not one that a link there leads outside",
+    () =>
+      Effect.gen(function* entriesInside() {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const own = `${root}/own`;
+
+        yield* fs.makeDirectory(`${root}/outside`);
+
+        yield* fs.makeDirectory(own);
+
+        yield* fs.symlink(`${root}/outside`, `${own}/link`);
+
+        expect(
+          yield* addedWriteFolders(
+            [`${own}/link`, `${own}/link/new`, `${own}/new`],
+            [own]
+          )
+        ).toStrictEqual({ added: [], nested: [`${own}/new`] });
+      }).pipe(Effect.provide(hostWithPlatform))
   );
 
   it.live.each([

@@ -3,6 +3,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -55,7 +56,7 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
   surroundings: Parameters<LaunchOf<string>>[1]
 ) {
   const path = yield* Path.Path;
-  const { allowWrite, network, pinned, unreadable } = rules;
+  const { network, pinned, unreadable, writeDenied } = rules;
   const relay = Networks.$is("Proxy")(network) ? network.relay : undefined;
 
   return yield* launch({
@@ -64,9 +65,10 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
       ...rules,
       everything: true,
       hostPath: yield* hostPath,
-      otherSandboxes: allowWrite.length === 0 ? [] : yield* recordedRoots,
+      otherSandboxes:
+        writeDenied.roots.length === 0 ? [] : yield* recordedRoots,
       readable: [
-        ...rules.writeDenied.except.map((own) => path.dirname(own)),
+        ...writeDenied.except.map((own) => path.dirname(own)),
         ...pinned,
       ],
       unreadable: [...unreadable, yield* stateFolder],
@@ -193,6 +195,31 @@ const tryRules = (rules: ProfileInput) =>
     Effect.scoped
   );
 
+const createNestedFolders = Effect.fnUntraced(function* createAsCommand({
+  allowWrite,
+  unreadable,
+  waypoints,
+  writable,
+  writeDenied,
+}: ProfileInput) {
+  const fs = yield* FileSystem.FileSystem;
+
+  const missing = yield* pipe(
+    writeDenied.roots,
+    Effect.filter((folder) => Effect.map(fs.exists(folder), (there) => !there))
+  );
+
+  if (missing.length > 0) {
+    const folders = [...writable, ...allowWrite];
+
+    yield* launchFileCommand(
+      { pinned: folders, folders, unreadable, waypoints, writeDenied },
+      ["/bin/sh", "-c", 'mkdir -p -- "$@"; exit 0', "sh", ...missing],
+      nowhere
+    ).pipe(Effect.flatMap(tryCommand), Effect.scoped);
+  }
+});
+
 const isSingleExecutable = () => process.getBuiltinModule("node:sea")?.isSea();
 
 export const layer = Layer.effect(
@@ -267,10 +294,13 @@ export const layer = Layer.effect(
         onHost(
           createAllowedFolders(rules.allowWrite).pipe(
             Effect.andThen(
-              Effect.retry(tryRules(rules), {
-                times: startRetries,
-                while: ({ message }) => !message.includes(relayFailure),
-              })
+              createNestedFolders(rules).pipe(
+                Effect.andThen(tryRules(rules)),
+                Effect.retry({
+                  times: startRetries,
+                  while: ({ message }) => !message.includes(relayFailure),
+                })
+              )
             )
           )
         ),
