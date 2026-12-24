@@ -14,5 +14,9 @@ First release. `seatbeltSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/s
 - Commands get only the host environment variables you pass, never a denied one.
 - `destroy()` stops every process group a sandbox started. On macOS, a process that leaves its group with `setsid()` can outlive it, without network. On Linux, every process ends with its command.
 - `dir`, `baseDir`, `removeOnDestroy`, `scrubEnv`, `passEnv`, `sandbox.fs.watch` and resuming or destroying a sandbox by its folder after a restart work as in `localProcessSandbox`.
+- Optional parts of TanStack's sandbox interface, each off by default:
+  - `logger` sends the provider's warnings to your own log. `network.reportBlocked: true` also shows each blocked host as a `sandbox.network.blocked` event in the chat stream.
+  - `publishPorts` with `handle.ports.connect()` opens a server that runs in the sandbox, such as a dev server, from your computer.
+  - `fork: true` copies a sandbox with `handle.fork()`. `snapshots: true` saves it with `handle.snapshot()` and brings it back with `provider.restoreSnapshot()`.
 - When the host cannot run the sandbox, `create()` rejects with a `NativeSandboxUnavailableError` that names the cause and, when there is one, the command that fixes it.
 - The package works in Node.js 22.19 or newer and in Bun, on macOS and on Linux with bubblewrap.
