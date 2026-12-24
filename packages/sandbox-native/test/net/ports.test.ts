@@ -5,7 +5,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -671,6 +673,42 @@ describe("a published port on the host", () => {
 
       expect(yield* hostPortOf(published)).toBeGreaterThan(0);
     }, Effect.provide(NodeFileSystem.layer))
+  );
+
+  it.live(
+    "opens nothing and warns about nothing, when the sandbox closes during the first connect()",
+    Effect.fnUntraced(function* closesWhileItOpens() {
+      const sandbox = yield* Scope.make();
+      const listening = yield* Deferred.make<boolean>();
+      const messages: unknown[] = [];
+
+      const logger = Logger.make(({ message }) => {
+        messages.push(message);
+      });
+
+      const { hostPortOf } = yield* openPorts((listener) =>
+        listenOnLoopback(listener).pipe(
+          Effect.tap(() =>
+            Listeners.$is("Tcp")(listener)
+              ? Deferred.succeed(listening, true)
+              : Effect.void
+          )
+        )
+      ).pipe(Scope.provide(sandbox));
+
+      const connecting = yield* hostPortOf(published).pipe(
+        Effect.provide(Logger.layer([logger])),
+        Effect.forkScoped
+      );
+
+      yield* Deferred.await(listening);
+
+      yield* Scope.close(sandbox, Exit.void);
+
+      expect(Exit.hasInterrupts(yield* Fiber.await(connecting))).toBeTruthy();
+
+      expect(messages).toStrictEqual([]);
+    })
   );
 
   it.effect(
