@@ -6,9 +6,9 @@ import { exit } from "node:process";
 
 import { constVoid } from "effect/Function";
 
-const [socketPath, port, ...bridges] = process.argv.slice(1);
+const [socketPath, port, portsPath, ...bridges] = process.argv.slice(1);
 
-if (socketPath === undefined || port === undefined) {
+if (socketPath === undefined || port === undefined || portsPath === undefined) {
   throw new Error("Missing relay socket or port");
 }
 
@@ -18,14 +18,26 @@ for (const signal of ["SIGHUP", "SIGINT", "SIGTERM", "SIGUSR1", "SIGUSR2"]) {
 
 const options = { allowHalfOpen: true };
 
+const messageEnd = "\r\n\r\n";
+
+const loopback = ["127.0.0.1", "::1"];
+
 const destroy = (socket: Socket) => () => {
   socket.destroy();
 };
 
-const join = (client: Socket, proxy: Socket) => {
-  client.on("error", destroy(proxy)).on("close", destroy(proxy));
+const endWith = (socket: Socket, other: Socket) => {
+  socket.on("error", destroy(other)).on("close", () => {
+    if (!(other.readableEnded && other.writableEnded)) {
+      other.destroy();
+    }
+  });
+};
 
-  proxy.on("error", destroy(client)).on("close", destroy(client));
+const join = (client: Socket, proxy: Socket) => {
+  endWith(client, proxy);
+
+  endWith(proxy, client);
 
   client.pipe(proxy);
 
@@ -53,7 +65,7 @@ const tunnel = (bridge: number) => (client: Socket) => {
   const to = `127.0.0.1:${bridge}`;
 
   const proxy = open(() => {
-    proxy.write(`CONNECT ${to} HTTP/1.1\r\nHost: ${to}\r\n\r\n`);
+    proxy.write(`CONNECT ${to} HTTP/1.1\r\nHost: ${to}${messageEnd}`);
   });
 
   let head = Buffer.alloc(0);
@@ -70,7 +82,7 @@ const tunnel = (bridge: number) => (client: Socket) => {
     ) {
       head = Buffer.concat([head, chunk]);
 
-      const end = head.indexOf("\r\n\r\n");
+      const end = head.indexOf(messageEnd);
 
       if (end !== -1) {
         proxy.off("readable", answer);
@@ -83,7 +95,7 @@ const tunnel = (bridge: number) => (client: Socket) => {
   });
 };
 
-let pending = bridges.length + 1;
+let pending = bridges.length + (portsPath === "" ? 1 : 2);
 
 const ready = () => {
   pending -= 1;
@@ -97,14 +109,32 @@ const ready = () => {
   }
 };
 
+const once = (run: () => void) => {
+  let hasRun = false;
+
+  return () => {
+    if (!hasRun) {
+      hasRun = true;
+
+      run();
+    }
+  };
+};
+
+const failStart = (error: Error) => {
+  if (pending > 0) {
+    writeSync(2, `${String(error)}\n`);
+
+    exit(1);
+  }
+};
+
 const listen = (at: number, serve: (client: Socket) => void) => {
   const server = createServer(options, serve);
 
   server.on("error", (error) => {
-    if (!server.listening && pending > 0) {
-      writeSync(2, `${String(error)}\n`);
-
-      exit(1);
+    if (!server.listening) {
+      failStart(error);
     }
   });
 
@@ -114,6 +144,74 @@ const listen = (at: number, serve: (client: Socket) => void) => {
 listen(Number(port), (client) => {
   join(client, open());
 });
+
+const reach = (
+  id: string,
+  at: number,
+  [host, ...others]: readonly string[],
+  refuse: () => void
+) => {
+  if (host === undefined) {
+    refuse();
+
+    return;
+  }
+
+  const server = connect({ host, port: at, ...options });
+
+  const tryNext = () => {
+    reach(id, at, others, refuse);
+  };
+
+  server.once("error", tryNext).once("connect", () => {
+    server.off("error", tryNext);
+
+    const client = connect({ path: portsPath, ...options });
+
+    client.write(`join ${id}${messageEnd}`);
+
+    join(client, server);
+  });
+};
+
+const answer = (control: Socket, message: string) => {
+  const [word, id, at] = message.split(" ");
+
+  if (word === "open" && id !== undefined) {
+    reach(id, Number(at), loopback, () => {
+      control.write(`refused ${id}${messageEnd}`);
+    });
+  }
+};
+
+const servePorts = () => {
+  const control = connect({ path: portsPath });
+
+  let received = "";
+
+  const start = once(ready);
+
+  control.write(`relay${messageEnd}`);
+
+  control
+    .setEncoding("latin1")
+    .on("error", failStart)
+    .once("data", start)
+    .once("close", start)
+    .on("data", (text) => {
+      const messages = `${received}${String(text)}`.split(messageEnd);
+
+      received = messages.pop() ?? "";
+
+      for (const message of messages) {
+        answer(control, message);
+      }
+    });
+};
+
+if (portsPath !== "") {
+  servePorts();
+}
 
 for (const bridge of bridges.map(Number)) {
   listen(bridge, tunnel(bridge));

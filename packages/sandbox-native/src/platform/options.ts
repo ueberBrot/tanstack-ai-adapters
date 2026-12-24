@@ -1,3 +1,4 @@
+import type { Logger } from "@tanstack/ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -11,6 +12,7 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import type { BlockedRequest } from "../net/BlockedRequest.ts";
 import { parseHostPattern } from "../net/policy/policy.ts";
 import type { HostPattern, Policy } from "../net/policy/policy.ts";
+import { Port } from "./port.ts";
 
 export const isRelativePattern = (entry: string) =>
   !entry.startsWith("/") && !entry.startsWith("~/");
@@ -20,8 +22,17 @@ export interface SandboxConfig {
   readonly dir: Option.Option<string>;
   readonly removeOnDestroy: boolean;
   readonly policy: Policy;
+  readonly publishPorts: readonly number[];
   readonly onBlocked:
     | ((blocked: BlockedRequest) => void | Promise<void>)
+    | undefined;
+  readonly reportBlocked: boolean;
+  readonly logger:
+    | {
+        readonly warn: (
+          ...warning: Parameters<Logger["warn"]>
+        ) => void | Promise<void>;
+      }
     | undefined;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
@@ -159,10 +170,19 @@ const OnBlockedType = Schema.declare(
   { expected: "a function" }
 );
 
+const LoggerType = Schema.declare(
+  (input): input is NonNullable<SandboxConfig["logger"]> =>
+    Predicate.hasProperty(input, "warn") && Predicate.isFunction(input.warn),
+  { expected: "an object with a warn function" }
+);
+
 const list = <S extends Schema.Top>(item: S) =>
   Schema.optional(Schema.Array(item));
 
-export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
+export const optionFields = (
+  DenyWrite: typeof DenyWriteEntry,
+  PublishedPort: typeof Port
+) => ({
   filesystem: Schema.optional(
     Schema.Struct({
       allowWrite: list(HostPath),
@@ -176,9 +196,11 @@ export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
       ),
       allowLocalBinding: Schema.optional(Schema.Boolean),
       onBlocked: Schema.optional(OnBlockedType),
+      reportBlocked: Schema.optional(Schema.Boolean),
     })
   ),
   passEnv: list(EnvName),
+  publishPorts: list(PublishedPort),
   removeOnDestroy: Schema.optional(Schema.Boolean),
   scrubEnv: list(EnvName),
   secrets: Schema.optional(
@@ -192,9 +214,10 @@ export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
   dir: Schema.optional(HostPath),
   fork: Schema.optional(Schema.Boolean),
   snapshots: Schema.optional(Schema.Boolean),
+  logger: Schema.optional(LoggerType),
 });
 
-const SharedOptions = Schema.Struct(optionFields(DenyWriteEntry));
+const SharedOptions = Schema.Struct(optionFields(DenyWriteEntry, Port));
 
 interface DecodedOptions extends Readonly<typeof SharedOptions.Type> {
   readonly keychain?: boolean | undefined;
@@ -207,8 +230,10 @@ const withDefaults = ({
   filesystem = {},
   fork = false,
   keychain,
+  logger,
   network = {},
   passEnv = [],
+  publishPorts = [],
   removeOnDestroy = dir === undefined,
   scrubEnv = [],
   secrets = {},
@@ -229,10 +254,13 @@ const withDefaults = ({
     ],
     dir: Option.fromUndefinedOr(dir),
     onBlocked: network.onBlocked,
+    reportBlocked: network.reportBlocked ?? false,
     policy: { allow: network.allow ?? [] },
     localBinding: network.allowLocalBinding ?? false,
     keychain: keychain === true,
+    logger,
     passEnv,
+    publishPorts,
     removeOnDestroy,
     trustd,
     fork,

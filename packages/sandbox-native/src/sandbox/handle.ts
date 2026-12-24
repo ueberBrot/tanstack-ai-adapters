@@ -57,7 +57,7 @@ export const capabilitiesOf = (config: SandboxConfig) =>
     fs: true,
     killableProcesses: true,
     networkPolicy: true,
-    ports: false,
+    ports: config.publishPorts.length > 0,
     snapshots: config.snapshots,
     writableStdin: true,
   }) satisfies SandboxCapabilities;
@@ -282,10 +282,17 @@ export const createHandle = ({
     fs: { ...fs, watch },
     git: createExecBackedGit(process, sandbox.workspace),
     ports: {
-      connect: async () => {
-        await Promise.resolve();
+      connect: async (port, options) => {
+        if (config.publishPorts.length === 0) {
+          throw new UnsupportedCapabilityError(provider, "ports");
+        }
 
-        throw new UnsupportedCapabilityError(provider, "ports");
+        const hostPort = await run(
+          ensureLive.pipe(Effect.flatMap(() => sandbox.hostPortOf(port))),
+          options?.signal
+        );
+
+        return { url: `http://127.0.0.1:${hostPort}` };
       },
     },
     snapshot: async (label, options) => {

@@ -7,9 +7,10 @@ import type * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import type { SocketServerError } from "effect/socket/SocketServer";
 import type * as Stream from "effect/Stream";
 
-import type { Listener } from "../net/sharedProxy.ts";
+import type { Listener } from "../net/listener.ts";
 import type { RecordNotWritten, SandboxRecord } from "./record.ts";
 import type { FileProfileInput, ProfileInput, RulesRefused } from "./rules.ts";
 import type { NativeSandboxUnavailableError } from "./UnavailableError.ts";
@@ -79,6 +80,16 @@ export class Platform extends Context.Service<
     ) => Effect.Effect<
       void,
       NativeSandboxUnavailableError | PlatformError | RulesRefused
+    >;
+    readonly publish: (ports: readonly number[]) => Effect.Effect<
+      {
+        readonly hostPortOf: (
+          port: number
+        ) => Effect.Effect<number, SocketServerError>;
+        readonly socket: Option.Option<string>;
+      },
+      PlatformError | RulesRefused | SocketServerError,
+      Scope.Scope
     >;
     readonly record: {
       readonly read: (

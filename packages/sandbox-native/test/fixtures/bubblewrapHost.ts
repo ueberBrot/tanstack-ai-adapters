@@ -23,6 +23,7 @@ const Options = Schema.fromJsonString(
         ]),
       })
     ),
+    publishPorts: Schema.optionalKey(Schema.Array(Schema.Int)),
     secrets: Schema.optionalKey(
       Schema.Struct({
         deny: Schema.Struct({ files: Schema.Array(Schema.String) }),

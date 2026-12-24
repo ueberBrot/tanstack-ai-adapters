@@ -30,6 +30,10 @@ const inSrc = {
   "invalidate-in-one-place": [
     'import * as RcMap from "effect/RcMap";\nexport const drop = (map: RcMap.RcMap<string, string>) => RcMap.invalidate(map, "a");',
   ],
+  "listen-chokepoint": [
+    'import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";\nexport const go = NodeSocketServer.make({ port: 0 });',
+    'import { make } from "@effect/platform-node-shared/NodeSocketServer";\nexport const go = make({ port: 0 });',
+  ],
   "no-effect-run": [
     'import * as Effect from "effect/Effect";\nexport const go = () => Effect.runPromise(Effect.void);',
   ],
@@ -179,9 +183,14 @@ const removedChecks = [
     replacement: "return addresses;",
   },
   {
-    find: "reservedPorts.has(port) &&",
+    find: "reservedPorts.has(port) ||",
     missing: `${src}/net/reservedPorts.ts#reservedPorts`,
-    replacement: "port === 0 &&",
+    replacement: "port === 0 ||",
+  },
+  {
+    find: "|| publishedPorts.has(port)",
+    missing: `${src}/net/reservedPorts.ts#publishedPorts`,
+    replacement: "|| port === 0",
   },
 ];
 

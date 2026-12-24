@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
@@ -13,7 +14,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { Listeners } from "../net/sharedProxy.ts";
+import { Listeners } from "../net/listener.ts";
+import { publishThroughRelays } from "../net/ports.ts";
 import { collectText, exitCodeOf } from "../platform/exitStatus.ts";
 import { Networks } from "../platform/network.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
@@ -36,7 +38,12 @@ import {
   stateFolder,
   writeRecord,
 } from "./record.ts";
-import { relayFailure, socketInside, throughRelay } from "./relay.ts";
+import {
+  portsSocketInside,
+  relayFailure,
+  socketInside,
+  throughRelay,
+} from "./relay.ts";
 import { answerStart, awaitStart, canStartAgain, infoFd } from "./start.ts";
 import { watchFolder } from "./watch.ts";
 
@@ -61,7 +68,16 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
   const relay = Networks.$is("Proxy")(network) ? network.relay : undefined;
 
   return yield* launch({
-    extra: relay === undefined ? [] : ["--ro-bind", relay.socket, socketInside],
+    extra:
+      relay === undefined
+        ? []
+        : [
+            [relay.socket, socketInside],
+            ...Option.toArray(relay.portsSocket).map((socket) => [
+              socket,
+              portsSocketInside,
+            ]),
+          ].flatMap((bind) => ["--ro-bind", ...bind]),
     plan: {
       ...rules,
       everything: true,
@@ -81,6 +97,7 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
             guard,
             started,
             command,
+            Option.isSome(relay.portsSocket),
             Networks.$is("Proxy")(network) && network.localBinding
               ? relay.bridgePorts()
               : []
@@ -243,6 +260,37 @@ const createNestedFolders = Effect.fnUntraced(function* createAsCommand({
   }
 });
 
+const socketInState = Effect.gen(function* createSocketPath() {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  const folder = yield* fs.makeTempDirectoryScoped({
+    directory: yield* stateFolder,
+    prefix: "proxy-",
+  });
+
+  const socket = path.join(folder, "socket");
+  const { length } = encoder.encode(socket);
+
+  if (length > socketPathLimit) {
+    return yield* new RulesRefused({
+      message: `bubblewrap: the proxy cannot listen on ${JSON.stringify(socket)}: the path has ${length} bytes, and Linux allows ${socketPathLimit} for a unix socket. Set XDG_STATE_HOME to a shorter path`,
+    });
+  }
+
+  return socket;
+});
+
+const publishInState = Effect.gen(function* publish() {
+  const socket = yield* socketInState;
+
+  const { hostPortOf } = yield* publishThroughRelays(
+    Listeners.Unix({ path: socket })
+  );
+
+  return { hostPortOf, socket: Option.some(socket) };
+});
+
 const isSingleExecutable = () => process.getBuiltinModule("node:sea")?.isSea();
 
 export const layer = Layer.effect(
@@ -298,26 +346,8 @@ export const layer = Layer.effect(
         stat: ["stat", "-c", "0x%f %s", "--"],
       },
       ignoresCase: false,
-      listener: onHost(
-        Effect.gen(function* socketInState() {
-          const path = yield* Path.Path;
-
-          const folder = yield* fs.makeTempDirectoryScoped({
-            directory: yield* stateFolder,
-            prefix: "proxy-",
-          });
-
-          const socket = path.join(folder, "socket");
-          const { length } = encoder.encode(socket);
-
-          if (length > socketPathLimit) {
-            return yield* new RulesRefused({
-              message: `bubblewrap: the proxy cannot listen on ${JSON.stringify(socket)}: the path has ${length} bytes, and Linux allows ${socketPathLimit} for a unix socket. Set XDG_STATE_HOME to a shorter path`,
-            });
-          }
-
-          return Listeners.Unix({ path: socket });
-        })
+      listener: onHost(socketInState).pipe(
+        Effect.map((path) => Listeners.Unix({ path }))
       ),
       prepare: (rules) =>
         onHost(
@@ -333,6 +363,7 @@ export const layer = Layer.effect(
             )
           )
         ),
+      publish: () => onHost(publishInState),
       record: {
         read: (root) => onHost(readRecord(root)),
         remove: (root) => onHost(removeRecord(root)),

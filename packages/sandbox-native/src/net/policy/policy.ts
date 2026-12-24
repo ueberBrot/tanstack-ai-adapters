@@ -18,6 +18,7 @@ export type HostPattern =
 export interface Policy {
   readonly allow: "all" | readonly HostPattern[];
   readonly bridgePorts?: () => readonly number[];
+  readonly emitBlocked?: (blocked: Blocked) => Effect.Effect<void>;
   readonly onBlocked?: (blocked: Blocked) => Effect.Effect<void>;
 }
 

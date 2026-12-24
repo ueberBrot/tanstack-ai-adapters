@@ -1,3 +1,5 @@
+import type { Logger } from "@tanstack/ai";
+
 import type { BlockedRequest } from "../net/BlockedRequest.ts";
 
 /**
@@ -64,6 +66,18 @@ export interface SeatbeltSandboxOptions {
    * The same as `secrets.deny.env`.
    */
   readonly scrubEnv?: readonly string[];
+  /**
+   * Gets every warning of the provider, as in `localProcessSandbox`. TanStack
+   * AI's loggers fit. `meta.error` holds the message of the error behind the
+   * warning, when there is one. An error that `warn` throws is ignored,
+   * and so is a rejected promise that it returns.
+   *
+   * @remarks
+   * Without it, the provider writes its warnings to the console. TanStack's own
+   * providers are silent then. To silence this one, pass a `warn` that does
+   * nothing.
+   */
+  readonly logger?: Pick<Logger, "warn">;
   readonly network?: {
     /**
      * The hosts that commands may reach through the proxy: exact names such
@@ -92,6 +106,24 @@ export interface SeatbeltSandboxOptions {
      */
     readonly onBlocked?: (blocked: BlockedRequest) => void | Promise<void>;
     /**
+     * Sends a `CUSTOM` event with the name `sandbox.network.blocked` and a
+     * {@link BlockedRequest} as its value into the chat stream, for each
+     * request that the network rules refuse while a run goes on. Defaults to
+     * `false`. It needs `withSeatbeltBridge` in the run's middleware and does
+     * nothing without it. `onBlocked` works with and without it.
+     *
+     * @remarks
+     * Runs that use one sandbox at the same time each get the events of the
+     * whole sandbox. While the adapter sends nothing and no tool runs, an event
+     * waits for the adapter's next chunk. While 1,000 events of a run wait for
+     * the reader of its stream, the provider skips further events for it.
+     * Put a middleware that drops or changes these events after the bridge
+     * middleware, or the dropped ones count as waiting.
+     * Requests of the workspace setup that `withSandbox()` does give no event,
+     * because it ends before the bridge middleware starts.
+     */
+    readonly reportBlocked?: boolean;
+    /**
      * Lets commands listen on TCP ports and connect straight to any port of
      * this Mac, so a test suite can start its own server and call it.
      * Defaults to `false`. Unix sockets in the sandbox's home and temp
@@ -111,6 +143,26 @@ export interface SeatbeltSandboxOptions {
      */
     readonly allowLocalBinding?: boolean;
   };
+  /**
+   * TCP ports of the sandbox that the host can reach, as in
+   * `dockerSandbox`, for example for the preview of a dev server.
+   * `handle.ports.connect(port)` then returns
+   * `{ url: "http://127.0.0.1:<port on the host>" }`, also when no server
+   * listens on the port yet. Defaults to none. Has no effect when the policy
+   * denies network: `connect()` then rejects.
+   *
+   * @remarks
+   * Commands may listen on these ports, and on no other port, and connect to
+   * them. The sandbox has no network of its own, so the port on the host is
+   * the same port. Three things follow. Let the server listen on `127.0.0.1`:
+   * Seatbelt cannot limit a listener to loopback, so other machines on your
+   * network can reach a server on `0.0.0.0` unless a firewall stops them.
+   * Give each sandbox its own ports, and none that a program of the host
+   * uses: two servers cannot share a port, commands can connect to the
+   * program that has it, and a command can take it before that program. A
+   * process that outlives `destroy()` keeps the port.
+   */
+  readonly publishPorts?: readonly number[];
   /**
    * Host environment variables that commands get. Every command gets `PATH`,
    * `LANG` and `LC_ALL` of the host, and no other host variable unless it is

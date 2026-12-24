@@ -243,6 +243,16 @@ const outboundTo = (port: number) => {
   return `(allow network-outbound (remote ip4 ${endpoint}))`;
 };
 
+const publishedPort = (port: number) => {
+  const endpoint = sbplString(["localhost", port].join(":"));
+
+  return [
+    `(allow network-bind (local tcp ${endpoint}))`,
+    `(allow network-inbound (local tcp ${endpoint}))`,
+    `(allow network-outbound (remote tcp ${endpoint}))`,
+  ];
+};
+
 const unixSockets = (folders: readonly string[]) => [
   "(allow system-socket (socket-domain AF_UNIX))",
   ...rule(
@@ -270,7 +280,10 @@ const networkRules = (network: Network) => {
         '(allow network-inbound (local ip "localhost:*"))',
         '(allow network-outbound (remote ip "localhost:*"))',
       ]
-    : [outboundTo(network.port)];
+    : [
+        outboundTo(network.port),
+        ...network.publishedPorts.flatMap(publishedPort),
+      ];
 };
 
 const reachesTrustd = ({
