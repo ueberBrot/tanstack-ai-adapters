@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
@@ -70,17 +71,14 @@ const powerManagement = [
   'print("opened" if opened == 0 else "refused", "found" if found == 0 else "unknown")',
 ].join("\n");
 
-const startJobs = [
-  "job=tanstack-sandbox-test-$$",
-  "launchctl submit -l $job -- /usr/bin/true && echo submitted && launchctl remove $job",
-  "mkdir -p Job.app/Contents/MacOS",
-  "printf '#!/bin/sh\\n' > Job.app/Contents/MacOS/Job",
-  "chmod +x Job.app/Contents/MacOS/Job",
-  "open -g -j -n Job.app && echo opened",
-  "at -l",
-  "crontab -l",
-  "echo tried",
-].join("\n");
+const startJobs = (label: string) =>
+  [
+    `launchctl submit -l ${label} -- /usr/bin/true && echo submitted`,
+    "open -g -j -a Calculator && echo opened",
+    "at -l > /dev/null && echo listed",
+    "crontab -l > /dev/null && echo listed",
+    "echo tried",
+  ].join("\n");
 
 const bridgeRuntime = FiberSet.makeRuntimePromise<Scope.Scope>();
 
@@ -264,12 +262,32 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     expect(stdout).toBe("tried\n");
   });
 
-  it.skipIf(isLinux)("cannot start a job outside the sandbox", async () => {
-    const { stderr, stdout } = await sandbox.process.exec(startJobs);
+  it.live.skipIf(isLinux)(
+    "cannot start a job outside the sandbox",
+    Effect.fnUntraced(function* cannotStartAJob() {
+      const label = `tanstack-sandbox-test-${uuidV4Unsafe()}`;
 
-    expect(stdout).toBe("tried\n");
-    expect(stderr.match(native.refused.read)).toHaveLength(2);
-  });
+      yield* Effect.addFinalizer(() =>
+        ChildProcessSpawner.ChildProcessSpawner.pipe(
+          Effect.flatMap((spawner) =>
+            spawner.exitCode(
+              ChildProcess.make("/bin/launchctl", ["remove", label])
+            )
+          ),
+          Effect.provide(hostWithCommands),
+          Effect.orDie
+        )
+      );
+
+      const { stderr, stdout } = yield* Effect.promise(
+        async () => await sandbox.process.exec(startJobs(label))
+      );
+
+      expect(stdout).toBe("tried\n");
+      expect(stderr).toContain("/usr/bin/at: Operation not permitted");
+      expect(stderr).toContain("/usr/bin/crontab: Operation not permitted");
+    })
+  );
 
   it.live.skipIf(isLinux)(
     "keeps sandbox.fs from reading a denied file in dir, and from moving the folder above it or a link in dir that leads to one",

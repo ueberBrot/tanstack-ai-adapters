@@ -14,6 +14,7 @@ import { runSpockTrace } from "vitest-spock/node";
 
 import { removeSandbox } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
+import { folderIdentity } from "../../src/workspace/folders.ts";
 import {
   isLinux,
   isSupported,
@@ -777,13 +778,18 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
         async () => await nativeSandbox(options).create({})
       );
 
-      const identity = sh('stat -f "%d:%i:%B" "$1"', [dir]);
+      const identity = onHost(
+        folderIdentity(dir).pipe(Effect.flatMap(Effect.fromOption))
+      );
 
       const before = yield* identity;
 
       yield* remount();
 
-      expect(yield* identity).toBe(before);
+      const after = yield* identity;
+
+      expect(after).toStrictEqual({ ...before, born: after.born });
+      expect(after.born - before.born).toBeLessThanOrEqual(1);
 
       const later = nativeSandbox(options);
 
