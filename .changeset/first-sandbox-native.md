@@ -15,4 +15,4 @@ First release. `seatbeltSandbox()` from `@ueberbrot/tanstack-ai-sandbox-native/s
 - `destroy()` stops every process group a sandbox started. On macOS, a process that leaves its group with `setsid()` can outlive it, without network. On Linux, every process ends with its command.
 - `dir`, `baseDir`, `removeOnDestroy`, `scrubEnv`, `passEnv`, `sandbox.fs.watch` and resuming or destroying a sandbox by its folder after a restart work as in `localProcessSandbox`.
 - When the host cannot run the sandbox, `create()` rejects with a `NativeSandboxUnavailableError` that names the cause and, when there is one, the command that fixes it.
-- The package works in Node.js and Bun, on macOS and on Linux with bubblewrap.
+- The package works in Node.js 22.19 or newer and in Bun, on macOS and on Linux with bubblewrap.
