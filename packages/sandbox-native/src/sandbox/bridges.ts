@@ -8,6 +8,7 @@ import {
   ToolBridgeProvisionerCapability,
 } from "@tanstack/ai-sandbox";
 import type {
+  ProvisionedBridge,
   SandboxHandle,
   ToolBridgeProvisioner,
 } from "@tanstack/ai-sandbox";
@@ -15,7 +16,7 @@ import * as Url from "effect/http/Url";
 import * as Result from "effect/Result";
 
 import { reportHost, reportPath } from "../net/blocked.ts";
-import { reservedPorts } from "../net/reservedPorts.ts";
+import { publishedPorts, reservedPorts } from "../net/reservedPorts.ts";
 import { Networks } from "../platform/network.ts";
 import {
   countSentEvent,
@@ -35,22 +36,53 @@ export const acceptBridges = (handle: SandboxHandle, channel: Channel) => {
   channelOf.set(handle, channel);
 };
 
-export const runBridgeProvisioner = (run: CapabilityContext) =>
+const bridgeTries = 10;
+
+const reserveBridge = async (
+  provision: () => Promise<ProvisionedBridge>,
+  ports: Set<number>,
+  triesLeft = bridgeTries
+): Promise<{ readonly bridge: ProvisionedBridge; readonly port: number }> => {
+  const bridge = await provision();
+
+  const port = Number(Result.getOrThrow(Url.fromString(bridge.url)).port);
+
+  if (!publishedPorts.has(port)) {
+    ports.add(port);
+
+    reservedPorts.add(port);
+
+    return { bridge, port };
+  }
+
+  try {
+    if (triesLeft === 1) {
+      throw new Error(
+        `The tool bridge of this run did not open: the system gave it ${bridgeTries} ports, and each one is in publishPorts of a sandbox. Publish fewer ports, or ports below the range that the system gives out`
+      );
+    }
+
+    return await reserveBridge(provision, ports, triesLeft - 1);
+  } finally {
+    await bridge.close();
+  }
+};
+
+export const runBridgeProvisioner = (
+  run: CapabilityContext,
+  provisioner: ToolBridgeProvisioner = nodeHttpBridgeProvisioner
+) =>
   ({
     provision: async (tools, options) => {
       const ports = channelOf.get(getSandbox(run))?.bridgePorts;
 
-      const bridge = await nodeHttpBridgeProvisioner.provision(tools, options);
+      const provision = async () => await provisioner.provision(tools, options);
 
       if (ports === undefined) {
-        return bridge;
+        return await provision();
       }
 
-      const port = Number(Result.getOrThrow(Url.fromString(bridge.url)).port);
-
-      ports.add(port);
-
-      reservedPorts.add(port);
+      const { bridge, port } = await reserveBridge(provision, ports);
 
       let reserved = true;
 

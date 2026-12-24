@@ -19,6 +19,7 @@ import { Blocked, blockedReport, reportHost, reportPath } from "./blocked.ts";
 import { advanceBody, startBody } from "./http/body.ts";
 import type { BodyFraming, BodyProgress } from "./http/body.ts";
 import { Refusal, textResponse } from "./http/refusal.ts";
+import { relay, writerClosedWhen } from "./http/relay.ts";
 import {
   clientResponseHead,
   forwardHead,
@@ -36,7 +37,7 @@ import type { BytePull } from "./http/stream.ts";
 import { withoutOwnAddresses } from "./ownAddress.ts";
 import { allowsAddress, allowsBridge, allowsHost } from "./policy/policy.ts";
 import type { Policy } from "./policy/policy.ts";
-import { reservedPorts } from "./reservedPorts.ts";
+import { publishedPorts, reservedPorts } from "./reservedPorts.ts";
 
 export interface Limits {
   readonly idleTimeout: Duration.Input;
@@ -56,20 +57,6 @@ export interface ConnectionContext {
 type ForwardRequest = Extract<ProxyRequest, { readonly _tag: "Forward" }>;
 
 const connectionEstablished = "HTTP/1.1 200 Connection Established\r\n\r\n";
-
-const relay = Effect.fnUntraced(function* relayOneWay(
-  pull: BytePull,
-  to: Socket.Socket,
-  first: string | Uint8Array
-) {
-  const writer = yield* to.writer;
-
-  if (first.length > 0) {
-    yield* writer.write(first);
-  }
-
-  yield* copyAll(pull, writer);
-}, Effect.scoped);
 
 const closedUnanswered = new Refusal({
   reason: "The server closed the connection before it answered",
@@ -181,26 +168,17 @@ const resolve = Effect.fnUntraced(function* resolve(
     : yield* lookup(context, host, destination);
 
   if (
-    reservedPorts.has(port) &&
+    (reservedPorts.has(port) || publishedPorts.has(port)) &&
     addresses.some((address) => !isPublicAddress(address))
   ) {
     return yield* new Blocked({
-      reason: `${Host.formatHostPort(destination)} is a sandbox proxy channel or another sandbox's tool bridge`,
+      reason: `${Host.formatHostPort(destination)} is a sandbox proxy channel, another sandbox's tool bridge or a published port of a sandbox`,
       destination,
     });
   }
 
   return yield* withoutOwnAddresses(context.policy, destination, addresses);
 });
-
-const writerClosedOnInterrupt = (socket: Socket.Socket) =>
-  Effect.tap(socket.writer, (writer) =>
-    Effect.addFinalizer((exit) =>
-      Exit.hasInterrupts(exit)
-        ? Effect.ignore(writer.write(new Socket.CloseEvent()))
-        : Effect.void
-    )
-  );
 
 const connectTo = Effect.fnUntraced(function* connectToAddress(
   address: NetAddress.IpAddress,
@@ -219,7 +197,7 @@ const connectTo = Effect.fnUntraced(function* connectToAddress(
 
     const pull = yield* Socket.readerBytes(socket);
 
-    yield* writerClosedOnInterrupt(socket);
+    yield* writerClosedWhen(socket, Exit.hasInterrupts);
 
     return { pull: untilClosed(pull), socket };
   }).pipe(
@@ -450,7 +428,7 @@ const answer = Effect.fnUntraced(function* answer(
   client: Socket.Socket,
   pull: BytePull
 ) {
-  const writer = yield* writerClosedOnInterrupt(client);
+  const writer = yield* writerClosedWhen(client, Exit.hasInterrupts);
 
   yield* handle(context, client, pull).pipe(
     Effect.catchTag("Refusal", ({ reason, status }) =>

@@ -1,0 +1,163 @@
+// The tool bridge of a run (packages/sandbox-native/src/sandbox/bridges.ts).
+//
+// TanStack opens the bridge on a port that the system picks. When a sandbox on macOS published that
+// port, its commands could connect to the bridge directly. So the provider opens another bridge,
+// and closes the ones on published ports only after that: the system gives no port twice while a
+// server listens on it. After some tries it gives up and closes them all.
+
+type Port;
+
+const TRIES: Nat;
+// The provider looks whether the port is published. False in a bug model.
+const CHECKS_PORT: Bool;
+// A bridge on a published port stays open until the search ends. False in a bug model.
+const HOLDS_PORTS: Bool;
+
+type Search =
+    | Opening
+    | Found(Port)
+    | GaveUp
+
+struct Bridge {
+    // The ports with a server of the provider, and all that the system gave it.
+    open: Set<Port>,
+    given: Set<Port>,
+    tries: Nat,
+    current: Option<Port>,
+    published: Set<Port>,
+    search: Search,
+}
+
+impl Bridge {
+    action init() -> Bridge {
+        Bridge {
+            open: {},
+            given: {},
+            tries: 0,
+            current: None,
+            published: {},
+            search: Opening,
+        }
+    }
+
+    fn needs_another(self) -> Bool {
+        match self.current {
+            None => true,
+            Some(port) => CHECKS_PORT && port in self.published,
+        }
+    }
+
+    // `create()` of any sandbox publishes a port. It refuses the port of a bridge that a run has.
+    action publish(self, port: Port) -> Bridge {
+        require !(port in self.published) && self.search != Found(port);
+        Self {
+            ..self,
+            published: self.published | {port},
+        }
+    }
+
+    // TanStack opens a bridge, and the system picks a port without a server.
+    action provision(self, port: Port) -> Bridge {
+        require self.search == Opening && self.needs_another() && self.tries < TRIES;
+        require !(HOLDS_PORTS && port in self.open);
+        Self {
+            ..self,
+            open: (if HOLDS_PORTS { self.open } else { {} }) | {port},
+            given: self.given | {port},
+            tries: self.tries + 1,
+            current: Some(port),
+        }
+    }
+
+    // The provider reserves the port in the same step in which it looks at it.
+    action reserve(self) -> Bridge {
+        require self.search == Opening && !self.needs_another();
+        require let Some(port) = self.current;
+        Self {
+            ..self,
+            search: Found(port),
+        }
+    }
+
+    action give_up(self) -> Bridge {
+        require self.search == Opening && self.needs_another() && self.tries == TRIES;
+        Self {
+            ..self,
+            search: GaveUp,
+        }
+    }
+
+    // The bridges on published ports close.
+    action close_others(self) -> Bridge {
+        require self.search != Opening && self.open != self.kept();
+        Self {
+            ..self,
+            open: self.kept(),
+        }
+    }
+
+    fn kept(self) -> Set<Port> {
+        match self.search {
+            Found(port) => ({port}),
+            _ => ({}),
+        }
+    }
+
+    action next(self) -> Bridge {
+        any {
+            any port: Port {
+                self.publish(port),
+                self.provision(port),
+            },
+            self.reserve(),
+            self.give_up(),
+            self.close_others(),
+        }
+    }
+
+    fn bridge_never_published(self) -> Bool {
+        match self.search {
+            Found(port) => !(port in self.published),
+            _ => true,
+        }
+    }
+
+    fn each_try_has_a_new_port(self) -> Bool {
+        self.given.len() == self.tries
+    }
+}
+
+model bridge {
+    type Port = {p1, p2, p3};
+    const TRIES = 2;
+    const CHECKS_PORT = true;
+    const HOLDS_PORTS = true;
+    init = Bridge::init;
+    next = Bridge::next;
+    invariants = [
+        Bridge::bridge_never_published,
+        Bridge::each_try_has_a_new_port,
+    ];
+    deadlock = false;
+}
+
+// The traces of packages/sandbox-native/test/sandbox/network/bridges.test.ts.
+model bridge_trace {
+    ..bridge;
+    type Port = {p1, p2, p3, p4};
+    const TRIES = 10;
+}
+
+// A command of the sandbox that published the port reaches the bridge of another run.
+model bridge_on_a_published_port {
+    ..bridge;
+    const CHECKS_PORT = false;
+    expect = invariant(Bridge::bridge_never_published);
+}
+
+// The system gives the same published port again and again.
+model bridge_closes_first {
+    ..bridge;
+    const HOLDS_PORTS = false;
+    expect = invariant(Bridge::each_try_has_a_new_port);
+}

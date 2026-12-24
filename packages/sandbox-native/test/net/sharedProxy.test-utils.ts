@@ -1,5 +1,6 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
+import * as Arr from "effect/Array";
 import * as Bytes from "effect/Bytes";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -7,15 +8,19 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
+import * as Option from "effect/Option";
 import * as Pull from "effect/Pull";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Socket from "effect/socket/Socket";
+import type * as SocketServer from "effect/socket/SocketServer";
 import * as Stream from "effect/Stream";
 
 import { copyAll, untilClosed } from "../../src/net/http/stream.ts";
 import type { BytePull } from "../../src/net/http/stream.ts";
+import { listenOnLoopback } from "../../src/net/listener.ts";
+import type { Listener } from "../../src/net/listener.ts";
 import { parseHostPattern } from "../../src/net/policy/policy.ts";
 import { SharedProxy } from "../../src/net/sharedProxy.ts";
 import type { SharedProxyOptions } from "../../src/net/sharedProxy.ts";
@@ -61,7 +66,7 @@ const listen = <E>(
     socket: Socket.Socket
   ) => Effect.Effect<void, E | Socket.SocketError>
 ) =>
-  Effect.gen(function* listenOnLoopback() {
+  Effect.gen(function* listenAndServe() {
     const server = yield* NodeSocketServer.make({
       allowHalfOpen: true,
       host: "127.0.0.1",
@@ -142,6 +147,60 @@ export const resettingServer = listen((pull) =>
     )
   )
 );
+
+export const runFirst = (
+  server: SocketServer.SocketServer["Service"],
+  first: Effect.Effect<unknown>
+) => ({
+  ...server,
+  run: <R, E, A>(handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>) =>
+    server.run((socket) => Effect.andThen(first, handler(socket))),
+});
+
+export const watchConnections = () => {
+  const connections: NodeSocket.NetSocket["Service"][] = [];
+
+  const note = Effect.serviceOption(NodeSocket.NetSocket).pipe(
+    Effect.map((connection) => connections.push(...Option.toArray(connection)))
+  );
+
+  const unread = Effect.sync(() =>
+    connections.filter(({ writableLength }) => writableLength > 0)
+  );
+
+  return {
+    endedUnread: unread.pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 millis"),
+        until: Arr.some(({ writableEnded }) => writableEnded),
+      }),
+      Effect.asVoid
+    ),
+    fill: (send: (text: string) => Effect.Effect<void, Socket.SocketError>) =>
+      send("x".repeat(4096)).pipe(
+        Effect.andThen(unread),
+        Effect.repeat({
+          schedule: Schedule.spaced("1 millis"),
+          until: Arr.isReadonlyArrayNonEmpty,
+        }),
+        Effect.asVoid
+      ),
+    listen: (listener: Listener) =>
+      listenOnLoopback(listener).pipe(
+        Effect.map((server) => runFirst(server, note))
+      ),
+  };
+};
+
+export type Watched = ReturnType<typeof watchConnections>;
+
+export const endlessServer = (watched: Watched) =>
+  listen((pull, writer) =>
+    pull.pipe(
+      Effect.andThen(writer.write("HTTP/1.1 200 OK\r\n\r\n")),
+      Effect.andThen(watched.fill(writer.write))
+    )
+  );
 
 export const recordingServer = (response: string) =>
   Effect.gen(function* startRecordingServer() {

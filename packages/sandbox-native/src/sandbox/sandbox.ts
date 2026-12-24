@@ -5,7 +5,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
@@ -13,11 +12,7 @@ import * as Record from "effect/Record";
 import * as Scope from "effect/Scope";
 
 import type { Blocked } from "../net/blocked.ts";
-import { withModelHosts } from "../net/policy/modelHosts.ts";
-import { relayPort } from "../net/reservedPorts.ts";
-import { SharedProxy } from "../net/sharedProxy.ts";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
-import { Networks } from "../platform/network.ts";
 import { expandPaths, isRelativePattern } from "../platform/options.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
@@ -54,6 +49,7 @@ import { createWorkspacePaths } from "../workspace/workspacePaths.ts";
 import { startCommand } from "./command.ts";
 import type { CommandRunner, CommandSettings } from "./command.ts";
 import { keptHostVariables } from "./environment.ts";
+import { openNetwork } from "./network.ts";
 import { callListeners, callOnBlocked } from "./onBlocked.ts";
 import type { BlockedListener } from "./onBlocked.ts";
 
@@ -160,21 +156,6 @@ const hostVariables = (names: readonly string[]) =>
     ])
   ).pipe(Effect.map(Record.getSomes));
 
-const offline = Networks.Offline();
-
-const proxyNetwork = (
-  address: NetAddress.SocketAddress,
-  localBinding: boolean,
-  bridgePorts: () => readonly number[]
-) =>
-  NetAddress.isUnixPathAddress(address)
-    ? Networks.Proxy({
-        port: relayPort,
-        relay: { socket: address.path, bridgePorts },
-        localBinding,
-      })
-    : Networks.Proxy({ localBinding, port: address.port });
-
 type Place =
   | {
       readonly _tag: "New";
@@ -264,11 +245,9 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
   options: SandboxConfig,
   place: Place
 ) {
-  const proxy = yield* SharedProxy;
   const scope = yield* Scope.make("sequential");
 
   const bridgePorts = new Set<number>();
-  const openBridgePorts = () => [...bridgePorts];
 
   const blockedListeners = new Set<BlockedListener>();
 
@@ -293,27 +272,11 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
     const access = Places.$is("New")(place) ? place.access : place.record;
 
-    const network = access.network
-      ? yield* proxy
-          .attach(
-            {
-              allow: withModelHosts(options.policy.allow, access.adapter),
-              bridgePorts: openBridgePorts,
-              emitBlocked: callListeners(blockedListeners),
-              onBlocked,
-            },
-            yield* platform.listener
-          )
-          .pipe(
-            Effect.map((channel) =>
-              proxyNetwork(
-                channel.address,
-                options.localBinding,
-                openBridgePorts
-              )
-            )
-          )
-      : offline;
+    const { hostPortOf, network } = yield* openNetwork(options, access, {
+      bridgePorts: () => [...bridgePorts],
+      emitBlocked: callListeners(blockedListeners),
+      onBlocked,
+    });
 
     const { home, record, root, temp, workspace } = yield* placeFolders(
       config,
@@ -432,6 +395,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
       blockedListeners,
       bridgePorts,
       file,
+      hostPortOf,
       network,
       paths,
       record,

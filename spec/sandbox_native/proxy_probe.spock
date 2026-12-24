@@ -8,7 +8,13 @@
 // could not be unreffed, the proxy keeps the process alive, and `attach` logs a warning and serves
 // the channel anyway. The caller may interrupt `attach` at any time; an interrupt is no reason to
 // warn.
+//
+// A port in `publishPorts` of a sandbox on macOS stays with the processes of that sandbox, also after
+// `destroy()`. When the system gives such a port to the new server, `attach` closes the server and
+// opens another one.
 
+// `attach` takes no published port. False in a bug model.
+const SKIPS_PUBLISHED: Bool;
 // The port is reserved before the probe. False in a bug model, which reserves it once the probe
 // is done.
 const RESERVES_FIRST: Bool;
@@ -39,6 +45,8 @@ type Probe =
 
 struct Attach {
     status: Status,
+    // Whether the server's port is one that a sandbox published.
+    published: Bool,
     reserved: Bool,
     probe: Probe,
     // What the proxy waits for: whether the server was unreffed, once something says.
@@ -51,6 +59,7 @@ impl Attach {
     action init() -> Attach {
         Attach {
             status: Idle,
+            published: false,
             reserved: false,
             probe: Waiting,
             unreffed: None,
@@ -63,40 +72,71 @@ impl Attach {
         if self.unreffed == None { Some(unreffed) } else { self.unreffed }
     }
 
-    action listen(self) -> Attach {
+    action listen(self, published: Bool) -> Attach {
         require self.status == Idle;
-        Self { ..self, status: Listening }
+        Self {
+            ..self,
+            status: Listening,
+            published,
+        }
+    }
+
+    // The server closes, because a sandbox published its port.
+    action skip(self) -> Attach {
+        require SKIPS_PUBLISHED && self.status == Listening && self.published;
+        Self {
+            ..self,
+            status: Idle,
+            published: false,
+        }
     }
 
     action reserve(self) -> Attach {
-        require !self.reserved;
+        require !self.reserved && !(SKIPS_PUBLISHED && self.published);
         require if RESERVES_FIRST { self.status == Listening } else { self.status == Serving };
-        Self { ..self, reserved: true }
+        Self {
+            ..self,
+            reserved: true,
+        }
     }
 
     // The handler of the probe starts to wait, and the probe connects.
     action probe(self) -> Attach {
         require self.status == Listening;
         require !RESERVES_FIRST || self.reserved;
-        Self { ..self, status: Probing }
+        Self {
+            ..self,
+            status: Probing,
+        }
     }
 
     action connect(self) -> Attach {
         require self.status == Probing && self.probe == Waiting;
-        Self { ..self, probe: Connected }
+        Self {
+            ..self,
+            probe: Connected,
+        }
     }
 
     // The probe cannot connect.
     action refused(self) -> Attach {
         require self.status == Probing && self.probe == Waiting;
-        Self { ..self, probe: Ended, unreffed: self.settled(false) }
+        Self {
+            ..self,
+            probe: Ended,
+            unreffed: self.settled(false),
+        }
     }
 
     // The handler runs for the probe's connection and unrefs the server, or finds no server to
     // unref.
     action handle(self, unreffed: Bool) -> Attach {
         require self.status == Probing && self.probe == Connected && !self.handled;
-        Self { ..self, handled: true, unreffed: self.settled(unreffed) }
+        Self {
+            ..self,
+            handled: true,
+            unreffed: self.settled(unreffed),
+        }
     }
 
     // The server ends the probe's connection, after the handler or without it.
@@ -113,17 +153,30 @@ impl Attach {
         require self.status == Probing;
         require let Some(unreffed) = self.unreffed;
         if unreffed {
-            Self { ..self, status: Serving }
+            Self {
+                ..self,
+                status: Serving,
+            }
         } else if WARNS_WHEN_KEPT {
-            Self { ..self, status: Serving, warnings: 1 }
+            Self {
+                ..self,
+                status: Serving,
+                warnings: 1,
+            }
         } else {
-            Self { ..self, status: Failed }
+            Self {
+                ..self,
+                status: Failed,
+            }
         }
     }
 
     action attached(self) -> Attach {
         require self.status == Serving && self.reserved;
-        Self { ..self, status: Served }
+        Self {
+            ..self,
+            status: Served,
+        }
     }
 
     action interrupt(self) -> Attach {
@@ -132,18 +185,24 @@ impl Attach {
         Self {
             ..self,
             status: Interrupted,
-            warnings: if self.status == Probing && !SILENT_ON_INTERRUPT { 1 } else { self.warnings },
+            warnings:
+                if self.status == Probing && !SILENT_ON_INTERRUPT { 1 } else { self.warnings },
         }
     }
 
     action next(self) -> Attach {
         any {
-            self.listen(),
+            any published in {true, false} {
+                self.listen(published)
+            },
+            self.skip(),
             self.reserve(),
             self.probe(),
             self.connect(),
             self.refused(),
-            any unreffed in {true, false} { self.handle(unreffed) },
+            any unreffed in {true, false} {
+                self.handle(unreffed)
+            },
             self.end_probe(),
             self.serve(),
             self.attached(),
@@ -160,6 +219,11 @@ impl Attach {
         self.status in {Probing, Serving, Served} ==> self.reserved
     }
 
+    // No channel has a port that a process of another sandbox may listen on or connect to.
+    fn never_published(self) -> Bool {
+        self.status in {Probing, Serving, Served} ==> !self.published
+    }
+
     // `attach` serves the channel: with no warning when the server was unreffed, and with one when
     // it was not.
     fn serves_or_warns(self) -> Bool {
@@ -169,11 +233,13 @@ impl Attach {
 
     // An interrupt logs no warning of its own.
     fn silent_on_interrupt(self, next: Attach) -> Bool {
-        (self.status != Interrupted && next.status == Interrupted) ==> next.warnings == self.warnings
+        (self.status != Interrupted && next.status == Interrupted)
+        ==> next.warnings == self.warnings
     }
 }
 
 model attach {
+    const SKIPS_PUBLISHED = true;
     const RESERVES_FIRST = true;
     const SETTLES_ON_EVERY_END = true;
     const WARNS_WHEN_KEPT = true;
@@ -183,12 +249,19 @@ model attach {
     next = Attach::next;
     invariants = [
         Attach::reserved_before_probe,
+        Attach::never_published,
         Attach::serves_or_warns,
     ];
     step_properties = [Attach::silent_on_interrupt];
     // Each state but a done one has a next step.
     terminal = Attach::is_done;
-    hidden = [Attach::reserve, Attach::connect, Attach::refused, Attach::end_probe];
+    hidden = [
+        Attach::skip,
+        Attach::reserve,
+        Attach::connect,
+        Attach::refused,
+        Attach::end_probe,
+    ];
 }
 
 // No caller interrupts `attach`, and each state but a done one still has a next step: `attach`
@@ -229,4 +302,11 @@ model warns_on_interrupt {
     ..attach;
     const SILENT_ON_INTERRUPT = false;
     expect = step_property(Attach::silent_on_interrupt);
+}
+
+// The channel takes a port that a process which outlived `destroy()` can still connect to.
+model takes_a_published_port {
+    ..attach;
+    const SKIPS_PUBLISHED = false;
+    expect = invariant(Attach::never_published);
 }

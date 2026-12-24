@@ -5,7 +5,7 @@ import * as Dns from "effect/net/Dns";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 
-import { Listeners } from "../../src/net/sharedProxy.ts";
+import { Listeners } from "../../src/net/listener.ts";
 import {
   connectRequest,
   echoServer,

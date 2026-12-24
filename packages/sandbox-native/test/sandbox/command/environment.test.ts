@@ -156,11 +156,19 @@ describe("a command's environment", () => {
       return [
         { network: Networks.Offline(), expected: kept },
         {
-          network: Networks.Proxy({ localBinding: false, port: 4000 }),
+          network: Networks.Proxy({
+            localBinding: false,
+            port: 4000,
+            publishedPorts: [],
+          }),
           expected: { ...kept, ...proxyVariables("") },
         },
         {
-          network: Networks.Proxy({ localBinding: true, port: 4000 }),
+          network: Networks.Proxy({
+            localBinding: true,
+            port: 4000,
+            publishedPorts: [],
+          }),
           expected: { ...kept, ...proxyVariables("localhost,127.0.0.1,::1") },
         },
       ].every(({ network, expected }) =>

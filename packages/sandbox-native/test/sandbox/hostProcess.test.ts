@@ -65,8 +65,8 @@ describe.each(runtimes)("proxy in a $name host process", ({ command }) => {
     })
   );
 
-  it("tunnels over TCP and a Unix socket and refuses a loopback name", () => {
-    expect(output).toBe("tcp ping\nunix ping\nloopback name 403\n");
+  it("tunnels over TCP and a Unix socket, refuses a loopback name, and closes while clients do not read the end of an answer", () => {
+    expect(output).toBe("tcp ping\nunix ping\nloopback name 403\nclosed\n");
   });
 });
 

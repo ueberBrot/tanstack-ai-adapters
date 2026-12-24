@@ -1,11 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { Listeners } from "../net/sharedProxy.ts";
+import { Listeners } from "../net/listener.ts";
+import { publishedPorts, reservedPorts } from "../net/reservedPorts.ts";
 import { Platform } from "../platform/platform.ts";
 import type { Launch, Surroundings } from "../platform/platform.ts";
+import { RulesRefused } from "../platform/rules.ts";
 import { missingSandboxExec, sandboxExec } from "./availability.ts";
 import {
   certificateVariables,
@@ -22,6 +25,24 @@ export const underProfile =
       argv: [sandboxExec, "-p", profile, ...command],
       options,
     });
+
+const publish = Effect.fnUntraced(function* publishPorts(
+  ports: readonly number[]
+) {
+  const taken = ports.filter((port) => reservedPorts.has(port));
+
+  if (taken.length > 0) {
+    return yield* new RulesRefused({
+      message: `seatbelt: port ${taken.join(", ")} of publishPorts belongs to the proxy or a tool bridge of another sandbox at the moment. Publish another port`,
+    });
+  }
+
+  for (const port of ports) {
+    publishedPorts.add(port);
+  }
+
+  return { hostPortOf: Effect.succeed<number>, socket: Option.none() };
+});
 
 export const layer = Layer.effect(
   Platform,
@@ -72,6 +93,7 @@ export const layer = Layer.effect(
       watch: (root, { onReady }) =>
         fs.watch(root, { recursive: true, onReady }),
       name,
+      publish,
     });
   })
 );

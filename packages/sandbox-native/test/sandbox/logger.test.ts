@@ -12,7 +12,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { Listeners } from "../../src/net/sharedProxy.ts";
+import { Listeners } from "../../src/net/listener.ts";
 import { Platform } from "../../src/platform/platform.ts";
 import { RulesRefused } from "../../src/platform/rules.ts";
 import { createProvider } from "../../src/sandbox/provider.ts";
