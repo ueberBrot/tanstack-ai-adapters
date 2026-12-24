@@ -3,7 +3,11 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { isSupported, nativeSandbox } from "../../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  nativeSandbox,
+} from "../../platform.test-utils.ts";
 import {
   destroyWhenScopeCloses,
   hostWithPlatform,
@@ -115,9 +119,11 @@ describe.skipIf(!isSupported)("the end of a command", () => {
     Effect.fnUntraced(function* endsTheOutput() {
       const command = "echo started; echo x >> ready; exec sleep 60";
 
-      const { ran, spawned } = yield* Effect.promise(async () => {
-        const box = await nativeSandbox().create({});
+      const box = yield* destroyWhenScopeCloses(
+        async () => await nativeSandbox().create({})
+      );
 
+      const { ran, spawned } = yield* Effect.promise(async () => {
         const child = await box.process.spawn(command);
 
         const running = box.process.exec(command);
@@ -136,6 +142,29 @@ describe.skipIf(!isSupported)("the end of a command", () => {
         ran: { exitCode: 143, stderr: "", stdout: "started\n" },
         spawned: "started\n",
       });
+    })
+  );
+
+  it.live(
+    "closes the input of a command that destroy() stops, which on Linux comes after the signals",
+    Effect.fnUntraced(function* closesTheInput() {
+      const box = yield* destroyWhenScopeCloses(
+        async () => await nativeSandbox().create({})
+      );
+
+      const code = yield* Effect.promise(async () => {
+        const child = await box.process.spawn(
+          'trap "" TERM; echo x > ready; cat > /dev/null; exit 7'
+        );
+
+        await expect.poll(async () => await box.fs.exists("ready")).toBe(true);
+
+        await box.destroy();
+
+        return await child.wait();
+      });
+
+      expect(code).toBe(isLinux ? 137 : 7);
     })
   );
 
