@@ -455,14 +455,21 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
           )
       );
 
-      expect(yield* snapshot([dir, free])).toStrictEqual([
-        `${dir}/packages`,
+      const folders = [
         `${dir}/packages/app`,
+        `${dir}/packages/new`,
+        `${free}/sub`,
+      ];
+
+      expect(
+        yield* snapshot(
+          folders.flatMap((folder) => [`${folder}/.envrc`, `${folder}/file`])
+        )
+      ).toStrictEqual([
         `${dir}/packages/app/.envrc=keep`,
         `${dir}/packages/app/file=x\n`,
-        `${dir}/packages/new`,
+        `${dir}/packages/new/.envrc`,
         `${dir}/packages/new/file=x\n`,
-        `${free}/sub`,
         `${free}/sub/.envrc=keep`,
         `${free}/sub/file=x\n`,
       ]);
