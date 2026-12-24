@@ -15,7 +15,6 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
-import type * as ChildProcess from "effect/process/ChildProcess";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -115,7 +114,7 @@ export const createHandle = ({
   const start = Effect.fnUntraced(function* startWhileLive(
     command: string,
     options: ProcessOptions | undefined,
-    stdin: ChildProcess.CommandInput
+    input?: Queue.Queue<string, Cause.Done>
   ) {
     yield* ensureLive;
 
@@ -123,13 +122,13 @@ export const createHandle = ({
       cwd: options?.cwd,
       env: options?.env,
       given: yield* Ref.get(sandboxEnv),
-      stdin,
+      input,
     });
   });
 
   const exec: SandboxProcess["exec"] = async (command, options) =>
     await run(
-      start(command, options, "ignore").pipe(Effect.flatMap(resultOf)),
+      start(command, options).pipe(Effect.flatMap(resultOf)),
       options?.signal
     );
 
@@ -140,11 +139,7 @@ export const createHandle = ({
       Effect.gen(function* spawnCommand() {
         const queue = yield* Queue.unbounded<string, Cause.Done>();
 
-        const started = yield* start(
-          command,
-          options,
-          Stream.encodeText(Stream.fromQueue(queue))
-        );
+        const started = yield* start(command, options, queue);
 
         return { ...started, input: queue };
       }),
