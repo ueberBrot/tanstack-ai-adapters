@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,10 +16,14 @@ import { Platform } from "../../src/platform/platform.ts";
 import type { SandboxRecord } from "../../src/platform/record.ts";
 import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { removeRecorded } from "../../src/workspace/recorded.ts";
-import { state } from "../native.test-utils.ts";
+import { quote, state } from "../native.test-utils.ts";
 import { isLinux, native } from "../platform.test-utils.ts";
-import { onHost } from "../sandbox.test-utils.ts";
-import { sh, visibleFolder } from "./linux.test-utils.ts";
+import {
+  recordOf,
+  rewriteRecord,
+  writeRecordOf,
+} from "../sandbox.test-utils.ts";
+import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
 
 interface Change {
   readonly infoOf?: (info: FileSystem.File.Info) => FileSystem.File.Info;
@@ -183,6 +188,46 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
   );
 
   it.live(
+    "is neither read nor changed by a command that may write the folder above it",
+    Effect.fnUntraced(function* isNeitherReadNor() {
+      const box = yield* sandboxOf({
+        filesystem: { allowWrite: [state.slice(0, state.lastIndexOf("/"))] },
+      });
+
+      const before = yield* recordOf(box.id);
+
+      const { stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            `${native.readRecord(quote(box.id))}; ${rewriteRecord(box.id)}; echo tried`
+          )
+      );
+
+      expect(stdout).toBe("tried\n");
+
+      expect(yield* recordOf(box.id)).toBe(before);
+    })
+  );
+
+  it.live(
+    "is a file that only the user may read, in a folder that only the user may open",
+    Effect.fnUntraced(function* isAFileThat() {
+      const home = yield* visibleFolder;
+
+      yield* writeRecordOf("/boxes/tanstack-sandbox-Ab12Cd").pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env: { XDG_STATE_HOME: home } })
+        )
+      );
+
+      expect(yield* sh('cd "$1" && stat -c %a ./* ./*/*.json', [home])).toBe(
+        "700\n600\n"
+      );
+    })
+  );
+
+  it.live(
     "leaves no unfinished file when it cannot be put in place",
     Effect.fnUntraced(function* leavesNoUnfinishedFile() {
       const name = `tanstack-sandbox-${uuidV4Unsafe()}`;
@@ -191,27 +236,7 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
 
       yield* sh('mkdir -p "$1/full"', [record]);
 
-      const written = onHost(
-        Platform.pipe(
-          Effect.flatMap((platform) =>
-            platform.record.write({
-              adapter: Option.none(),
-              dir: Option.none(),
-              mount: "Clone",
-              network: true,
-              removeOnDestroy: true,
-              rootFolder: { born: 3, device: 1n, inode: 2n },
-              workspace: `${root}/workspace`,
-              workspaceFolder: { born: 3, device: 1n, inode: 2n },
-              workspaceRoot: "/workspace",
-              writeWorkspace: true,
-              root,
-            })
-          )
-        )
-      );
-
-      const exit = yield* Effect.exit(written);
+      const exit = yield* Effect.exit(writeRecordOf(root));
 
       const failure = Exit.isFailure(exit)
         ? Cause.squash(exit.cause)

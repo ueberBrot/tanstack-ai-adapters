@@ -88,7 +88,7 @@ interface Restart {
   readonly change?: string;
   readonly creator: (world: World) => NativeSandboxOptions;
   readonly destroyFirst?: boolean;
-  readonly id?: (world: World) => string;
+  readonly id?: (world: World, box: SandboxHandle) => string;
   readonly gone: (world: World, box: SandboxHandle) => readonly string[];
   readonly kept: (world: World, box: SandboxHandle) => readonly string[];
   readonly restart: (world: World, box: SandboxHandle) => NativeSandboxOptions;
@@ -135,7 +135,7 @@ const afterRestart = Effect.fnUntraced(function* afterRestart(
     ...scenario.restart(world, box),
   });
 
-  const id = scenario.id?.(world) ?? box.id;
+  const id = scenario.id?.(world, box) ?? box.id;
 
   const resumed = yield* Effect.promise(
     async () => await restarted.resume({ id })
@@ -164,6 +164,11 @@ const named = (name: string) => (world: World) => ({
 const direct = named("up/d1");
 
 const copyName = "tanstack-sandbox-Copy01";
+
+const copiedBase = ({ base }: World) => `${base}.copy`;
+
+const idInCopiedBase = (world: World, { id }: SandboxHandle) =>
+  `${copiedBase(world)}${id.slice(world.base.length)}`;
 
 const keepFile = (world: World) => [`${world.d1}/keep`];
 
@@ -206,10 +211,20 @@ describe.skipIf(!isSupported)(
         name: "that keeps dir",
         restart: (world: World) => ({ dir: world.d1, removeOnDestroy: false }),
       },
+      {
+        change:
+          'mv "$2" "$2.moved" && mkdir "$2" && echo files > "$2/keep" && touch -t 200001010000 "$2"',
+        name: "whose dir is now another, older folder",
+        restart: direct,
+      },
     ])(
       "refuses dir with removeOnDestroy for a provider $name, keeps dir and removes the sandbox folder",
-      Effect.fnUntraced(function* refusesDirWithRemoveondestroy({ restart }) {
+      Effect.fnUntraced(function* refusesDirWithRemoveondestroy({
+        change,
+        restart,
+      }) {
         const outcome = yield* afterRestart({
+          ...(change !== undefined && { change }),
           creator: direct,
           gone: (_world, box) => [box.id],
           kept: (world) => [...keepFile(world), world.d2],
@@ -240,14 +255,29 @@ describe.skipIf(!isSupported)(
         id: (world: World) => `${world.base}/${copyName}`,
         name: "next to it",
       },
+      {
+        baseDir: copiedBase,
+        change: 'cp -Rp "$(dirname "$1")" "$(dirname "$1").copy"',
+        copy: (world: World, box: SandboxHandle) => [
+          box.id,
+          idInCopiedBase(world, box),
+        ],
+        id: idInCopiedBase,
+        name: "in a copy of baseDir",
+      },
     ])(
       "refuses a copy of the sandbox folder $name with the record in it, and removes nothing",
-      Effect.fnUntraced(function* refusesACopyOf({ change, copy, id }) {
+      Effect.fnUntraced(function* refusesACopyOf({
+        baseDir = ({ base }: World) => base,
+        change,
+        copy,
+        id,
+      }) {
         const outcome = yield* afterRestart({
           creator: direct,
           gone: () => [],
           kept: (world, box) => [...copy(world, box), ...keepFile(world)],
-          restart: direct,
+          restart: (world) => ({ ...direct(world), baseDir: baseDir(world) }),
           ...(id && { id }),
           change,
         });

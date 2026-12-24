@@ -22,6 +22,7 @@ import {
   nativeSandbox,
 } from "../platform.test-utils.ts";
 import {
+  destroyWhenScopeCloses,
   hostWithCommands,
   hostPidsOf,
   isRunning,
@@ -242,6 +243,58 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     expect(result.stdout).not.toContain("SECRET-KEY");
     expect(result.stderr.match(native.refused.read)).toHaveLength(3);
   });
+
+  it("cannot signal a process of the user", async () => {
+    const { stdout } = await sandbox.process.exec(
+      `kill -0 ${process.pid} && echo reached; echo tried`
+    );
+
+    expect(stdout).toBe("tried\n");
+  });
+
+  it.live.skipIf(isLinux)(
+    "keeps sandbox.fs from reading a denied file in dir, and from moving the folder above it or a link in dir that leads to one",
+    Effect.fnUntraced(function* keepsSandboxFsFrom() {
+      const dir = `${folders.root}/project`;
+      const outerLink = `${folders.root}/link-into-dir`;
+
+      yield* onHost(
+        Effect.gen(function* makeProject() {
+          const fs = yield* FileSystem.FileSystem;
+
+          yield* fs.makeDirectory(`${dir}/config`, { recursive: true });
+
+          yield* fs.writeFileString(`${dir}/config/key`, "SECRET-KEY");
+
+          yield* fs.symlink(folders.outside, `${dir}/link`);
+
+          yield* fs.symlink(`${dir}/link`, outerLink);
+        })
+      );
+
+      const box = yield* destroyWhenScopeCloses(
+        async () =>
+          await nativeSandbox({
+            dir,
+            secrets: {
+              deny: { files: [`${dir}/config/key`, `${outerLink}/key`] },
+            },
+          }).create({})
+      );
+
+      yield* Effect.promise(async () => {
+        await expect(box.fs.read("config/key")).rejects.toThrow(/deny list/u);
+
+        await expect(box.fs.rename("config", "moved")).rejects.toThrow(
+          /not permitted/u
+        );
+
+        await expect(box.fs.rename("link", "moved")).rejects.toThrow(
+          /not permitted/u
+        );
+      });
+    })
+  );
 
   it("cannot remove or replace its own workspace, home or temp folder, also through sandbox.fs", async () => {
     const box = await provider.create({});
@@ -555,7 +608,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     }
   );
 
-  it("refuses host file access through a symbolic link that a command plants", async () => {
+  it("refuses host file access and a cwd through a symbolic link that a command plants", async () => {
     const key = quote(`${folders.secrets}/id_ed25519`);
 
     await sandbox.process.exec(
@@ -565,6 +618,10 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     await expect(sandbox.fs.read("key")).rejects.toThrow(/outside/u);
 
     await expect(sandbox.fs.write("out/planted.txt", "x")).rejects.toThrow(
+      /outside/u
+    );
+
+    await expect(sandbox.process.exec("true", { cwd: "out" })).rejects.toThrow(
       /outside/u
     );
   });

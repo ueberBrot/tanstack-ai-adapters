@@ -91,10 +91,7 @@ const closeThenRemove = Effect.fnUntraced(function* closeThenRemoveFolders(
 
   const name = entry.pipe(Option.flatMap((removed) => removed.name));
 
-  if (
-    Option.isSome(name) &&
-    Option.contains(MutableHashMap.get(named, name.value), id)
-  ) {
+  if (Option.isSome(name)) {
     MutableHashMap.remove(named, name.value);
   }
 }, Effect.uninterruptible);

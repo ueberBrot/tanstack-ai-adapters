@@ -570,6 +570,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
       yield* writeHost({
         [`${dir}/.envrc`]: "keep",
         [`${dir}/.github/workflows/ci.yml`]: "keep",
+        [`${dir}/.github/workflows/ci-yml`]: "keep",
         [`${dir}/a/b/.vscode/settings.json`]: "keep",
         [`${dir}/a/c/keep`]: "keep",
         [`${dir}/x/q/b/y/c`]: "keep",
@@ -610,7 +611,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
                 denyWrite: [
                   ".envrc",
                   ".github/workflows",
-                  "a/b/.vs*",
+                  "a/b/.vscode*",
                   "x/q/b/y/*",
                   `${entry}/secret`,
                   `${link}/deep/secret`,
@@ -643,7 +644,7 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
       const after = yield* snapshot(watched);
 
       const others =
-        "echo x > envrc && mkdir -p .github/ISSUE_TEMPLATE && mv a/b a/d && mv a/d a/b && echo x > notes.tmp && mv notes.tmp notes && rm notes envrc";
+        "echo x > envrc && echo x > .github/workflows/ci-yml && mkdir -p .github/ISSUE_TEMPLATE && mv a/b a/d && mv a/d a/b && echo x > notes.tmp && mv notes.tmp notes && rm notes envrc";
 
       const allowed = yield* Effect.promise(
         async () =>

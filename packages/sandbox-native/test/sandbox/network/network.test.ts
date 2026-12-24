@@ -287,7 +287,7 @@ describe.skipIf(!isSupported)("the network of a sandbox", () => {
   );
 
   it.live(
-    "opens a record with a network grant and no adapter",
+    "opens a record with a network grant and no adapter, but none with a field that it does not know",
     Effect.fnUntraced(function* opensARecordThat() {
       const options = { baseDir: yield* emptyFolder(), removeOnDestroy: false };
 
@@ -302,6 +302,14 @@ describe.skipIf(!isSupported)("the network of a sandbox", () => {
       const { adapter, ...earlier } = Schema.decodeUnknownSync(RecordJson)(
         yield* recordOf(box.id)
       );
+
+      yield* rewriteRecord(box.id, { ...earlier, unknown: true });
+
+      const refused = yield* Effect.promise(
+        async () => await provider(options).resume({ id: box.id })
+      );
+
+      expect(refused).toBeNull();
 
       expect(yield* rewriteRecord(box.id, earlier)).toBe(0);
 
