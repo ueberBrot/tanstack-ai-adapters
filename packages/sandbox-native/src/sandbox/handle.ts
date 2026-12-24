@@ -13,10 +13,13 @@ import type {
 import type * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import {
@@ -28,7 +31,6 @@ import type { SandboxConfig } from "../platform/options.ts";
 import { createSandboxFs, requireExisting } from "../workspace/files.ts";
 import type { OnChange } from "../workspace/watch.ts";
 import type { forkSandbox, snapshotSandbox } from "./copies.ts";
-import { oneAtATime } from "./locks.ts";
 import { runWith } from "./runtime.ts";
 import type { Runtime, Services } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
@@ -86,6 +88,25 @@ const resultOf = ({
     Effect.onInterrupt(() => stop)
   );
 
+const awaitOrInterrupt = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
+
+const untilClosed = <A, E, R, Closed>(
+  scope: Scope.Scope,
+  effect: Effect.Effect<A, E, R>,
+  closed: Effect.Effect<never, Closed>
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.forkIn(effect, scope).pipe(
+      Effect.flatMap((fiber) => restore(awaitOrInterrupt(fiber))),
+      Effect.filterOrElse(
+        (exit) => !Exit.hasInterrupts(exit),
+        () => closed
+      ),
+      Effect.flatten
+    )
+  );
+
 export interface HandleInput {
   readonly config: SandboxConfig;
   readonly createEnv: Readonly<Record<string, string>>;
@@ -121,9 +142,11 @@ export const createHandle = ({
   const id = sandbox.root;
   const sandboxEnv = Ref.makeUnsafe(createEnv);
 
-  const ensureLive = Effect.suspend(() =>
-    isLive() ? Effect.void : Effect.fail(new SandboxDestroyed({ id, provider }))
+  const destroyed = Effect.suspend(() =>
+    Effect.fail(new SandboxDestroyed({ id, provider }))
   );
+
+  const ensureLive = Effect.suspend(() => (isLive() ? Effect.void : destroyed));
 
   const start = Effect.fnUntraced(function* startWhileLive(
     command: string,
@@ -202,7 +225,10 @@ export const createHandle = ({
     }
 
     return await run(
-      oneAtATime(id, Effect.andThen(ensureLive, copying)),
+      Effect.andThen(
+        ensureLive,
+        untilClosed(sandbox.copies, copying, destroyed)
+      ),
       signal
     );
   };

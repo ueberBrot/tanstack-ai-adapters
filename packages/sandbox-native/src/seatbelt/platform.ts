@@ -51,7 +51,7 @@ export const layer = Layer.effect(
         copy: {
           command: "cp -cRpP",
           modeOf: "stat -f %Mp%Lp",
-          tidy: 'chflags -R nouchg,nouappnd "$@"',
+          tidy: String.raw`find "$@" -acl \( -type d -exec chmod -N {} ';' -o -exec chmod -hN {} + \); chflags -R nouchg,nouappnd "$@"`,
         },
         mkdir: (path) => ["mkdir", "-p", "--", path],
         rename: (from, to) => [

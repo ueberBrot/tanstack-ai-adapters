@@ -351,6 +351,9 @@ export const fileProfile = ({
     ...rule("allow file-read* file-write-data file-ioctl", devices),
     ...rule("allow file-read*", subpaths(readable)),
     ...rule("allow file-read* file-write*", subpaths(folders)),
+    ...(readable.length === 0
+      ? []
+      : rule("allow file-write-setugid", subpaths(folders))),
     ...(writeDenied === undefined ? [] : writeDeniedRules(writeDenied)),
     ...keepInPlace(pinned),
     ...keepWaypoints(waypoints),

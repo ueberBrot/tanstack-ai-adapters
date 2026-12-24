@@ -278,7 +278,7 @@ export const layer = Layer.effect(
         copy: {
           command: "cp -a --no-preserve=ownership --reflink=auto",
           modeOf: "stat -c %a",
-          tidy: `find "$@" -mindepth 1 -type d -perm ${standInMode.toString(8)} -empty -delete`,
+          tidy: `find "$@" -mindepth 1 -type d -perm -${standInMode.toString(8)} ! -perm /77 -empty -delete`,
         },
         mkdir: (path) => [
           "/bin/sh",

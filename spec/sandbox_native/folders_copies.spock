@@ -11,10 +11,15 @@
 // With dir, the workspace of a sandbox is a folder of the user. A fork copies that folder into
 // its own, and never writes or removes it. A sandbox with dir makes no snapshots.
 //
-// The calls on one id wait for each other, so the source of a copy stays until the copy ends.
+// A copy of a sandbox holds up no other call on it. A command can make that copy last for ever: it
+// swaps a file for a pipe that nobody writes, or makes folders as fast as they are copied. So
+// destroy() stops the commands and then the copies of its sandbox, and removes the folders after
+// that. A command cannot reach a snapshot, so restoreSnapshot() and deleteSnapshot() of one
+// snapshot wait for each other. Either way the source of a copy stays until the copy ends.
+//
 // The new folder has its record before the first file is copied, because a command that starts
-// during the copy must not write it. A copy that fails, or whose signal aborts, removes its
-// folder and its record.
+// during the copy must not write it. A copy that fails, that destroy() stops, or whose signal
+// aborts, removes its folder and its record.
 //
 // A command can change the files of its own sandbox while they are copied. The spec takes the
 // copy as one step at its end, and the README names that limit.
@@ -30,8 +35,11 @@ type Bug =
     // The record is written after the files are copied, so a command that starts during the copy
     // writes the new folder.
     | RecordAfterCopy
-    // destroy() and deleteSnapshot() do not wait for a copy of the same id.
+    // destroy() leaves the copies of its sandbox running, and deleteSnapshot() does not wait for a
+    // restore of its snapshot.
     | CopyWithoutLock
+    // destroy() waits for the copies of its sandbox.
+    | DestroyWaits
     // The copy shares its files with the source, as links would.
     | SharedFiles
     // The copy holds the files that secrets.deny.files names.
@@ -54,6 +62,7 @@ const KEEP_LEFTOVER: Bool = KeepLeftover in BUGS;
 const KEEP_RECORD: Bool = KeepRecord in BUGS;
 const RECORD_AFTER_COPY: Bool = RecordAfterCopy in BUGS;
 const COPY_WITHOUT_LOCK: Bool = CopyWithoutLock in BUGS;
+const DESTROY_WAITS: Bool = DestroyWaits in BUGS;
 const SHARED_FILES: Bool = SharedFiles in BUGS;
 const COPIES_DENIED: Bool = CopiesDenied in BUGS;
 const FORK_WRITES_DIR: Bool = ForkWritesDir in BUGS;
@@ -184,10 +193,9 @@ impl Copies {
         }
     }
 
-    // fork() of a live sandbox starts to copy.
+    // fork() of a live sandbox starts to copy, also while another copy of it runs.
     action begin_fork(self, from: Box, to: Box) -> Copies {
         require self.live[from];
-        require self.is_free(from);
         require self.folder[to] == Unused;
         self.copying(from, to, Fork, self.network[from])
     }
@@ -195,7 +203,6 @@ impl Copies {
     action begin_snapshot(self, from: Box, to: Box) -> Copies {
         require !self.with_dir;
         require self.live[from];
-        require self.is_free(from);
         require self.folder[to] == Unused;
         self.copying(from, to, Snapshot, self.network[from])
     }
@@ -286,6 +293,24 @@ impl Copies {
         }
     }
 
+    // destroy() of a sandbox that is being copied stops the copies, which leave nothing, and then
+    // removes the sandbox.
+    action destroy_during_copy(self, b: Box) -> Copies {
+        require !DESTROY_WAITS;
+        require self.is_sandbox(b);
+        require !self.is_free(b);
+        let is_fork = self.folder[b] == There(Fork);
+        let takes_dir = self.removes_dir && (!is_fork || FORK_REMOVES_DIR);
+        let left = self.without(b);
+        Self {
+            ..left,
+            folder: {c -> if self.is_source_of(b, c) { Gone } else { left.folder[c] } for c: Box},
+            record: {c -> !self.is_source_of(b, c) && left.record[c] for c: Box},
+            dir: if takes_dir { None } else { self.dir },
+            #dir_lost: self.#dir_lost || (takes_dir && is_fork),
+        }
+    }
+
     // deleteSnapshot() of any id resolves, and removes only a snapshot.
     action delete_snapshot(self, b: Box) -> Copies {
         require !self.with_dir;
@@ -317,6 +342,7 @@ impl Copies {
                 self.resume(b),
                 self.resume_null(b),
                 self.destroy(b),
+                self.destroy_during_copy(b),
                 self.delete_snapshot(b),
                 self.refuse_restore(b),
             },
@@ -375,7 +401,7 @@ impl Copies {
         }
     }
 
-    // No call that copies `b` runs, so another call on `b` may start.
+    // No call that copies `b` runs.
     fn is_free(self, b: Box) -> Bool {
         COPY_WITHOUT_LOCK
         || all to: Box {
@@ -445,6 +471,13 @@ impl Copies {
         }
     }
 
+    // destroy() of a sandbox never waits for a copy, because a command can hold that copy.
+    fn copies_never_hold_destroy(self) -> Bool {
+        all b: Box {
+            self.is_sandbox(b) ==> enabled(self.destroy(b)) || enabled(self.destroy_during_copy(b))
+        }
+    }
+
     // A copy leaves out the files that secrets.deny.files names.
     fn copies_without_denied(self) -> Bool {
         all b: Box {
@@ -483,6 +516,7 @@ model copies {
         Copies::no_leftover,
         Copies::record_lives_with_its_folder,
         Copies::source_stays_while_copied,
+        Copies::copies_never_hold_destroy,
         Copies::copies_without_denied,
         Copies::removed_only_by_its_own_call,
         Copies::network_never_wider,
@@ -513,6 +547,13 @@ model copy_without_lock {
     ..copies;
     const BUGS = {CopyWithoutLock};
     expect = invariant(Copies::source_stays_while_copied);
+}
+
+// A command holds the copy of its sandbox, and destroy() never gets to stop that command.
+model destroy_waits {
+    ..copies;
+    const BUGS = {DestroyWaits};
+    expect = invariant(Copies::copies_never_hold_destroy);
 }
 
 // A command of the sandbox changes its snapshot through a file that both hold.

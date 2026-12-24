@@ -32,7 +32,9 @@ export interface SeatbeltSandboxOptions {
    *
    * @remarks
    * A fork gets new folders in `baseDir`, also when the provider has `dir`.
-   * It never writes or removes `dir`, and `destroy()` always removes the fork.
+   * It never removes `dir`, and `destroy()` always removes the fork. Its
+   * commands can write `dir` only when a provider without this `dir` resumes
+   * the fork and its `filesystem.allowWrite` holds the folder.
    * The copy leaves out the files of `secrets.deny.files`, the temp folder, and
    * the variables of `create()` and `env.set()`. The home folder is copied
    * whole, so a login that an agent keeps there is in the fork too. Commands of

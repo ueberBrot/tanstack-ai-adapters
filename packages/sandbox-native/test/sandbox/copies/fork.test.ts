@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { UnsupportedCapabilityError } from "@tanstack/ai-sandbox";
-import type { SandboxHandle } from "@tanstack/ai-sandbox";
+import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
@@ -25,6 +25,7 @@ import {
   providerPausingCopies,
   recordsIn,
   rejection,
+  removeWith,
   run,
   runInBox,
   sh,
@@ -44,6 +45,10 @@ const tree = [
   "mkfifo pipe",
   'mkdir -p "$HOME/.config" && echo login > "$HOME/.config/login" && chmod 600 "$HOME/.config/login"',
 ].join("\n");
+
+const holdCopies = isLinux
+  ? `exec perl -e '$| = 1; while (1) { $n++; mkdir "d$n"; for $m (1..20) { mkdir "d$n/$m" } print "up\\n" if $n == 1000 }'`
+  : `mkdir w s; mkfifo s/fifo; echo x > s/file; exec perl -e '$| = 1; for $n (1..1000) { open(F, ">w/plain$n") } while (1) { for $from ("s/fifo", "s/file") { for $n (0..4) { link($from, "s/t"); rename("s/t", "w/$n") } } print "up\\n" if !$up++ }'`;
 
 describe.skipIf(!isSupported)("fork()", () => {
   it.live(
@@ -181,43 +186,6 @@ describe.skipIf(!isSupported)("fork()", () => {
     })
   );
 
-  it.live(
-    "leaves nothing when the caller aborts while the copy writes",
-    Effect.fnUntraced(function* leavesNothingOfBusyCopy() {
-      const { base } = yield* createWorld;
-
-      const busy = providerCopyingWith(
-        { baseDir: base, fork: true },
-        () =>
-          String.raw`trap : TERM INT; for to; do :; done; while :; do n=\$((n+1)); mkdir \"\$to/\$n\"; done`
-      );
-
-      const box = yield* destroyWhenScopeCloses(
-        async () => await busy.create({})
-      );
-
-      yield* runInBox(box, "echo one > one");
-
-      const controller = new AbortController();
-
-      const copying = yield* Effect.forkScoped(
-        rejection(async () => await forkOf(box, controller.signal))
-      );
-
-      yield* eventually(
-        sh('find "$1" -path "*/9"', [base]),
-        (found) => found !== "",
-        "4 seconds"
-      );
-
-      controller.abort();
-
-      expect(yield* Fiber.join(copying)).not.toBe("resolved");
-      expect(yield* foldersIn(base)).toHaveLength(1);
-      expect(yield* recordsIn(base)).toBe(1);
-    })
-  );
-
   it.live.skipIf(!isLinux)(
     "leaves out the files of another provider's sandbox in dir, which a command cannot read either",
     Effect.fnUntraced(function* leavesOtherSandboxesOut() {
@@ -245,12 +213,12 @@ describe.skipIf(!isSupported)("fork()", () => {
     })
   );
 
-  it.live(
-    "takes nothing that a command holds in dir for a denied path that is missing, also when the command ends during the copy",
-    Effect.fnUntraced(function* leavesStandInsOut() {
+  it.live.each([{ mode: "755" }, { mode: "2755" }])(
+    "takes nothing that a command holds in a dir with mode $mode for a denied path that is missing, also when the command ends during the copy",
+    Effect.fnUntraced(function* leavesStandInsOut({ mode }) {
       const { base, dir } = yield* createWorld;
 
-      yield* sh('echo mine > "$1/mine"', [dir]);
+      yield* sh('echo mine > "$1/mine"; chmod "$2" "$1"', [dir, mode]);
 
       const before = yield* treeOf(dir);
 
@@ -334,6 +302,64 @@ describe.skipIf(!isSupported)("fork()", () => {
     })
   );
 
+  it.live.skipIf(isLinux)(
+    "copies no ACL, so a denied delete keeps no fork, no snapshot and nothing of a failed copy",
+    Effect.fnUntraced(function* leavesAclsOut() {
+      const { base } = yield* createWorld;
+      const options = { baseDir: base, fork: true, snapshots: true };
+      const provider = nativeSandbox(options);
+
+      const failing = providerCopyingWith(
+        options,
+        (copy) =>
+          String.raw`${copy} \"\$@\" || exit 1; for to; do :; done; if [ -d \"\$to/shut\" ]; then chmod +a \"everyone deny list,search,delete_child\" \"\$to/shut\"; exit 1; fi`
+      );
+
+      const box = yield* destroyWhenScopeCloses(
+        async () => await provider.create({})
+      );
+
+      const broken = yield* destroyWhenScopeCloses(
+        async () => await failing.create({})
+      );
+
+      const acl = '"everyone deny delete,delete_child,add_file"';
+
+      for (const source of [box, broken]) {
+        yield* runInBox(
+          source,
+          "mkdir -p shut/in/deep; echo mine > shut/in/deep/mine; ln -s missing shut/broken"
+        );
+
+        const shut = `${workspaceOf(source)}/shut`;
+
+        yield* Effect.acquireRelease(
+          sh(`chmod -R +a ${acl} "$1/in"; chmod +a ${acl} "$1"`, [shut]),
+          () =>
+            sh('chmod -N "$1"; chmod -RN "$1/in"', [shut]).pipe(Effect.orDie)
+        );
+      }
+
+      const { id } = yield* Effect.promise(async () => await snapshotOf(box));
+
+      const fork = yield* Effect.promise(async () => await forkOf(box));
+
+      yield* runInBox(fork, "echo more > shut/more; rm -r shut/in");
+
+      yield* Effect.promise(async () => {
+        await fork.destroy();
+
+        await removeWith(provider, id);
+      });
+
+      expect(yield* rejection(async () => await forkOf(broken))).toContain(
+        "cannot copy"
+      );
+
+      expect(yield* foldersIn(base)).toHaveLength(2);
+    })
+  );
+
   it.live(
     "leaves no folder and no record when the copy fails or a folder cannot be read",
     Effect.fnUntraced(function* leavesNothing() {
@@ -362,12 +388,17 @@ describe.skipIf(!isSupported)("fork()", () => {
         rejection(async () => await forkOf(closed)),
       ]);
 
-      yield* sh('chmod 700 "$1/closed"', [workspaceOf(closed)]);
+      yield* sh('chmod 700 "$1/closed"; chmod 400 "$1"', [workspaceOf(closed)]);
 
-      expect(messages).toStrictEqual([
+      const wholeWorkspace = yield* rejection(async () => await forkOf(closed));
+
+      yield* sh('chmod 700 "$1"', [workspaceOf(closed)]);
+
+      expect([...messages, wholeWorkspace]).toStrictEqual([
         expect.stringMatching(/cannot copy .*No space left on device$/u),
         expect.stringMatching(/cannot copy .*No space left on device$/u),
         expect.stringMatching(/cannot copy .*closed.*Permission denied/su),
+        expect.stringMatching(/cannot copy .*workspace: Permission denied$/su),
       ]);
 
       expect(yield* foldersIn(base)).toHaveLength(2);
@@ -390,7 +421,7 @@ describe.skipIf(!isSupported)("fork()", () => {
       const endless = providerCopyingWith(
         { baseDir: base, fork: true, snapshots: true },
         (command) =>
-          String.raw`${command} \"\$@\"; for to; do :; done; while :; do mkdir -p \"\$to/late\"; echo late > \"\$to/late/file\"; done`
+          String.raw`trap : TERM INT; ${command} \"\$@\"; for to; do :; done; while :; do n=\$((n+1)); mkdir \"\$to/\$n\"; done`
       );
 
       const box = yield* destroyWhenScopeCloses(
@@ -413,7 +444,7 @@ describe.skipIf(!isSupported)("fork()", () => {
       );
 
       yield* eventually(
-        sh('ls "$1"/*/home/late/file || :', [base]),
+        sh('ls -d "$1"/*/home/9 || :', [base]),
         (found) => found !== "",
         "20 seconds"
       );
@@ -480,6 +511,46 @@ describe.skipIf(!isSupported)("fork()", () => {
   );
 
   it.live(
+    "is not resumed by a provider whose dir holds it, where no command could write its workspace",
+    Effect.fnUntraced(function* refusesForkInDir() {
+      const { base, root } = yield* createWorld;
+      const link = `${root}-link`;
+
+      const box = yield* destroyWhenScopeCloses(
+        async () =>
+          await nativeSandbox({ baseDir: base, fork: true }).create({})
+      );
+
+      const { id } = yield* destroyWhenScopeCloses(
+        async () => await forkOf(box)
+      );
+
+      yield* Effect.acquireRelease(sh('ln -s "$1" "$2"', [root, link]), () =>
+        sh('rm "$1"', [link]).pipe(Effect.orDie)
+      );
+
+      const resumedWith = (dir: string) =>
+        Effect.promise(
+          async () => await nativeSandbox({ baseDir: base, dir }).resume({ id })
+        );
+
+      expect([
+        yield* resumedWith(root),
+        yield* resumedWith(link),
+        yield* resumedWith(`${id}/workspace`),
+      ]).toStrictEqual([null, null, null]);
+
+      const resumed = yield* resumedWith(`${root}/dir`);
+
+      if (resumed === null) {
+        throw new Error("the fork was not resumed");
+      }
+
+      yield* runInBox(resumed, "echo mine > mine");
+    })
+  );
+
+  it.live(
     "works on a fork, gets no variables of the sandbox, and stays when its source goes",
     Effect.fnUntraced(function* forksFork() {
       const { base } = yield* createWorld;
@@ -520,37 +591,109 @@ describe.skipIf(!isSupported)("fork()", () => {
   );
 
   it.live(
-    "waits for a destroy() of its source that came first, and lets a later one wait",
-    Effect.fnUntraced(function* takesTurns() {
+    "leaves nothing when destroy() of its source comes first or during the copy",
+    Effect.fnUntraced(function* endsWithItsSource() {
       const { base } = yield* createWorld;
       const provider = nativeSandbox({ baseDir: base, fork: true });
 
+      for (const comesFirst of [true, false]) {
+        const box = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const copied = rejection(async () => await forkOf(box));
+
+        const destroyed = rejection(async () => {
+          await box.destroy();
+        });
+
+        const results = yield* Effect.all(
+          comesFirst ? [destroyed, copied] : [copied, destroyed],
+          { concurrency: "unbounded" }
+        );
+
+        expect(comesFirst ? results : results.toReversed()).toStrictEqual([
+          "resolved",
+          expect.stringMatching(/sandbox .* was destroyed$/u),
+        ]);
+
+        expect(yield* foldersIn(base)).toStrictEqual([]);
+        expect(yield* recordsIn(base)).toBe(0);
+      }
+    })
+  );
+
+  it.live.each([
+    {
+      copy: snapshotOf,
+      destroy: async (_: SandboxProvider, box: SandboxHandle) => {
+        await box.destroy();
+      },
+      name: "destroy() of the handle",
+    },
+    {
+      copy: forkOf,
+      destroy: async (provider: SandboxProvider, { id }: SandboxHandle) => {
+        await provider.destroy({ id });
+      },
+      name: "destroy() by its id",
+    },
+    {
+      copy: forkOf,
+      destroy: async (provider: SandboxProvider) => {
+        const next = await provider.create({ id: "box" });
+
+        await next.destroy();
+      },
+      name: "create() with its name",
+    },
+  ])(
+    "does not keep $name waiting when a command makes the copy last",
+    Effect.fnUntraced(function* endsHeldCopy({ copy, destroy }) {
+      const { base } = yield* createWorld;
+
+      const provider = nativeSandbox({
+        baseDir: base,
+        fork: true,
+        snapshots: true,
+      });
+
       const box = yield* destroyWhenScopeCloses(
-        async () => await provider.create({})
+        async () => await provider.create({ id: "box" })
       );
 
-      yield* runInBox(box, "echo one > one");
-
-      const [fork, removed] = yield* Effect.promise(
-        async () => await Promise.all([forkOf(box), box.destroy()])
+      const holding = yield* Effect.promise(
+        async () => await box.process.spawn(holdCopies)
       );
 
-      yield* destroyWhenScopeCloses(async () => await Promise.resolve(fork));
-
-      expect(removed).toBeUndefined();
-      expect(yield* runInBox(fork, "cat one")).toBe("one\n");
-      expect(yield* foldersIn(base)).toHaveLength(1);
-
-      const [gone, late] = yield* Effect.promise(
-        async () => await Promise.allSettled([fork.destroy(), forkOf(fork)])
+      yield* Effect.promise(
+        async () => await holding.stdout[Symbol.asyncIterator]().next()
       );
 
-      expect([gone.status, late.status]).toStrictEqual([
-        "fulfilled",
-        "rejected",
-      ]);
+      const copying = yield* Effect.forkScoped(
+        rejection(async () => await copy(box))
+      );
+
+      yield* eventually(
+        foldersIn(base),
+        ({ length }) => length === 2,
+        "4 seconds"
+      );
+
+      const resumed = yield* Effect.promise(
+        async () => await provider.resume({ id: box.id })
+      );
+
+      expect(resumed).toBe(box);
+
+      yield* Effect.promise(async () => {
+        await destroy(provider, box);
+      });
+
+      expect(yield* Fiber.join(copying)).toContain(`${box.id} was destroyed`);
 
       expect(yield* foldersIn(base)).toStrictEqual([]);
+      expect(yield* recordsIn(base)).toBe(0);
     })
   );
 

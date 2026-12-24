@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
@@ -17,6 +18,7 @@ import type { NativeSandboxOptions } from "../../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
   destroyAll,
+  eventually,
   fileOf,
 } from "../../sandbox.test-utils.ts";
 import {
@@ -35,13 +37,15 @@ const BoxName = Schema.Literals(["b1", "b2", "b3"]);
 
 const Failure = Schema.Literals(["none", "abort", "unreadable"]);
 
+const CopyEnd = Schema.Literals([...Failure.literals, "destroy"]);
+
 const Op = Schema.Union([
   Schema.TaggedStruct("write", {
     b: BoxName,
     content: Schema.Literals([0, 1]),
   }),
-  Schema.TaggedStruct("fork", { b: BoxName, failure: Failure }),
-  Schema.TaggedStruct("snapshot", { b: BoxName, failure: Failure }),
+  Schema.TaggedStruct("fork", { b: BoxName, failure: CopyEnd }),
+  Schema.TaggedStruct("snapshot", { b: BoxName, failure: CopyEnd }),
   Schema.TaggedStruct("restore", {
     allows: Schema.Boolean,
     b: BoxName,
@@ -238,7 +242,7 @@ const observe = Effect.fnUntraced(function* observe({
 
   const copy = Effect.fnUntraced(function* copy(
     from: Box,
-    failure: typeof Failure.Type,
+    failure: typeof CopyEnd.Type,
     begin: (to: Box) => void,
     call: (signal: AbortSignal) => Promise<SandboxHandle | { id: string }>
   ) {
@@ -266,9 +270,28 @@ const observe = Effect.fnUntraced(function* observe({
         ? yield* abortOnceFolderAppears(base, controller)
         : Effect.void;
 
+    const destroying = yield* Effect.forkScoped(
+      eventually(
+        foldersIn(base),
+        ({ length }) => length > before.length,
+        "4 seconds"
+      ).pipe(
+        Effect.andThen(
+          Effect.promise(async () => {
+            await held.get(from)?.destroy();
+
+            held.delete(from);
+          })
+        ),
+        Effect.when(Effect.succeed(failure === "destroy"))
+      )
+    );
+
     const made = yield* Effect.option(
       Effect.tryPromise(async () => await call(controller.signal))
     );
+
+    const wasDestroyed = Option.isSome(yield* Fiber.join(destroying));
 
     yield* stop;
 
@@ -284,7 +307,11 @@ const observe = Effect.fnUntraced(function* observe({
         after.filter((name) => !before.includes(name))
       );
 
-      trace.step("fail_copy", [to]);
+      if (wasDestroyed) {
+        trace.step("destroy_during_copy", [from]);
+      } else {
+        trace.step("fail_copy", [to]);
+      }
 
       return;
     }
@@ -296,6 +323,10 @@ const observe = Effect.fnUntraced(function* observe({
     }
 
     trace.step("finish_copy", [to]);
+
+    if (wasDestroyed) {
+      trace.step("destroy", [from]);
+    }
   }, Effect.scoped);
 
   const perform = Op.match({
@@ -579,6 +610,34 @@ describe.skipIf(!isSupported)(
       Effect.gen(function* leavesNothing() {
         expect(
           yield* runAgainstSpec({ network: false, workspace: "own", ops })
+        ).toStrictEqual(matches);
+      })
+    );
+
+    it.live.each([
+      {
+        failing: cases.fork.make({ b: "b1", failure: "destroy" }),
+        name: "fork() that destroy() of the sandbox ends, and removes dir",
+        workspace: "dir-remove" as const,
+      },
+      {
+        failing: cases.snapshot.make({ b: "b1", failure: "destroy" }),
+        name: "snapshot() that destroy() of the sandbox ends",
+        workspace: "own" as const,
+      },
+    ])("leaves nothing of a $name", ({ failing, workspace }) =>
+      Effect.gen(function* endsWithItsSandbox() {
+        expect(
+          yield* runAgainstSpec({
+            network: false,
+            ops: [
+              cases.write.make({ b: "b1", content: 1 }),
+              failing,
+              cases.resume.make({ b: "b1" }),
+              cases.destroy.make({ b: "b1" }),
+            ],
+            workspace,
+          })
         ).toStrictEqual(matches);
       })
     );

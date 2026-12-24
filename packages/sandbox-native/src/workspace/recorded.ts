@@ -18,6 +18,7 @@ import {
   sandboxFolderName,
 } from "./folders.ts";
 import { pathOnDisk, withCanonicalParent } from "./links.ts";
+import { isWithinOnDisk } from "./paths.ts";
 
 const ownName = new RegExp(
   `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
@@ -104,6 +105,8 @@ const assess = Effect.fnUntraced(function* matchRecord(
   config: SandboxConfig,
   record: SandboxRecord
 ) {
+  const path = yield* Path.Path;
+  const platform = yield* Platform;
   const { own, sameWorkspace } = yield* checkFolders(record);
 
   const dir = Option.flatten(yield* Effect.option(pathOfDir(config)));
@@ -113,7 +116,14 @@ const assess = Effect.fnUntraced(function* matchRecord(
     Effect.option
   );
 
-  const whole = sameWorkspace && isSameMount(config, record, leadsTo);
+  const isForkInDir =
+    record.mount === "Fork" &&
+    Option.exists(leadsTo, (at) =>
+      isWithinOnDisk(platform, path, at, record.workspace)
+    );
+
+  const whole =
+    sameWorkspace && !isForkInDir && isSameMount(config, record, leadsTo);
 
   const hasBirthTime = record.workspaceFolder.born !== 0;
 
