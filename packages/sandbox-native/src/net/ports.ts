@@ -3,6 +3,8 @@ import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
@@ -247,6 +249,9 @@ const serveCommand = (commands: Commands) =>
     Effect.catchTag(["Refusal", "SocketError"], () => Effect.void)
   );
 
+const joinOrInterrupt = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Fiber.join(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
+
 export const publishThroughRelays = Effect.fnUntraced(function* publish(
   listener: Listener,
   listen: Listen = listenOnLoopback
@@ -281,7 +286,13 @@ export const publishThroughRelays = Effect.fnUntraced(function* publish(
       Exit.isSuccess(exit) ? "Infinity" : 0,
   });
 
+  const opening = yield* FiberSet.make<number, SocketServerError>();
+
   return {
-    hostPortOf: (port: number) => ScopedCache.get(listeners, port),
+    hostPortOf: (port: number) =>
+      ScopedCache.get(listeners, port).pipe(
+        FiberSet.run(opening),
+        Effect.flatMap(joinOrInterrupt)
+      ),
   };
 });

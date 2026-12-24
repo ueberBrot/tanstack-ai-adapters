@@ -195,7 +195,7 @@ The systems differ in how they open the port:
   - Commands cannot watch a folder for changes through macOS. For hot reload, let the dev server look at the files itself, in Vite with `server.watch.usePolling: true`.
 - **Linux.** Every command has a network of its own, so the port on your computer is a free one on `127.0.0.1`. It opens with the first `connect()` and closes with `destroy()`.
   - The server may listen on `127.0.0.1`, `::1` or every address. Your network cannot reach it. Every program of your computer can.
-  - For each new connection, the provider asks the running commands which of them has a server on the port, and takes the newest one. When none has, it closes the connection. A command that does not answer, for example because it is stopped, delays a connection by 5 seconds. The provider asks for 15 seconds at most, and then closes the connection. It stops earlier when the client resets the connection.
+  - For each new connection, the provider asks the running commands which of them has a server on the port, and takes the newest one. When none has, it closes the connection. A command that does not answer, for example because it is stopped, delays a connection by 5 seconds. The provider asks for 15 seconds at most, and then closes the connection. It can stop earlier when the client resets the connection. A client that closes its connection normally can still reach the server in this time.
   - The port `61080` is refused, because every command has its proxy there.
 
 A command that calls its own server gets status 403 from the proxy, because the proxy forwards to no loopback address. `curl --noproxy '*'` calls the server directly.
