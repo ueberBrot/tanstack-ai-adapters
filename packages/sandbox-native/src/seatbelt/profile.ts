@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 
 import { Networks } from "../platform/network.ts";
 import type { Network } from "../platform/network.ts";
-import { patternRegex, prefixesOf } from "../platform/rules.ts";
+import { ignoringCase, patternRegex, prefixesOf } from "../platform/rules.ts";
 import type { FileProfileInput, ProfileInput } from "../platform/rules.ts";
 import { sandboxFolderName } from "../workspace/folders.ts";
 import { recordAttribute } from "./record.ts";
@@ -127,8 +127,6 @@ const folderCount = (path: string) =>
 
 const sandboxFolderBelow = (folder: string) =>
   `(regex #"^${"/[^/]+".repeat(folderCount(folder))}(/[^/]+)*/${sandboxFolderName.prefix}${nameCharacter.repeat(sandboxFolderName.randomLength)}(/|$)")`;
-
-const ignoringCase = (path: string) => path.normalize("NFD").toLowerCase();
 
 const isBelow = (folder: string, path: string) =>
   foldersAbove(ignoringCase(path)).includes(ignoringCase(folder));

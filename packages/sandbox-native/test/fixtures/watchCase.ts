@@ -21,7 +21,7 @@ const root = await onHost(
       yield* fs.makeTempDirectory({ prefix: "seatbelt-watch-case-" })
     );
 
-    yield* fs.makeDirectory(`${folder}/work/Se\u0301crets`, {
+    yield* fs.makeDirectory(`${folder}/work/Se\u0301crets\u00DF`, {
       recursive: true,
     });
 
@@ -37,7 +37,7 @@ const dir = `${root}/work`;
 
 const sandbox = await nativeSandbox({
   dir,
-  secrets: { deny: { files: [`${dir}/private`, `${dir}/s\u00E9crets`] } },
+  secrets: { deny: { files: [`${dir}/private`, `${dir}/s\u00E9cretsss`] } },
 }).create({});
 
 const whole: string[] = [];
@@ -69,7 +69,10 @@ await onHost(
   Effect.gen(function* writeFiles() {
     const fs = yield* FileSystem.FileSystem;
 
-    yield* fs.writeFileString(`${dir}/Se\u0301crets/name-of-a-secret`, "x");
+    yield* fs.writeFileString(
+      `${dir}/Se\u0301crets\u00DF/name-of-a-secret`,
+      "x"
+    );
 
     yield* fs.writeFileString(`${dir}/private/denied-name`, "x");
 

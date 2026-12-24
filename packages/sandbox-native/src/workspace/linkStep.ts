@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 
-import { linkLimit } from "./disk.ts";
+import { linkLimit, withoutDataVolume } from "./disk.ts";
 
 export interface Walker {
   readonly at: string;
@@ -96,6 +96,6 @@ export const stepFrom: (
   }
 
   return type.value === "Directory" || rest.length === 0
-    ? Entered({ next: entered })
+    ? Entered({ next: { ...entered, at: yield* withoutDataVolume(next) } })
     : NotFolder({ at: next });
 });

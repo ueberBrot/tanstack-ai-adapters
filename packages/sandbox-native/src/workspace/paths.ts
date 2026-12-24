@@ -7,7 +7,7 @@ import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 
 import { Platform } from "../platform/platform.ts";
-import { RulesRefused } from "../platform/rules.ts";
+import { ignoringCase, RulesRefused } from "../platform/rules.ts";
 import { linkLimit } from "./disk.ts";
 import { followLinks } from "./links.ts";
 import type { Lookup } from "./links.ts";
@@ -16,7 +16,7 @@ export const isWithin = (path: Path.Path, parent: string, child: string) =>
   Option.isSome(path.resolveWithin(parent, path.relative(parent, child)));
 
 const nameOnDisk = ({ ignoresCase }: Platform["Service"], path: string) =>
-  ignoresCase ? path.normalize("NFD").toLowerCase() : path;
+  ignoresCase ? ignoringCase(path) : path;
 
 export const isWithinOnDisk = (
   platform: Platform["Service"],
