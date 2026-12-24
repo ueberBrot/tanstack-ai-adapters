@@ -37,6 +37,9 @@ export interface FileProfileInput {
   readonly waypoints: ProfileInput["waypoints"];
 }
 
+export const ignoringCase = (path: string) =>
+  path.normalize("NFD").toLowerCase().toUpperCase();
+
 export const patternRegex = (pattern: string) =>
   pattern.split("*").map(escapeRegExp).join("[^/]*");
 

@@ -17,7 +17,7 @@ class OutsideWorkspace extends Data.TaggedError("OutsideWorkspace")<{
 }
 
 export const createWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
-  virtualRoot: string,
+  namesOfRoot: readonly string[],
   root: string,
   home: string,
   denied: readonly string[]
@@ -25,7 +25,8 @@ export const createWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
   const path = yield* Path.Path;
   const platform = yield* Platform;
   const { name: provider } = platform;
-  const virtualRoots = [virtualRoot, path.resolve("/", virtualRoot)];
+
+  const names = namesOfRoot.flatMap((at) => [at, path.resolve("/", at)]);
 
   const inSandbox = (host: string) =>
     isWithin(path, root, host) || isWithin(path, home, host);
@@ -38,7 +39,7 @@ export const createWorkspacePaths = Effect.fnUntraced(function* workspacePaths(
       return Effect.succeed(path.resolve(input));
     }
 
-    const named = virtualRoots.find(
+    const named = names.find(
       (at) => input === at || input.startsWith(`${at}/`)
     );
 

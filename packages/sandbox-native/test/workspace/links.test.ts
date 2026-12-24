@@ -1,15 +1,23 @@
+import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { identity } from "effect/Function";
+import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 import { typeLookup, walkTo } from "../../src/bubblewrap/walk.ts";
-import { pathOnDisk } from "../../src/workspace/links.ts";
+import { systemFailure } from "../../src/platform/systemFailure.ts";
+import { followLinks, pathOnDisk } from "../../src/workspace/links.ts";
 import { addedWriteFolders, deniedPaths } from "../../src/workspace/paths.ts";
-import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
+import {
+  folderInfo,
+  hostWithCommands,
+  hostWithPlatform,
+} from "../sandbox.test-utils.ts";
 
 const outcome = (
   effect: Effect.Effect<
@@ -112,6 +120,68 @@ describe("a symbolic link whose target names something below a file, or goes up 
       ).pipe(Effect.scoped, Effect.provide(hostWithCommands));
 
       expect(reached).toStrictEqual([real, real]);
+    })
+  );
+});
+
+const dataVolume = "/System/Volumes/Data";
+
+const inodes = Record.fromEntries([
+  ["/System", 1n],
+  ["/System/Volumes", 2n],
+  ["/Users", 3n],
+  ["/Users/me", 4n],
+  ["/usr", 5n],
+  [dataVolume, 6n],
+  [`${dataVolume}/Users`, 3n],
+  [`${dataVolume}/Users/me`, 4n],
+  [`${dataVolume}/corp`, 7n],
+  [`${dataVolume}/corp/key`, 8n],
+  [`${dataVolume}/usr`, 9n],
+  [`${dataVolume}/usr/own`, 10n],
+]);
+
+const rootLink = "/corp";
+
+const throughRootLink = (path: string) =>
+  path.startsWith(`${rootLink}/`) ? `${dataVolume}${path}` : path;
+
+const macWithRootLink = FileSystem.layerNoop({
+  lstat: (path) => {
+    if (path === rootLink) {
+      return Effect.succeed({ ...folderInfo, type: "SymbolicLink" });
+    }
+
+    const inode = Record.get(inodes, throughRootLink(path));
+
+    return Option.isNone(inode)
+      ? Effect.fail(
+          systemFailure("NotFound", {
+            module: "FileSystem",
+            method: "lstat",
+            pathOrDescriptor: path,
+          })
+        )
+      : Effect.succeed({ ...folderInfo, ino: inode });
+  },
+  readLink: () => Effect.succeed(`${dataVolume}${rootLink}`.slice(1)),
+});
+
+describe("a path below the data volume of macOS", () => {
+  it.live.each([
+    { end: "/Users/me", written: `${dataVolume}/Users/me` },
+    { end: "/", written: `${dataVolume}/Users/..` },
+    { end: `${dataVolume}/usr/own`, written: `${dataVolume}/usr/own` },
+    { end: `${dataVolume}/corp/key`, written: `${dataVolume}/corp/key` },
+    { end: `${dataVolume}/corp/key`, written: "/corp/key" },
+  ])(
+    "leads from $written to $end, the path that Seatbelt compares",
+    Effect.fnUntraced(function* leadsToSeatbeltPath({ end, written }) {
+      const reached = yield* followLinks(written).pipe(
+        Effect.provide([macWithRootLink, NodePath.layer])
+      );
+
+      expect(reached.end).toBe(end);
     })
   );
 });

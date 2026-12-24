@@ -506,7 +506,7 @@ const folderWatchOf = Effect.fnUntraced(
     const watch = yield* createFolderWatch(
       yield* Effect.scope,
       yield* createWorkspacePaths(
-        "/workspace",
+        ["/workspace"],
         watchingRoot,
         "/sandbox/home",
         []

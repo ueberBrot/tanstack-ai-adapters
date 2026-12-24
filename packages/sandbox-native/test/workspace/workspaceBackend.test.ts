@@ -14,7 +14,12 @@ import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 
-import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
 
 const rootOf = (handle: SandboxHandle) => handle.workspaceRoot ?? "/workspace";
@@ -497,5 +502,55 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
         Effect.map((held) => held.every(Boolean))
       ),
     { arbitrary: { runs: 5 } }
+  );
+});
+
+describe.skipIf(!isSupported)("fs.write of a sandbox", () => {
+  it.live.each([
+    { dir: "<root>/link", named: "<root>/link" },
+    { dir: "<root>//link", named: "<root>//link" },
+    { dir: "<root>/project/../link", named: "<root>/link" },
+    { dir: "~/../../../..<root>/link", named: "~/../../../..<root>/link" },
+    ...(isLinux
+      ? []
+      : [
+          {
+            dir: "/System/Volumes/Data<root>/project",
+            named: "/System/Volumes/Data<root>/project",
+          },
+        ]),
+  ])(
+    "writes to the file in dir $dir that a path names below $named",
+    Effect.fnUntraced(
+      function* writesBelowDir({ dir, named }) {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+
+        yield* fs.makeDirectory(`${root}/project`);
+
+        yield* fs.symlink(`${root}/project`, `${root}/link`);
+
+        yield* Effect.promise(async () => {
+          const spelled = await nativeSandbox({
+            dir: dir.replace("<root>", root),
+          }).create({});
+
+          try {
+            await spelled.fs.write(
+              `${named.replace("<root>", root)}/file`,
+              "x"
+            );
+          } finally {
+            await spelled.destroy();
+          }
+        });
+
+        expect(yield* fs.readDirectory(`${root}/project`)).toStrictEqual([
+          "file",
+        ]);
+      },
+      Effect.scoped,
+      Effect.provide(hostWithCommands)
+    )
   );
 });

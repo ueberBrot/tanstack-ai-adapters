@@ -143,12 +143,18 @@ describe.skipIf(!isSupported)(
       writable: `${root}/${name}/writable`,
     });
 
-    it.live(
-      "cannot point a nested filesystem.allowWrite entry elsewhere by renaming a folder above it, also for a later sandbox with both entries",
-      Effect.fnUntraced(function* cannotPointANested() {
-        const { target, writable } = foldersFor("nested");
+    it.live.each([
+      { name: "spelled as on disk", spelled: "nested-stra\u00DFe" },
+      {
+        name: "in a spelling that only macOS takes as the same",
+        spelled: "nested-strasse",
+      },
+    ])(
+      "cannot point a nested filesystem.allowWrite entry, $name, elsewhere by renaming a folder above it, also for a later sandbox with both entries",
+      Effect.fnUntraced(function* cannotPointANested({ spelled }) {
+        const { target, writable } = foldersFor("nested-stra\u00DFe");
 
-        const entry = `${writable}/a/b`;
+        const entry = `${foldersFor(spelled).writable}/a/b`;
 
         yield* createFolders(entry, target);
 
@@ -557,27 +563,6 @@ describe.skipIf(!isSupported)(
         );
 
         expect(result.stdout).toBe("written\n");
-      })
-    );
-
-    it.live.skipIf(isLinux)(
-      "keeps the folders above a filesystem.allowWrite entry in place when another entry holds them under a spelling that only macOS takes as the same",
-      Effect.fnUntraced(function* keepsFoldersInAnySpelling() {
-        const area = `${root}/stra\u00DFe`;
-
-        const respelled = `${root}/strasse`;
-
-        yield* createFolders(`${area}/a/b`, `${respelled}/a/b`);
-
-        const result = yield* Effect.promise(
-          async () =>
-            await inSandbox(
-              { filesystem: { allowWrite: [area, `${respelled}/a/b`] } },
-              `cd ${quote(respelled)} && mv a moved; ls; echo x > a/b/file && echo written`
-            )
-        );
-
-        expect(result.stdout).toBe("a\nwritten\n");
       })
     );
 

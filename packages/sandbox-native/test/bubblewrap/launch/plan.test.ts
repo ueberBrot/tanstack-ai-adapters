@@ -1,6 +1,5 @@
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
-import { zero } from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +14,7 @@ import { placeholdersOf, placesOf } from "../../../src/bubblewrap/plan.ts";
 import type { PlanInput } from "../../../src/bubblewrap/plan.ts";
 import { isIn } from "../../../src/bubblewrap/walk.ts";
 import { RulesRefused } from "../../../src/platform/rules.ts";
-import { onHost } from "../../sandbox.test-utils.ts";
+import { folderInfo, onHost } from "../../sandbox.test-utils.ts";
 import {
   forgedRow,
   HostTree,
@@ -137,23 +136,7 @@ const hiddenBy = (
   );
 
 const everyPathAFolder = FileSystem.layerNoop({
-  lstat: () =>
-    Effect.succeed({
-      type: "Directory",
-      atime: Option.none(),
-      birthtime: Option.none(),
-      blksize: Option.none(),
-      blocks: Option.none(),
-      dev: 1n,
-      gid: Option.none(),
-      ino: Option.none(),
-      mode: 0o4_0755,
-      mtime: Option.none(),
-      nlink: Option.none(),
-      rdev: Option.none(),
-      size: zero,
-      uid: Option.none(),
-    } satisfies FileSystem.File.Info),
+  lstat: () => Effect.succeed(folderInfo),
 });
 
 const namesSocket = (message: string, at: string) =>

@@ -140,7 +140,7 @@ describe.skipIf(!isSupported).each(runtimes)(
       })
     );
 
-    it("watches no denied folder and reports no name under one, also written in another case, and reports events of a folder named in another case, or the opposite of the last two on Linux, where case tells paths apart", () => {
+    it("watches no denied folder and reports no name under one, also spelled in another way, and reports events of a folder named in another case, or the opposite of the last two on Linux, where spelling tells paths apart", () => {
       expect(JSON.parse(output)).toStrictEqual({
         deniedInOtherCase: isLinux,
         deniedName: false,

@@ -10,12 +10,19 @@ const Between = Schema.Literals(["/", "//", "/./", "/hop/../"]);
 
 const asWritten = ["area", "via/../area"] as const;
 
+const dataVolume = "/System/Volumes/Data";
+
+const otherCase = "/system/volumes/DATA";
+
+const Volume = Schema.Literals(isLinux ? [""] : ["", dataVolume, otherCase]);
+
 const spellingOf = <const Above extends readonly string[]>(above: Above) =>
   Schema.Struct({
     above: Schema.Literals(above),
     after: Schema.Literals(["", "/", "//", "/."]),
     first: Between,
     second: Between,
+    volume: Volume,
   });
 
 const AsSystem = spellingOf(["area", "via/.."]);
@@ -42,6 +49,7 @@ const clean = {
   after: "",
   first: "/",
   second: "/",
+  volume: "",
 } satisfies typeof AsWritten.Type;
 
 const cleanCase = {
@@ -115,16 +123,16 @@ const outcomeOf = (input: typeof PathCase.Type) =>
       const { project, root } = yield* createWorld(linked);
 
       const spell = (
-        { above, after, first, second }: typeof Denied.Type,
+        { above, after, first, second, volume }: typeof Denied.Type,
         name: string
-      ) => `${root}${first}${above}${second}${name}${after}`;
+      ) => `${volume}${root}${first}${above}${second}${name}${after}`;
 
-      const { above, after, first } = input.allowWrite;
+      const { above, after, first, volume } = input.allowWrite;
 
       const provider = nativeSandbox({
         dir: spell(input.dir, "project"),
         filesystem: {
-          allowWrite: [`${root}${first}${above}${after}`],
+          allowWrite: [`${volume}${root}${first}${above}${after}`],
           denyWrite: [spell(input.denyWrite, "guard")],
         },
         secrets: { deny: { files: [spell(input.denyFiles, "key")] } },
@@ -192,6 +200,26 @@ describe.skipIf(!isSupported)("a path option", () => {
     "lets no command point the link that dir names elsewhere when dir is spelled with $name",
     Effect.fnUntraced(function* letsNoCommandPoint({ spelling }) {
       const input = { ...cleanCase, dir: spelling };
+
+      expect(
+        yield* outcomeOf(input).pipe(Effect.provide(hostWithCommands))
+      ).toStrictEqual(expected(input));
+    })
+  );
+
+  it.live.skipIf(isLinux)(
+    "protects the same when every option names the data volume of macOS, in its own case or another",
+    Effect.fnUntraced(function* protectsOnDataVolume() {
+      const ownCase = { ...clean, volume: dataVolume } as const;
+      const anyCase = { ...clean, volume: otherCase } as const;
+
+      const input = {
+        ...cleanCase,
+        allowWrite: anyCase,
+        denyFiles: ownCase,
+        denyWrite: anyCase,
+        dir: ownCase,
+      };
 
       expect(
         yield* outcomeOf(input).pipe(Effect.provide(hostWithCommands))
