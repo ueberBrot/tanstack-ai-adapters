@@ -97,6 +97,7 @@ describe("nativeSandbox() options", () => {
           "baseDir",
           "dir",
           "filesystem",
+          "logger",
           "network",
           "passEnv",
           "removeOnDestroy",
@@ -106,7 +107,12 @@ describe("nativeSandbox() options", () => {
         ),
         {
           filesystem: unset("allowWrite", "denyWrite"),
-          network: unset("allow", "allowLocalBinding", "onBlocked"),
+          network: unset(
+            "allow",
+            "allowLocalBinding",
+            "onBlocked",
+            "reportBlocked"
+          ),
           secrets: { deny: unset("env", "files") },
         },
         { secrets: unset("deny") },
@@ -315,6 +321,14 @@ describe("nativeSandbox() options", () => {
     expect(refusals.filter((refusal) => !refusal.includes(why))).toStrictEqual(
       []
     );
+  });
+
+  it("refuses a logger that has no warn function", () => {
+    const logger = { warn: () => {} };
+
+    Reflect.deleteProperty(logger, "warn");
+
+    expect(refusalOf({ logger })).toContain("an object with a warn function");
   });
 
   it("refuses an option it does not know", () => {

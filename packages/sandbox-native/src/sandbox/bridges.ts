@@ -17,17 +17,21 @@ import * as Result from "effect/Result";
 import { reportHost, reportPath } from "../net/blocked.ts";
 import { reservedPorts } from "../net/reservedPorts.ts";
 import { Networks } from "../platform/network.ts";
+import {
+  countSentEvent,
+  startBlockedEvents,
+  stopBlockedEvents,
+} from "./blockedEvents.ts";
 import type { Sandbox } from "./sandbox.ts";
 
-const channelOf = new WeakMap<
-  SandboxHandle,
-  Pick<Sandbox, "bridgePorts" | "network">
->();
+export type Channel = Pick<
+  Sandbox,
+  "blockedListeners" | "bridgePorts" | "network" | "reportBlocked"
+>;
 
-export const acceptBridges = (
-  handle: SandboxHandle,
-  channel: Pick<Sandbox, "bridgePorts" | "network">
-) => {
+const channelOf = new WeakMap<SandboxHandle, Channel>();
+
+export const acceptBridges = (handle: SandboxHandle, channel: Channel) => {
   channelOf.set(handle, channel);
 };
 
@@ -75,15 +79,26 @@ const networkPrompt = [
 
 export const bridgeMiddleware = (name: string) =>
   defineChatMiddleware({
+    onAbort: stopBlockedEvents,
+    onChunk: countSentEvent,
     onConfig: (run, { systemPrompts }) =>
       run.phase === "init" &&
       Networks.$is("Proxy")(channelOf.get(getSandbox(run))?.network)
         ? { systemPrompts: [...systemPrompts, networkPrompt] }
         : undefined,
+    onError: stopBlockedEvents,
+    onFinish: stopBlockedEvents,
     provides: [ToolBridgeProvisionerCapability],
     requires: [SandboxCapability],
     setup: (run) => {
       provideToolBridgeProvisioner(run, runBridgeProvisioner(run));
+
+      const sandbox = getSandbox(run);
+      const channel = channelOf.get(sandbox);
+
+      if (channel?.reportBlocked === true) {
+        startBlockedEvents(run, sandbox.id, channel.blockedListeners);
+      }
     },
     name,
   });

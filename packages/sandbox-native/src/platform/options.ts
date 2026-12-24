@@ -1,3 +1,4 @@
+import type { Logger } from "@tanstack/ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -23,6 +24,8 @@ export interface SandboxConfig {
   readonly onBlocked:
     | ((blocked: BlockedRequest) => void | Promise<void>)
     | undefined;
+  readonly reportBlocked: boolean;
+  readonly logger: Pick<Logger, "warn"> | undefined;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
   readonly denyFiles: readonly string[];
@@ -157,6 +160,12 @@ const OnBlockedType = Schema.declare(
   { expected: "a function" }
 );
 
+const LoggerType = Schema.declare(
+  (input): input is NonNullable<SandboxConfig["logger"]> =>
+    Predicate.hasProperty(input, "warn") && Predicate.isFunction(input.warn),
+  { expected: "an object with a warn function" }
+);
+
 const list = <S extends Schema.Top>(item: S) =>
   Schema.optional(Schema.Array(item));
 
@@ -174,6 +183,7 @@ export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
       ),
       allowLocalBinding: Schema.optional(Schema.Boolean),
       onBlocked: Schema.optional(OnBlockedType),
+      reportBlocked: Schema.optional(Schema.Boolean),
     })
   ),
   passEnv: list(EnvName),
@@ -188,6 +198,7 @@ export const optionFields = (DenyWrite: typeof DenyWriteEntry) => ({
   ),
   baseDir: Schema.optional(HostPath),
   dir: Schema.optional(HostPath),
+  logger: Schema.optional(LoggerType),
 });
 
 const SharedOptions = Schema.Struct(optionFields(DenyWriteEntry));
@@ -202,6 +213,7 @@ const withDefaults = ({
   dir,
   filesystem = {},
   keychain,
+  logger,
   network = {},
   passEnv = [],
   removeOnDestroy = dir === undefined,
@@ -223,9 +235,11 @@ const withDefaults = ({
     ],
     dir: Option.fromUndefinedOr(dir),
     onBlocked: network.onBlocked,
+    reportBlocked: network.reportBlocked ?? false,
     policy: { allow: network.allow ?? [] },
     localBinding: network.allowLocalBinding ?? false,
     keychain: keychain === true,
+    logger,
     passEnv,
     removeOnDestroy,
     trustd,

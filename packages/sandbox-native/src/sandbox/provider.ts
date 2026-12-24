@@ -228,7 +228,7 @@ export const createProvider = (
   platform: PlatformLayer,
   config: SandboxConfig
 ) => {
-  const { run, runtime } = startRuntime(platform);
+  const { run, runtime } = startRuntime(platform, config.logger);
 
   const shared: Shared = {
     base: pinnedBaseFolder(config),

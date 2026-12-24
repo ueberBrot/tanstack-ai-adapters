@@ -1,12 +1,19 @@
 import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
+import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import type * as Effect from "effect/Effect";
+import * as Inspectable from "effect/Inspectable";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as UserDirectories from "effect/persistence/UserDirectories";
+import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 
 import { SharedProxy } from "../net/sharedProxy.ts";
+import type { SandboxConfig } from "../platform/options.ts";
 import type { Platform } from "../platform/platform.ts";
 import { Locks } from "./locks.ts";
 
@@ -41,10 +48,40 @@ export const runWith =
     }
   };
 
-export const startRuntime = (platform: PlatformLayer) => {
+const messageOf = (error: Error): string =>
+  Predicate.isError(error.cause)
+    ? `${error.message}: ${messageOf(error.cause)}`
+    : error.message;
+
+const textOf = (message: Logger.Options<unknown>["message"]) =>
+  Arr.ensure(message)
+    .map((part) => Inspectable.toStringUnknown(part))
+    .join(" ");
+
+const warnThrough = (logger: NonNullable<SandboxConfig["logger"]>) =>
+  Logger.make(({ cause, message }) => {
+    Result.try(() => {
+      const errors = Cause.prettyErrors(cause);
+
+      logger.warn(
+        textOf(message),
+        errors.length === 0
+          ? undefined
+          : { error: errors.map(messageOf).join("\n") }
+      );
+    });
+  });
+
+export const startRuntime = (
+  platform: PlatformLayer,
+  logger?: SandboxConfig["logger"]
+) => {
+  const loggers =
+    logger === undefined ? Layer.empty : Logger.layer([warnThrough(logger)]);
+
   const runtime: Runtime = ManagedRuntime.make(
     Layer.mergeAll(SharedProxy.layer, Locks.layer, platform).pipe(
-      Layer.provideMerge(host)
+      Layer.provideMerge(Layer.merge(host, loggers))
     )
   );
 
