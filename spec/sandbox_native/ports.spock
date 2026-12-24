@@ -7,6 +7,9 @@
 // the newest first and one after another, to open the port. It tells each one a new id. A relay
 // that reaches a server connects again and names the id, and the host joins that connection to the
 // client. Any other relay refuses. When no relay reaches a server, the host closes the client.
+// It also closes a client when the search takes too long, and stops the search for a client whose
+// connection is gone. When the server ends, the client still gets the last bytes, however slowly it
+// reads. `destroy()` waits for no client.
 //
 // The host trusts no relay: a command can speak the protocol itself. It may stay silent, name an id
 // that is over, or guess one. It gets a client only as the server of the port would get it.
@@ -31,16 +34,27 @@ const ONE_USE: Bool;
 const SECRET_IDS: Bool;
 // The host waits a limited time for an answer. False in a bug model.
 const TIMES_OUT: Bool;
+// How many answers that do not come in time the search for one client waits for: 5 seconds each,
+// 15 seconds in all.
+const PATIENCE: Nat;
+// The search for a client ends when its time is over. False in a bug model.
+const LIMITS_SEARCH: Bool;
+// The search for a client ends when the connection of the client is gone. False in a bug model.
+const NOTICES_LEFT: Bool;
 // The host stops the wait for a relay that ends. False in a bug model.
 const FORGETS_GONE: Bool;
 // `destroy()` ends every wait. False in a bug model.
 const FORGETS_ON_DESTROY: Bool;
+// `destroy()` drops the bytes that a client has yet to read. False in a bug model.
+const CUTS_ON_DESTROY: Bool;
 
 type Status =
     | Away
     // The relays that the host has yet to ask, the newest first.
     | Asking(Seq<Relay>)
     | Joined
+    // The server ended, and the client has yet to read the last bytes.
+    | Unread
     | Closed
 
 struct Ports {
@@ -55,6 +69,10 @@ struct Ports {
     // The relays that the host told an id for the client.
     told: Map<Client, Set<Relay>>,
     joined: Map<Client, Set<Relay>>,
+    // How many answers for the client did not come in time.
+    waited: Map<Client, Nat>,
+    // The clients whose connection was gone before a relay reached a server.
+    left: Set<Client>,
 }
 
 impl Ports {
@@ -68,15 +86,9 @@ impl Ports {
             waiting: {},
             told: {c -> {} for c: Client},
             joined: {c -> {} for c: Client},
+            waited: {c -> 0 for c: Client},
+            left: {},
         }
-    }
-
-    fn registered(self) -> Set<Relay> {
-        {self.relays[i] for i in 0..self.relays.len()}
-    }
-
-    fn waits_for(self, c: Client, r: Relay) -> Bool {
-        c in self.waiting.keys() && self.waiting[c] == r
     }
 
     fn join_to(self, c: Client, r: Relay) -> Ports {
@@ -89,7 +101,7 @@ impl Ports {
     }
 
     action register(self, r: Relay) -> Ports {
-        require self.open && !(r in self.registered()) && !(r in self.gone);
+        require self.open && !(r in all_of(self.relays)) && !(r in self.gone);
         require r in OWN || !OWN_SOCKET;
         Self {
             ..self,
@@ -99,26 +111,18 @@ impl Ports {
 
     // A command ends, and its relay with it.
     action relay_ends(self, r: Relay) -> Ports {
-        require r in self.registered();
+        require r in all_of(self.relays);
         Self {
             ..self,
-            relays: self.without(r),
+            relays: without(self.relays, r),
             gone: self.gone | {r},
             waiting:
                 if FORGETS_GONE {
-                    {c -> self.waiting[c] for c in self.clients_not_waiting_for(r)}
+                    {c -> self.waiting[c] for c in {d for d in self.waiting.keys() if self.waiting[d] != r}}
                 } else {
                     self.waiting
                 },
         }
-    }
-
-    fn clients_not_waiting_for(self, r: Relay) -> Set<Client> {
-        {c for c in self.waiting.keys() if self.waiting[c] != r}
-    }
-
-    fn without(self, r: Relay) -> Seq<Relay> {
-        without_in(self.relays, r)
     }
 
     // A client connects to the port on the host that `connect(port)` opened.
@@ -135,7 +139,7 @@ impl Ports {
     action ask(self, c: Client) -> Ports {
         require let Asking(left) = self.status[c];
         require !(c in self.waiting.keys()) && left.len() > 0;
-        require left.head() in self.registered();
+        require left.head() in all_of(self.relays) && !is_out_of_time(self.waited[c]);
         Self {
             ..self,
             status: self.status.update(c, Asking(left.tail())),
@@ -148,7 +152,7 @@ impl Ports {
     action skip(self, c: Client) -> Ports {
         require let Asking(left) = self.status[c];
         require !(c in self.waiting.keys()) && left.len() > 0;
-        require !(left.head() in self.registered());
+        require !(left.head() in all_of(self.relays));
         Self {
             ..self,
             status: self.status.update(c, Asking(left.tail())),
@@ -158,13 +162,13 @@ impl Ports {
     // The relay names the id, on a new connection. The command has a server on the port, or only
     // acts as if it had one.
     action join(self, r: Relay, c: Client) -> Ports {
-        require self.waits_for(c, r);
+        require waits_for(self.waiting, c, r);
         self.join_to(c, r)
     }
 
     // The relay says that no server listens on the port.
     action refuse(self, r: Relay, c: Client) -> Ports {
-        require self.waits_for(c, r);
+        require waits_for(self.waiting, c, r);
         Self {
             ..self,
             waiting: self.waiting.remove(c),
@@ -176,18 +180,48 @@ impl Ports {
         Self {
             ..self,
             waiting: self.waiting.remove(c),
+            waited: self.waited.update(c, self.waited[c] + 1),
+        }
+    }
+
+    // The search took too long, so the host closes the client, whatever relays are left.
+    action stop_search(self, c: Client) -> Ports {
+        require is_asking(self.status[c]) && !(c in self.waiting.keys());
+        require is_out_of_time(self.waited[c]);
+        Self {
+            ..self,
+            status: self.status.update(c, Closed),
+        }
+    }
+
+    // The connection of the client is gone before a relay reached a server. A client that only
+    // ended its own side is still there: it may wait for an answer.
+    action leave(self, c: Client) -> Ports {
+        require is_asking(self.status[c]) && !(c in self.left);
+        let left = Self {
+            ..self,
+            left: self.left | {c},
+        };
+        if NOTICES_LEFT {
+            Self {
+                ..left,
+                status: self.status.update(c, Closed),
+                waiting: self.waiting.remove(c),
+            }
+        } else {
+            left
         }
     }
 
     // A command names an id that is over. The host closes that connection, and no client notices.
     action join_late(self, r: Relay, c: Client) -> Ports {
-        require r in self.told[c] && !self.waits_for(c, r) && self.open;
+        require r in self.told[c] && !waits_for(self.waiting, c, r) && self.open;
         if ONE_USE { self } else { self.join_to(c, r) }
     }
 
     // A command names an id that the host never told it.
     action guess(self, r: Relay, c: Client) -> Ports {
-        require r in self.registered() && !(r in self.told[c]);
+        require r in all_of(self.relays) && !(r in self.told[c]);
         require c in self.waiting.keys();
         if SECRET_IDS { self } else { self.join_to(c, r) }
     }
@@ -210,21 +244,39 @@ impl Ports {
         }
     }
 
+    // The server ends its side after the client did, and the client does not read.
+    action server_ends(self, c: Client) -> Ports {
+        require self.status[c] == Joined;
+        Self {
+            ..self,
+            status: self.status.update(c, Unread),
+        }
+    }
+
+    // The client reads the last bytes, or ends the connection.
+    action finish(self, c: Client) -> Ports {
+        require self.status[c] == Unread;
+        Self {
+            ..self,
+            status: self.status.update(c, Closed),
+        }
+    }
+
     action destroy(self) -> Ports {
         require self.open;
         Self {
             ..self,
             open: false,
             relays: [],
-            gone: self.gone | self.registered(),
-            status: {c -> if self.status[c] == Away { Away } else { Closed } for c: Client},
+            gone: self.gone | all_of(self.relays),
+            status: {c -> after_destroy(self.status[c]) for c: Client},
             waiting: if FORGETS_ON_DESTROY { ({}) } else { self.waiting },
         }
     }
 
     // What the host does for a client without waiting for anyone.
     action serve(self, c: Client) -> Ports {
-        any { self.ask(c), self.skip(c), self.time_out(c), self.give_up(c), }
+        any { self.ask(c), self.skip(c), self.time_out(c), self.give_up(c), self.stop_search(c), }
     }
 
     action next(self) -> Ports {
@@ -232,7 +284,10 @@ impl Ports {
             any r: Relay { self.register(r), self.relay_ends(r), },
             any c: Client {
                 self.serve(c),
+                self.leave(c),
                 self.disconnect(c),
+                self.server_ends(c),
+                self.finish(c),
                 any port: Port {
                     self.accept(c, port)
                 },
@@ -278,36 +333,74 @@ impl Ports {
     // An id lives only while its client waits and its relay is there.
     fn no_id_left_behind(self) -> Bool {
         all c in self.waiting.keys() {
-            self.waiting[c] in self.registered()
-            && match self.status[c] {
-                Asking(_) => true,
-                _ => false,
-            }
+            self.waiting[c] in all_of(self.relays) && is_asking(self.status[c])
         }
     }
 
-    fn is_asking(self, c: Client) -> Bool {
-        match self.status[c] {
-            Asking(_) => true,
-            _ => false,
+    // The host asks no command for a client that is gone.
+    fn asks_for_no_gone_client(self) -> Bool {
+        all c in self.left {
+            !is_asking(self.status[c])
         }
+    }
+
+    // Commands that do not answer hold a client only for a limited time.
+    fn search_is_limited(self) -> Bool {
+        all c: Client {
+            self.waited[c] <= PATIENCE
+        }
+    }
+
+    // `destroy()` waits until every client is closed, so no client may keep it.
+    fn destroy_waits_for_no_client(self) -> Bool {
+        self.open || (all c: Client {
+            self.status[c] in {Away, Closed}
+        })
     }
 
     // No command can hold a client forever: it reaches a server or is closed.
     fn client_is_answered() -> Temporal {
         all c: Client {
-            leads_to(fn(s: Ports) { s.is_asking(c) }, fn(s: Ports) { !s.is_asking(c) })
+            leads_to(fn(s: Ports) { is_asking(s.status[c]) }, fn(s: Ports) { !is_asking(s.status[c]) })
         }
     }
 }
 
-fn without_in(relays: Seq<Relay>, r: Relay) -> Seq<Relay> {
+fn all_of(relays: Seq<Relay>) -> Set<Relay> {
+    {relays[i] for i in 0..relays.len()}
+}
+
+fn waits_for(waiting: Map<Client, Relay>, c: Client, r: Relay) -> Bool {
+    c in waiting.keys() && waiting[c] == r
+}
+
+// Whether the search for a client has no time left.
+fn is_out_of_time(waited: Nat) -> Bool {
+    LIMITS_SEARCH && waited >= PATIENCE
+}
+
+fn is_asking(status: Status) -> Bool {
+    match status {
+        Asking(_) => true,
+        _ => false,
+    }
+}
+
+fn after_destroy(status: Status) -> Status {
+    match status {
+        Away => Away,
+        Unread => if CUTS_ON_DESTROY { Closed } else { Unread },
+        _ => Closed,
+    }
+}
+
+fn without(relays: Seq<Relay>, r: Relay) -> Seq<Relay> {
     if relays.len() == 0 {
         []
     } else if relays.head() == r {
         relays.tail()
     } else {
-        [relays.head()] ++ without_in(relays.tail(), r)
+        [relays.head()] ++ without(relays.tail(), r)
     }
 }
 
@@ -322,8 +415,12 @@ model ports {
     const ONE_USE = true;
     const SECRET_IDS = true;
     const TIMES_OUT = true;
+    const PATIENCE = 1;
+    const LIMITS_SEARCH = true;
+    const NOTICES_LEFT = true;
     const FORGETS_GONE = true;
     const FORGETS_ON_DESTROY = true;
+    const CUTS_ON_DESTROY = true;
     init = Ports::init;
     next = Ports::next;
     invariants = [
@@ -332,6 +429,9 @@ model ports {
         Ports::joined_to_own_sandbox,
         Ports::only_published_ports,
         Ports::no_id_left_behind,
+        Ports::asks_for_no_gone_client,
+        Ports::search_is_limited,
+        Ports::destroy_waits_for_no_client,
     ];
     deadlock = false;
     hidden = [
@@ -356,6 +456,16 @@ model ports_trace {
     ..ports;
     type Relay = {r1, r2, r3};
     const OWN = {r1, r2, r3};
+    const PATIENCE = 3;
+}
+
+// The trace of one client that more commands than three keep waiting.
+model patience_trace {
+    ..ports;
+    type Client = {c1};
+    type Relay = {r1, r2, r3, r4};
+    const OWN = {r1, r2, r3, r4};
+    const PATIENCE = 3;
 }
 
 model shares_a_socket {
@@ -401,4 +511,25 @@ model waits_without_a_limit {
     ..answers_every_client;
     const TIMES_OUT = false;
     expect = property(Ports::client_is_answered);
+}
+
+// The client waits for every command that does not answer, one after another.
+model searches_without_a_limit {
+    ..ports;
+    const LIMITS_SEARCH = false;
+    expect = invariant(Ports::search_is_limited);
+}
+
+// The host still asks the commands for a client that is gone.
+model asks_for_a_gone_client {
+    ..ports;
+    const NOTICES_LEFT = false;
+    expect = invariant(Ports::asks_for_no_gone_client);
+}
+
+// A client that does not read holds `destroy()` forever.
+model waits_for_a_client_that_does_not_read {
+    ..ports;
+    const CUTS_ON_DESTROY = false;
+    expect = invariant(Ports::destroy_waits_for_no_client);
 }

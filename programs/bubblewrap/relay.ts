@@ -26,10 +26,18 @@ const destroy = (socket: Socket) => () => {
   socket.destroy();
 };
 
-const join = (client: Socket, proxy: Socket) => {
-  client.on("error", destroy(proxy)).on("close", destroy(proxy));
+const endWith = (socket: Socket, other: Socket) => {
+  socket.on("error", destroy(other)).on("close", () => {
+    if (!(other.readableEnded && other.writableEnded)) {
+      other.destroy();
+    }
+  });
+};
 
-  proxy.on("error", destroy(client)).on("close", destroy(client));
+const join = (client: Socket, proxy: Socket) => {
+  endWith(client, proxy);
+
+  endWith(proxy, client);
 
   client.pipe(proxy);
 

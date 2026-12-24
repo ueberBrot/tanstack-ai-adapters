@@ -6,19 +6,26 @@ import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
-import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
-import * as Scope from "effect/Scope";
+import * as ScopedCache from "effect/ScopedCache";
 import * as Socket from "effect/socket/Socket";
+import type { SocketServerError } from "effect/socket/SocketServer";
 
 import { relay as copy, writerClosedWhen } from "./http/relay.ts";
 import { readHead, untilClosed } from "./http/stream.ts";
 import type { BytePull } from "./http/stream.ts";
 import { letProcessExit } from "./letProcessExit.ts";
-import { holdPort, Listeners, listenOnLoopback } from "./listener.ts";
+import {
+  connectionClosed,
+  holdPort,
+  Listeners,
+  listenOnLoopback,
+} from "./listener.ts";
 import type { Listen, Listener } from "./listener.ts";
 
 const answerTimeout = "5 seconds";
+
+const searchTimeout = "15 seconds";
 
 const firstMessageTimeout = "10 seconds";
 
@@ -98,12 +105,17 @@ const serveClient = (commands: Commands, port: number) =>
 
       yield* writerClosedWhen(socket, Exit.isFailure);
 
-      for (const relay of yield* Ref.get(commands.relays)) {
-        if (yield* joins(commands, relay, port, client)) {
-          yield* Deferred.await(client.finished);
+      const joined = yield* Ref.get(commands.relays).pipe(
+        Effect.flatMap(
+          Effect.findFirst((relay) => joins(commands, relay, port, client))
+        ),
+        Effect.raceFirst(Effect.as(connectionClosed, Option.none())),
+        Effect.timeoutOption(searchTimeout),
+        Effect.map(Option.flatten)
+      );
 
-          break;
-        }
+      if (Option.isSome(joined)) {
+        yield* Deferred.await(client.finished);
       }
     },
     Effect.scoped,
@@ -250,7 +262,8 @@ export const publishThroughRelays = Effect.fnUntraced(function* publish(
 
   yield* Effect.forkScoped(server.run(serveCommand(commands)));
 
-  const listeners = yield* RcMap.make({
+  const listeners = yield* ScopedCache.makeWith({
+    capacity: Number.POSITIVE_INFINITY,
     lookup: Effect.fnUntraced(function* listenFor(port: number) {
       const opened = yield* listen(Listeners.Tcp());
       const { address } = opened;
@@ -264,18 +277,11 @@ export const publishThroughRelays = Effect.fnUntraced(function* publish(
 
       return hostPort;
     }),
+    timeToLive: (exit: Exit.Exit<number, SocketServerError>) =>
+      Exit.isSuccess(exit) ? "Infinity" : 0,
   });
 
-  const sandbox = yield* Effect.scope;
-
   return {
-    hostPortOf: (port: number) => {
-      const opened = RcMap.get(listeners, port);
-
-      return opened.pipe(
-        Effect.tap(() => Scope.provide(opened, sandbox)),
-        Effect.scoped
-      );
-    },
+    hostPortOf: (port: number) => ScopedCache.get(listeners, port),
   };
 });

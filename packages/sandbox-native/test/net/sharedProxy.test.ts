@@ -37,6 +37,7 @@ import {
   closedPort,
   connectRequest,
   echoServer,
+  endlessServer,
   exchange,
   greetingServer,
   openClient,
@@ -45,10 +46,12 @@ import {
   proxyOf,
   recordingServer,
   resettingServer,
+  runFirst,
   requestStatus,
   slowServer,
   stalledServer,
   twoPieceServer,
+  watchConnections,
 } from "./sharedProxy.test-utils.ts";
 
 const tcp: Listener = Listeners.Tcp();
@@ -733,6 +736,57 @@ describe("shared proxy", () => {
     })
   );
 
+  it.live.each(
+    ["TCP", "Unix"].flatMap((name) => [
+      { name, request: connectRequest },
+      {
+        name,
+        request: (host: string) => `GET http://${host}/ HTTP/1.1\r\n\r\n`,
+      },
+    ])
+  )(
+    "closes a $name channel whose client does not read the end of an answer, and then the proxy",
+    Effect.fnUntraced(function* closesAnUnreadChannel({ name, request }) {
+      const watched = watchConnections();
+
+      const received = yield* run(
+        Effect.gen(function* leaveTheEndUnread() {
+          const fs = yield* FileSystem.FileSystem;
+          const path = `${yield* fs.makeTempDirectoryScoped()}/proxy.sock`;
+          const authority = `127.0.0.1:${yield* endlessServer(watched)}`;
+          const proxyScope = yield* Scope.make();
+
+          const proxy = yield* proxyOf({ listen: watched.listen }).pipe(
+            Scope.provide(proxyScope)
+          );
+
+          const sandbox = yield* Scope.make();
+
+          const { address } = yield* proxy
+            .attach(
+              policyOf("127.0.0.1"),
+              name === "TCP" ? tcp : Listeners.Unix({ path })
+            )
+            .pipe(Scope.provide(sandbox));
+
+          const client = yield* openClient(address);
+
+          yield* client.sendAndEnd(`${request(authority)}go`);
+
+          yield* watched.endedUnread;
+
+          yield* Scope.close(sandbox, Exit.void);
+
+          yield* Scope.close(proxyScope, Exit.void);
+
+          return yield* client.readAll;
+        })
+      );
+
+      expect(received).toContain("x");
+    })
+  );
+
   it.live(
     "runs while any sandbox is attached and stops after the last",
     Effect.fnUntraced(function* runsWhileAnySandbox() {
@@ -913,15 +967,6 @@ const attachWith = Effect.fnUntraced(function* attachWith(listen: Listen) {
   );
 
   return { attached: result, warnings };
-});
-
-const runFirst = (
-  server: SocketServer.SocketServer["Service"],
-  first: Effect.Effect<void>
-) => ({
-  ...server,
-  run: <R, E, A>(handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>) =>
-    server.run((socket) => Effect.andThen(first, handler(socket))),
 });
 
 const withHandler =

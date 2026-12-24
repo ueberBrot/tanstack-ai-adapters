@@ -85,7 +85,9 @@ export interface BubblewrapSandboxOptions {
    * can connect to it. A server must listen on `127.0.0.1`, `::1` or every
    * address. Each command has its own loopback, so the provider asks the
    * running commands, the newest first, which of them has a server on the
-   * port. `61080` is refused, because each command has its proxy there.
+   * port. It waits up to 5 seconds for each command and 15 seconds in all,
+   * and then closes the connection. `61080` is refused, because each command
+   * has its proxy there.
    */
   readonly publishPorts?: readonly number[];
   /**

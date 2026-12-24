@@ -78,6 +78,9 @@ opens("packages/sandbox-native/src/net/connection.ts#connectTo").
 opens("packages/sandbox-native/src/net/letProcessExit.ts#connectOnce").
 opens("packages/sandbox-native/src/net/ownAddress.ts#isOwnAddress").
 
+% listen-chokepoint: the function that opens a server.
+listens("packages/sandbox-native/src/net/listener.ts#listenOnLoopback").
+
 % policy-before-connect: each function and the check it must refer to.
 needs("packages/sandbox-native/src/net/connection.ts#connect", "packages/sandbox-native/src/net/connection.ts#resolve").
 needs("packages/sandbox-native/src/net/connection.ts#resolve", "packages/sandbox-native/src/net/policy/policy.ts#allowsHost").

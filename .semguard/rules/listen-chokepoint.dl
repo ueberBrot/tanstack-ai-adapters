@@ -1,0 +1,16 @@
+% Only `listenOnLoopback` in net/listener.ts opens a server.
+%
+% A server closes only once each of its connections is closed. A client that does not read keeps its
+% connection open after the handler is done, so `destroy()` would wait for that client without an
+% end. `listenOnLoopback` keeps the handler until the connection is closed, and destroys the
+% connection when the handler is interrupted. It also binds only loopback or a unix socket. A maker
+% is `make*` or `layer*` of `NodeSocketServer`, or anything of `NodeHttpServer`.
+maker("^@effect/platform-[a-z-]+/NodeSocketServer$", "^(make|layer)").
+maker("^@effect/platform-[a-z-]+/NodeHttpServer$", "").
+named("^@effect/platform-[a-z-]+/NodeSocketServer#(make|layer)").
+named("^@effect/platform-[a-z-]+/NodeHttpServer#").
+made(E, File, Line) :- ts:expr(E, _, member, Name, File, Line), ts:operand(E, 0, Module), ts:names(Module, Target),
+  maker(ModulePattern, NamePattern), matchesRegex(Target, ModulePattern), matchesRegex(Name, NamePattern).
+made(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, Target), named(Pattern), matchesRegex(Target, Pattern).
+may_listen(E) :- made(E, _, _), listens(Symbol), startsWith(E, Symbol).
+made(E, File, Line), startsWith(File, "packages/sandbox-native/src/"), !may_listen(E)

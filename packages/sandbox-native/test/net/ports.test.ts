@@ -1,14 +1,16 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as NetAddress from "effect/net/NetAddress";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import type * as Socket from "effect/socket/Socket";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
@@ -16,81 +18,50 @@ import { runSpockTrace } from "vitest-spock/node";
 import { Listeners, listenOnLoopback } from "../../src/net/listener.ts";
 import { publishThroughRelays } from "../../src/net/ports.ts";
 import { reservedPorts } from "../../src/net/reservedPorts.ts";
+import { hostWithCommands } from "../sandbox.test-utils.ts";
+import {
+  at,
+  joinAs,
+  messageEnd,
+  openPorts,
+  published,
+  startRelay,
+} from "./ports.test-utils.ts";
 import {
   connectRequest,
   openClient,
   policyOf,
   proxyInScope,
   requestStatus,
+  watchConnections,
 } from "./sharedProxy.test-utils.ts";
 
-const messageEnd = "\r\n\r\n";
-
-const published = 3000;
-
-const at = (port: number) =>
-  NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", port);
-
-const publishedPorts = Effect.gen(function* openPorts() {
-  const fs = yield* FileSystem.FileSystem;
-  const path = `${yield* fs.makeTempDirectoryScoped()}/socket`;
-  const { hostPortOf } = yield* publishThroughRelays(Listeners.Unix({ path }));
-
-  return {
-    connect: hostPortOf(published).pipe(
-      Effect.flatMap((port) => openClient(at(port)))
-    ),
-    socket: NetAddress.unixPathAddress(path),
-    hostPortOf,
-  };
-}).pipe(Effect.provide(NodeFileSystem.layer));
-
-type Ports = Effect.Success<typeof publishedPorts>;
-
-const startRelay = Effect.fnUntraced(function* registerRelay({
-  socket,
-}: Pick<Ports, "socket">) {
-  const scope = yield* Scope.make();
-
-  yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
-
-  const control = yield* openClient(socket).pipe(Scope.provide(scope));
-
-  yield* control.send(`relay${messageEnd}`);
-
-  yield* control.readHead;
-
-  let questions = 0;
-
-  return {
-    control,
-    leave: Scope.close(scope, Exit.void),
-    question: Effect.gen(function* readQuestion() {
-      questions += 1;
-
-      const asked = questions + 1;
-
-      const text = yield* control.readUntil(
-        (received) => received.split(messageEnd).length > asked
-      );
-
-      const [word, id = "", port] = (
-        text.split(messageEnd)[questions] ?? ""
-      ).split(" ");
-
-      return { text: `${word} ${port}`, id };
-    }),
-  };
-});
-
-const joinAs = ({ socket }: Pick<Ports, "socket">, id: string, text = "") =>
-  openClient(socket).pipe(
-    Effect.tap((server) => server.send(`join ${id}${messageEnd}${text}`))
-  );
+const publishedPorts = openPorts(listenOnLoopback);
 
 const relayNames = ["r1", "r2", "r3"] as const;
 
 const clientNames = ["c1", "c2"] as const;
+
+const resetOnInput = `
+const socket = require("node:net").connect(Number(process.argv[1]), "127.0.0.1");
+process.stdin.once("data", () => {
+  socket.resetAndDestroy();
+  process.stdin.destroy();
+});`;
+
+const resettingClient = Effect.fnUntraced(function* startClient(port: number) {
+  const resets = yield* Deferred.make<Uint8Array>();
+
+  const { exitCode } = yield* ChildProcess.make(
+    process.execPath,
+    ["-e", resetOnInput, String(port)],
+    { stderr: "inherit", stdin: Stream.fromEffect(Deferred.await(resets)) }
+  );
+
+  return Deferred.succeed(resets, new Uint8Array([10])).pipe(
+    Effect.andThen(exitCode)
+  );
+}, Effect.provide(hostWithCommands));
 
 type RelayName = (typeof relayNames)[number];
 
@@ -242,14 +213,15 @@ const traceClients = Effect.fnUntraced(function* traceClients(
   return { seen, trace };
 }, Effect.scoped);
 
-const checkAgainstSpec = async ({
-  trace,
-}: Pick<Effect.Success<ReturnType<typeof traceClients>>, "trace">) => {
+const checkAgainstSpec = async (
+  { trace }: Pick<Effect.Success<ReturnType<typeof traceClients>>, "trace">,
+  model = "ports_trace"
+) => {
   const { outcome, ...report } = await runSpockTrace(
     {
-      model: "ports_trace",
       ndjson: trace.toNdjson(),
       spec: "spec/sandbox_native/ports.spock",
+      model,
     },
     { rootDir: repository }
   );
@@ -276,13 +248,18 @@ describe("the clients of a published port against spec/sandbox_native/ports.spoc
       requireActions: [
         "accept",
         "ask",
+        "destroy",
         "disconnect",
+        "finish",
         "give_up",
         "join",
         "join_late",
+        "leave",
         "refuse",
         "register",
         "relay_ends",
+        "server_ends",
+        "stop_search",
       ],
     });
   });
@@ -319,6 +296,173 @@ describe("the clients of a published port against spec/sandbox_native/ports.spoc
         );
       }),
     { arbitrary: { runs: 15 } }
+  );
+
+  it.live.each(["destroy", "finish"] as const)(
+    "keeps the end of an answer for a client that reads late, and a sandbox that closes does not wait for it: $0",
+    Effect.fnUntraced(function* keepsTheEnd(action) {
+      const watched = watchConnections();
+      const sandbox = yield* Scope.make();
+
+      const ports = yield* openPorts(watched.listen).pipe(
+        Scope.provide(sandbox)
+      );
+
+      const relay = yield* startRelay(ports);
+      const client = yield* ports.connect;
+      const status = { c1: "Away", c2: "Away" };
+      const trace = createTrace({ relays: [], waiting: {}, status });
+
+      trace.step("register", ["r1"], { relays: ["r1"] });
+
+      trace.step("accept", ["c1", "web"], {});
+
+      yield* client.sendAndEnd("question");
+
+      const { id } = yield* relay.question;
+
+      trace.step("ask", ["c1"], { waiting: { c1: "r1" } });
+
+      const server = yield* joinAs(ports, id);
+
+      yield* server.readAll;
+
+      trace.step("join", ["r1", "c1"], {
+        status: { ...status, c1: "Joined" },
+        waiting: {},
+      });
+
+      yield* watched.fill(server.send);
+
+      yield* server.sendAndEnd("the end");
+
+      yield* watched.endedUnread;
+
+      trace.step("server_ends", ["c1"], {
+        status: { ...status, c1: "Unread" },
+      });
+
+      if (action === "destroy") {
+        yield* Scope.close(sandbox, Exit.void);
+      }
+
+      const received = yield* client.readAll;
+
+      expect(received.endsWith("the end")).toBe(action === "finish");
+
+      trace.step(action, action === "finish" ? ["c1"] : [], {
+        status: { ...status, c1: "Closed" },
+      });
+
+      yield* Scope.close(sandbox, Exit.void);
+
+      expect(
+        yield* Effect.promise(async () => await checkAgainstSpec({ trace }))
+      ).toStrictEqual({ kind: "matches" });
+    })
+  );
+
+  it.effect(
+    "closes a client after 15 seconds, however many relays do not answer",
+    Effect.fnUntraced(function* closesAfterALimit() {
+      const ports = yield* publishedPorts;
+      const names = ["r1", "r2", "r3", "r4"] as const;
+      const trace = createTrace({ relays: [], status: { c1: "Away" } });
+      const relays: Relay[] = [];
+
+      for (const [index, name] of names.entries()) {
+        relays.unshift(yield* startRelay(ports));
+
+        trace.step("register", [name], {
+          relays: names.slice(0, index + 1).toReversed(),
+        });
+      }
+
+      const client = yield* ports.connect;
+
+      trace.step("accept", ["c1", "web"], { waiting: {} });
+
+      for (const [index, { question }] of relays.slice(0, 3).entries()) {
+        yield* question;
+
+        trace.step("ask", ["c1"], { waiting: { c1: names[3 - index] } });
+
+        yield* TestClock.adjust("5 seconds");
+      }
+
+      const received = yield* client.readAll;
+
+      trace.step("stop_search", ["c1"], {
+        status: { c1: "Closed" },
+        waiting: {},
+      });
+
+      const oldest = relays[3]?.control;
+
+      yield* oldest?.send(`bye${messageEnd}`) ?? Effect.void;
+
+      expect({
+        asked: yield* oldest?.readAll ?? Effect.succeed("no relay"),
+        outcome: yield* Effect.promise(
+          async () => await checkAgainstSpec({ trace }, "patience_trace")
+        ),
+        received,
+      }).toStrictEqual({
+        asked: `ready${messageEnd}`,
+        outcome: { kind: "matches" },
+        received: "",
+      });
+    })
+  );
+
+  it.effect(
+    "asks no other relay for a client whose connection is gone",
+    Effect.fnUntraced(function* stopsForAGoneClient() {
+      const ports = yield* publishedPorts;
+      const older = yield* startRelay(ports);
+      const newer = yield* startRelay(ports);
+      const trace = createTrace({ relays: [], status: { c1: "Away" } });
+
+      trace.step("register", ["r1"], { relays: ["r1"] });
+
+      trace.step("register", ["r2"], { relays: ["r2", "r1"] });
+
+      const reset = yield* resettingClient(yield* ports.hostPortOf(published));
+
+      trace.step("accept", ["c1", "web"], { waiting: {} });
+
+      const { id } = yield* newer.question;
+
+      trace.step("ask", ["c1"], { waiting: { c1: "r2" } });
+
+      yield* reset;
+
+      const stranger = yield* joinAs(ports, uuidV4Unsafe());
+
+      yield* stranger.readAll;
+
+      yield* TestClock.adjust("5 seconds");
+
+      trace.step("leave", ["c1"], { status: { c1: "Closed" }, waiting: {} });
+
+      const late = yield* joinAs(ports, id);
+
+      expect(yield* late.readAll).toBe("");
+
+      trace.step("join_late", ["r2", "c1"], { status: { c1: "Closed" } });
+
+      yield* older.control.send(`bye${messageEnd}`);
+
+      expect({
+        asked: yield* older.control.readAll,
+        outcome: yield* Effect.promise(
+          async () => await checkAgainstSpec({ trace }, "patience_trace")
+        ),
+      }).toStrictEqual({
+        asked: `ready${messageEnd}`,
+        outcome: { kind: "matches" },
+      });
+    })
   );
 });
 
