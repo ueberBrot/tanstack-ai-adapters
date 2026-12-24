@@ -15,6 +15,7 @@ import {
   destroyAll,
   destroyWhenScopeCloses,
   eventually,
+  providerWith,
 } from "../../sandbox.test-utils.ts";
 import {
   attackOn,
@@ -299,6 +300,76 @@ describe.skipIf(!isSupported)("fork()", () => {
       });
 
       expect(yield* foldersIn(base)).toHaveLength(1);
+    })
+  );
+
+  it.live.each([
+    {
+      name: "destroy() of its source",
+      stop: async (box: SandboxHandle) => {
+        await box.destroy();
+      },
+    },
+    {
+      name: "an abort",
+      stop: async (_: SandboxHandle, controller: AbortController) => {
+        controller.abort(new Error("while it unlocked"));
+
+        await Promise.resolve();
+      },
+    },
+  ])(
+    "leaves nothing when $name stops it before the locked files of the copy are unlocked",
+    Effect.fnUntraced(function* unlocksStoppedCopy({ stop }) {
+      const { base, dir } = yield* createWorld;
+      const locked = `${dir}/locked`;
+
+      yield* sh(`echo mine > "$1"`, [locked]);
+
+      yield* Effect.acquireRelease(sh(native.lock('"$1"'), [locked]), () =>
+        sh(native.unlock('"$1"'), [locked]).pipe(Effect.orDie)
+      );
+
+      const provider = providerWith(
+        ({ fileTools }) => ({
+          fileTools: {
+            ...fileTools,
+            copy: {
+              ...fileTools.copy,
+              tidy: `if [ ! -e "$1/tidying" ]; then : > "$1/tidying"; sleep 20; fi; ${fileTools.copy.tidy}`,
+            },
+          },
+        }),
+        { dir, baseDir: base, fork: true }
+      );
+
+      const box = yield* destroyWhenScopeCloses(
+        async () => await provider.create({})
+      );
+
+      const controller = new AbortController();
+
+      const copying = yield* Effect.forkScoped(
+        rejection(async () => await forkOf(box, controller.signal))
+      );
+
+      yield* eventually(
+        sh('find "$1" -name tidying', [base]),
+        (found) => found !== "",
+        "4 seconds"
+      );
+
+      yield* Effect.promise(async () => {
+        await stop(box, controller);
+      });
+
+      expect(yield* Fiber.join(copying)).toMatch(
+        /was destroyed$|^while it unlocked$/u
+      );
+
+      expect(yield* sh('find "$1" -name locked -o -name tidying', [base])).toBe(
+        ""
+      );
     })
   );
 
@@ -694,6 +765,83 @@ describe.skipIf(!isSupported)("fork()", () => {
 
       expect(yield* foldersIn(base)).toStrictEqual([]);
       expect(yield* recordsIn(base)).toBe(0);
+    })
+  );
+
+  it.live(
+    "runs several copies of one sandbox at the same time, and one destroy() stops them all",
+    Effect.fnUntraced(function* copiesAtTheSameTime() {
+      const { base } = yield* createWorld;
+
+      const provider = providerPausingCopies({
+        baseDir: base,
+        fork: true,
+        snapshots: true,
+      });
+
+      const box = yield* destroyWhenScopeCloses(
+        async () => await provider.create({})
+      );
+
+      yield* runInBox(box, "echo mine > mine");
+
+      const threeStarted = eventually(
+        sh('find "$1" -path "*/workspace/started" | wc -l', [base]),
+        (found) => Number(found) === 3,
+        "10 seconds"
+      );
+
+      const fork = destroyWhenScopeCloses(async () => await forkOf(box));
+
+      const finishing = yield* Effect.forkScoped(
+        Effect.all(
+          [fork, Effect.promise(async () => await snapshotOf(box)), fork],
+          { concurrency: "unbounded" }
+        )
+      );
+
+      yield* threeStarted;
+
+      yield* sh(
+        'for at in "$1"/*/workspace; do if [ -e "$at/started" ]; then : > "$at/go"; fi; done',
+        [base]
+      );
+
+      const [, { id }] = yield* Fiber.join(finishing);
+
+      expect(yield* sh('cat "$1"/*/workspace/mine', [base])).toBe(
+        "mine\n".repeat(4)
+      );
+
+      const stopping = yield* Effect.forkScoped(
+        Effect.all(
+          [
+            rejection(async () => await forkOf(box)),
+            rejection(async () => await snapshotOf(box)),
+            rejection(async () => await forkOf(box)),
+          ],
+          { concurrency: "unbounded" }
+        )
+      );
+
+      yield* threeStarted;
+
+      yield* Effect.promise(async () => {
+        await box.destroy();
+      });
+
+      const ended: unknown = expect.stringMatching(
+        /sandbox .* was destroyed$/u
+      );
+
+      expect(yield* Fiber.join(stopping)).toStrictEqual([ended, ended, ended]);
+
+      yield* Effect.promise(async () => {
+        await removeWith(provider, id);
+      });
+
+      expect(yield* foldersIn(base)).toHaveLength(2);
+      expect(yield* recordsIn(base)).toBe(2);
     })
   );
 

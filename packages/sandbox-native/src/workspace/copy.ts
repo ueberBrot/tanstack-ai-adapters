@@ -142,20 +142,20 @@ export const copyFolders = Effect.fnUntraced(function* copyWithoutDenied(
     copies.map((copied) => listedFolders(copied, unreadable))
   )).flat();
 
+  const deepestFirst = listed
+    .toReversed()
+    .flatMap(({ from, to }) => [from, to]);
+
   yield* Effect.forEach(
     listed,
     ({ from, skipped, to }) =>
       run(from, copyScript(command), [from, to, ...skipped]),
     { discard: true }
-  ).pipe(Effect.onError(() => Effect.ignore(tidyCopies)));
-
-  const deepestFirst = listed
-    .toReversed()
-    .flatMap(({ from, to }) => [from, to]);
-
-  yield* run(root, modesScript(modeOf), deepestFirst);
-
-  yield* tidyCopies;
+  ).pipe(
+    Effect.andThen(run(root, modesScript(modeOf), deepestFirst)),
+    Effect.andThen(tidyCopies),
+    Effect.onError(() => Effect.ignore(tidyCopies))
+  );
 
   yield* run(root, timesScript, deepestFirst);
 });
