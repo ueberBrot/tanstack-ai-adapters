@@ -13,6 +13,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
+import type { Platform } from "../../../src/platform/platform.ts";
 import { quote, state } from "../../native.test-utils.ts";
 import { isLinux } from "../../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../../platform.test-utils.ts";
@@ -158,22 +159,29 @@ export const recordsIn = (base: string) =>
       )
     : Effect.map(foldersIn(base), ({ length }) => length);
 
-export const providerCopyingWith = (
+export type CopyTools = Platform["Service"]["fileTools"]["copy"];
+
+export const providerWithCopyTools = (
   options: NativeSandboxOptions,
-  script: (command: string) => string
+  change: (tools: CopyTools) => Partial<CopyTools>
 ) =>
   providerWith(
     ({ fileTools }) => ({
       fileTools: {
         ...fileTools,
-        copy: {
-          ...fileTools.copy,
-          command: `/bin/sh -c "${script(fileTools.copy.command)}" sh`,
-        },
+        copy: { ...fileTools.copy, ...change(fileTools.copy) },
       },
     }),
     options
   );
+
+export const providerCopyingWith = (
+  options: NativeSandboxOptions,
+  script: (command: string) => string
+) =>
+  providerWithCopyTools(options, ({ command }) => ({
+    command: `/bin/sh -c "${script(command)}" sh`,
+  }));
 
 export const recordFieldsOf = (root: string) =>
   recordOf(root).pipe(

@@ -15,7 +15,6 @@ import {
   destroyAll,
   destroyWhenScopeCloses,
   eventually,
-  providerWith,
 } from "../../sandbox.test-utils.ts";
 import {
   attackOn,
@@ -24,6 +23,7 @@ import {
   forkOf,
   providerCopyingWith,
   providerPausingCopies,
+  providerWithCopyTools,
   recordsIn,
   rejection,
   removeWith,
@@ -50,6 +50,16 @@ const tree = [
 const holdCopies = isLinux
   ? `exec perl -e '$| = 1; while (1) { $n++; mkdir "d$n"; for $m (1..20) { mkdir "d$n/$m" } print "up\\n" if $n == 1000 }'`
   : `mkdir w s; mkfifo s/fifo; echo x > s/file; exec perl -e '$| = 1; for $n (1..1000) { open(F, ">w/plain$n") } while (1) { for $from ("s/fifo", "s/file") { for $n (0..4) { link($from, "s/t"); rename("s/t", "w/$n") } } print "up\\n" if !$up++ }'`;
+
+const lockedIn = Effect.fnUntraced(function* lockFileIn(dir: string) {
+  const locked = `${dir}/locked`;
+
+  yield* sh('echo mine > "$1"', [locked]);
+
+  yield* Effect.acquireRelease(sh(native.lock('"$1"'), [locked]), () =>
+    sh(native.unlock('"$1"'), [locked]).pipe(Effect.orDie)
+  );
+});
 
 describe.skipIf(!isSupported)("fork()", () => {
   it.live(
@@ -303,49 +313,47 @@ describe.skipIf(!isSupported)("fork()", () => {
     })
   );
 
-  it.live.each([
-    {
-      name: "destroy() of its source",
-      stop: async (box: SandboxHandle) => {
-        await box.destroy();
+  it.live.each(
+    [
+      {
+        by: "destroy() of its source",
+        stop: async (box: SandboxHandle) => {
+          await box.destroy();
+        },
       },
-    },
-    {
-      name: "an abort",
-      stop: async (_: SandboxHandle, controller: AbortController) => {
-        controller.abort(new Error("while it unlocked"));
+      {
+        by: "an abort",
+        stop: async (_: SandboxHandle, controller: AbortController) => {
+          controller.abort(new Error("while it paused"));
 
-        await Promise.resolve();
+          await Promise.resolve();
+        },
       },
-    },
-  ])(
-    "leaves nothing when $name stops it before the locked files of the copy are unlocked",
-    Effect.fnUntraced(function* unlocksStoppedCopy({ stop }) {
+    ].flatMap((row) => [
+      { ...row, step: "modeOf" as const, target: "$2" },
+      { ...row, step: "tidy" as const, target: "$1" },
+    ])
+  )(
+    "leaves nothing of a locked file when $by stops the copy in the step $step",
+    Effect.fnUntraced(function* unlocksStoppedCopy({ step, stop, target }) {
       const { base, dir } = yield* createWorld;
-      const locked = `${dir}/locked`;
 
-      yield* sh(`echo mine > "$1"`, [locked]);
+      yield* lockedIn(dir);
 
-      yield* Effect.acquireRelease(sh(native.lock('"$1"'), [locked]), () =>
-        sh(native.unlock('"$1"'), [locked]).pipe(Effect.orDie)
-      );
+      const paused = `${target}/paused`;
 
-      const provider = providerWith(
-        ({ fileTools }) => ({
-          fileTools: {
-            ...fileTools,
-            copy: {
-              ...fileTools.copy,
-              tidy: `if [ ! -e "$1/tidying" ]; then : > "$1/tidying"; sleep 20; fi; ${fileTools.copy.tidy}`,
-            },
-          },
-        }),
-        { dir, baseDir: base, fork: true }
+      const provider = providerWithCopyTools(
+        { dir, baseDir: base, fork: true },
+        (tools) => ({
+          [step]: `if [ ! -e "${paused}" ]; then : > "${paused}"; sleep 20; fi; ${tools[step]}`,
+        })
       );
 
       const box = yield* destroyWhenScopeCloses(
         async () => await provider.create({})
       );
+
+      const before = yield* foldersIn(base);
 
       const controller = new AbortController();
 
@@ -354,7 +362,7 @@ describe.skipIf(!isSupported)("fork()", () => {
       );
 
       yield* eventually(
-        sh('find "$1" -name tidying', [base]),
+        sh('find "$1" -name paused', [base]),
         (found) => found !== "",
         "4 seconds"
       );
@@ -364,12 +372,35 @@ describe.skipIf(!isSupported)("fork()", () => {
       });
 
       expect(yield* Fiber.join(copying)).toMatch(
-        /was destroyed$|^while it unlocked$/u
+        /was destroyed$|^while it paused$/u
       );
 
-      expect(yield* sh('find "$1" -name locked -o -name tidying', [base])).toBe(
-        ""
+      expect(before).toStrictEqual(
+        expect.arrayContaining(yield* foldersIn(base))
       );
+    })
+  );
+
+  it.live(
+    "leaves nothing of a locked file when a command closes the workspace during the copy",
+    Effect.fnUntraced(function* unlocksClosedCopy() {
+      const { base, dir } = yield* createWorld;
+
+      yield* lockedIn(dir);
+
+      const box = yield* destroyWhenScopeCloses(
+        async () =>
+          await providerWithCopyTools(
+            { dir, baseDir: base, fork: true },
+            () => ({ modeOf: "printf 000" })
+          ).create({})
+      );
+
+      expect(yield* rejection(async () => await forkOf(box))).toContain(
+        "cannot copy"
+      );
+
+      expect(yield* foldersIn(base)).toHaveLength(1);
     })
   );
 

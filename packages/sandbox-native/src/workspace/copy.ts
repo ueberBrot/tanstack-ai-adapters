@@ -132,11 +132,7 @@ export const copyFolders = Effect.fnUntraced(function* copyWithoutDenied(
       )
     );
 
-  const tidyCopies = run(
-    root,
-    tidy,
-    copies.map(({ to }) => to)
-  );
+  const targets = copies.map(({ to }) => to);
 
   const listed = (yield* Effect.all(
     copies.map((copied) => listedFolders(copied, unreadable))
@@ -153,8 +149,10 @@ export const copyFolders = Effect.fnUntraced(function* copyWithoutDenied(
     { discard: true }
   ).pipe(
     Effect.andThen(run(root, modesScript(modeOf), deepestFirst)),
-    Effect.andThen(tidyCopies),
-    Effect.onError(() => Effect.ignore(tidyCopies))
+    Effect.andThen(run(root, tidy, targets)),
+    Effect.onError(() =>
+      Effect.ignore(run(root, `chmod u+rwx "$@"; ${tidy}`, targets))
+    )
   );
 
   yield* run(root, timesScript, deepestFirst);
