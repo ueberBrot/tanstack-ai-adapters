@@ -63,6 +63,9 @@ const expandedIn = (home: string, options: NativeSandboxOptions) =>
     )
   );
 
+const unset = (...names: readonly string[]) =>
+  Object.fromEntries(names.map((name) => [name, undefined]));
+
 describe("nativeSandbox() options", () => {
   it.prop(
     "keeps the environment names as given",
@@ -88,21 +91,27 @@ describe("nativeSandbox() options", () => {
   );
 
   it("takes an option that is undefined as one that is not set", () => {
-    const unset = Object.fromEntries(
+    expect(
       [
-        "baseDir",
-        "dir",
-        "filesystem",
-        "network",
-        "passEnv",
-        "removeOnDestroy",
-        "scrubEnv",
-        "secrets",
-        ...(isLinux ? [] : ["keychain", "trustd"]),
-      ].map((name) => [name, undefined])
-    );
-
-    expect(decoded(unset)).toStrictEqual(decoded({}));
+        unset(
+          "baseDir",
+          "dir",
+          "filesystem",
+          "network",
+          "passEnv",
+          "removeOnDestroy",
+          "scrubEnv",
+          "secrets",
+          ...(isLinux ? [] : ["keychain", "trustd"])
+        ),
+        {
+          filesystem: unset("allowWrite", "denyWrite"),
+          network: unset("allow", "allowLocalBinding", "onBlocked"),
+          secrets: { deny: unset("env", "files") },
+        },
+        { secrets: unset("deny") },
+      ].map((options) => decoded(options))
+    ).toStrictEqual([decoded({}), decoded({}), decoded({})]);
   });
 
   it("removes the workspace on destroy() by default only when dir is not set", () => {

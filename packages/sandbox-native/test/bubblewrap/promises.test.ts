@@ -2,8 +2,10 @@ import { describe, expect, it } from "@effect/vitest";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
+import { Networks } from "../../src/platform/network.ts";
+import { Platform } from "../../src/platform/platform.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { startUpstream } from "../sandbox.test-utils.ts";
+import { hostWithPlatform, startUpstream } from "../sandbox.test-utils.ts";
 import { mayFail } from "../shell.test-utils.ts";
 import { sandboxOf, sh, visibleFolder } from "./linux.test-utils.ts";
 
@@ -72,6 +74,43 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
 
       expect(yield* sh('cat "$1/new/deep/file" "$1/listed"', [outside])).toBe(
         "made\nafter\n"
+      );
+    })
+  );
+
+  it.live(
+    "makes a missing filesystem.allowWrite entry inside a writable folder, but nothing outside when a command put a link on its way after the entry was looked up",
+    Effect.fnUntraced(function* makesNestedEntryOnlyInside() {
+      const root = yield* visibleFolder;
+      const folder = `${root}/folder`;
+
+      yield* sh(
+        'cd "$1" && mkdir folder outside && ln -s ../outside folder/link',
+        [root]
+      );
+
+      yield* Platform.use(({ prepare }) =>
+        prepare({
+          allowWrite: [],
+          keychain: false,
+          network: Networks.Offline(),
+          pinned: [folder],
+          sockets: [],
+          trustd: false,
+          unreadable: [],
+          waypoints: [],
+          writable: [folder],
+          writeDenied: {
+            except: [],
+            paths: [],
+            patterns: [".envrc"],
+            roots: [folder, `${folder}/link/made`, `${folder}/new/made`],
+          },
+        })
+      ).pipe(Effect.provide(hostWithPlatform));
+
+      expect(yield* sh('cd "$1" && find . | sort', [root])).toBe(
+        ".\n./folder\n./folder/link\n./folder/new\n./folder/new/made\n./outside\n"
       );
     })
   );

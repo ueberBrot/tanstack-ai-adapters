@@ -3,6 +3,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -194,6 +195,31 @@ const tryRules = (rules: ProfileInput) =>
     Effect.scoped
   );
 
+const createNestedFolders = Effect.fnUntraced(function* createAsCommand({
+  allowWrite,
+  unreadable,
+  waypoints,
+  writable,
+  writeDenied,
+}: ProfileInput) {
+  const fs = yield* FileSystem.FileSystem;
+
+  const missing = yield* pipe(
+    writeDenied.roots,
+    Effect.filter((folder) => Effect.map(fs.exists(folder), (there) => !there))
+  );
+
+  if (missing.length > 0) {
+    const folders = [...writable, ...allowWrite];
+
+    yield* launchFileCommand(
+      { pinned: folders, folders, unreadable, waypoints, writeDenied },
+      ["/bin/sh", "-c", 'mkdir -p -- "$@"; exit 0', "sh", ...missing],
+      nowhere
+    ).pipe(Effect.flatMap(tryCommand), Effect.scoped);
+  }
+});
+
 const isSingleExecutable = () => process.getBuiltinModule("node:sea")?.isSea();
 
 export const layer = Layer.effect(
@@ -266,12 +292,15 @@ export const layer = Layer.effect(
       ),
       prepare: (rules) =>
         onHost(
-          createAllowedFolders(rules.writeDenied.roots).pipe(
+          createAllowedFolders(rules.allowWrite).pipe(
             Effect.andThen(
-              Effect.retry(tryRules(rules), {
-                times: startRetries,
-                while: ({ message }) => !message.includes(relayFailure),
-              })
+              createNestedFolders(rules).pipe(
+                Effect.andThen(tryRules(rules)),
+                Effect.retry({
+                  times: startRetries,
+                  while: ({ message }) => !message.includes(relayFailure),
+                })
+              )
             )
           )
         ),

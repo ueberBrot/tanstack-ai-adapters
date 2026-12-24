@@ -128,8 +128,10 @@ const folderCount = (path: string) =>
 const sandboxFolderBelow = (folder: string) =>
   `(regex #"^${"/[^/]+".repeat(folderCount(folder))}(/[^/]+)*/${sandboxFolderName.prefix}${nameCharacter.repeat(sandboxFolderName.randomLength)}(/|$)")`;
 
+const ignoringCase = (path: string) => path.normalize("NFD").toLowerCase();
+
 const isBelow = (folder: string, path: string) =>
-  foldersAbove(path).includes(folder);
+  foldersAbove(ignoringCase(path)).includes(ignoringCase(folder));
 
 const sandboxFoldersBelow = (
   roots: readonly string[],
@@ -140,9 +142,9 @@ const sandboxFoldersBelow = (
     requireAll,
     `    (subpath ${sbplString(entry)})`,
     `    ${sandboxFolderBelow(entry)}`,
-    ...subpaths(
-      [...roots, ...writable].filter((path) => isBelow(entry, path))
-    ).map((filter) => `    (require-not ${filter})`),
+    ...subpaths(writable.filter((path) => isBelow(entry, path))).map(
+      (filter) => `    (require-not ${filter})`
+    ),
     "  ))",
   ]);
 
@@ -307,7 +309,7 @@ export const seatbeltProfile = ({
       ])
     ),
     "(allow file-read*)",
-    '(deny file-read-data (regex #"^/dev/(tty.|pty)"))',
+    '(deny file-read-data (regex #"^/dev/(cu.|tty.|pty)"))',
     ...rule("allow file-write*", subpaths([...writable, ...allowWrite])),
     ...sandboxFoldersBelow(writeDenied.roots, writable),
     ...readOnlyRules({ pinned, writable }),
