@@ -233,7 +233,12 @@ const withDefaults = ({
 };
 
 export const decodeWith = (
-  Options: Schema.Decoder<DecodedOptions>,
+  Options: Schema.Decoder<
+    Readonly<typeof SharedOptions.Type> & {
+      readonly keychain?: boolean | undefined;
+      readonly trustd?: boolean | undefined;
+    }
+  >,
   provider: string,
   input: Readonly<typeof SharedOptions.Encoded>
 ) =>
