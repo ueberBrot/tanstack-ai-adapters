@@ -46,7 +46,7 @@ jobs:
           - os: ubuntu-24.04
             node: 24
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - *checkout
       - *setup
