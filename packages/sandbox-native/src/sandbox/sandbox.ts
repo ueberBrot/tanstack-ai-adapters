@@ -395,6 +395,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
     const paths = yield* createWorkspacePaths(
       access.workspaceRoot,
+      config.dir,
       workspace,
       home,
       unreadable

@@ -21,7 +21,7 @@ const root = await onHost(
       yield* fs.makeTempDirectory({ prefix: "seatbelt-watch-case-" })
     );
 
-    yield* fs.makeDirectory(`${folder}/work/Se\u0301crets\u00DF`, {
+    yield* fs.makeDirectory(`${folder}/work/Se\u0301crets\u1E9E`, {
       recursive: true,
     });
 
@@ -70,7 +70,7 @@ await onHost(
     const fs = yield* FileSystem.FileSystem;
 
     yield* fs.writeFileString(
-      `${dir}/Se\u0301crets\u00DF/name-of-a-secret`,
+      `${dir}/Se\u0301crets\u1E9E/name-of-a-secret`,
       "x"
     );
 

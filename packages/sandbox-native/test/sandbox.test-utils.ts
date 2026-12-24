@@ -5,6 +5,7 @@ import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer
 import { vi } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
+import { zero } from "effect/ByteSize";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -39,6 +40,23 @@ import { linkLimit } from "../src/workspace/disk.ts";
 import { quote } from "./native.test-utils.ts";
 import { isLinux, native } from "./platform.test-utils.ts";
 import type { NativeSandboxOptions } from "./platform.test-utils.ts";
+
+export const folderInfo = {
+  type: "Directory",
+  atime: Option.none(),
+  birthtime: Option.none(),
+  blksize: Option.none(),
+  blocks: Option.none(),
+  dev: 1n,
+  gid: Option.none(),
+  ino: Option.none(),
+  mode: 0o4_0755,
+  mtime: Option.none(),
+  nlink: Option.none(),
+  rdev: Option.none(),
+  size: zero,
+  uid: Option.none(),
+} satisfies FileSystem.File.Info;
 
 export type UpstreamEvent =
   | { readonly _tag: "Closed"; readonly path: string }

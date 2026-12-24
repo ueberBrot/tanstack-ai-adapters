@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 
 import { linkLimit, withoutDataVolume } from "./disk.ts";
+import type { TypeAt } from "./disk.ts";
 
 export interface Walker {
   readonly at: string;
@@ -25,14 +26,6 @@ export type Step = Data.TaggedEnum<{
 
 const { Entered, Followed, Missing, NotFolder, Stayed, TooManyLinks, Up } =
   Data.taggedEnum<Step>();
-
-export type TypeAt = (
-  at: string
-) => Effect.Effect<
-  Option.Option<FileSystem.File.Type>,
-  PlatformError.PlatformError,
-  FileSystem.FileSystem
->;
 
 export const isLastName = (names: readonly string[]) =>
   names.every((name) => name === "" || name === ".");

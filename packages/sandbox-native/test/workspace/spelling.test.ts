@@ -12,7 +12,9 @@ const asWritten = ["area", "via/../area"] as const;
 
 const dataVolume = "/System/Volumes/Data";
 
-const Volume = Schema.Literals(isLinux ? [""] : ["", dataVolume]);
+const otherCase = "/system/volumes/DATA";
+
+const Volume = Schema.Literals(isLinux ? [""] : ["", dataVolume, otherCase]);
 
 const spellingOf = <const Above extends readonly string[]>(above: Above) =>
   Schema.Struct({
@@ -206,9 +208,9 @@ describe.skipIf(!isSupported)("a path option", () => {
   );
 
   it.live.skipIf(isLinux)(
-    "protects the same when every option names the data volume of macOS",
+    "protects the same when every option names the data volume of macOS in another case",
     Effect.fnUntraced(function* protectsOnDataVolume() {
-      const spelling = { ...clean, volume: dataVolume } as const;
+      const spelling = { ...clean, volume: otherCase } as const;
 
       const input = {
         ...cleanCase,

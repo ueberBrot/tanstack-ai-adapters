@@ -14,7 +14,12 @@ import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 
-import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import { hostWithCommands } from "../sandbox.test-utils.ts";
 
 const rootOf = (handle: SandboxHandle) => handle.workspaceRoot ?? "/workspace";
@@ -497,5 +502,49 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
         Effect.map((held) => held.every(Boolean))
       ),
     { arbitrary: { runs: 5 } }
+  );
+});
+
+describe.skipIf(!isSupported)("fs.write of a sandbox", () => {
+  it.live.each([
+    { name: "a link to it", prefix: "", written: "link" },
+    ...(isLinux
+      ? []
+      : [
+          {
+            name: "the data volume of macOS",
+            prefix: "/System/Volumes/Data",
+            written: "project",
+          },
+        ]),
+  ])(
+    "writes to the file in dir that a path names through $name, when dir is spelled that way",
+    Effect.fnUntraced(
+      function* writesThroughSpelling({ prefix, written }) {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const dir = `${prefix}${root}/${written}`;
+
+        yield* fs.makeDirectory(`${root}/project`);
+
+        yield* fs.symlink(`${root}/project`, `${root}/link`);
+
+        yield* Effect.promise(async () => {
+          const spelled = await nativeSandbox({ dir }).create({});
+
+          try {
+            await spelled.fs.write(`${dir}/file`, "x");
+          } finally {
+            await spelled.destroy();
+          }
+        });
+
+        expect(yield* fs.readDirectory(`${root}/project`)).toStrictEqual([
+          "file",
+        ]);
+      },
+      Effect.scoped,
+      Effect.provide(hostWithCommands)
+    )
   );
 });

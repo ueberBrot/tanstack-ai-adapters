@@ -11,10 +11,11 @@ import * as Predicate from "effect/Predicate";
 
 import { patternRegex, RulesRefused } from "../platform/rules.ts";
 import type { FileProfileInput } from "../platform/rules.ts";
+import { isRealFolder } from "../workspace/disk.ts";
 import { pathOnDisk } from "../workspace/links.ts";
 import type { Placeholder } from "./placeholders.ts";
 import { hostSockets, isReachable, outermostClosed } from "./sockets.ts";
-import { isBelow, isIn, isRealFolder, typeLookup, walkTo } from "./walk.ts";
+import { isBelow, isIn, typeLookup, walkTo } from "./walk.ts";
 import type { TypeOf } from "./walk.ts";
 
 type Place =
