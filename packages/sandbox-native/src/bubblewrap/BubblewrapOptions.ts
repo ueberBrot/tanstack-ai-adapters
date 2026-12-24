@@ -1,3 +1,5 @@
+import type { Logger } from "@tanstack/ai";
+
 import type { BlockedRequest } from "../net/BlockedRequest.ts";
 
 /**
@@ -30,6 +32,18 @@ export interface BubblewrapSandboxOptions {
    * The same as `secrets.deny.env`.
    */
   readonly scrubEnv?: readonly string[];
+  /**
+   * Gets every warning of the provider, as in `localProcessSandbox`. TanStack
+   * AI's loggers fit. `meta.error` holds the message of the error behind the
+   * warning, when there is one. An error that `warn` throws is ignored,
+   * and so is a rejected promise that it returns.
+   *
+   * @remarks
+   * Without it, the provider writes its warnings to the console. TanStack's own
+   * providers are silent then. To silence this one, pass a `warn` that does
+   * nothing.
+   */
+  readonly logger?: Pick<Logger, "warn">;
   readonly network?: {
     /**
      * The hosts that commands may reach through the proxy: exact names such
@@ -57,6 +71,24 @@ export interface BubblewrapSandboxOptions {
      * provider skips further calls for it.
      */
     readonly onBlocked?: (blocked: BlockedRequest) => void | Promise<void>;
+    /**
+     * Sends a `CUSTOM` event with the name `sandbox.network.blocked` and a
+     * {@link BlockedRequest} as its value into the chat stream, for each
+     * request that the network rules refuse while a run goes on. Defaults to
+     * `false`. It needs `withBubblewrapBridge` in the run's middleware and does
+     * nothing without it. `onBlocked` works with and without it.
+     *
+     * @remarks
+     * Runs that use one sandbox at the same time each get the events of the
+     * whole sandbox. While the adapter sends nothing and no tool runs, an event
+     * waits for the adapter's next chunk. While 1,000 events of a run wait for
+     * the reader of its stream, the provider skips further events for it.
+     * Put a middleware that drops or changes these events after the bridge
+     * middleware, or the dropped ones count as waiting.
+     * Requests of the workspace setup that `withSandbox()` does give no event,
+     * because it ends before the bridge middleware starts.
+     */
+    readonly reportBlocked?: boolean;
     /**
      * Lets commands call their own servers on loopback without the proxy, so
      * a test suite can start its own server and call it. Defaults to `false`.

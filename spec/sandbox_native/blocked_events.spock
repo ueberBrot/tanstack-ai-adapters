@@ -1,0 +1,301 @@
+// The events about blocked requests in the chat stream
+// (packages/sandbox-native/src/sandbox/blockedEvents.ts).
+//
+// With network.reportBlocked, the bridge middleware of a run listens to the run's sandbox from its
+// setup until the run finishes, aborts or fails. For each request that the proxy blocks in that
+// sandbox, it gives TanStack an event. TanStack keeps the event until the reader of the stream takes
+// it, and has no limit, so the middleware counts the events that are still on their way and gives
+// TanStack no more once there are LIMIT of them. Several runs may use one sandbox at once, and each
+// of them gets every event of it. The proxy cannot tell which run a command belongs to.
+//
+// The proxy also calls network.onBlocked of the app, at most CALLS times at once. The calls never
+// settle here, which is the worst an app can do. They have no influence on the events.
+
+type Run;
+
+type Box;
+
+const LIMIT: Nat;
+const CALLS: Nat;
+// How many requests the proxy blocks in one behavior.
+const REQUESTS: Nat;
+
+// What a bug model breaks. Every other model leaves BUGS empty.
+type Bug =
+// A run that aborts leaves its listener behind.
+    | KeepsListenerOnAbort
+    // Every run hears of the blocked requests of every sandbox.
+    | HearsEveryBox
+    // The middleware gives TanStack every event.
+    | NoLimit
+    // The middleware never sees that the reader took an event.
+    | NeverCountsDown
+    // An event waits for a free call of network.onBlocked, and is lost when there is none.
+    | SharesCallLimit
+
+const BUGS: Set<Bug>;
+
+type Phase =
+    | New
+    | In(Box)
+    | Over
+
+struct Events {
+    phase: Map<Run, Phase>,
+    // The runs that listen to a sandbox.
+    listeners: Map<Box, Set<Run>>,
+    // The events that TanStack holds for the reader of a run.
+    queued: Map<Run, Nat>,
+    // The events of a run that the middleware believes to be on their way.
+    unsent: Map<Run, Nat>,
+    // The events that the reader of a run took.
+    sent: Map<Run, Nat>,
+    // The sandboxes that the events of a run name.
+    heard: Map<Run, Set<Box>>,
+    // The requests that the proxy blocked in a sandbox.
+    requests: Map<Box, Nat>,
+    calls: Map<Box, Nat>,
+}
+
+impl Events {
+    action init() -> Events {
+        Events {
+            phase: {r -> New for r: Run},
+            listeners: {b -> {} for b: Box},
+            queued: {r -> 0 for r: Run},
+            unsent: {r -> 0 for r: Run},
+            sent: {r -> 0 for r: Run},
+            heard: {r -> {} for r: Run},
+            requests: {b -> 0 for b: Box},
+            calls: {b -> 0 for b: Box},
+        }
+    }
+
+    // The setup of the bridge middleware, after withSandbox() gave the run its sandbox.
+    action start(self, r: Run, b: Box) -> Events {
+        require self.phase[r] == New;
+        Self {
+            ..self,
+            phase: self.phase.update(r, In(b)),
+            listeners: self.listeners.update(b, self.listeners[b] | {r}),
+        }
+    }
+
+    fn gets_event(self, r: Run, b: Box) -> Bool {
+        (r in self.listeners[b] || (HearsEveryBox in BUGS && self.phase[r] in {In(c) for c: Box}))
+        && (self.unsent[r] < LIMIT || NoLimit in BUGS)
+        && (self.calls[b] < CALLS || !(SharesCallLimit in BUGS))
+    }
+
+    // The proxy blocks a request of a command in the sandbox.
+    action block(self, b: Box) -> Events {
+        Self {
+            ..self,
+            queued:
+                {
+                    r -> if self.gets_event(r, b) {
+                        self.queued[r] + 1
+                    } else {
+                        self.queued[r]
+                    } for r: Run
+                },
+            unsent:
+                {
+                    r -> if self.gets_event(r, b) {
+                        self.unsent[r] + 1
+                    } else {
+                        self.unsent[r]
+                    } for r: Run
+                },
+            heard:
+                {
+                    r -> if self.gets_event(r, b) {
+                        self.heard[r] | {b}
+                    } else {
+                        self.heard[r]
+                    } for r: Run
+                },
+            requests: self.requests.update(b, self.requests[b] + 1),
+            calls:
+                self.calls.update(b, if self.calls[b] < CALLS { self.calls[b] + 1 } else { CALLS }),
+        }
+    }
+
+    // The reader of the stream takes an event, which passes the middleware on its way.
+    action send(self, r: Run) -> Events {
+        require self.queued[r] > 0;
+        Self {
+            ..self,
+            queued: self.queued.update(r, (self.queued[r] - 1).to_nat()),
+            unsent:
+                self.unsent.update(
+                    r,
+                    if NeverCountsDown in BUGS {
+                        self.unsent[r]
+                    } else {
+                        (self.unsent[r] - 1).to_nat()
+                    }
+                ),
+            sent: self.sent.update(r, self.sent[r] + 1),
+        }
+    }
+
+    fn without(self, r: Run) -> Map<Box, Set<Run>> {
+        {b -> self.listeners[b] - {r} for b: Box}
+    }
+
+    action finish(self, r: Run) -> Events {
+        require let In(_) = self.phase[r];
+        Self {
+            ..self,
+            phase: self.phase.update(r, Over),
+            listeners: self.without(r),
+        }
+    }
+
+    // Its caller or a middleware aborts the run, or the reader stops reading.
+    action abort(self, r: Run) -> Events {
+        require let In(_) = self.phase[r];
+        Self {
+            ..self,
+            phase: self.phase.update(r, Over),
+            listeners: if KeepsListenerOnAbort in BUGS { self.listeners } else { self.without(r) },
+        }
+    }
+
+    action fail(self, r: Run) -> Events {
+        require let In(_) = self.phase[r];
+        Self {
+            ..self,
+            phase: self.phase.update(r, Over),
+            listeners: self.without(r),
+        }
+    }
+
+    action next(self) -> Events {
+        any {
+            any b: Box {
+                self.block(b),
+                any r: Run {
+                    self.start(r, b)
+                },
+            },
+            any r: Run { self.send(r), self.finish(r), self.abort(r), self.fail(r) },
+        }
+    }
+
+    fn few_requests(self) -> Bool {
+        all b: Box {
+            self.requests[b] <= REQUESTS
+        }
+    }
+
+    // Only a run that goes on listens, and only to its own sandbox.
+    fn listens_only_while_it_runs(self) -> Bool {
+        all b: Box,
+        r: Run {
+            r in self.listeners[b] ==> self.phase[r] == In(b)
+        }
+    }
+
+    fn hears_only_its_own_box(self, next: Events) -> Bool {
+        all r: Run,
+        b: Box {
+            (b in next.heard[r] && !(b in self.heard[r])) ==> self.phase[r] == In(b)
+        }
+    }
+
+    fn holds_few_events(self) -> Bool {
+        all r: Run {
+            self.queued[r] <= LIMIT
+        }
+    }
+
+    fn gets_nothing_once_over(self, next: Events) -> Bool {
+        all r: Run {
+            self.phase[r] == Over ==> next.queued[r] <= self.queued[r]
+        }
+    }
+
+    // A run gets the event of each blocked request of its sandbox, unless its reader is LIMIT
+    // events behind.
+    fn loses_no_event_without_need(self, next: Events) -> Bool {
+        all r: Run,
+        b: Box {
+            (
+                self.phase[r] == In(b) && next.requests[b] > self.requests[b]
+                && self.queued[r] < LIMIT
+            )
+            ==> next.queued[r] == self.queued[r] + 1
+        }
+    }
+}
+
+model blocked_events {
+    type Run = {r1, r2};
+    type Box = {b1, b2};
+    const LIMIT = 2;
+    const CALLS = 1;
+    const REQUESTS = 3;
+    const BUGS = {};
+    init = Events::init;
+    next = Events::next;
+    constraints = [Events::few_requests];
+    invariants = [
+        Events::listens_only_while_it_runs,
+        Events::holds_few_events,
+    ];
+    step_properties = [
+        Events::hears_only_its_own_box,
+        Events::gets_nothing_once_over,
+        Events::loses_no_event_without_need,
+    ];
+    symmetry = [
+        Run,
+        Box,
+    ];
+}
+
+// The limits of the code, for the traces of real runs. Its state space is too large to explore whole,
+// so it explores a few requests only.
+model limits_of_the_code {
+    ..blocked_events;
+    const LIMIT = 1000;
+    const CALLS = 100;
+    const REQUESTS = 1;
+}
+
+// An aborted run listens on, and TanStack holds events that nobody reads.
+model keeps_listener_on_abort {
+    ..blocked_events;
+    const BUGS = {KeepsListenerOnAbort};
+    expect = invariant(Events::listens_only_while_it_runs);
+}
+
+// A run gets an event about a sandbox that another run uses.
+model hears_every_box {
+    ..blocked_events;
+    const BUGS = {HearsEveryBox};
+    expect = step_property(Events::hears_only_its_own_box);
+}
+
+// A command that sends blocked requests without end fills the memory of the host process.
+model no_limit {
+    ..blocked_events;
+    const BUGS = {NoLimit};
+    expect = invariant(Events::holds_few_events);
+}
+
+// The run gets no more events after the first LIMIT ones, though its reader took them.
+model never_counts_down {
+    ..blocked_events;
+    const BUGS = {NeverCountsDown};
+    expect = step_property(Events::loses_no_event_without_need);
+}
+
+// An app whose network.onBlocked hangs gets no more events.
+model shares_call_limit {
+    ..blocked_events;
+    const BUGS = {SharesCallLimit};
+    expect = step_property(Events::loses_no_event_without_need);
+}
