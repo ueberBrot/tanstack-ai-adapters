@@ -8,6 +8,8 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  # Without it, GitHub drops a waiting run, and with it a version that nobody would publish later.
+  queue: max
 
 jobs:
   select-mode:
@@ -24,7 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Without a cache, nobody can slip a file into a release through one.
+      # No cache of packages, so nobody can slip a file into a release through one.
       - &setup
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
@@ -86,7 +88,13 @@ jobs:
       id-token: write
     steps:
       - *checkout
-      - *setup
+      # This job can publish, so no install script runs in it.
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          cache: false
+          install: false
+          runtime: node@26
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
