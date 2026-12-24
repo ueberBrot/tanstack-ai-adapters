@@ -17,6 +17,7 @@
     "dist"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     "./bubblewrap": "./dist/Bubblewrap.mjs",
     "./seatbelt": "./dist/Seatbelt.mjs",
