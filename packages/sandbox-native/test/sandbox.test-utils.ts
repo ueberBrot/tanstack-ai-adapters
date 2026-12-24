@@ -585,3 +585,17 @@ export const inSequence = async <A>(
 
   return [...earlier, await step(times - 1)];
 };
+
+export const providerWith = (
+  change: (platform: Platform["Service"]) => Partial<Platform["Service"]>
+) =>
+  createProvider(
+    native.name,
+    Layer.effect(
+      Platform,
+      Platform.useSync((platform) =>
+        Platform.of({ ...platform, ...change(platform) })
+      )
+    ).pipe(Layer.provide(native.layer)),
+    Result.getOrThrow(native.decodeOptions({}))
+  );

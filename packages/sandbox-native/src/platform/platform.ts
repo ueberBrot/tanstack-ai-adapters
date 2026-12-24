@@ -54,9 +54,14 @@ export class Platform extends Context.Service<
       readonly rename: (from: string, to: string) => readonly string[];
       readonly stat: readonly string[];
     };
-    readonly groupOf: (
-      handle: ChildProcessHandle
-    ) => Effect.Effect<Option.Option<number>, PlatformError, Scope.Scope>;
+    readonly groupOf: (handle: ChildProcessHandle) => Effect.Effect<
+      Option.Option<{
+        readonly ended: Effect.Effect<void>;
+        readonly id: number;
+      }>,
+      PlatformError,
+      Scope.Scope
+    >;
     readonly ignoresCase: boolean;
     readonly listener: Effect.Effect<
       Listener,

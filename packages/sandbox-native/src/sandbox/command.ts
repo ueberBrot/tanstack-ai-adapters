@@ -45,7 +45,11 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
   const { groupOf } = yield* Platform;
   const inner = yield* groupOf(handle);
   const leader: number = handle.pid;
-  const group = Option.getOrElse(inner, () => leader);
+
+  const group = Option.match(inner, {
+    onNone: () => leader,
+    onSome: ({ id }) => id,
+  });
 
   const kill = (signal: number) =>
     Effect.ignore(
@@ -56,6 +60,8 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
     );
 
   if (Option.isSome(inner)) {
+    const { ended } = inner.value;
+
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
         [sigterm, sigkill],
@@ -65,7 +71,7 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
             Effect.timeoutOption(sigtermToSigkillGrace)
           ),
         { discard: true }
-      )
+      ).pipe(Effect.andThen(Effect.timeoutOption(ended, sigtermToSigkillGrace)))
     );
   }
 

@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -131,14 +132,35 @@ const Info = Schema.fromJsonString(
   Schema.Struct({ "child-pid": Schema.Number })
 );
 
+const isGone = Effect.fnUntraced(function* isGoneOrZombie(pid: number) {
+  const fs = yield* FileSystem.FileSystem;
+
+  return yield* fs.readFileString(`/proc/${pid}/stat`).pipe(
+    Effect.map((stat) => stat.slice(stat.lastIndexOf(")")).startsWith(") Z")),
+    Effect.orElseSucceed(() => true)
+  );
+});
+
 const groupOf = Effect.fnUntraced(function* groupOnceStarted(
   handle: ChildProcessHandle
 ) {
+  const services = yield* Effect.context<FileSystem.FileSystem>();
+
   yield* awaitStart(handle);
 
   return yield* collectText(handle.getOutputFd(infoFd)).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Info)),
-    Effect.map((info) => info["child-pid"]),
+    Effect.map(({ "child-pid": id }) => ({
+      ended: isGone(id).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("1 millis"),
+          until: (gone) => gone,
+        }),
+        Effect.asVoid,
+        Effect.provide(services)
+      ),
+      id,
+    })),
     Effect.option
   );
 });
@@ -233,6 +255,7 @@ export const layer = Layer.effect(
 
     return Platform.of({
       birthTimeMovesBack: false,
+      groupOf: (handle) => onHost(groupOf(handle)),
       check: Effect.gen(function* canRun() {
         if (isSingleExecutable()) {
           yield* Effect.fail(singleExecutable);
@@ -324,7 +347,6 @@ export const layer = Layer.effect(
           )
         ),
       canStartAgain,
-      groupOf,
       name,
     });
   })
