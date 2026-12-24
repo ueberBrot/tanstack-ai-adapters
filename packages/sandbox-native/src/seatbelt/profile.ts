@@ -348,6 +348,7 @@ const systemFiles = [
 export const fileProfile = ({
   folders,
   pinned,
+  readable = [],
   unreadable,
   waypoints,
   writeDenied,
@@ -361,7 +362,11 @@ export const fileProfile = ({
     "(allow file-read-metadata)",
     ...rule("allow file-read*", systemFiles),
     ...rule("allow file-read* file-write-data file-ioctl", devices),
+    ...rule("allow file-read*", subpaths(readable)),
     ...rule("allow file-read* file-write*", subpaths(folders)),
+    ...(readable.length === 0
+      ? []
+      : rule("allow file-write-setugid", subpaths(folders))),
     ...(writeDenied === undefined ? [] : writeDeniedRules(writeDenied)),
     ...keepInPlace(pinned),
     ...keepWaypoints(waypoints),

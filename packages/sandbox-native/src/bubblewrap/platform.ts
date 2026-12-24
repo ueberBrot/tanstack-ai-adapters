@@ -30,7 +30,7 @@ import {
   singleExecutable,
 } from "./availability.ts";
 import { bwrap, launch } from "./launch.ts";
-import { coverMode } from "./placeholders.ts";
+import { coverMode, standInMode } from "./placeholders.ts";
 import {
   readRecord,
   recordedRoots,
@@ -112,6 +112,7 @@ const launchFileCommand = Effect.fnUntraced(function* launchArgv(
   surroundings: Parameters<LaunchOf<string>>[1]
 ) {
   const path = yield* Path.Path;
+  const readable = rules.readable ?? [];
 
   const folders = Arr.dedupe(
     rules.folders.map((folder) =>
@@ -125,15 +126,15 @@ const launchFileCommand = Effect.fnUntraced(function* launchArgv(
       allowWrite: [],
       everything: false,
       hostPath: "",
-      otherSandboxes: [],
-      readable: [],
+      otherSandboxes: readable.length === 0 ? [] : yield* recordedRoots,
+      readable,
       sockets: [],
       writable: folders,
       writeDenied: rules.writeDenied ?? {
         except: [],
         paths: [],
         patterns: [],
-        roots: [],
+        roots: readable,
       },
     },
     script: (guard, started) => [
@@ -322,6 +323,11 @@ export const layer = Layer.effect(
       fileCommand: (rules) => (command, surroundings) =>
         onHost(launchFileCommand(rules, command, surroundings)),
       fileTools: {
+        copy: {
+          command: "cp -a --no-preserve=ownership --reflink=auto",
+          modeOf: "stat -c %a",
+          tidy: `find "$@" -mindepth 1 -type d -perm -${standInMode.toString(8)} ! -perm /77 -empty -delete`,
+        },
         mkdir: (path) => [
           "/bin/sh",
           "-c",

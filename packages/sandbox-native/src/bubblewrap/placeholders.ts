@@ -8,7 +8,7 @@ const holdOf = {
   remove: "tanstack-sandbox-hold-",
 };
 
-const standInMode = 0o1700;
+export const standInMode = 0o1700;
 
 const holdId = SecureRandom.SecureRandom.use((random) => random.uuidV4()).pipe(
   Effect.provide(SecureRandom.layerWebCrypto)

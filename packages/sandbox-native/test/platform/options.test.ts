@@ -98,6 +98,7 @@ describe("nativeSandbox() options", () => {
           "baseDir",
           "dir",
           "filesystem",
+          "fork",
           "logger",
           "network",
           "passEnv",
@@ -105,6 +106,7 @@ describe("nativeSandbox() options", () => {
           "removeOnDestroy",
           "scrubEnv",
           "secrets",
+          "snapshots",
           ...(isLinux ? [] : ["keychain", "trustd"])
         ),
         {
@@ -323,6 +325,16 @@ describe("nativeSandbox() options", () => {
     expect(refusals.filter((refusal) => !refusal.includes(why))).toStrictEqual(
       []
     );
+  });
+
+  it("refuses snapshots: true with dir, and takes fork: true with it", () => {
+    expect(refusalOf({ dir: "/work", snapshots: true })).toContain(
+      "snapshots: true works only without dir"
+    );
+
+    expect(
+      decoded({ dir: "/work", fork: true, snapshots: false })
+    ).toMatchObject({ fork: true, snapshots: false });
   });
 
   it.each([0, -1, 1.5, 65_536, Number.NaN, Number.POSITIVE_INFINITY])(

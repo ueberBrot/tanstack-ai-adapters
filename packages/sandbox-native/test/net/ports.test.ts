@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
+import type * as NetAddress from "effect/net/NetAddress";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -675,11 +676,24 @@ describe("a published port on the host", () => {
     }, Effect.provide(NodeFileSystem.layer))
   );
 
-  it.live(
-    "opens nothing and warns about nothing, when the sandbox closes during the first connect()",
-    Effect.fnUntraced(function* closesWhileItOpens() {
+  it.live.each([
+    {
+      name: "the sandbox closes",
+      stop: (sandbox: Scope.Closeable) => Scope.close(sandbox, Exit.void),
+    },
+    {
+      name: "its only caller stops",
+      stop: (_: Scope.Closeable, connecting: Fiber.Fiber<unknown, unknown>) =>
+        Fiber.interrupt(connecting),
+    },
+  ])(
+    "leaves no port open and warns about nothing, when $name during the first connect()",
+    Effect.fnUntraced(function* stopsWhileItOpens({ stop }) {
       const sandbox = yield* Scope.make();
-      const listening = yield* Deferred.make<boolean>();
+
+      yield* Effect.addFinalizer(() => Scope.close(sandbox, Exit.void));
+
+      const listening = yield* Deferred.make<NetAddress.SocketAddress>();
       const messages: unknown[] = [];
 
       const logger = Logger.make(({ message }) => {
@@ -688,25 +702,33 @@ describe("a published port on the host", () => {
 
       const { hostPortOf } = yield* openPorts((listener) =>
         listenOnLoopback(listener).pipe(
-          Effect.tap(() =>
+          Effect.tap(({ address }) =>
             Listeners.$is("Tcp")(listener)
-              ? Deferred.succeed(listening, true)
+              ? Deferred.succeed(listening, address)
               : Effect.void
           )
         )
       ).pipe(Scope.provide(sandbox));
+
+      const reserved = [...reservedPorts];
 
       const connecting = yield* hostPortOf(published).pipe(
         Effect.provide(Logger.layer([logger])),
         Effect.forkScoped
       );
 
-      yield* Deferred.await(listening);
+      const address = yield* Deferred.await(listening);
 
-      yield* Scope.close(sandbox, Exit.void);
+      yield* stop(sandbox, connecting);
 
       expect(Exit.hasInterrupts(yield* Fiber.await(connecting))).toBeTruthy();
 
+      expect(yield* Effect.flip(openClient(address))).toHaveProperty(
+        "_tag",
+        "SocketError"
+      );
+
+      expect([...reservedPorts]).toStrictEqual(reserved);
       expect(messages).toStrictEqual([]);
     })
   );

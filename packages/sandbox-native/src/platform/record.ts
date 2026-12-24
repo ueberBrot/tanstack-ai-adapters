@@ -58,7 +58,7 @@ export const networkGrantOf = ({
 const RecordFields = Schema.Struct({
   adapter: Schema.OptionFromOptionalKey(Adapter),
   dir: Schema.OptionFromOptionalKey(Schema.String),
-  mount: Schema.Literals(["Clone", "Direct"]),
+  mount: Schema.Literals(["Clone", "Direct", "Fork", "Snapshot"]),
   network: Schema.Boolean,
   networkGrant: Schema.optional(NetworkGrant),
   removeOnDestroy: Schema.Boolean,

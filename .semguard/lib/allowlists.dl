@@ -6,7 +6,7 @@ reader("packages/sandbox-native/src/workspace/baseFolder.ts#systemTemp").
 reader("packages/sandbox-native/src/sandbox/sandbox.ts#hostVariables").
 reader("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
 reader("packages/sandbox-native/src/platform/options.ts#expandPaths").
-reader("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
+reader("packages/sandbox-native/src/sandbox/place.ts#prepareFolders").
 
 % host-file-changes: the functions that change the host's files.
 changer("packages/sandbox-native/src/bubblewrap/covers.ts#removeRemade").
@@ -17,7 +17,7 @@ changer("packages/sandbox-native/src/bubblewrap/record.ts#removeRecord").
 changer("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
 changer("packages/sandbox-native/src/bubblewrap/record.ts#writeRecord").
 changer("packages/sandbox-native/src/bubblewrap/platform.ts#socketInState").
-changer("packages/sandbox-native/src/sandbox/sandbox.ts#prepareFolders").
+changer("packages/sandbox-native/src/sandbox/place.ts#prepareFolders").
 changer("packages/sandbox-native/src/workspace/baseFolder.ts#pinnedBaseFolder").
 changer("packages/sandbox-native/src/workspace/folders.ts#createRoot").
 

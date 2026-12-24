@@ -13,10 +13,13 @@ import type {
 import type * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import {
@@ -27,8 +30,9 @@ import {
 import type { SandboxConfig } from "../platform/options.ts";
 import { createSandboxFs, requireExisting } from "../workspace/files.ts";
 import type { OnChange } from "../workspace/watch.ts";
+import type { forkSandbox, snapshotSandbox } from "./copies.ts";
 import { runWith } from "./runtime.ts";
-import type { Runtime } from "./runtime.ts";
+import type { Runtime, Services } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
 
 const toSignal = (
@@ -49,12 +53,12 @@ export const capabilitiesOf = (config: SandboxConfig) =>
     durableFilesystem: !config.removeOnDestroy,
     env: true,
     exec: true,
-    fork: false,
+    fork: config.fork,
     fs: true,
     killableProcesses: true,
     networkPolicy: true,
     ports: config.publishPorts.length > 0,
-    snapshots: false,
+    snapshots: config.snapshots,
     writableStdin: true,
   }) satisfies SandboxCapabilities;
 
@@ -84,10 +88,39 @@ const resultOf = ({
     Effect.onInterrupt(() => stop)
   );
 
+const awaitOrInterrupt = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
+
+const untilClosed = <A, E, R, Closed>(
+  scope: Scope.Scope,
+  effect: Effect.Effect<A, E, R>,
+  closed: Effect.Effect<never, Closed>
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.forkIn(effect, scope).pipe(
+      Effect.flatMap((fiber) => restore(awaitOrInterrupt(fiber))),
+      Effect.filterOrElse(
+        (exit) => !Exit.hasInterrupts(exit),
+        () => closed
+      ),
+      Effect.flatten
+    )
+  );
+
 export interface HandleInput {
   readonly config: SandboxConfig;
   readonly createEnv: Readonly<Record<string, string>>;
   readonly destroy: () => Promise<void>;
+  readonly fork: Effect.Effect<
+    SandboxHandle,
+    Effect.Error<ReturnType<typeof forkSandbox>>,
+    Services
+  >;
+  readonly snapshot: Effect.Effect<
+    string,
+    Effect.Error<ReturnType<typeof snapshotSandbox>>,
+    Services
+  >;
   readonly isLive: () => boolean;
   readonly provider: string;
   readonly runtime: Runtime;
@@ -98,18 +131,22 @@ export const createHandle = ({
   config,
   createEnv,
   destroy,
+  fork,
   isLive,
   provider,
   runtime,
   sandbox,
+  snapshot,
 }: HandleInput) => {
   const run = runWith(runtime);
   const id = sandbox.root;
   const sandboxEnv = Ref.makeUnsafe(createEnv);
 
-  const ensureLive = Effect.suspend(() =>
-    isLive() ? Effect.void : Effect.fail(new SandboxDestroyed({ id, provider }))
+  const destroyed = Effect.suspend(() =>
+    Effect.fail(new SandboxDestroyed({ id, provider }))
   );
+
+  const ensureLive = Effect.suspend(() => (isLive() ? Effect.void : destroyed));
 
   const start = Effect.fnUntraced(function* startWhileLive(
     command: string,
@@ -174,6 +211,28 @@ export const createHandle = ({
     } satisfies SpawnHandle;
   };
 
+  const copyWhileLive = async <A, E>(
+    capability: "fork" | "snapshots",
+    copying: Effect.Effect<A, E, Services>,
+    signal: AbortSignal | undefined
+  ) => {
+    if (!config[capability]) {
+      throw new UnsupportedCapabilityError(
+        provider,
+        capability,
+        `Set ${capability}: true in the options of ${provider}Sandbox().`
+      );
+    }
+
+    return await run(
+      Effect.andThen(
+        ensureLive,
+        untilClosed(sandbox.copies, copying, destroyed)
+      ),
+      signal
+    );
+  };
+
   const process = { exec, spawn } satisfies SandboxProcess;
 
   const fs = createSandboxFs(
@@ -210,12 +269,16 @@ export const createHandle = ({
   };
 
   return {
-    capabilities: capabilitiesOf(config),
+    capabilities: {
+      ...capabilitiesOf(config),
+      durableFilesystem: !sandbox.record.removeOnDestroy,
+    },
     env: {
       set: async (vars) => {
         await run(Ref.update(sandboxEnv, (env) => ({ ...env, ...vars })));
       },
     },
+    fork: async (options) => await copyWhileLive("fork", fork, options?.signal),
     fs: { ...fs, watch },
     git: createExecBackedGit(process, sandbox.workspace),
     ports: {
@@ -231,6 +294,11 @@ export const createHandle = ({
 
         return { url: `http://127.0.0.1:${hostPort}` };
       },
+    },
+    snapshot: async (label, options) => {
+      const root = await copyWhileLive("snapshots", snapshot, options?.signal);
+
+      return label === undefined ? { id: root } : { id: root, label };
     },
     workspaceRoot: sandbox.workspace,
     destroy,

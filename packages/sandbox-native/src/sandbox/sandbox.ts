@@ -1,49 +1,31 @@
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
-import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Record from "effect/Record";
 import * as Scope from "effect/Scope";
 
 import type { Blocked } from "../net/blocked.ts";
-import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
+import { fileCommandRunner } from "../platform/fileCommand.ts";
 import { expandPaths, isRelativePattern } from "../platform/options.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
-import { networkGrantOf } from "../platform/record.ts";
 import type { SandboxRecord } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import type { ProfileInput } from "../platform/rules.ts";
-import { BaseFolderMoved } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
-import { outsideRemovedDir } from "../workspace/baseInDir.ts";
 import type { FileCommands } from "../workspace/files.ts";
-import {
-  createRoot,
-  folderIdentity,
-  foldersOf,
-  removeFolders,
-} from "../workspace/folders.ts";
 import type { SandboxAccess } from "../workspace/folders.ts";
-import { canonicalPath, pathOnDisk } from "../workspace/links.ts";
 import {
   addedWriteFolders,
   deniedPaths,
-  isWithin,
   isWithinOnDisk,
   lookupOf,
 } from "../workspace/paths.ts";
-import {
-  pathOfDir,
-  removeRecorded,
-  resumableRecord,
-} from "../workspace/recorded.ts";
+import { removeRecorded, resumableRecord } from "../workspace/recorded.ts";
 import { createFolderWatch } from "../workspace/watch.ts";
 import { createWorkspacePaths } from "../workspace/workspacePaths.ts";
 import { startCommand } from "./command.ts";
@@ -52,16 +34,8 @@ import { keptHostVariables } from "./environment.ts";
 import { openNetwork } from "./network.ts";
 import { callListeners, callOnBlocked } from "./onBlocked.ts";
 import type { BlockedListener } from "./onBlocked.ts";
-
-class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
-  readonly provider: string;
-  readonly root: string;
-  readonly stderr: string;
-}> {
-  override get message() {
-    return `${this.provider}: cannot set up the folders of ${JSON.stringify(this.root)}: ${this.stderr.trim()}`;
-  }
-}
+import { placeFolders, Places } from "./place.ts";
+import type { Place } from "./place.ts";
 
 const refuseDenied = Effect.fnUntraced(function* checkDenied(
   unreadable: readonly string[],
@@ -81,71 +55,22 @@ const refuseDenied = Effect.fnUntraced(function* checkDenied(
   }
 });
 
-const prepareScript = [
-  'target="$1"; link="$2"; shift 2',
-  'mkdir -p -- "$@" || exit 1',
-  'if [ -n "$target" ] && [ ! -e "$link" ] && [ ! -L "$link" ]; then ln -s -- "$target" "$link"; fi',
-  "exit 0",
-].join("\n");
-
-const prepareFolders = Effect.fnUntraced(function* prepare(
-  { home, root, temp, workspace }: Effect.Success<ReturnType<typeof foldersOf>>,
-  keychain: boolean,
-  isNew: boolean
+const refuseWritableBase = Effect.fnUntraced(function* checkBaseOfSnapshots(
+  writable: readonly string[],
+  root: string
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directories = yield* UserDirectories.UserDirectories;
   const platform = yield* Platform;
 
-  const library = path.join(home, "Library");
-  const inRoot = isWithin(path, root, workspace);
-
-  const keychains = keychain
-    ? path.join(yield* directories.home, "Library", "Keychains")
-    : "";
-
-  const prepareInRoot = fileCommandRunner(
-    platform.fileCommand({
-      folders: [root],
-      pinned: [root],
-      unreadable: [],
-      waypoints: [],
-    }),
-    "/"
+  const folder = writable.find((at) =>
+    isWithinOnDisk(platform, path, at, root)
   );
 
-  const prepared = yield* prepareInRoot(
-    shell(prepareScript, [
-      keychains,
-      path.join(library, "Keychains"),
-      temp,
-      library,
-      ...(inRoot && isNew ? [workspace] : []),
-    ])
-  );
-
-  if (prepared.exitCode !== 0) {
-    return yield* Effect.fail(
-      new FolderSetupFailed({
-        provider: platform.name,
-        stderr: prepared.stderr,
-        root,
-      })
-    );
-  }
-
-  if (!inRoot && isNew) {
-    yield* fs.makeDirectory(yield* canonicalPath(workspace), {
-      recursive: true,
+  if (folder !== undefined) {
+    yield* new RulesRefused({
+      message: `${platform.name}: ${JSON.stringify(folder)} in filesystem.allowWrite holds ${JSON.stringify(path.dirname(root))}, where snapshots: true keeps the snapshots, so a command could change one: choose a baseDir outside filesystem.allowWrite`,
     });
   }
-
-  return {
-    home,
-    temp,
-    workspace: inRoot ? workspace : yield* pathOnDisk(workspace),
-  };
 });
 
 const hostVariables = (names: readonly string[]) =>
@@ -156,92 +81,7 @@ const hostVariables = (names: readonly string[]) =>
     ])
   ).pipe(Effect.map(Record.getSomes));
 
-type Place =
-  | {
-      readonly _tag: "New";
-      readonly access: SandboxAccess;
-      readonly base: BaseFolder;
-    }
-  | {
-      readonly _tag: "Existing";
-      readonly record: SandboxRecord;
-    };
-
-const Places = Data.taggedEnum<Place>();
-
-const rollBack = (root: string, exit: Exit.Exit<unknown, unknown>) =>
-  Exit.isFailure(exit)
-    ? removeFolders([root]).pipe(
-        Effect.andThen(Platform.use(({ record }) => record.remove(root))),
-        Effect.ignore
-      )
-    : Effect.void;
-
-const newRoot = Effect.fnUntraced(function* createRootInBase(
-  config: SandboxConfig,
-  base: BaseFolder
-) {
-  const path = yield* Path.Path;
-  const pinned = yield* outsideRemovedDir(config, yield* base());
-
-  const root = yield* Effect.acquireRelease(createRoot(pinned), rollBack);
-
-  if (path.dirname(root) !== pinned) {
-    return yield* new BaseFolderMoved({
-      base: pinned,
-      provider: (yield* Platform).name,
-    });
-  }
-
-  return root;
-});
-
-const identityOf = (folder: string) =>
-  Effect.flatMap(folderIdentity(folder), Effect.fromOption);
-
-const placeFolders = Effect.fnUntraced(function* placeSandbox(
-  config: SandboxConfig,
-  access: SandboxAccess,
-  place: Place
-) {
-  if (Places.$is("Existing")(place)) {
-    const { record } = place;
-
-    const prepared = yield* prepareFolders(
-      yield* foldersOf(record.root, Option.some(record.workspace)),
-      config.keychain,
-      false
-    );
-
-    return { ...prepared, record, root: record.root };
-  }
-
-  const root = yield* newRoot(config, place.base);
-
-  const prepared = yield* prepareFolders(
-    yield* foldersOf(root, config.dir),
-    config.keychain,
-    true
-  );
-
-  const record = {
-    ...access,
-    dir: yield* pathOfDir(config),
-    mount: Option.isSome(config.dir) ? "Direct" : "Clone",
-    networkGrant: access.network ? networkGrantOf(config) : undefined,
-    removeOnDestroy: config.removeOnDestroy,
-    root,
-    rootFolder: yield* identityOf(root),
-    workspace: prepared.workspace,
-    workspaceFolder: yield* identityOf(prepared.workspace),
-  } satisfies SandboxRecord;
-
-  yield* (yield* Platform).record.write(record);
-
-  return { ...prepared, record, root };
-});
-
-const openSandbox = Effect.fnUntraced(function* openSandbox(
+export const openSandbox = Effect.fnUntraced(function* openSandbox(
   options: SandboxConfig,
   place: Place
 ) {
@@ -270,7 +110,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
       Effect.transposeOption
     );
 
-    const access = Places.$is("New")(place) ? place.access : place.record;
+    const access = Places.$is("Existing")(place) ? place.record : place.access;
 
     const { hostPortOf, network } = yield* openNetwork(options, access, {
       bridgePorts: () => [...bridgePorts],
@@ -280,7 +120,6 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
     const { home, record, root, temp, workspace } = yield* placeFolders(
       config,
-      access,
       place
     );
 
@@ -294,9 +133,10 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
     const denied = yield* deniedPaths(config.denyFiles);
     const unreadable = denied.paths;
 
-    const unwritable = yield* deniedPaths(
-      config.denyWrite.filter((entry) => !isRelativePattern(entry))
-    );
+    const unwritable = yield* deniedPaths([
+      ...config.denyWrite.filter((entry) => !isRelativePattern(entry)),
+      ...(record.mount === "Fork" ? Option.toArray(config.dir) : []),
+    ]);
 
     const own = [workspace, home, temp];
 
@@ -305,6 +145,10 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
     const { added, nested } = yield* addedWriteFolders(config.allowWrite, own);
 
     const listed = added.map(({ end }) => end);
+
+    if (config.snapshots) {
+      yield* refuseWritableBase(listed, root);
+    }
 
     const writable = [
       ...(access.writeWorkspace ? [workspace] : []),
@@ -368,6 +212,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
       unreadable
     );
 
+    const copies = yield* Scope.fork(scope, "parallel");
     const commands = yield* Scope.fork(scope, "parallel");
 
     const watch = yield* createFolderWatch(commands, paths);
@@ -394,6 +239,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
       watch,
       blockedListeners,
       bridgePorts,
+      copies,
       file,
       hostPortOf,
       network,

@@ -1,18 +1,24 @@
 import { describe, expect, it } from "@effect/vitest";
 import { watchWorkspace } from "@tanstack/ai-sandbox";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Predicate from "effect/Predicate";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BubblewrapPlatform from "../../src/bubblewrap/platform.ts";
-import { fileCommandRunner } from "../../src/platform/fileCommand.ts";
+import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
 import { Platform } from "../../src/platform/platform.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { hostWithCommands, spyOnConsoleLog } from "../sandbox.test-utils.ts";
+import {
+  eventually,
+  hostWithCommands,
+  spyOnConsoleLog,
+} from "../sandbox.test-utils.ts";
 import {
   createVisibleFolder,
   sandboxOf,
@@ -96,7 +102,73 @@ const existsWhile = Effect.fnUntraced(
   Effect.provide(hostWithCommands)
 );
 
+const processesNaming = Effect.fnUntraced(function* processesNaming(
+  text: string
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const names = yield* fs.readDirectory("/proc");
+
+  return yield* Effect.filter(
+    names.filter((name) => /^\d+$/u.test(name)),
+    (pid) =>
+      fs.readFileString(`/proc/${pid}/cmdline`).pipe(
+        Effect.map((line) => line.includes(text)),
+        Effect.orElseSucceed(() => false)
+      ),
+    { concurrency: "unbounded" }
+  );
+});
+
+const interruptWhileItWrites = Effect.fnUntraced(
+  function* interruptWhileItWrites() {
+    const fs = yield* FileSystem.FileSystem;
+    const folder = yield* fs.realPath(yield* createVisibleFolder);
+
+    const { fileCommand } = yield* Platform;
+
+    const run = fileCommandRunner(
+      fileCommand({
+        folders: [folder],
+        pinned: [folder],
+        unreadable: [],
+        waypoints: [],
+      }),
+      "/"
+    );
+
+    const writing = yield* Effect.forkScoped(
+      run(shell('while :; do n=$((n+1)); mkdir "$1/$n"; done', [folder]))
+    );
+
+    yield* eventually(
+      fs.readDirectory(folder),
+      (names) => names.length > 5,
+      "4 seconds"
+    );
+
+    yield* Fiber.interrupt(writing);
+
+    return yield* processesNaming(folder);
+  },
+  Effect.scoped,
+  Effect.provide(BubblewrapPlatform.layer),
+  Effect.provide(UserDirectories.layer),
+  Effect.provide(hostWithCommands)
+);
+
 describe.skipIf(!isLinux)("sandbox.fs of bubblewrapSandbox()", () => {
+  it.live(
+    "leaves no process of a file command once the call is interrupted, so none writes after it",
+    Effect.fnUntraced(function* leavesNoProcess() {
+      const left = yield* Effect.forEach(
+        Arr.range(1, 8),
+        interruptWhileItWrites
+      );
+
+      expect(left.flat()).toStrictEqual([]);
+    })
+  );
+
   it.live(
     "makes a folder that exists already with the mode of a covered stand-in, but is none",
     Effect.fnUntraced(function* makesAFolderThat() {

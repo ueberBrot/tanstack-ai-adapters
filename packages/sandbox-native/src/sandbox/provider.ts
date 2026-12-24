@@ -4,6 +4,7 @@ import type {
   SandboxHandle,
   SandboxPolicy,
   SandboxProvider,
+  SandboxRestoreInput,
 } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,7 +17,9 @@ import { Adapter } from "../net/policy/modelHosts.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { pinnedBaseFolder } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
+import { removeSnapshot } from "../workspace/recorded.ts";
 import { acceptBridges } from "./bridges.ts";
+import { forkSandbox, restoreSandbox, snapshotSandbox } from "./copies.ts";
 import { capabilitiesOf, createHandle } from "./handle.ts";
 import { oneAtATime } from "./locks.ts";
 import { startRuntime } from "./runtime.ts";
@@ -133,9 +136,15 @@ const adopt = (
   sandbox: Sandbox,
   env: Readonly<Record<string, string>>,
   name: Option.Option<string>
-) => {
-  const { config, live, named, provider, run, runtime } = shared;
+): SandboxHandle => {
+  const { base, config, live, named, provider, run, runtime } = shared;
   const destroy = destroyOwn(shared, sandbox);
+
+  const fork = Effect.uninterruptibleMask((restore) =>
+    restore(forkSandbox(config, base, sandbox)).pipe(
+      Effect.map((copy) => adopt(shared, copy, {}, Option.none()))
+    )
+  );
 
   const handle = createHandle({
     createEnv: env,
@@ -143,7 +152,11 @@ const adopt = (
       await run(destroy);
     },
     isLive: () => isOpen(shared, sandbox),
+    snapshot: snapshotSandbox(config, base, sandbox).pipe(
+      Effect.map(({ root }) => root)
+    ),
     config,
+    fork,
     provider,
     runtime,
     sandbox,
@@ -208,6 +221,45 @@ const reopen = (shared: Shared, id: string) =>
     )
   );
 
+const restore = (shared: Shared, input: SandboxRestoreInput) => {
+  const { base, config, provider } = shared;
+  const { policy, snapshotId, workspace } = input;
+
+  return Effect.uninterruptibleMask((restoreInterrupts) =>
+    restoreInterrupts(
+      restoreSandbox(config, base, snapshotId, (record) => ({
+        adapter: record.adapter,
+        network: record.network && !isDenied(provider, policy, "network"),
+        workspaceRoot: workspace?.root ?? record.workspaceRoot,
+        writeWorkspace:
+          record.writeWorkspace && !isDenied(provider, policy, "fileWrite"),
+      }))
+    ).pipe(
+      Effect.map((sandbox) =>
+        adopt(shared, sandbox, input.env ?? {}, Option.none())
+      )
+    )
+  );
+};
+
+const snapshotMethods = (shared: Shared) =>
+  ({
+    deleteSnapshot: async ({ signal, snapshotId }) => {
+      await shared.run(
+        oneAtATime(
+          snapshotId,
+          Effect.uninterruptible(removeSnapshot(shared.base, snapshotId))
+        ),
+        signal
+      );
+    },
+    restoreSnapshot: async (input) =>
+      await shared.run(
+        oneAtATime(input.snapshotId, restore(shared, input)),
+        input.signal
+      ),
+  }) satisfies Partial<SandboxProvider>;
+
 const resumeRoot = Effect.fnUntraced(function* reopenOrCheckHeld(
   shared: Shared,
   id: string
@@ -240,7 +292,7 @@ export const createProvider = (
     runtime,
   };
 
-  return {
+  const native = {
     capabilities: () => capabilitiesOf(config),
     create: async (input) =>
       await run(
@@ -256,4 +308,6 @@ export const createProvider = (
     resume: async ({ id, signal }) =>
       await run(oneAtATime(id, resumeRoot(shared, id)), signal),
   } satisfies SandboxProvider;
+
+  return config.snapshots ? { ...native, ...snapshotMethods(shared) } : native;
 };

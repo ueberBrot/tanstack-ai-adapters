@@ -28,6 +28,40 @@ export interface SeatbeltSandboxOptions {
    */
   readonly removeOnDestroy?: boolean;
   /**
+   * Turns on `fork()` of a sandbox, which gives a new sandbox with a copy of
+   * the workspace and the home folder. Defaults to `false`: `fork()` throws an
+   * `UnsupportedCapabilityError`.
+   *
+   * @remarks
+   * A fork gets new folders in `baseDir`, also when the provider has `dir`.
+   * It never removes `dir`, and `destroy()` always removes the fork. Its
+   * commands can write `dir` only when a provider without this `dir` resumes
+   * the fork and its `filesystem.allowWrite` holds the folder.
+   * The copy leaves out the files of `secrets.deny.files`, the temp folder, and
+   * the variables of `create()` and `env.set()`. The home folder is copied
+   * whole, so a login that an agent keeps there is in the fork too. Commands of
+   * the sandbox go on while it is copied, so stop those that write first.
+   */
+  readonly fork?: boolean;
+  /**
+   * Turns on `snapshot()` of a sandbox, and `restoreSnapshot()` and
+   * `deleteSnapshot()` of the provider. Defaults to `false`: `snapshot()`
+   * throws an `UnsupportedCapabilityError`. Works only without `dir`.
+   *
+   * @remarks
+   * With `true`, `defineSandbox()` of TanStack makes a snapshot of its own
+   * after every setup, because `lifecycle.snapshot` then defaults to
+   * `"after-setup"`. Set it to `"after-run"` or `"none"` to change that.
+   *
+   * A snapshot is a copy of the workspace and the home folder in a folder of
+   * its own in `baseDir`. It leaves out what a fork leaves out. No command can
+   * change it, so `create()` refuses a `baseDir` in a `filesystem.allowWrite`
+   * entry. It stays after `destroy()` of its sandbox, until `deleteSnapshot()`.
+   * `restoreSnapshot()` needs the same `network` options, and the same `trustd`,
+   * as the snapshot.
+   */
+  readonly snapshots?: boolean;
+  /**
    * Environment variables that no command gets, as in `localProcessSandbox`.
    * The same as `secrets.deny.env`.
    */

@@ -42,6 +42,8 @@ export interface SandboxConfig {
   readonly keychain: boolean;
   readonly localBinding: boolean;
   readonly trustd: boolean;
+  readonly fork: boolean;
+  readonly snapshots: boolean;
 }
 
 const defaultDenyFiles = [
@@ -210,6 +212,8 @@ export const optionFields = (
   ),
   baseDir: Schema.optional(HostPath),
   dir: Schema.optional(HostPath),
+  fork: Schema.optional(Schema.Boolean),
+  snapshots: Schema.optional(Schema.Boolean),
   logger: Schema.optional(LoggerType),
 });
 
@@ -224,6 +228,7 @@ const withDefaults = ({
   baseDir,
   dir,
   filesystem = {},
+  fork = false,
   keychain,
   logger,
   network = {},
@@ -232,6 +237,7 @@ const withDefaults = ({
   removeOnDestroy = dir === undefined,
   scrubEnv = [],
   secrets = {},
+  snapshots = false,
   trustd = false,
 }: DecodedOptions) => {
   const { deny = {} } = secrets;
@@ -257,6 +263,8 @@ const withDefaults = ({
     publishPorts,
     removeOnDestroy,
     trustd,
+    fork,
+    snapshots,
   } satisfies SandboxConfig;
 };
 
@@ -274,6 +282,13 @@ export const decodeWith = (
     errors: "all",
     onExcessProperty: "error",
   }).pipe(
+    Result.filterOrFail(
+      ({ dir, snapshots }) => dir === undefined || snapshots !== true,
+      () => ({
+        message:
+          "snapshots: true works only without dir: a restored sandbox gets a new workspace, and never writes the one in dir. Leave out dir, and let the workspace of defineSandbox() bring the files",
+      })
+    ),
     Result.mapError(
       ({ message }) =>
         new TypeError(`Invalid ${provider} options:

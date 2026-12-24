@@ -201,7 +201,9 @@ const protect = (places: Places, at: string) => {
 };
 
 const hide = ({ input, places, roots }: Planner, at: string) => {
-  const isSeen = input.everything || roots.some((root) => isIn(root, at));
+  const isSeen =
+    input.everything ||
+    [...roots, ...input.readable].some((root) => isIn(root, at));
 
   const isShown =
     !isPrivate(nearest(places, at)) ||
