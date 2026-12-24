@@ -205,6 +205,16 @@ export const onHost = <A, E>(
   effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Platform>
 ) => effect.pipe(Effect.provide(hostWithPlatform));
 
+export const textOf = async (output: AsyncIterable<string>) => {
+  let text = "";
+
+  for await (const part of output) {
+    text += part;
+  }
+
+  return text;
+};
+
 export const chainOfLinks = Effect.fnUntraced(function* chain(
   target: string,
   link: string,

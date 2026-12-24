@@ -72,14 +72,9 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
   return kill;
 });
 
-const leaveOutput = Effect.fnUntraced(function* endAndLeaveOutput(
-  child: ChildProcessHandle,
-  input: CommandSettings["input"]
+const leaveOutput = Effect.fnUntraced(function* stopAndLeaveOutput(
+  child: ChildProcessHandle
 ) {
-  if (input !== undefined) {
-    yield* Queue.end(input);
-  }
-
   yield* Effect.ignore(
     child.kill({ forceKillAfter: sigtermToSigkillGrace, killSignal: "SIGTERM" })
   );
@@ -133,9 +128,15 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
             : Stream.encodeText(Stream.fromQueue(input)),
       });
 
-      yield* Scope.addFinalizer(commandScope, leaveOutput(child, input));
+      yield* Scope.addFinalizer(commandScope, leaveOutput(child));
 
-      return { handle: child, kill: yield* killerOf(child) };
+      const kill = yield* killerOf(child);
+
+      if (input !== undefined) {
+        yield* Scope.addFinalizer(commandScope, Queue.end(input));
+      }
+
+      return { handle: child, kill };
     });
 
     return {

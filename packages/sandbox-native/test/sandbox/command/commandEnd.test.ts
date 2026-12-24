@@ -3,14 +3,11 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import {
-  isLinux,
-  isSupported,
-  nativeSandbox,
-} from "../../platform.test-utils.ts";
+import { isSupported, nativeSandbox } from "../../platform.test-utils.ts";
 import {
   destroyWhenScopeCloses,
   hostWithPlatform,
+  textOf,
 } from "../../sandbox.test-utils.ts";
 
 const leftover =
@@ -33,16 +30,6 @@ const beatsAfter = Effect.fnUntraced(function* beatsAfter(
     first,
   };
 });
-
-const textOf = async (output: AsyncIterable<string>) => {
-  let text = "";
-
-  for await (const part of output) {
-    text += part;
-  }
-
-  return text;
-};
 
 const output = async (box: SandboxHandle, command: string) => {
   const { stdout } = await box.process.exec(command);
@@ -146,7 +133,7 @@ describe.skipIf(!isSupported)("the end of a command", () => {
   );
 
   it.live(
-    "closes the input of a command that destroy() stops, which on Linux comes after the signals",
+    "closes the input of a command that destroy() stops, so that it can end by itself when it ignores SIGTERM",
     Effect.fnUntraced(function* closesTheInput() {
       const box = yield* destroyWhenScopeCloses(
         async () => await nativeSandbox().create({})
@@ -164,7 +151,7 @@ describe.skipIf(!isSupported)("the end of a command", () => {
         return await child.wait();
       });
 
-      expect(code).toBe(isLinux ? 137 : 7);
+      expect(code).toBe(7);
     })
   );
 
