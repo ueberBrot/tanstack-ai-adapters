@@ -777,7 +777,13 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
         async () => await nativeSandbox(options).create({})
       );
 
+      const identity = sh('stat -f "%d:%i:%B" "$1"', [dir]);
+
+      const before = yield* identity;
+
       yield* remount();
+
+      expect(yield* identity).toBe(before);
 
       const later = nativeSandbox(options);
 

@@ -70,6 +70,18 @@ const powerManagement = [
   'print("opened" if opened == 0 else "refused", "found" if found == 0 else "unknown")',
 ].join("\n");
 
+const startJobs = [
+  "job=tanstack-sandbox-test-$$",
+  "launchctl submit -l $job -- /usr/bin/true && echo submitted && launchctl remove $job",
+  "mkdir -p Job.app/Contents/MacOS",
+  "printf '#!/bin/sh\\n' > Job.app/Contents/MacOS/Job",
+  "chmod +x Job.app/Contents/MacOS/Job",
+  "open -g -j -n Job.app && echo opened",
+  "at -l",
+  "crontab -l",
+  "echo tried",
+].join("\n");
+
 const bridgeRuntime = FiberSet.makeRuntimePromise<Scope.Scope>();
 
 const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -250,6 +262,13 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
     );
 
     expect(stdout).toBe("tried\n");
+  });
+
+  it.skipIf(isLinux)("cannot start a job outside the sandbox", async () => {
+    const { stderr, stdout } = await sandbox.process.exec(startJobs);
+
+    expect(stdout).toBe("tried\n");
+    expect(stderr.match(native.refused.read)).toHaveLength(2);
   });
 
   it.live.skipIf(isLinux)(
