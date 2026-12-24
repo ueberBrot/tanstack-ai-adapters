@@ -277,12 +277,13 @@ describe("the places of a command", () => {
         allowWrite: [".github", "secret"],
         otherSandboxes: [".github/workflows", "src"],
       },
-      name: "covers another sandbox below one of the allowWrite entries",
+      name: "covers another sandbox below dir and below one of the allowWrite entries",
       places: {
         "": "Write",
         ".github": "Write",
         ".github/workflows": "Other",
         secret: "Write",
+        src: "Other",
       },
     },
   ])(
