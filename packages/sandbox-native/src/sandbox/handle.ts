@@ -71,13 +71,15 @@ class SandboxDestroyed extends Data.TaggedError("SandboxDestroyed")<{
 const resultOf = ({
   ended,
   handle,
+  stderr,
+  stdout,
   stop,
 }: Effect.Success<ReturnType<Sandbox["start"]>>) =>
   Effect.all(
     {
       exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
-      stderr: collectText(handle.stderr),
-      stdout: collectText(handle.stdout),
+      stderr: collectText(stderr),
+      stdout: collectText(stdout),
     },
     { concurrency: "unbounded" }
   ).pipe(
@@ -136,7 +138,7 @@ export const createHandle = ({
   const spawn: SandboxProcess["spawn"] = async (command, options) => {
     const abort = options?.signal;
 
-    const { ended, handle, input, kill, stop } = await run(
+    const { ended, handle, input, kill, stderr, stdout, stop } = await run(
       Effect.gen(function* spawnCommand() {
         const queue = yield* Queue.unbounded<string, Cause.Done>();
 
@@ -162,7 +164,7 @@ export const createHandle = ({
         await Promise.resolve();
       },
       pid: handle.pid,
-      stderr: Stream.toAsyncIterable(Stream.decodeText(handle.stderr)),
+      stderr: Stream.toAsyncIterable(Stream.decodeText(stderr)),
       stdin: {
         end: async () => {
           await run(Queue.end(input));
@@ -171,7 +173,7 @@ export const createHandle = ({
           await run(Queue.offer(input, data));
         },
       },
-      stdout: Stream.toAsyncIterable(Stream.decodeText(handle.stdout)),
+      stdout: Stream.toAsyncIterable(Stream.decodeText(stdout)),
       wait: async () =>
         await run(
           handle.exitStatus.pipe(Effect.map(exitCodeOf), Effect.tap(ended))

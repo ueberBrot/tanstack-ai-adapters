@@ -30,6 +30,22 @@ const beatsAfter = Effect.fnUntraced(function* beatsAfter(
   };
 });
 
+const textOf = async (output: AsyncIterable<string>) => {
+  let text = "";
+
+  for await (const part of output) {
+    text += part;
+  }
+
+  return text;
+};
+
+const output = async (box: SandboxHandle, command: string) => {
+  const { stdout } = await box.process.exec(command);
+
+  return stdout;
+};
+
 const blockThisProcess = (milliseconds: number) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 };
@@ -64,6 +80,62 @@ describe.skipIf(!isSupported)("the end of a command", () => {
       expect(first).not.toBe("");
 
       expect(later).toBe(first);
+    })
+  );
+
+  it.live(
+    "leaves the output of spawn() to a reader who comes after it",
+    Effect.fnUntraced(function* leavesTheOutput() {
+      const box = yield* destroyWhenScopeCloses(
+        async () => await nativeSandbox().create({})
+      );
+
+      const { code, stderr, stdout } = yield* Effect.promise(async () => {
+        const child = await box.process.spawn(
+          "printf %20000s out; printf %20000s err >&2; exit 3"
+        );
+
+        return {
+          code: await child.wait(),
+          stderr: await textOf(child.stderr),
+          stdout: await textOf(child.stdout),
+        };
+      });
+
+      expect({ code, stderr, stdout }).toStrictEqual({
+        code: 3,
+        stderr: "err".padStart(20_000),
+        stdout: "out".padStart(20_000),
+      });
+    })
+  );
+
+  it.live(
+    "ends the output of spawn() and exec() when destroy() stops the command",
+    Effect.fnUntraced(function* endsTheOutput() {
+      const command = "echo started; echo x >> ready; exec sleep 60";
+
+      const { ran, spawned } = yield* Effect.promise(async () => {
+        const box = await nativeSandbox().create({});
+
+        const child = await box.process.spawn(command);
+
+        const running = box.process.exec(command);
+        const reading = textOf(child.stdout);
+
+        await expect
+          .poll(async () => await output(box, "cat ready"))
+          .toBe("x\nx\n");
+
+        await box.destroy();
+
+        return { ran: await running, spawned: await reading };
+      });
+
+      expect({ ran, spawned }).toStrictEqual({
+        ran: { exitCode: 143, stderr: "", stdout: "started\n" },
+        spawned: "started\n",
+      });
     })
   );
 

@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import { sigkill, sigterm } from "../platform/exitStatus.ts";
 import type { Network } from "../platform/network.ts";
@@ -69,6 +70,17 @@ const killerOf = Effect.fnUntraced(function* killerOfGroup(
   return kill;
 });
 
+const untilRead = Effect.fnUntraced(function* tellWhenRead<A, E>(
+  output: Stream.Stream<A, E>
+) {
+  const read = yield* Deferred.make<boolean>();
+
+  return {
+    output: Stream.ensuring(output, Deferred.succeed(read, true)),
+    read: Deferred.await(read),
+  };
+});
+
 export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
   runner: CommandRunner,
   command: string,
@@ -94,8 +106,13 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
   });
 
   const launch = Effect.gen(function* launchOnce() {
-    const commandScope = yield* Scope.fork(commands, "sequential");
+    const outputScope = yield* Scope.fork(commands, "sequential");
+    const commandScope = yield* Scope.fork(outputScope, "sequential");
     const cleaned = yield* Deferred.make<boolean>();
+
+    const stop = Scope.close(commandScope, Exit.void).pipe(
+      Effect.andThen(Deferred.await(cleaned))
+    );
 
     yield* Scope.addFinalizer(commandScope, Deferred.succeed(cleaned, true));
 
@@ -109,7 +126,18 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
         extendEnv: false,
         forceKillAfter: sigtermToSigkillGrace,
         stdin: settings.stdin,
-      });
+      }).pipe(Scope.provide(outputScope));
+
+      yield* Scope.addFinalizer(outputScope, stop);
+
+      const terminate = Effect.ignore(
+        child.kill({
+          forceKillAfter: sigtermToSigkillGrace,
+          killSignal: "SIGTERM",
+        })
+      );
+
+      yield* Scope.addFinalizer(commandScope, terminate);
 
       return { handle: child, kill: yield* killerOf(child) };
     });
@@ -118,26 +146,37 @@ export const startCommand = Effect.fnUntraced(function* startCommandInItsGroup(
       ...(yield* launched.pipe(
         Scope.provide(commandScope),
         Effect.onExitIf(Exit.isFailure, (exit) =>
-          Scope.close(commandScope, exit)
+          Scope.close(outputScope, exit)
         )
       )),
+      close: Scope.close(outputScope, Exit.void),
       ended: Deferred.await(cleaned),
-      stop: Scope.close(commandScope, Exit.void).pipe(
-        Effect.andThen(Deferred.await(cleaned))
-      ),
+      stop,
     };
   });
 
-  const { ended, handle, kill, stop } = yield* Effect.retry(launch, {
+  const { close, ended, handle, kill, stop } = yield* Effect.retry(launch, {
     times: startRetries,
     while: canStartAgain,
   });
 
+  const stderr = yield* untilRead(handle.stderr);
+  const stdout = yield* untilRead(handle.stdout);
+
   yield* handle.exitStatus.pipe(
     Effect.exit,
     Effect.ensuring(stop),
+    Effect.andThen(Effect.all([stderr.read, stdout.read])),
+    Effect.ensuring(close),
     Effect.forkIn(commands)
   );
 
-  return { ended, handle, kill, stop };
+  return {
+    stderr: stderr.output,
+    stdout: stdout.output,
+    ended,
+    handle,
+    kill,
+    stop,
+  };
 });
