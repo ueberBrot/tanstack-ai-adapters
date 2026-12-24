@@ -19,7 +19,7 @@ class PortNotOpen extends Data.TaggedError("PortNotOpen")<{
 export const openNetwork = Effect.fnUntraced(function* openNetworkOf(
   { localBinding, policy, publishPorts }: SandboxConfig,
   access: Pick<SandboxAccess, "adapter" | "network">,
-  hooks: Required<Pick<Policy, "bridgePorts" | "onBlocked">>
+  hooks: Required<Pick<Policy, "bridgePorts" | "emitBlocked" | "onBlocked">>
 ) {
   const { listener, name, publish } = yield* Platform;
   const proxy = yield* SharedProxy;

@@ -65,13 +65,14 @@ export const letProcessExit = Effect.fnUntraced(
       );
     }
   },
+  Effect.unwrapReason("SocketError"),
   (unreffed, _server, keepsProcessAlive) =>
     Effect.catchCause(unreffed, (cause) =>
       Cause.hasInterrupts(cause)
         ? Effect.interrupt
         : Effect.logWarning(
             `${keepsProcessAlive}, because it could not probe its own server`,
-            Cause.squash(cause)
+            cause
           )
     ),
   Effect.scoped

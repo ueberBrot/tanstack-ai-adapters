@@ -52,7 +52,12 @@ const inRunBeside = async (
 
     provideSandbox(run, sandbox);
 
-    acceptBridges(sandbox, { bridgePorts: ports, network: Networks.Offline() });
+    acceptBridges(sandbox, {
+      blockedListeners: new Set(),
+      bridgePorts: ports,
+      network: Networks.Offline(),
+      reportBlocked: false,
+    });
 
     const provisioner = runBridgeProvisioner(run, {
       provision: async (tools, settings) => {
@@ -113,8 +118,10 @@ describe("the tool bridge of a run", () => {
         provideSandbox(run, sandbox);
 
         acceptBridges(sandbox, {
+          blockedListeners: new Set(),
           bridgePorts: ports,
           network: Networks.Offline(),
+          reportBlocked: false,
         });
 
         const bridge = await runBridgeProvisioner(run).provision([], options);

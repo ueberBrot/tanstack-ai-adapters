@@ -1,3 +1,4 @@
+import type { Logger } from "@tanstack/ai";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -24,6 +25,14 @@ export interface SandboxConfig {
   readonly publishPorts: readonly number[];
   readonly onBlocked:
     | ((blocked: BlockedRequest) => void | Promise<void>)
+    | undefined;
+  readonly reportBlocked: boolean;
+  readonly logger:
+    | {
+        readonly warn: (
+          ...warning: Parameters<Logger["warn"]>
+        ) => void | Promise<void>;
+      }
     | undefined;
   readonly passEnv: readonly string[];
   readonly denyEnv: readonly string[];
@@ -159,6 +168,12 @@ const OnBlockedType = Schema.declare(
   { expected: "a function" }
 );
 
+const LoggerType = Schema.declare(
+  (input): input is NonNullable<SandboxConfig["logger"]> =>
+    Predicate.hasProperty(input, "warn") && Predicate.isFunction(input.warn),
+  { expected: "an object with a warn function" }
+);
+
 const list = <S extends Schema.Top>(item: S) =>
   Schema.optional(Schema.Array(item));
 
@@ -179,6 +194,7 @@ export const optionFields = (
       ),
       allowLocalBinding: Schema.optional(Schema.Boolean),
       onBlocked: Schema.optional(OnBlockedType),
+      reportBlocked: Schema.optional(Schema.Boolean),
     })
   ),
   passEnv: list(EnvName),
@@ -194,6 +210,7 @@ export const optionFields = (
   ),
   baseDir: Schema.optional(HostPath),
   dir: Schema.optional(HostPath),
+  logger: Schema.optional(LoggerType),
 });
 
 const SharedOptions = Schema.Struct(optionFields(DenyWriteEntry, Port));
@@ -208,6 +225,7 @@ const withDefaults = ({
   dir,
   filesystem = {},
   keychain,
+  logger,
   network = {},
   passEnv = [],
   publishPorts = [],
@@ -230,9 +248,11 @@ const withDefaults = ({
     ],
     dir: Option.fromUndefinedOr(dir),
     onBlocked: network.onBlocked,
+    reportBlocked: network.reportBlocked ?? false,
     policy: { allow: network.allow ?? [] },
     localBinding: network.allowLocalBinding ?? false,
     keychain: keychain === true,
+    logger,
     passEnv,
     publishPorts,
     removeOnDestroy,

@@ -75,6 +75,7 @@ interface ProxyState {
 const onBlockedCalls = 100;
 
 const blockedList = Effect.fnUntraced(function* blockedList({
+  emitBlocked = () => Effect.void,
   onBlocked = () => Effect.void,
 }: Policy) {
   const channel = yield* Effect.scope;
@@ -85,6 +86,7 @@ const blockedList = Effect.fnUntraced(function* blockedList({
     blocked: Ref.get(list),
     report: (blocked: Blocked) =>
       Ref.update(list, (before) => addBlocked(before, blocked)).pipe(
+        Effect.andThen(emitBlocked(blocked)),
         Effect.andThen(
           Semaphore.withPermitsIfAvailable(calls, 1, onBlocked(blocked)).pipe(
             Effect.forkIn(channel)

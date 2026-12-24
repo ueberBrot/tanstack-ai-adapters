@@ -98,6 +98,7 @@ describe("nativeSandbox() options", () => {
           "baseDir",
           "dir",
           "filesystem",
+          "logger",
           "network",
           "passEnv",
           "publishPorts",
@@ -108,7 +109,12 @@ describe("nativeSandbox() options", () => {
         ),
         {
           filesystem: unset("allowWrite", "denyWrite"),
-          network: unset("allow", "allowLocalBinding", "onBlocked"),
+          network: unset(
+            "allow",
+            "allowLocalBinding",
+            "onBlocked",
+            "reportBlocked"
+          ),
           secrets: { deny: unset("env", "files") },
         },
         { secrets: unset("deny") },
@@ -342,6 +348,14 @@ describe("nativeSandbox() options", () => {
     expect(refusalOf({ publishPorts: [relayPort] })).toMatch(
       isLinux ? /61080/u : /^accepted$/u
     );
+  });
+
+  it("refuses a logger that has no warn function", () => {
+    const logger = { warn: () => {} };
+
+    Reflect.deleteProperty(logger, "warn");
+
+    expect(refusalOf({ logger })).toContain("an object with a warn function");
   });
 
   it("refuses an option it does not know", () => {

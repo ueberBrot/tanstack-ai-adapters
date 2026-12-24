@@ -141,6 +141,30 @@ seatbeltSandbox({
 });
 ```
 
+To show blocked hosts in your chat UI, set `network.reportBlocked: true`. The bridge middleware then sends each blocked request into the stream of the run, as a `CUSTOM` event with the name `sandbox.network.blocked`. Its value is a `BlockedRequest`, the same object that `network.onBlocked` gets. Both modules export the type.
+
+```ts
+const stream = chat({
+  // the adapter and messages
+  middleware: [withSandbox(sandbox), withSeatbeltBridge],
+});
+
+for await (const chunk of stream) {
+  if (chunk.type === "CUSTOM" && chunk.name === "sandbox.network.blocked") {
+    console.log(chunk.value); // { sandboxId, host, port, reason }
+  }
+}
+```
+
+A run gets these events from the start of the bridge middleware until the run ends. These are the limits:
+
+- Without the bridge middleware, the option does nothing.
+- Runs that use one sandbox at the same time each get the events of the whole sandbox. A subagent with `subagents.sandbox: "inherit"` is such a run: its events also pass through the parent's stream, there with a `subagentRunId`, so the parent's stream shows each request twice.
+- Put a middleware that drops or changes these events after the bridge middleware. Before it, the provider cannot count the dropped events as read, and stops at the limit below.
+- While the adapter sends nothing and no tool runs, TanStack AI holds an event back until the adapter's next chunk.
+- While 1,000 events of a run wait for the reader of its stream, the provider skips further events for that run. `network.onBlocked` still gets these requests.
+- Requests that the workspace setup of `withSandbox()` makes give no event, because the setup ends before the bridge middleware starts. `network.onBlocked` gets them.
+
 ## Open a server of the sandbox
 
 List a port in `publishPorts` to reach a server in the sandbox from your computer, as in `dockerSandbox`. `ports.connect()` returns its address, for example to show the preview of a dev server:
@@ -205,8 +229,10 @@ All options are optional. A path is absolute or starts with `~/`. A `/` at the e
 | `baseDir` | The folder in which each sandbox gets its own folder, as in `localProcessSandbox`. Defaults to the system temp folder. It may be a symbolic link only in a folder that your process cannot write, such as `/tmp` on macOS, and must lead to the same folder for the provider's whole life. With `dir` and `removeOnDestroy: true`, it must lie outside `dir`, also outside the folder that a linked `dir` leads to: `destroy()` removes the folder or the link, and a path through `dir` then leads nowhere. Otherwise `create()` fails. |
 | `removeOnDestroy` | Whether `destroy()` removes the workspace folder, as in `localProcessSandbox`. Defaults to `true` without `dir` and `false` with it. When `dir` is a symbolic link, `destroy()` removes the link and keeps the folder it leads to. When it cannot remove the link, it still removes the sandbox's own folders, and then rejects. |
 | `scrubEnv` | Environment variables that no command gets, as in `localProcessSandbox`. The same as `secrets.deny.env`. |
+| `logger` | An object with a `warn(message, meta)` function that gets every warning of the provider, as in `localProcessSandbox`. `meta.error` holds the message of the error behind the warning, when there is one. An error that `warn` throws, or a promise of it that rejects, is ignored. Without `logger`, the warnings go to the console, while TanStack's own providers are silent. To silence this one, pass a `warn` that does nothing. |
 | `network.allow` | The hosts that commands may reach: `api.github.com`, `*.example.com` (all subdomains, not `example.com` itself) or an IP address. Ports are not part of an entry. `"all"` allows every public host. By default, a sandbox allows only the model hosts of the adapter that creates it. See [Network access](#network-access). |
 | `network.onBlocked` | A function that the provider calls for each request that the network rules refuse, with `sandboxId`, `host`, `port` and `reason`. The command gets its answer without waiting for it. When it throws or rejects, the provider logs a warning. While 100 calls of a sandbox have not settled, the provider skips further calls for it. |
+| `network.reportBlocked` | Sends each request that the network rules refuse as a `sandbox.network.blocked` event into the chat stream. Defaults to `false`. It needs the bridge middleware, and works with and without `network.onBlocked`. See [Network access](#network-access). |
 | `network.allowLocalBinding` | Lets a test suite start its own server and call it on loopback without the proxy (`NO_PROXY` names loopback). Defaults to `false`. On macOS it opens more than that: commands may listen on every TCP port and connect straight to any port of your Mac, see the warning below. On Linux every command has its own loopback, so the option opens only the tool bridges of the sandbox's run that were open when the command started. It has no effect when the policy denies network. |
 | `publishPorts` | TCP ports of the sandbox that you can reach from your computer with `ports.connect()`, as in `dockerSandbox`. Defaults to none. On macOS, commands may listen on these ports, also on every interface. It has no effect when the policy denies network. See [Open a server of the sandbox](#open-a-server-of-the-sandbox). |
 | `passEnv` | Host environment variables that commands get. Commands always get `PATH`, `LANG` and `LC_ALL`, and no other host variable unless you list it. |

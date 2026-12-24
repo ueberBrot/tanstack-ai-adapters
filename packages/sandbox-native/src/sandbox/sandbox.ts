@@ -50,7 +50,8 @@ import { startCommand } from "./command.ts";
 import type { CommandRunner, CommandSettings } from "./command.ts";
 import { keptHostVariables } from "./environment.ts";
 import { openNetwork } from "./network.ts";
-import { callOnBlocked } from "./onBlocked.ts";
+import { callListeners, callOnBlocked } from "./onBlocked.ts";
+import type { BlockedListener } from "./onBlocked.ts";
 
 class FolderSetupFailed extends Data.TaggedError("FolderSetupFailed")<{
   readonly provider: string;
@@ -248,6 +249,8 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
   const bridgePorts = new Set<number>();
 
+  const blockedListeners = new Set<BlockedListener>();
+
   const placed = yield* Deferred.make<string>();
 
   const onBlocked = (blocked: Blocked) =>
@@ -271,6 +274,7 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
 
     const { hostPortOf, network } = yield* openNetwork(options, access, {
       bridgePorts: () => [...bridgePorts],
+      emitBlocked: callListeners(blockedListeners),
       onBlocked,
     });
 
@@ -384,9 +388,11 @@ const openSandbox = Effect.fnUntraced(function* openSandbox(
     return {
       close: Scope.close(scope, Exit.void),
       fileTools: platform.fileTools,
+      reportBlocked: options.reportBlocked,
       start: (command: string, settings: CommandSettings) =>
         startCommand(runner, command, settings),
       watch,
+      blockedListeners,
       bridgePorts,
       file,
       hostPortOf,

@@ -61,6 +61,8 @@ export const seatbeltSandbox: (
  * In a sandbox with network, it also adds a short system prompt that tells the
  * agent how to find out which host was blocked and why. Claude Code with
  * `systemPromptMode: "replace"` gets it in place of its own prompt when the run
- * has no system prompt, so give such a run one. Add it after `withSandbox()`.
+ * has no system prompt, so give such a run one. With `network.reportBlocked`,
+ * it also sends each blocked request into the chat stream of the run. Add it
+ * after `withSandbox()`.
  */
 export const withSeatbeltBridge = bridgeMiddleware("seatbelt-bridge");
