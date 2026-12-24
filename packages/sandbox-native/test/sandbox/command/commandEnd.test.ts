@@ -2,11 +2,19 @@ import { describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
+import * as Option from "effect/Option";
 
-import { isSupported, nativeSandbox } from "../../platform.test-utils.ts";
+import type { Platform } from "../../../src/platform/platform.ts";
+import {
+  isLinux,
+  isSupported,
+  nativeSandbox,
+} from "../../platform.test-utils.ts";
 import {
   destroyWhenScopeCloses,
   hostWithPlatform,
+  providerWith,
   textOf,
 } from "../../sandbox.test-utils.ts";
 
@@ -39,6 +47,34 @@ const output = async (box: SandboxHandle, command: string) => {
 
 const blockThisProcess = (milliseconds: number) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+};
+
+type Group = Option.Option.Value<
+  Effect.Success<ReturnType<Platform["Service"]["groupOf"]>>
+>;
+
+const reportingEnds = () => {
+  const events: string[] = [];
+  const groups: Group[] = [];
+
+  const reportEnd = Effect.sync(() => {
+    events.push("the sandbox ended");
+  });
+
+  const reporting = (group: Group) => {
+    groups.push(group);
+
+    return { ...group, ended: Effect.tap(group.ended, reportEnd) };
+  };
+
+  return {
+    events,
+    groups,
+    provider: providerWith((platform) => ({
+      groupOf: (handle) =>
+        Effect.map(platform.groupOf(handle), Option.map(reporting)),
+    })),
+  };
 };
 
 describe.skipIf(!isSupported)("the end of a command", () => {
@@ -194,5 +230,38 @@ describe.skipIf(!isSupported)("the end of a command", () => {
 
       expect(later).toBe(first);
     }, Effect.provide(hostWithPlatform))
+  );
+
+  it.live.skipIf(!isLinux)(
+    "comes only after the first process of its sandbox is gone, which ends after all others there",
+    Effect.fnUntraced(function* comesAfterTheSandbox() {
+      const { events, groups, provider } = reportingEnds();
+
+      const box = yield* destroyWhenScopeCloses(
+        async () => await provider.create({})
+      );
+
+      const child = yield* Effect.promise(
+        async () => await box.process.spawn("sleep 60")
+      );
+
+      const early = yield* pipe(
+        groups.slice(-1),
+        Effect.forEach(({ ended }) => Effect.timeoutOption(ended, "50 millis"))
+      );
+
+      yield* Effect.promise(async () => {
+        void box.destroy();
+
+        await child.wait();
+      });
+
+      events.push("wait() resolved");
+
+      expect({ early, events }).toStrictEqual({
+        early: [Option.none()],
+        events: ["the sandbox ended", "wait() resolved"],
+      });
+    })
   );
 });

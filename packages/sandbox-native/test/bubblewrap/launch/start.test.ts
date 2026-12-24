@@ -6,6 +6,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -134,6 +136,44 @@ const startAfter = Effect.fnUntraced(function* startAfter({
 });
 
 describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
+  it.live(
+    "names a first process that ended as gone when nobody collects it, as in a container without an init",
+    Effect.fnUntraced(
+      function* namesZombieAsGone() {
+        const { groupOf } = yield* Platform;
+
+        const parent = yield* ChildProcess.make(
+          "/bin/sh",
+          [
+            "-c",
+            'sleep 0 & echo "{\\"child-pid\\": $!}" >&3; echo ok >&5; exec 3>&- 5>&-; exec sleep 60',
+          ],
+          {
+            additionalFds: {
+              fd3: { type: "output" },
+              fd5: { type: "output" },
+              fd6: { type: "input" },
+            },
+          }
+        );
+
+        const { ended, id } = yield* Effect.flatMap(
+          groupOf(parent),
+          Effect.fromOption
+        );
+
+        const waited = yield* Effect.timeoutOption(ended, "2 seconds");
+        const fs = yield* FileSystem.FileSystem;
+
+        expect(yield* fs.readFileString(`/proc/${id}/stat`)).toContain(") Z ");
+
+        expect(Option.isSome(waited)).toBeTruthy();
+      },
+      Effect.scoped,
+      Effect.provide(hostWithPlatform)
+    )
+  );
+
   it.live(
     "gives a command its variables also when they are named like those of the script that starts it",
     Effect.fnUntraced(function* givesACommandIts() {

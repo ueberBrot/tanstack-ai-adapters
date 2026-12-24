@@ -1,29 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Result from "effect/Result";
 
-import { Platform } from "../../../src/platform/platform.ts";
 import { systemFailure } from "../../../src/platform/systemFailure.ts";
-import { createProvider } from "../../../src/sandbox/provider.ts";
-import { isSupported, native } from "../../platform.test-utils.ts";
-import { textOf } from "../../sandbox.test-utils.ts";
+import { isSupported } from "../../platform.test-utils.ts";
+import { providerWith, textOf } from "../../sandbox.test-utils.ts";
 
 const tooLarge = "x".repeat(1_500_000);
-
-const providerWith = (
-  change: (platform: Platform["Service"]) => Partial<Platform["Service"]>
-) =>
-  createProvider(
-    native.name,
-    Layer.effect(
-      Platform,
-      Platform.useSync((platform) =>
-        Platform.of({ ...platform, ...change(platform) })
-      )
-    ).pipe(Layer.provide(native.layer)),
-    Result.getOrThrow(native.decodeOptions({}))
-  );
 
 const countingStarts = () => {
   let starts = 0;
