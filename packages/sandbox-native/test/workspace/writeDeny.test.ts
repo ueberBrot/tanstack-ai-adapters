@@ -477,6 +477,48 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
   );
 
   it.live.each([
+    { change: "echo x > c", name: "a file" },
+    { change: "mkdir -p real/in && ln -s real c", name: "a link to a folder" },
+    { change: "ln -s c c", name: "a link to itself" },
+  ])(
+    "keeps a sandbox working when a command puts $name in place of a folder above a filesystem.allowWrite entry in dir, with and without filesystem.denyWrite",
+    Effect.fnUntraced(function* worksWithoutTheEntry({ change }) {
+      const dir = `${root}/replaced-${uuidV4Unsafe()}`;
+
+      yield* writeHost({ [`${dir}/c/in/file`]: "" });
+
+      const create = (denyWrite: readonly string[]) =>
+        destroyWhenScopeCloses(
+          async () =>
+            await nativeSandbox({
+              dir,
+              filesystem: { allowWrite: [`${dir}/c/in`], denyWrite },
+            }).create({})
+        );
+
+      const boxes = [yield* create([]), yield* create([".envrc"])];
+
+      const outcomes = yield* Effect.promise(async () => {
+        await boxes[0]?.process.exec(`rm -rf c && ${change}`);
+
+        return await Promise.all(
+          boxes.map(async (box) => ({
+            exists: await box.fs.exists("."),
+            ran: await box.process.exec("echo ran"),
+          }))
+        );
+      });
+
+      expect(
+        outcomes.map(({ exists, ran }) => [exists, ran.stdout])
+      ).toStrictEqual([
+        [true, "ran\n"],
+        [true, "ran\n"],
+      ]);
+    })
+  );
+
+  it.live.each([
     { isAbsolute: false, name: "a relative entry", rule: ".sandboxes" },
     { isAbsolute: false, name: "a relative * entry", rule: ".sandboxes/*" },
     { isAbsolute: true, name: "an absolute entry", rule: ".sandboxes" },
