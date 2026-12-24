@@ -285,6 +285,11 @@ describe("shared proxy", () => {
     },
     {
       expected: "403 Forbidden",
+      name: "an allowed name with a public address and then a private one",
+      request: () => connectRequest("rebinding.test:443"),
+    },
+    {
+      expected: "403 Forbidden",
       name: "an allowed name with one local address and the port of a channel",
       request: ({ channel }) => connectRequest(`mixed.test:${channel}`),
     },
@@ -364,6 +369,7 @@ describe("shared proxy", () => {
             resolver: resolverOf({
               "inside.test": ["127.0.0.1", "::1"],
               "mixed.test": ["127.0.0.1", "2.5.0.1"],
+              "rebinding.test": ["2.5.0.1", "192.0.2.1"],
             }),
           });
 

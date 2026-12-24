@@ -21,7 +21,11 @@ const root = await onHost(
       yield* fs.makeTempDirectory({ prefix: "seatbelt-watch-case-" })
     );
 
-    yield* fs.makeDirectory(`${folder}/work/Secrets`, { recursive: true });
+    yield* fs.makeDirectory(`${folder}/work/Se\u0301crets`, {
+      recursive: true,
+    });
+
+    yield* fs.makeDirectory(`${folder}/work/private`, { recursive: true });
 
     yield* fs.makeDirectory(`${folder}/work/real`, { recursive: true });
 
@@ -33,13 +37,22 @@ const dir = `${root}/work`;
 
 const sandbox = await nativeSandbox({
   dir,
-  secrets: { deny: { files: [`${dir}/secrets`] } },
+  secrets: { deny: { files: [`${dir}/private`, `${dir}/s\u00E9crets`] } },
 }).create({});
 
 const whole: string[] = [];
 const otherCase: string[] = [];
 
 const watch = sandbox.fs.watch?.bind(sandbox.fs);
+
+const watchesDenied = await Effect.runPromise(
+  Effect.tryPromise(
+    async () =>
+      await watch?.("private", (event) => {
+        whole.push(event.path);
+      })
+  ).pipe(Effect.isSuccess)
+);
 
 const watches = await Promise.all([
   watch?.(".", (event) => {
@@ -56,7 +69,9 @@ await onHost(
   Effect.gen(function* writeFiles() {
     const fs = yield* FileSystem.FileSystem;
 
-    yield* fs.writeFileString(`${dir}/Secrets/name-of-a-secret`, "x");
+    yield* fs.writeFileString(`${dir}/Se\u0301crets/name-of-a-secret`, "x");
+
+    yield* fs.writeFileString(`${dir}/private/denied-name`, "x");
 
     yield* fs.writeFileString(`${dir}/real/seen.txt`, "x");
   })
@@ -79,8 +94,12 @@ await onHost(
 await Effect.runPromise(
   Console.log(
     JSON.stringify({
-      deniedName: whole.some((path) => path.includes("name-of-a-secret")),
+      deniedInOtherCase: whole.some((path) =>
+        path.includes("name-of-a-secret")
+      ),
+      deniedName: whole.some((path) => path.includes("denied-name")),
       otherCase: otherCase.some((path) => path.endsWith("seen.txt")),
+      watchesDenied,
     })
   )
 );

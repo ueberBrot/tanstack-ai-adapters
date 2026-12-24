@@ -560,6 +560,27 @@ describe.skipIf(!isSupported)(
       })
     );
 
+    it.live.skipIf(isLinux)(
+      "keeps the folders above a filesystem.allowWrite entry in place when another entry holds them under a spelling that only macOS takes as the same",
+      Effect.fnUntraced(function* keepsFoldersInAnySpelling() {
+        const area = `${root}/stra\u00DFe`;
+
+        const respelled = `${root}/strasse`;
+
+        yield* createFolders(`${area}/a/b`, `${respelled}/a/b`);
+
+        const result = yield* Effect.promise(
+          async () =>
+            await inSandbox(
+              { filesystem: { allowWrite: [area, `${respelled}/a/b`] } },
+              `cd ${quote(respelled)} && mv a moved; ls; echo x > a/b/file && echo written`
+            )
+        );
+
+        expect(result.stdout).toBe("a\nwritten\n");
+      })
+    );
+
     it.live(
       "renames and removes node_modules in dir when filesystem.allowWrite names a folder inside it",
       Effect.fnUntraced(function* renamesAndRemovesNode() {
@@ -1131,6 +1152,11 @@ describe.skipIf(!isSupported)(
         moves: "named/sub",
         name: "a link whose target passes a folder that commands may write and ..",
       },
+      {
+        entry: "via-area/key",
+        moves: "area/up",
+        name: "a link in a folder that commands may write",
+      },
     ])(
       "hands out no sandbox that can read the file of a secrets.deny.files entry that leads through $name, also once a command tried to lead it elsewhere, as spec/sandbox_native/allow_write.spock says",
       Effect.fnUntraced(function* handsOutNoSandbox({ entry, moves }) {
@@ -1140,7 +1166,7 @@ describe.skipIf(!isSupported)(
         const isChain = moves === "chain";
 
         yield* createFolders(
-          `${world}/area`,
+          `${world}/area/up`,
           ...Record.values(folders).map((folder) => `${folder}/sub`)
         );
 
@@ -1158,6 +1184,12 @@ describe.skipIf(!isSupported)(
 
             yield* fs.symlink(`${folders.f1}/sub`, `${world}/area/link`);
 
+            yield* fs.symlink(folders.f1, `${world}/area/up/hop`);
+
+            yield* fs.symlink(folders.f2, `${folders.f2}/sub/hop`);
+
+            yield* fs.symlink(`${world}/area/up/hop`, `${world}/via-area`);
+
             yield* fs.symlink(`${folders.f1}/sub`, `${world}/link`);
 
             yield* chainOfLinks(`${folders.f1}/sub`, `${world}/chain`);
@@ -1167,7 +1199,7 @@ describe.skipIf(!isSupported)(
         const trace = createTrace({
           leads_to: "f1",
           named: "f1",
-          loose: isLinux && moves === "area/link",
+          loose: isLinux && moves.startsWith("area/"),
           too_long: isChain,
         });
 

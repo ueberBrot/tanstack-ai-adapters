@@ -4,11 +4,12 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { parseHost } from "../../../src/net/host.ts";
+import { parseHost, parseHostPort } from "../../../src/net/host.ts";
 import { hosts } from "../../../src/net/policy/Hosts.ts";
 import { withModelHosts } from "../../../src/net/policy/modelHosts.ts";
 import {
   allowsAddress,
+  allowsBridge,
   allowsHost,
   parseHostPattern,
 } from "../../../src/net/policy/policy.ts";
@@ -135,15 +136,17 @@ describe("allow-list entries", () => {
   );
 
   it.prop(
-    "a listed address is allowed even when it is not public",
-    [Octet, Octet, Octet],
-    ([second, third, fourth]) => {
+    "a listed address is allowed even when it is not public, in every spelling",
+    [Octet, Octet, Octet, Schema.Literals(["mapped", "nat64", "plain"])],
+    ([second, third, fourth, spelling]) => {
+      const listed = `10.${second}.${third}.${fourth}`;
+
       const address = NetAddress.ipFromStringUnsafe(
-        `10.${second}.${third}.${fourth}`
+        spellings[spelling](listed)
       );
 
       return (
-        allowsAddress(policyOf(NetAddress.formatIp(address)), address) &&
+        allowsAddress(policyOf(listed), address) &&
         !allowsAddress(policyOf("*.example.com"), address)
       );
     }
@@ -202,6 +205,27 @@ describe('allow: "all"', () => {
     "takes %j neither as a name nor as an address",
     (input) => {
       expect(Result.isFailure(parseHost(input))).toBeTruthy();
+    }
+  );
+});
+
+describe("the tool bridges of a sandbox", () => {
+  it.each([
+    { destination: "127.0.0.1:4000", isOpen: true },
+    { destination: "[::ffff:127.0.0.1]:4000", isOpen: true },
+    { destination: "127.0.0.1:4001", isOpen: false },
+    { destination: "127.0.0.2:4000", isOpen: false },
+    { destination: "10.0.0.1:4000", isOpen: false },
+    { destination: "localhost:4000", isOpen: false },
+  ])(
+    "open their own port on 127.0.0.1 and nothing else ($destination: $isOpen)",
+    ({ destination, isOpen }) => {
+      expect(
+        allowsBridge(
+          { allow: [], bridgePorts: () => [4000] },
+          Result.getOrThrow(parseHostPort(destination))
+        )
+      ).toBe(isOpen);
     }
   );
 });

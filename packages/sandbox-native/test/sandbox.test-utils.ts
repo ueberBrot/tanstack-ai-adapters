@@ -33,7 +33,7 @@ import * as Stream from "effect/Stream";
 
 import { discardAll, readHead, untilClosed } from "../src/net/http/stream.ts";
 import { SharedProxy } from "../src/net/sharedProxy.ts";
-import type { Platform } from "../src/platform/platform.ts";
+import { Platform } from "../src/platform/platform.ts";
 import { createProvider } from "../src/sandbox/provider.ts";
 import { linkLimit } from "../src/workspace/disk.ts";
 import { quote } from "./native.test-utils.ts";
@@ -214,6 +214,25 @@ export const textOf = async (output: AsyncIterable<string>) => {
 
   return text;
 };
+
+export const writeRecordOf = (root: string) =>
+  onHost(
+    Platform.use(({ record }) =>
+      record.write({
+        adapter: Option.none(),
+        dir: Option.none(),
+        mount: "Clone",
+        network: true,
+        removeOnDestroy: true,
+        rootFolder: { born: 3, device: 1n, inode: 2n },
+        workspace: `${root}/workspace`,
+        workspaceFolder: { born: 3, device: 1n, inode: 2n },
+        workspaceRoot: "/workspace",
+        writeWorkspace: true,
+        root,
+      })
+    )
+  );
 
 export const chainOfLinks = Effect.fnUntraced(function* chain(
   target: string,

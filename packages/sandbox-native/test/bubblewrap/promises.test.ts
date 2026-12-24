@@ -165,7 +165,8 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
           await box.process.exec(
             [
               read,
-              `chmod 777 ${root}/secrets; ${read}`,
+              `ls ${root}/secrets && echo looks empty`,
+              `chmod 777 ${root}/secrets; echo x > ${root}/secrets/new; ${read}`,
               `unshare --user --map-root-user --mount sh -c '${unmount}; umount -l ${root}/secrets ${root}/token; ${read}'`,
               `cat /proc/1/root${root}/token /proc/*/root${root}/token`,
               "echo tried",
@@ -265,20 +266,30 @@ describe.skipIf(!isLinux)("the promises of bubblewrapSandbox()", () => {
   );
 
   it.live(
-    "shows a command only its own processes, and not the environment of the host",
+    "shows a command only its own processes, and neither the environment nor the shared memory of the host",
     Effect.fnUntraced(function* showsACommandOnly() {
+      const memory = yield* Effect.acquireRelease(
+        sh("perl -e 'print shmget(0, 1, 0600)'"),
+        (id) => sh(`perl -e 'shmctl(${id}, 0, 0)'`).pipe(Effect.orDie)
+      );
+
+      const readMemory = `perl -e 'print 0 + shmread(${memory}, my $read, 0, 1)'`;
+
+      expect(yield* sh(readMemory)).toBe("1");
+
       const box = yield* sandboxOf();
 
       const { stdout } = yield* Effect.promise(
         async () =>
           await box.process.exec(
-            "cat /proc/[0-9]*/environ | tr '\\0' '\\n' | grep -c '^VITEST'; ls -d /proc/[0-9]* | wc -l"
+            `cat /proc/[0-9]*/environ | tr '\\0' '\\n' | grep -c '^VITEST'; ls -d /proc/[0-9]* | wc -l; ${readMemory}`
           )
       );
 
-      const [variables, processes] = names(stdout).map(Number);
+      const [variables, processes, isMemoryRead] = names(stdout).map(Number);
 
       expect(variables).toBe(0);
+      expect(isMemoryRead).toBe(0);
       expect(processes).toBeLessThan(10);
     })
   );
