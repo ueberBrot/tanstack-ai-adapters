@@ -69,16 +69,16 @@ const watchRecursively = Effect.fnUntraced(function* startWatching(
   return events;
 });
 
-export type OnChange = (event: FileSystem.WatchEvent) => void;
+export type OnChange = (event: FileSystem.WatchEvent) => Promise<void> | void;
 
 const reportIn =
   ({ watchedPath }: WorkspacePaths, folder: string, onChange: OnChange) =>
   (event: FileSystem.WatchEvent) =>
-    Effect.try(() => {
+    Effect.tryPromise(async () => {
       const path = watchedPath(folder, event.path);
 
       if (Option.isSome(path)) {
-        onChange({ ...event, path: path.value });
+        await onChange({ ...event, path: path.value });
       }
     }).pipe(
       Effect.catch(({ cause }) =>
@@ -101,7 +101,9 @@ const listen = Effect.fnUntraced(function* listenToRoot(
   const subscription = yield* PubSub.subscribe(events);
 
   yield* Stream.fromSubscription(subscription).pipe(
-    Stream.runForEach(report),
+    Stream.runForEach((event) =>
+      Effect.forkScoped(report(event), { startImmediately: true })
+    ),
     Effect.forkScoped
   );
 });
