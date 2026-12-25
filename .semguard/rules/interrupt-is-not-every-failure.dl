@@ -1,21 +1,37 @@
-% `Effect.onInterrupt` of sandbox-native's src only passes an interrupt on with `Fiber.interrupt`. What must also be stopped after a failure goes to `Effect.onError`.
+% sandbox-native's src runs no clean-up only for an interrupt, unless it is `Fiber.interrupt` alone. What must also be stopped after a failure goes to `Effect.onError`.
 %
 % `exec()` stopped its command with `Effect.onInterrupt(() => stop)`. `onInterrupt` does not run when
 % the effect fails: a read error of the output, or output above the limit, rejected `exec()` and left
 % the command running, with no handle to stop it. `Effect.onError` runs for a failure, a defect and
-% an interrupt. The callback of an `onInterrupt` is a function written in place that calls
-% `Fiber.interrupt`. The `interrupt_only` list in .semguard/lib/allowlists.dl names the functions
-% whose resource something else frees after a failure. A function counts by its own name, the
-% innermost one that holds the `onInterrupt`. The same mistake in a finalizer, an
-% `Exit.hasInterrupts` in the function that `Effect.addFinalizer` gets, is reported too: there,
+% an interrupt. The callback of an `onInterrupt` is an arrow function written in place whose whole
+% body is one call of `Fiber.interrupt`. The `interrupt_only` list in .semguard/lib/allowlists.dl
+% names the functions whose resource something else frees after a failure. A function counts by its
+% own name, the innermost one that holds the `onInterrupt`.
+%
+% The same mistake in a finalizer is reported too: an `Exit.hasInterrupts` given to a function that
+% runs a clean-up with the exit (`finalizes` below), or anywhere in a function given to one. There,
 % `Exit.isFailure` also covers a failure. The file commands of Linux had it.
+%
+% Gap: a finalizer that is not written in place, or that gets its test through a parameter, passes.
+% `writerClosedWhen` of net/http/relay.ts does that on purpose: its callers name the exits.
+finalizes("^effect/(Effect|Stream|Channel|Sink)$", "^onExit(If|Primitive)?$").
+finalizes("^effect/(Effect|Channel)$", "^acquire(Use)?Release$").
+finalizes("^effect/Effect$", "^addFinalizer$").
+finalizes("^effect/Scope$", "^addFinalizerExit$").
+finalizer(Given) :- ts:argument(Call, _, Given), ts:operand(Call, 0, Adds), ts:expr(Adds, _, member, Name, _, _),
+  ts:operand(Adds, 0, Module), ts:names(Module, Target), finalizes(Modules, Names), matchesRegex(Target, Modules),
+  matchesRegex(Name, Names).
+in_finalizer(F) :- finalizer(F), ts:expr(F, _, function, _, _, _).
+in_finalizer(F) :- ts:expr(F, Outer, function, _, _, _), in_finalizer(Outer).
+tests_exit(E, F, File, Line) :- ts:expr(E, F, member, "hasInterrupts", File, Line), ts:operand(E, 0, Module),
+  ts:names(Module, "effect/Exit").
 interrupt(E, File, Line) :- ts:expr(E, _, member, "onInterrupt", File, Line), ts:operand(E, 0, Module),
   ts:names(Module, "effect/Effect").
 interrupt(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, "effect/Effect#onInterrupt").
-interrupt(E, File, Line) :- ts:expr(E, F, member, "hasInterrupts", File, Line), ts:operand(E, 0, Module),
-  ts:names(Module, "effect/Exit"), ts:argument(Call, _, F), ts:operand(Call, 0, Adds),
-  ts:expr(Adds, _, member, "addFinalizer", _, _).
-passes(E) :- interrupt(E, _, _), ts:operand(Call, 0, E), ts:argument(Call, _, F), ts:expr(Inner, F, call, _, _, _),
+interrupt(E, File, Line) :- tests_exit(E, F, File, Line), in_finalizer(F).
+interrupt(E, File, Line) :- tests_exit(E, _, File, Line), finalizer(E).
+whole_body(F, E) :- ts:return(F, E), ts:expr_node(F, Arrow), ts:expr_node(E, Body), ts:parent(Body, Arrow).
+passes(E) :- ts:expr(E, _, member, "onInterrupt", _, _), ts:operand(Call, 0, E), ts:argument(Call, _, F), whole_body(F, Inner),
   ts:operand(Inner, 0, Member), ts:expr(Member, _, member, "interrupt", _, _), ts:operand(Member, 0, Module),
   ts:names(Module, "effect/Fiber").
 holder(E, Symbol) :- interrupt(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).

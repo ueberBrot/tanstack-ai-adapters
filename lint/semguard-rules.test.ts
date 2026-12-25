@@ -30,6 +30,12 @@ const inSrc = {
   "interrupt-is-not-every-failure": [
     'import * as Effect from "effect/Effect";\nexport const go = (stop: Effect.Effect<void>) => Effect.never.pipe(Effect.onInterrupt(() => stop));',
     'import * as Effect from "effect/Effect";\nimport * as Exit from "effect/Exit";\nexport const go = (stop: Effect.Effect<void>) => Effect.addFinalizer((exit) => (Exit.hasInterrupts(exit) ? stop : Effect.void));',
+    'import * as Effect from "effect/Effect";\nimport * as Fiber from "effect/Fiber";\nexport const go = (stop: Effect.Effect<void>, fiber: Fiber.Fiber<void>) => Effect.never.pipe(Effect.onInterrupt(() => Effect.andThen(stop, Fiber.interrupt(fiber))));',
+    'import * as Effect from "effect/Effect";\nimport * as Exit from "effect/Exit";\nimport * as Scope from "effect/Scope";\nexport const go = (stop: Effect.Effect<void>, scope: Scope.Scope) => Scope.addFinalizerExit(scope, (exit) => (Exit.hasInterrupts(exit) ? stop : Effect.void));',
+    'import * as Effect from "effect/Effect";\nimport * as Exit from "effect/Exit";\nexport const go = (stop: Effect.Effect<void>) => Effect.never.pipe(Effect.onExit((exit) => (Exit.hasInterrupts(exit) ? stop : Effect.void)));',
+    'import * as Effect from "effect/Effect";\nimport * as Exit from "effect/Exit";\nexport const go = (stop: Effect.Effect<void>) => Effect.never.pipe(Effect.onExit((exit) => Effect.suspend(() => (Exit.hasInterrupts(exit) ? stop : Effect.void))));',
+    'import * as Effect from "effect/Effect";\nimport * as Exit from "effect/Exit";\nexport const go = (stop: Effect.Effect<void>) => Effect.never.pipe(Effect.onExitIf(Exit.hasInterrupts, () => stop));',
+    'import * as Effect from "effect/Effect";\nimport * as Exit from "effect/Exit";\nexport const go = (stop: Effect.Effect<void>) => Effect.acquireRelease(Effect.void, (_, exit) => (Exit.hasInterrupts(exit) ? stop : Effect.void));',
   ],
   "invalidate-in-one-place": [
     'import * as RcMap from "effect/RcMap";\nexport const drop = (map: RcMap.RcMap<string, string>) => RcMap.invalidate(map, "a");',
@@ -38,6 +44,9 @@ const inSrc = {
     'import * as Stream from "effect/Stream";\nexport const go = (output: Stream.Stream<Uint8Array>) => Stream.mkUint8Array(output);',
     'import * as Stream from "effect/Stream";\nexport const go = (output: Stream.Stream<string>) => output.pipe(Stream.mkString);',
     'import { collectText } from "../platform/exitStatus.ts";\nexport const go = collectText;',
+    'import * as Stream from "effect/Stream";\nexport const go = (output: Stream.Stream<string>) => Stream.runFold(output, () => "", (all, part) => all + part);',
+    'import * as Sink from "effect/Sink";\nimport * as Stream from "effect/Stream";\nexport const go = (output: Stream.Stream<string>) => Stream.run(output, Sink.collect());',
+    'import * as Sink from "effect/Sink";\nimport * as Stream from "effect/Stream";\nexport const go = (output: Stream.Stream<string>) => output.pipe(Stream.run(Sink.collect()));',
   ],
   "listen-chokepoint": [
     'import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";\nexport const go = NodeSocketServer.make({ port: 0 });',
