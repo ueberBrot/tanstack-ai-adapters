@@ -4,6 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import type * as Socket from "effect/socket/Socket";
 import type * as SocketServer from "effect/socket/SocketServer";
 
@@ -54,24 +55,41 @@ const destroyConnection = Effect.serviceOption(NodeSocket.NetSocket).pipe(
 );
 
 const servesToTheEnd =
-  <A, E, R>(handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>) =>
+  <A, E, R>(
+    open: Semaphore.Semaphore,
+    handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+  ) =>
   (socket: Socket.Socket) =>
     handler(socket).pipe(
       Effect.andThen(connectionClosed),
-      Effect.onInterrupt(() => destroyConnection)
+      Effect.onInterrupt(() => destroyConnection),
+      Semaphore.withPermitsIfAvailable(open, 1),
+      Effect.tap(
+        Option.match({
+          onNone: () => destroyConnection,
+          onSome: () => Effect.void,
+        })
+      )
     );
 
-export const listenOnLoopback: Listen = (listener) =>
-  NodeSocketServer.make(
-    Listeners.$is("Tcp")(listener)
-      ? { allowHalfOpen: true, host: "127.0.0.1", port: 0 }
-      : { allowHalfOpen: true, path: listener.path }
-  ).pipe(
-    Effect.map(({ address, run }) => ({
-      run: (handler) => run(servesToTheEnd(handler)),
+const mostConnections = 512;
+
+export const listenOnLoopback: Listen = Effect.fnUntraced(
+  function* listenAndLimit(listener) {
+    const { address, run } = yield* NodeSocketServer.make(
+      Listeners.$is("Tcp")(listener)
+        ? { allowHalfOpen: true, host: "127.0.0.1", port: 0 }
+        : { allowHalfOpen: true, path: listener.path }
+    );
+
+    const open = yield* Semaphore.make(mostConnections);
+
+    return {
+      run: (handler) => run(servesToTheEnd(open, handler)),
       address,
-    }))
-  );
+    };
+  }
+);
 
 export const holdPort = (port: number, socket: Scope.Scope) =>
   Effect.sync(() => {
