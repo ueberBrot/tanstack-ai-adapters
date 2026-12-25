@@ -16,7 +16,7 @@ import {
   withHostFileSystem,
 } from "../sandbox.test-utils.ts";
 
-const parts = 4;
+const parts = 10;
 
 const rounds = 20;
 
@@ -31,7 +31,7 @@ perl -e 'while (1) { unlink "r"; symlink $ENV{SECRET_FILE}, "r"; unlink "r"; lin
 perl -e 'while (1) { rmdir "l"; unlink "l"; symlink $ENV{SECRETS}, "l"; unlink "l"; mkdir "l"; }' &
 wait`;
 
-const watchParts = 4;
+const watchParts = 10;
 
 const watchRounds = 20;
 
