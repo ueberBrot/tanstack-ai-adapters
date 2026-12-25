@@ -155,14 +155,12 @@ export const watchSocketTo = Effect.fnUntraced(function* watchSocketTo(
     () => Effect.sync(() => unsubscribe(socketOpened, note))
   );
 
-  const isWaiting = Effect.sync(() =>
-    sockets.some(
-      ({ remotePort, writableLength }) =>
-        remotePort === port && writableLength > 0
-    )
+  const upstream = Effect.sync(() =>
+    sockets.find(({ remotePort }) => remotePort === port)
   );
 
-  const whileWaiting = isWaiting.pipe(
+  const staysWaiting = upstream.pipe(
+    Effect.map((socket) => (socket?.writableLength ?? 0) > 0),
     Effect.repeat({
       schedule: Schedule.spaced("1 millis"),
       times: 50,
@@ -170,16 +168,28 @@ export const watchSocketTo = Effect.fnUntraced(function* watchSocketTo(
     })
   );
 
+  const got = (size: number) =>
+    upstream.pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 millis"),
+        until: (socket) => (socket?.bytesWritten ?? 0) >= size,
+      })
+    );
+
   return {
-    fill: (send: (text: string) => Effect.Effect<void, Socket.SocketError>) =>
-      send("x".repeat(4096)).pipe(
-        Effect.andThen(whileWaiting),
-        Effect.repeat({
-          schedule: Schedule.spaced("1 millis"),
-          until: (waiting) => waiting,
-        }),
-        Effect.asVoid
-      ),
+    fill: Effect.fnUntraced(function* fillPieceByPiece(
+      send: (text: string) => Effect.Effect<void, Socket.SocketError>
+    ) {
+      let size = 0;
+
+      while (!(yield* staysWaiting)) {
+        size += 16_384;
+
+        yield* send("x".repeat(16_384));
+
+        yield* got(size);
+      }
+    }),
   };
 });
 
