@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { Listeners } from "../net/listener.ts";
 import { publishThroughRelays } from "../net/ports.ts";
 import { collectText, exitCodeOf } from "../platform/exitStatus.ts";
+import { shell } from "../platform/fileCommand.ts";
 import { Networks } from "../platform/network.ts";
 import { Platform, startRetries } from "../platform/platform.ts";
 import type { Launch, LaunchOf } from "../platform/platform.ts";
@@ -53,6 +54,9 @@ export const name = "bubblewrap";
 const encoder = new TextEncoder();
 
 const socketPathLimit = 107;
+
+const refuseSpecial =
+  'if [ -e "$1" ] && [ ! -f "$1" ] && [ ! -d "$1" ]; then echo "not a regular file" >&2; exit 1; fi';
 
 const hostPath = Config.String("PATH").pipe(
   Config.withDefault(""),
@@ -334,6 +338,7 @@ export const layer = Layer.effect(
           "sh",
           path,
         ],
+        read: (path) => shell(`${refuseSpecial}; exec cat -- "$1"`, [path]),
         rename: (from, to) => [
           "/bin/sh",
           "-c",
@@ -343,6 +348,11 @@ export const layer = Layer.effect(
           to,
         ],
         stat: ["stat", "-c", "0x%f %s", "--"],
+        write: (path, parent) =>
+          shell(
+            `${refuseSpecial}; { [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"`,
+            [path, parent]
+          ),
       },
       ignoresCase: false,
       refusesLinks: true,

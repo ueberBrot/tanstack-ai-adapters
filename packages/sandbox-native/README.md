@@ -258,6 +258,29 @@ An invalid option, or one the provider does not know, throws a `TypeError` that 
 
 The `kill()` of `spawn()` takes a signal as `localProcessSandbox` does: a standard signal of this system by its name, such as `"SIGTERM"`, or any number that the system takes, 0 to 31 on macOS and 0 to 64 on Linux. 0 sends nothing and only checks that the command runs, and 34 to 64 are the real-time signals of Linux. Every other name or number rejects with a `TypeError` and sends nothing, such as a name of another system, `SIGPWR` on macOS or `SIGINFO` on Linux, a negative number or one with a fraction. `localProcessSandbox` sends `SIGTERM` for `NaN`, through a quirk of Node.js' `process.kill()`; here `NaN` rejects too. `kill()` sends the signal by its number, so it also sends `SIGEMT` (7) on macOS, which Node.js and Bun do not know by name. On macOS, a command that a signal without a name in Node.js or Bun ends, such as `SIGEMT`, gets the exit code 0, as in `localProcessSandbox`, because the runtime reports neither a code nor a signal for it. On Linux, bubblewrap gives every command that a signal ends 128 plus the number of the signal, as a shell does, also for a real-time signal: 168 for 40.
 
+The provider keeps at most 100 MiB of the `stdout` of an `exec()` in the memory of your process, and at most 100 MiB of its `stderr`. When one of them is larger, the provider stops the command, and the call rejects with an error that names the limit. `sandbox.fs.read()` and `readBytes()` do the same for a file above 100 MiB. `localProcessSandbox` has no such limit. For more output, use `spawn()`, which streams it and has no limit, also to read a large file, for example with `cat`.
+
+TanStack's `captureSandboxFiles()` reads every file of the workspace with `readBytes()`, so one file above 100 MiB makes it fail. With the `snapshots` option of `withSandbox()`, TanStack calls it at the end of each run. Leave such files out with `exclude` in the snapshot policy. Your function replaces TanStack's own, which leaves out `.git`, `node_modules` and `.env` files, so call that one too:
+
+```ts
+import { defaultSandboxSnapshotPolicy } from "@tanstack/ai-sandbox";
+
+const { exclude } = defaultSandboxSnapshotPolicy();
+
+const middleware = withSandbox(sandbox, {
+  snapshots: {
+    persistence,
+    checkpoints,
+    policy: {
+      exclude: (path, kind) =>
+        path === "recordings" || exclude?.(path, kind) === true,
+    },
+  },
+});
+```
+
+When `destroy()` or its `signal` stops a `sandbox.fs.write()`, the file can stay empty or hold only the first part of the data, also in your own `dir`.
+
 ## What `create()` takes from TanStack
 
 The provider takes the `SandboxCreateInput` that `withSandbox()` passes:
@@ -340,7 +363,7 @@ Limits:
 - **Environment.** Commands get only the variables above, never a denied one. They get no proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` in any case, or `NODE_USE_ENV_PROXY`) from `passEnv` or `env`: the sandbox sets its own, or none without network.
 - **Leftover processes.** Each command leads its own process group. When the command exits, the rest of its group is stopped. `exec()` and the `wait()` of `spawn()` return after that. `destroy()` stops every group, then closes the sandbox's proxy channel. Calling `destroy()` again returns the same result. On macOS, a process that leaves its group is the exception, see below. On Linux, every process that a command started ends with it, also when your process is killed. When your process gets SIGKILL in the moment in which a command starts, the command does not run, but an idle `bwrap` process can stay ([a bug in bubblewrap](https://github.com/containers/bubblewrap/issues/845)).
 - **Other processes (Linux).** A command sees only its own processes, so it cannot read the environment of your process or stop another program.
-- **Host file access.** `sandbox.fs` refuses paths outside the workspace and the sandbox's home. Each call runs as a small command in its own small sandbox, which may write only the sandbox's workspace, home and temp folders, never a `filesystem.denyWrite` path, and read only them and the system files. On Linux, a call that only reads can write nothing at all. So the kernel checks the path that the call really opens, also when a command swaps a folder for a symbolic link during the call. The provider sets up and removes the sandbox's folders the same way, in a sandbox that may write only them, so `create()`, `resume()` and `destroy()` never follow a link that a command planted. Commands cannot remove or rename the workspace, home and temp folders, the sandbox's own folder, or any folder above them or above a `filesystem.allowWrite` entry. They also cannot create such a folder when it is missing. So a command that may write a folder above one of these paths cannot move it away and put a folder of links in its place. `fs.watch` watches the whole workspace or home folder and reports only the events under the path, so a link in the path cannot point the watch at another folder.
+- **Host file access.** `sandbox.fs` refuses paths outside the workspace and the sandbox's home. Each call runs as a small command in its own small sandbox, which may write only the sandbox's workspace, home and temp folders, never a `filesystem.denyWrite` path, and read only them and the system files. On Linux, a call that only reads can write nothing at all. So the kernel checks the path that the call really opens, also when a command swaps a folder for a symbolic link during the call. The provider sets up and removes the sandbox's folders the same way, in a sandbox that may write only them, so `create()`, `resume()` and `destroy()` never follow a link that a command planted. Commands cannot remove or rename the workspace, home and temp folders, the sandbox's own folder, or any folder above them or above a `filesystem.allowWrite` entry. They also cannot create such a folder when it is missing. So a command that may write a folder above one of these paths cannot move it away and put a folder of links in its place. `sandbox.fs` reads and writes only regular files: for a named pipe, a socket or a device, `read()`, `readBytes()` and `write()` reject. On macOS this also holds when a command swaps the file for a named pipe during the call. On Linux, a command can still swap the file for a named pipe at the moment in which the call opens it. Such a call stays open until something opens the other end of the pipe, its `signal` aborts, or the sandbox is destroyed. `destroy()` stops every open `sandbox.fs` call, and the call rejects. `fs.watch` watches the whole workspace or home folder and reports only the events under the path, so a link in the path cannot point the watch at another folder.
 
 On an Apple Silicon Mac, a command takes about 15 ms (median of 25 runs of `true`), and a `sandbox.fs` call 10 to 17 ms (median of 25 calls of each method). Most of it is `sandbox-exec` itself. On Linux, a command takes about 30 ms under Node.js and 18 ms under Bun, and about 10 ms without network, because then it needs no relay (medians of 25 runs of `true` in a Debian 13 container on the same Mac). On both, `create()`, `resume()` and `destroy()` each run one more such command for the folders.
 

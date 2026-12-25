@@ -8,7 +8,6 @@ import type * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-import { shell } from "../platform/fileCommand.ts";
 import type { FileCommand } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
 import type { WorkspacePaths } from "./workspacePaths.ts";
@@ -39,16 +38,9 @@ type FileTools = Platform["Service"]["fileTools"];
 
 type FileResult = Effect.Success<ReturnType<FileCommand>>;
 
-const writeScript = '{ [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"';
-
-const withParent = (host: string) => [
-  host,
-  host.slice(0, host.lastIndexOf("/")),
-];
-
 const existsCommand = (hosts: readonly string[]) => ["test", "-e", ...hosts];
 
-const commandsOf = ({ mkdir, rename, stat }: FileTools) => ({
+const commandsOf = ({ mkdir, read, rename, stat, write }: FileTools) => ({
   exists: existsCommand,
   list: (hosts: readonly string[]) => [
     "find",
@@ -68,11 +60,11 @@ const commandsOf = ({ mkdir, rename, stat }: FileTools) => ({
   ],
   lstat: (hosts: readonly string[]) => [...stat, ...hosts],
   mkdir: ([host = ""]: readonly string[]) => mkdir(host),
-  read: (hosts: readonly string[]) => ["cat", "--", ...hosts],
+  read: ([host = ""]: readonly string[]) => read(host),
   remove: (hosts: readonly string[]) => ["rm", "-rf", "--", ...hosts],
   rename: ([from = "", to = ""]: readonly string[]) => rename(from, to),
-  write: (hosts: readonly string[]) =>
-    shell(writeScript, hosts.flatMap(withParent)),
+  write: ([host = ""]: readonly string[]) =>
+    write(host, host.slice(0, host.lastIndexOf("/"))),
 });
 
 type Operation = keyof ReturnType<typeof commandsOf>;
@@ -155,6 +147,19 @@ export const createSandboxFs = (
 ) => {
   const commands = commandsOf(fileTools);
 
+  const failWith = Effect.fnUntraced(function* failOperation(
+    operation: Operation,
+    paths: readonly string[],
+    stderr: string
+  ) {
+    return yield* new FileOperationFailed({
+      path: paths.join(" -> "),
+      provider: (yield* Platform).name,
+      operation,
+      stderr,
+    });
+  });
+
   const failed = Effect.fnUntraced(function* fail(
     operation: Operation,
     paths: readonly string[],
@@ -166,12 +171,7 @@ export const createSandboxFs = (
       Effect.catchTag("PlatformError", () => Effect.void)
     );
 
-    return yield* new FileOperationFailed({
-      path: paths.join(" -> "),
-      provider: (yield* Platform).name,
-      operation,
-      stderr,
-    });
+    return yield* failWith(operation, paths, stderr);
   });
 
   const succeeded =
@@ -187,7 +187,12 @@ export const createSandboxFs = (
   ) {
     const hosts = yield* pipe(paths, Effect.forEach(toHost));
     const start = onlyRead.has(operation) ? file.read : file.write;
-    const result = yield* start(commands[operation](hosts), input);
+
+    const result = yield* start(commands[operation](hosts), input).pipe(
+      Effect.catchTag("OutputTooLarge", ({ message }) =>
+        failWith(operation, paths, message)
+      )
+    );
 
     const { stdout } = yield* succeeded(operation, paths)(result);
 
