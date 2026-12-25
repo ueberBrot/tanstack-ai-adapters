@@ -1,12 +1,16 @@
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -14,7 +18,10 @@ import * as TestClock from "effect/testing/TestClock";
 import { hold } from "../../../src/bubblewrap/placeholders.ts";
 import type { PlanInput } from "../../../src/bubblewrap/plan/input.ts";
 import { placeholdersOf, placesOf } from "../../../src/bubblewrap/plan/plan.ts";
+import { layer as platformLayer } from "../../../src/bubblewrap/platform.ts";
 import { isIn } from "../../../src/bubblewrap/walk.ts";
+import { Networks } from "../../../src/platform/network.ts";
+import { Platform } from "../../../src/platform/platform.ts";
 import { RulesRefused } from "../../../src/platform/rules.ts";
 import { systemFailure } from "../../../src/platform/systemFailure.ts";
 import { folderInfo, onHost } from "../../sandbox.test-utils.ts";
@@ -626,8 +633,64 @@ describe("the places of a command", () => {
       expect(refused.message).toContain(sandbox.root);
 
       expect(refused.message).toContain(
-        `Remove the record "${sandbox.record}"`
+        `the folder of the sandbox "${sandbox.root}" gave no answer`
       );
+
+      expect(refused.message).toContain(
+        `Remove the record "${sandbox.record}" only when`
+      );
+    })
+  );
+
+  it.effect(
+    "looks once for a sandbox whose folder gives no answer, because every look keeps a thread of the process",
+    Effect.fnUntraced(function* looksOnce() {
+      const looks = yield* Ref.make(0);
+
+      const disk = FileSystem.layerNoop({
+        exists: () =>
+          Effect.andThen(
+            Ref.update(looks, (count) => count + 1),
+            Effect.never
+          ),
+        lstat: () => Effect.succeed(folderInfo),
+        makeDirectory: () => Effect.void,
+        readDirectory: () => Effect.succeed(["a.json"]),
+        readFileString: (path) =>
+          Effect.succeed(path.endsWith("a.json") ? `{"root":"/hangs/a"}` : ""),
+      });
+
+      const preparing = yield* Effect.forkChild(
+        Platform.use(({ prepare }) =>
+          prepare({
+            allowWrite: [],
+            keychain: false,
+            network: Networks.Offline(),
+            pinned: [],
+            sockets: [],
+            trustd: false,
+            unreadable: [],
+            waypoints: [],
+            writable: [],
+            writeDenied: { except: [], paths: [], patterns: [], roots: [] },
+          })
+        ).pipe(
+          Effect.provide(
+            platformLayer.pipe(
+              Layer.provide(UserDirectories.layer),
+              Layer.provide(NodeChildProcessSpawner.layer),
+              Layer.provide([disk, NodePath.layer])
+            )
+          ),
+          Effect.flip
+        )
+      );
+
+      yield* TestClock.adjust("10 minutes");
+
+      expect((yield* Fiber.join(preparing)).message).toContain("/hangs/a");
+
+      expect(yield* Ref.get(looks)).toBe(1);
     })
   );
 

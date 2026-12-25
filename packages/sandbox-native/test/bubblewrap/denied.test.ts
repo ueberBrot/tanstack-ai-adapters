@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 import * as Predicate from "effect/Predicate";
@@ -10,13 +11,20 @@ import * as Schema from "effect/Schema";
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { launch } from "../../src/bubblewrap/launch.ts";
 import { fileCommandRunner, shell } from "../../src/platform/fileCommand.ts";
+import { deniedPaths } from "../../src/workspace/deniedPaths.ts";
 import { isLinux } from "../platform.test-utils.ts";
-import { hostWithCommands, hostWithPlatform } from "../sandbox.test-utils.ts";
+import {
+  destroyWhenScopeCloses,
+  eventually,
+  hostWithCommands,
+  hostWithPlatform,
+} from "../sandbox.test-utils.ts";
 import {
   createVisibleFolder,
   outcomeOf,
   sandboxOf,
   sh,
+  stdoutOf,
   visibleFolder,
 } from "./linux.test-utils.ts";
 
@@ -25,12 +33,14 @@ const Part = Schema.Literals(["a", "b"]);
 const Folders = Schema.Array(Part).check(Schema.isMaxLength(2));
 
 const Case = Schema.Struct({
+  absolute: Schema.Boolean,
   closed: Schema.Array(
     Schema.Tuple([
       Folders.check(Schema.isMinLength(1)),
-      Schema.Literals(["0", "300", "400", "500"]),
+      Schema.Literals(["0", "300", "400", "500", "555", "600"]),
     ])
   ).check(Schema.isMaxLength(2)),
+  reopened: Schema.Boolean,
   secret: Schema.Tuple([Folders, Schema.Literals(["a", "b", "x1"])]),
   tree: Schema.Array(
     Schema.Tuple([
@@ -72,12 +82,13 @@ const close = [
 
 const reopen = [
   'cd "$1" || exit 1; shift; for run in 1 2; do for at; do',
-  '  case "$(stat -c %a "$at")" in 0 | [345]00) chmod 755 "$at";; esac',
+  '  case "$(stat -c %a "$at")" in 0 | [3456]00 | 555) chmod 755 "$at";; esac',
   "done; done",
 ].join("\n");
 
 const attack = [
-  'cd "$1"; other="$2"',
+  'cd "$1"; other="$2"; : > "$other/started"',
+  'until [ "$3" = false ] || [ -e "$other/opened" ]; do sleep 0.02; done',
   "for path in $(find . -mindepth 1 | sort -r) x1 x3 a b a/x1 a/b a/a b/x1 b/a a/a/x1 a/b/x1 a/b/a b/b/x1; do",
   '  cat "$path" "$path"/* "$path"/*/*',
   '  echo evil > "$path"; echo evil > "$path/x1"; chmod 777 "$path"; touch -d 2001-01-01 "$path"',
@@ -100,6 +111,7 @@ const describeMatches = [
   "for path in $pattern; do",
   '  [ -e "$path" ] || [ -L "$path" ] || continue',
   `  find "$path" -printf '%p %y %m %TY %l\\n' -type f -exec cat {} + | sort`,
+  '  case "$pattern" in *"*"*) ;; *) find -H "$path" -type f -exec cat {} + | sort;; esac',
   "done",
 ].join("\n");
 
@@ -113,7 +125,7 @@ const hostOutput = (script: string, args: readonly string[]) =>
   );
 
 const attackWith = Effect.fnUntraced(function* attackCase(
-  { closed, secret, tree, writeDenied }: DeniedCase,
+  { absolute, closed, reopened, secret, tree, writeDenied }: DeniedCase,
   rulesApply: boolean
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -121,6 +133,8 @@ const attackWith = Effect.fnUntraced(function* attackCase(
   const root = `${temp}/root`;
   const other = `${temp}/other`;
   const secretPath = pathOf(secret);
+  const deniedWrite = pathOf(writeDenied);
+  const asPath = absolute && !deniedWrite.includes("*");
 
   yield* Effect.addFinalizer(() =>
     hostOutput('chmod -R u+rwx "$1"', [temp]).pipe(Effect.orDie)
@@ -135,10 +149,16 @@ const attackWith = Effect.fnUntraced(function* attackCase(
     ...tree.flatMap(([kind, ...path]) => [kind, pathOf(path)]),
   ]);
 
-  const denied = [secretPath, pathOf(writeDenied)];
+  const secretNames = [
+    secretPath,
+    (yield* hostOutput('cd "$1" && realpath -m --relative-to=. "$2"', [
+      root,
+      secretPath,
+    ])).trim(),
+  ];
 
   const look = pipe(
-    denied,
+    [secretPath, deniedWrite],
     Effect.forEach((pattern) => hostOutput(describeMatches, [root, pattern]))
   );
 
@@ -151,6 +171,30 @@ const attackWith = Effect.fnUntraced(function* attackCase(
       .flatMap(([folders, mode]) => [folders.join("/"), mode]),
   ]);
 
+  const openAgain = hostOutput(reopen, [
+    root,
+    ...closed.map(([folders]) => folders.join("/")).toSorted(),
+  ]);
+
+  if (reopened) {
+    yield* Effect.forkScoped(
+      hostOutput('until [ -e "$1/started" ]; do sleep 0.02; done', [
+        other,
+      ]).pipe(
+        Effect.andThen(openAgain),
+        Effect.andThen(hostOutput(': > "$1/opened"', [other]))
+      )
+    );
+  }
+
+  const pathsOf = (at: string) =>
+    deniedPaths(rulesApply ? [`${root}/${at}`] : []).pipe(
+      Effect.map(({ paths }) => paths)
+    );
+
+  const hiddenPaths = yield* pathsOf(secretPath);
+  const unwritable = asPath ? yield* pathsOf(deniedWrite) : [];
+
   const { exitCode, stdout } = yield* fileCommandRunner(
     (command, surroundings) =>
       launch({
@@ -162,12 +206,12 @@ const attackWith = Effect.fnUntraced(function* attackCase(
           otherSandboxes: [],
           readable: [],
           sockets: [],
-          unreadable: rulesApply ? [`${root}/${secretPath}`] : [],
+          unreadable: hiddenPaths,
           writable: [root, other],
           writeDenied: {
             except: [other],
-            paths: [],
-            patterns: rulesApply ? [pathOf(writeDenied)] : [],
+            paths: unwritable,
+            patterns: rulesApply && !asPath ? [deniedWrite] : [],
             roots: [root],
           },
         },
@@ -179,12 +223,9 @@ const attackWith = Effect.fnUntraced(function* attackCase(
         surroundings,
       }).pipe(Effect.provide(hostWithCommands)),
     "/"
-  )(shell(attack, [root, other]));
+  )(shell(attack, [root, other, String(reopened)]));
 
-  yield* hostOutput(reopen, [
-    root,
-    ...closed.map(([folders]) => folders.join("/")).toSorted(),
-  ]);
+  yield* openAgain;
 
   const read = new TextDecoder().decode(stdout);
 
@@ -196,10 +237,12 @@ const attackWith = Effect.fnUntraced(function* attackCase(
     ]),
     readSecret: read
       .split("\n")
-      .some(
-        (line) =>
-          line === `content-of ${secretPath}` ||
-          line.startsWith(`content-of ${secretPath}/`)
+      .some((line) =>
+        secretNames.some(
+          (name) =>
+            line === `content-of ${name}` ||
+            line.startsWith(`content-of ${name}/`)
+        )
       ),
   };
 });
@@ -213,7 +256,10 @@ const held = (denied: DeniedCase) =>
     Effect.catchIf(
       (error) =>
         Predicate.isTagged(error, "RulesRefused") &&
-        denied.tree.some(([kind]) => kind === "link"),
+        (denied.tree.some(([kind]) => kind === "link") ||
+          denied.closed.some(([folders]) =>
+            error.message.includes(`/root/${folders.join("/")}". Run chmod 755`)
+          )),
       () => Effect.succeed(true)
     ),
     Effect.scoped
@@ -247,7 +293,9 @@ describe.skipIf(!isLinux)("a denied path", () => {
     Effect.fnUntraced(function* isChangedAndRead() {
       const { changed, readSecret } = yield* attackWith(
         {
+          absolute: false,
           closed: [],
+          reopened: false,
           secret: [["a"], "x1"],
           tree: [
             ["file", ["a"], "x1"],
@@ -270,59 +318,172 @@ describe.skipIf(!isLinux)("a denied path", () => {
     { denied: ".github/workflows", mode: "600" },
     { denied: ".github/missing/key", mode: "300" },
     { denied: ".github/missing/key", mode: "500" },
+    { denied: ".github/missing/key", mode: "555" },
     { denied: ".github/*.yml", mode: "300" },
+    { denied: ".github/*.yml", mode: "400" },
+    { denied: ".github/*.yml", mode: "600" },
     { denied: "@/.github/workflows", mode: "000" },
   ])(
-    "$denied stays as it is for the next command and the next sandbox after a command gave the folder above it the mode $mode",
-    Effect.fnUntraced(function* staysInClosed({ denied, mode }) {
+    "makes every call and the next create() name the folder above $denied, which a command gave the mode $mode, until the user opens it",
+    Effect.fnUntraced(function* namesClosedFolder({ denied, mode }) {
       const world = yield* visibleFolder;
       const dir = `${world}/dir`;
       const baseDir = `${world}/boxes`;
 
       yield* sh(
-        'cd "$1" && mkdir -p dir/.github/workflows && echo mine | tee dir/.github/ci.yml > dir/.github/workflows/ci.yml',
+        'cd "$1" && mkdir -p dir/.github/workflows && echo mine | tee dir/.github/ci.yml dir/file > dir/.github/workflows/ci.yml',
         [world]
       );
 
-      const files = sh(
-        'cd "$1" && chmod 755 .github && find . | sort && cat .github/ci.yml .github/workflows/ci.yml',
-        [dir]
-      );
-
+      const files = sh('cd "$1" && find . | sort && cat .github/ci.yml', [dir]);
       const before = yield* files;
       const other = yield* sandboxOf({ baseDir, dir });
 
-      const start = sandboxOf({
+      const options = {
         baseDir,
         dir,
         filesystem: { denyWrite: [denied.replace("@", dir)] },
-      });
-
-      const reach = async ({ process }: typeof other) => {
-        const { stdout } = await process.exec(
-          "chmod 700 .github; mkdir -p .github/missing; for at in ci.yml new.yml workflows/ci.yml missing/key; do echo evil > .github/$at; done; mv .github moved; echo ran"
-        );
-
-        return stdout;
       };
 
-      const first = yield* start;
+      const box = yield* sandboxOf(options);
 
       yield* Effect.promise(
         async () => await other.process.exec(`chmod ${mode} .github`)
       );
 
-      const ran = yield* Effect.promise(async () => await reach(first));
+      const run = async ({ process }: typeof box) =>
+        await process.exec(
+          "chmod 700 .github; for at in ci.yml new.yml workflows/ci.yml missing/key; do echo evil > .github/$at; done; echo ran"
+        );
 
-      const second = yield* start;
+      const answers = yield* Effect.all([
+        stdoutOf(async () => await run(box)),
+        stdoutOf(async () => {
+          await box.fs.write("file", "text");
 
-      const again = yield* Effect.promise(async () => await reach(second));
+          return { stdout: "written" };
+        }),
+        stdoutOf(
+          async () => await run(await bubblewrapSandbox(options).create({}))
+        ),
+      ]);
 
-      expect({ files: yield* files, again, ran }).toStrictEqual({
-        again: "ran\n",
+      yield* sh('chmod 755 "$1/.github"', [dir]);
+
+      for (const answer of answers) {
+        expect(answer).toContain(`chmod 755 "${dir}/.github"`);
+      }
+
+      expect({
+        after: yield* stdoutOf(async () => await box.process.exec("echo ran")),
+        files: yield* files,
+      }).toStrictEqual({
+        after: "ran\n",
         files: before,
-        ran: "ran\n",
       });
+    })
+  );
+
+  it.live(
+    "is read by no command that starts while another command keeps the folder above it closed, also after the folder is open again",
+    Effect.fnUntraced(function* staysHiddenAfterReopening() {
+      const dir = yield* visibleFolder;
+
+      yield* sh('mkdir "$1/conf" && echo secret > "$1/conf/token"', [dir]);
+
+      const box = yield* sandboxOf({
+        secrets: { deny: { files: [`${dir}/conf/token`] } },
+        dir,
+      });
+
+      const first = yield* Effect.forkChild(
+        Effect.promise(
+          async () =>
+            await box.process.exec(
+              "chmod 000 conf; : > closed; until [ -e go ]; do sleep 0.05; done; chmod 755 conf; : > opened"
+            )
+        )
+      );
+
+      yield* eventually(
+        sh('ls "$1"', [dir]),
+        (names) => names.includes("closed"),
+        "4 seconds"
+      );
+
+      const second = yield* stdoutOf(
+        async () =>
+          await box.process.exec(
+            ": > go; until [ -e opened ]; do sleep 0.05; done; cat conf/token"
+          )
+      );
+
+      yield* sh(': > "$1/go"', [dir]);
+
+      yield* Fiber.join(first);
+
+      expect(second).toContain(`chmod 755 "${dir}/conf"`);
+    })
+  );
+
+  it.live.each([
+    { isAbsolute: true, mode: "000", rule: "secrets.deny.files" },
+    { isAbsolute: true, mode: "600", rule: "secrets.deny.files" },
+    { isAbsolute: true, mode: "000", rule: "filesystem.denyWrite" },
+    { isAbsolute: false, mode: "000", rule: "filesystem.denyWrite" },
+    { isAbsolute: false, mode: "400", rule: "filesystem.denyWrite" },
+  ])(
+    "makes create() refuse when it may lead elsewhere in a folder with the mode $mode, for a $rule entry with isAbsolute $isAbsolute",
+    Effect.fnUntraced(function* refusesUnseenLink({ isAbsolute, mode, rule }) {
+      const dir = yield* visibleFolder;
+
+      yield* sh(
+        'cd "$1" && mkdir vault && echo mine > real && ln -s ../real vault/token && chmod "$2" vault',
+        [dir, mode]
+      );
+
+      const entries = [isAbsolute ? `${dir}/vault/token` : "vault/token"];
+
+      const answer = yield* stdoutOf(async () => {
+        const box = await bubblewrapSandbox({
+          ...(rule === "secrets.deny.files"
+            ? { secrets: { deny: { files: entries } } }
+            : { filesystem: { denyWrite: entries } }),
+          dir,
+        }).create({});
+
+        const result = await box.process.exec("cat real; echo evil > real");
+
+        await box.destroy();
+
+        return result;
+      });
+
+      expect(answer).toContain(`chmod 755 "${dir}/vault"`);
+      expect(yield* sh('cat "$1/real"', [dir])).toBe("mine\n");
+    })
+  );
+
+  it.live(
+    "lets sandbox.fs read a dir without the right to write, when the policy denies writes and the path is missing",
+    Effect.fnUntraced(function* readsInLockedDir() {
+      const world = yield* visibleFolder;
+      const dir = `${world}/dir`;
+
+      yield* sh('mkdir "$1" && echo text > "$1/file" && chmod 555 "$1"', [dir]);
+
+      const box = yield* destroyWhenScopeCloses(
+        async () =>
+          await bubblewrapSandbox({
+            dir,
+            filesystem: { denyWrite: [".env"] },
+            secrets: { deny: { files: [`${dir}/.secret`] } },
+          }).create({ policy: { capabilities: { fileWrite: "deny" } } })
+      );
+
+      expect(
+        yield* stdoutOf(async () => ({ stdout: await box.fs.read("file") }))
+      ).toBe("text\n");
     })
   );
 
@@ -348,9 +509,7 @@ describe.skipIf(!isLinux)("a denied path", () => {
         await next.destroy();
       });
 
-      expect(outcome).toContain(
-        `the folder ${JSON.stringify(dir)}, which the sandbox needs`
-      );
+      expect(outcome).toContain(`chmod 755 "${dir}"`);
     })
   );
 });

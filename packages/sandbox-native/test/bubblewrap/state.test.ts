@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { quote } from "../native.test-utils.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { destroyWhenScopeCloses, eventually } from "../sandbox.test-utils.ts";
@@ -11,6 +12,7 @@ import {
   providerIn,
   sandboxOf,
   sh,
+  stdoutOf,
   visibleFolder,
 } from "./linux.test-utils.ts";
 
@@ -490,6 +492,46 @@ describe.skipIf(!isLinux)(
           files: yield* sh('ls "$1/workspace"', [first.id]),
           stdout,
         }).toStrictEqual({ files: "", stdout: "ran\n" });
+      })
+    );
+
+    it.live(
+      "keeps create() from starting when its baseDir leads through a link in a closed folder, which hides where the sandbox lies",
+      Effect.fnUntraced(function* refusesUnseenLink() {
+        const world = yield* visibleFolder;
+        const area = `${world}/area`;
+
+        yield* sh('mkdir -p "$1/closed"', [area]);
+
+        const first = yield* sandboxOf({ baseDir: `${area}/boxes` });
+
+        yield* Effect.acquireRelease(
+          sh(
+            'cd "$1" && mv boxes moved && ln -s ../moved closed/link && ln -s closed/link boxes && chmod 000 closed',
+            [area]
+          ),
+          () =>
+            sh('cd "$1" && chmod 700 closed && rm boxes && mv moved boxes', [
+              area,
+            ]).pipe(Effect.orDie)
+        );
+
+        const answer = yield* stdoutOf(async () => {
+          const box = await bubblewrapSandbox({
+            filesystem: { allowWrite: [area] },
+          }).create({});
+
+          const result = await box.process.exec(
+            `echo evil > ${area}/moved/${first.id.slice(first.id.lastIndexOf("/") + 1)}/workspace/file; echo ran`
+          );
+
+          await box.destroy();
+
+          return result;
+        });
+
+        expect(answer).not.toBe("ran\n");
+        expect(yield* sh('ls "$1"/moved/*/workspace', [area])).toBe("");
       })
     );
 

@@ -29,6 +29,14 @@ const denyAll =
 
 const locksOfMacos = [
   {
+    lock: ': > file; chmod +a "everyone deny delete,readsecurity" file',
+    name: "denied the deletion of a file and every look at that rule",
+  },
+  {
+    lock: `: > file; chmod +a ${denyAll} file`,
+    name: "denied every use of a file in an open folder",
+  },
+  {
     lock: `: > file; ln -s missing link; chmod +a ${denyDelete} file; chmod -h +a ${denyDelete} link`,
     name: "denied the deletion of a file and of a link",
   },
@@ -188,6 +196,39 @@ describe.skipIf(!isSupported || isLinux)("destroy() on macOS", () => {
         left: yield* sh('ls -A "$1"', [base]),
         outcome,
       }).toStrictEqual({ left: "", outcome: "resolved" });
+    })
+  );
+
+  it.live(
+    "keeps a file that no one may look at, and its access control list, when it has a second name outside",
+    Effect.fnUntraced(function* keepsTwinOutside() {
+      const { base, dir, root } = yield* createWorld;
+
+      yield* Effect.addFinalizer(() => unlockAll(root));
+
+      yield* sh(
+        'cd "$1" && : > twin && ln twin dir/file && chmod +a "everyone deny delete,readsecurity" twin',
+        [root]
+      );
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            dir,
+            baseDir: base,
+            removeOnDestroy: true,
+          }).create({})
+      );
+
+      const outcome = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect(outcome).toContain(`cannot remove "${dir}"`);
+
+      expect(yield* sh('[ -e "$1/twin" ] || echo locked', [root])).toBe(
+        "locked\n"
+      );
     })
   );
 
