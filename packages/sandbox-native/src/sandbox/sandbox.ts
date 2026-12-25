@@ -16,6 +16,7 @@ import { Platform } from "../platform/platform.ts";
 import type { SandboxRecord } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import type { ProfileInput } from "../platform/rules.ts";
+import { writtenBaseFolder } from "../workspace/baseFolder.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
 import type { FileCommands } from "../workspace/files.ts";
 import type { SandboxAccess } from "../workspace/folders.ts";
@@ -110,6 +111,8 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
       Effect.transposeOption
     );
 
+    const toBase = yield* lookupOf(yield* writtenBaseFolder(config));
+
     const access = Places.$is("Existing")(place) ? place.record : place.access;
 
     const { hostPortOf, network } = yield* openNetwork(options, access, {
@@ -163,6 +166,7 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
     const waypoints = [
       ...added,
       ...Option.toArray(toDir),
+      toBase,
       denied,
       unwritable,
     ].flatMap((lookup) => lookup.waypoints);
