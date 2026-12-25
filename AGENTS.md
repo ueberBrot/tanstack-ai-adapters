@@ -38,3 +38,7 @@ Specs live in `spec/`. Read `vp exec spock skill` before you write or change a `
 ## Effect
 
 Before you write or change Effect code, read `packages/<package>/node_modules/effect/AGENTS.md` and follow it.
+
+## Security scans with deepsec
+
+Read `.deepsec/AGENTS.md` before you run deepsec. Ask the user before a command that uses their Claude plan, and never commit or post a finding: this repository is public.

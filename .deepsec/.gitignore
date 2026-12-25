@@ -1,0 +1,17 @@
+# This repository is public. Everything that deepsec writes stays out of Git, under any name. Only
+# the files below are tracked.
+/*
+!/.gitignore
+!/AGENTS.md
+!/deepsec.config.ts
+!/generated-matchers.ts
+!/matchers/
+!/package.json
+!/pnpm-lock.yaml
+!/pnpm-workspace.yaml
+!/data/
+/data/*
+!/data/*/
+/data/*/*
+!/data/*/INFO.md
+!/data/*/config.json

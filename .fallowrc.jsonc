@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
+  "ignorePatterns": [".deepsec/**"],
   "supportEntry": [
     "programs/bubblewrap/relay.ts",
     "programs/bubblewrap/watcher.ts",

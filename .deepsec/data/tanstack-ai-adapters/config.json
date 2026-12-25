@@ -1,0 +1,3 @@
+{
+  "ignorePaths": ["packages/isolate-agentos/**", "skills-lock.json"]
+}

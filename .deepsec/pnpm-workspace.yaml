@@ -1,0 +1,3 @@
+packages: []
+minimumReleaseAgeStrict: true
+strictDepBuilds: false
