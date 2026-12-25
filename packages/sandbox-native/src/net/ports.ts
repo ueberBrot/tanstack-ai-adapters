@@ -10,13 +10,16 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as ScopedCache from "effect/ScopedCache";
+import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 import type { SocketServerError } from "effect/socket/SocketServer";
 
-import { relay as copy, writerClosedWhen } from "./http/relay.ts";
+import { relay as copy } from "./http/relay.ts";
 import { readHead, untilClosed } from "./http/stream.ts";
 import type { BytePull } from "./http/stream.ts";
+import { writerClosedWhen } from "./http/writer.ts";
 import { letProcessExit } from "./letProcessExit.ts";
+import { limitConnections } from "./limitConnections.ts";
 import {
   connectionClosed,
   holdPort,
@@ -34,6 +37,8 @@ const firstMessageTimeout = "10 seconds";
 const maxMessageBytes = 128;
 
 const mostRelays = 256;
+
+const mostUnread = 512;
 
 const messageEnd = "\r\n\r\n";
 
@@ -61,6 +66,7 @@ interface Request {
 
 interface Commands {
   readonly relays: Ref.Ref<readonly Relay[]>;
+  readonly unread: Semaphore.Semaphore;
   readonly waiting: MutableHashMap.MutableHashMap<string, Request>;
 }
 
@@ -225,6 +231,8 @@ const serveCommand = (commands: Commands) =>
 
       const received = yield* readHead(connection.pull, maxMessageBytes).pipe(
         Effect.timeoutOption(firstMessageTimeout),
+        Effect.map(Option.flatten),
+        Semaphore.withPermitsIfAvailable(commands.unread, 1),
         Effect.map(Option.flatten)
       );
 
@@ -258,6 +266,7 @@ export const publishThroughRelays = Effect.fnUntraced(function* publish(
 ) {
   const commands: Commands = {
     relays: yield* Ref.make<readonly Relay[]>([]),
+    unread: yield* Semaphore.make(mostUnread),
     waiting: MutableHashMap.empty(),
   };
 
@@ -270,7 +279,10 @@ export const publishThroughRelays = Effect.fnUntraced(function* publish(
   const listeners = yield* ScopedCache.makeWith({
     capacity: Number.POSITIVE_INFINITY,
     lookup: Effect.fnUntraced(function* listenFor(port: number) {
-      const opened = yield* listen(Listeners.Tcp());
+      const opened = yield* listen(Listeners.Tcp()).pipe(
+        Effect.flatMap(limitConnections)
+      );
+
       const { address } = opened;
       const hostPort = NetAddress.isUnixPathAddress(address) ? 0 : address.port;
 

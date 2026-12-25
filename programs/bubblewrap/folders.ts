@@ -148,6 +148,12 @@ const inFd = (fd: number, name = ".") => `/proc/self/fd/${fd}/${name}`;
 const below = (path: string, name: string) =>
   path === "" ? name : `${path}/${name}`;
 
+const longestPath = 4095;
+
+const encoder = new TextEncoder();
+
+const isTooLong = (path: string) => encoder.encode(path).length > longestPath;
+
 let top: Folder & { isUnreached: boolean; watch?: string };
 const open = new Map<Folder, number>();
 
@@ -431,7 +437,12 @@ const resetRefused = () => {
   isRefused = false;
 };
 
+const unopened = { fd: null, isLocked: false, isNoted: false };
+
 const openChild = (parent: Folder, name: string) =>
+  isTooLong(below(parent.path, name)) ? unopened : openShort(parent, name);
+
+const openShort = (parent: Folder, name: string) =>
   within(parent, (at) => {
     resetRefused();
 
@@ -460,6 +471,7 @@ export const folders = {
   resetRefused,
   end,
   below,
+  isTooLong,
   forget,
   keep,
   checkTop,

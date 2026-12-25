@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Pull from "effect/Pull";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -105,6 +106,93 @@ export const greetingServer = (greeting: string) =>
     return { port, received: Deferred.await(received) };
   });
 
+export const lateReader = Effect.gen(function* startLateReader() {
+  const reads = yield* Deferred.make<boolean>();
+  const received = yield* Deferred.make<string>();
+
+  const port = yield* listen((pull, _writer, socket) =>
+    sendAndEnd(socket, "").pipe(
+      Effect.andThen(Deferred.await(reads)),
+      Effect.andThen(readText(pull)),
+      Effect.flatMap((text) => Deferred.succeed(received, text))
+    )
+  );
+
+  return {
+    readAll: Deferred.succeed(reads, true).pipe(
+      Effect.andThen(Deferred.await(received))
+    ),
+    port,
+  };
+});
+
+const { subscribe, unsubscribe } = process.getBuiltinModule(
+  "node:diagnostics_channel"
+);
+
+const { Socket: NetSocket } = process.getBuiltinModule("node:net");
+
+const socketOpened = "net.client.socket";
+
+export const watchSocketTo = Effect.fnUntraced(function* watchSocketTo(
+  port: number
+) {
+  const sockets: NodeSocket.NetSocket["Service"][] = [];
+
+  const note: Parameters<typeof subscribe>[1] = (message) => {
+    if (
+      Predicate.hasProperty(message, "socket") &&
+      message.socket instanceof NetSocket
+    ) {
+      sockets.push(message.socket);
+    }
+  };
+
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      subscribe(socketOpened, note);
+    }),
+    () => Effect.sync(() => unsubscribe(socketOpened, note))
+  );
+
+  const upstream = Effect.sync(() =>
+    sockets.find(({ remotePort }) => remotePort === port)
+  );
+
+  const staysWaiting = upstream.pipe(
+    Effect.map((socket) => (socket?.writableLength ?? 0) > 0),
+    Effect.repeat({
+      schedule: Schedule.spaced("1 millis"),
+      times: 50,
+      while: (waiting) => waiting,
+    })
+  );
+
+  const got = (size: number) =>
+    upstream.pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 millis"),
+        until: (socket) => (socket?.bytesWritten ?? 0) >= size,
+      })
+    );
+
+  return {
+    fill: Effect.fnUntraced(function* fillPieceByPiece(
+      send: (text: string) => Effect.Effect<void, Socket.SocketError>
+    ) {
+      let size = 0;
+
+      while (!(yield* staysWaiting)) {
+        size += 16_384;
+
+        yield* send("x".repeat(16_384));
+
+        yield* got(size);
+      }
+    }),
+  };
+});
+
 export const twoPieceServer = (first: string, second: string) =>
   listen((pull, writer) =>
     writer
@@ -135,6 +223,20 @@ export const stalledServer = Effect.gen(function* startStalledServer() {
 
   return { closed: Deferred.await(closed), port };
 });
+
+export const unreadServer = (text: string) =>
+  Effect.gen(function* startUnreadServer() {
+    const answer = yield* Deferred.make<boolean>();
+
+    const port = yield* listen((_pull, _writer, socket) =>
+      Deferred.await(answer).pipe(
+        Effect.andThen(sendAndEnd(socket, text)),
+        Effect.andThen(Effect.never)
+      )
+    );
+
+    return { answer: Deferred.succeed(answer, true), port };
+  });
 
 export const resettingServer = listen((pull) =>
   pull.pipe(
@@ -177,6 +279,14 @@ export const watchConnections = () => {
   );
 
   return {
+    allClosed: Effect.sync(
+      () => connections.length > 1 && connections.every(({ closed }) => closed)
+    ).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 millis"),
+        until: (closed) => closed,
+      })
+    ),
     endedUnread: unread.pipe(
       Effect.repeat({
         schedule: Schedule.spaced("1 millis"),
@@ -209,6 +319,22 @@ export const endlessServer = (watched: Watched) =>
       Effect.andThen(watched.fill(writer.write))
     )
   );
+
+export const unreadAnswer = (watched: Watched) =>
+  Effect.gen(function* startUnreadAnswer() {
+    const isUnread = yield* Deferred.make<boolean>();
+
+    const port = yield* listen((pull, writer, socket) =>
+      pull.pipe(
+        Effect.andThen(writer.write("HTTP/1.1 200 OK\r\n\r\n")),
+        Effect.andThen(watched.fill(writer.write)),
+        Effect.andThen(Deferred.succeed(isUnread, true)),
+        Effect.andThen(sendAndEnd(socket, `${"x".repeat(1_000_000)}the end`))
+      )
+    );
+
+    return { isUnread: Deferred.await(isUnread), port };
+  });
 
 export const recordingServer = (response: string) =>
   Effect.gen(function* startRecordingServer() {
@@ -247,16 +373,26 @@ export const recordingServer = (response: string) =>
     };
   });
 
+export const sendSlowly = (
+  send: (piece: string) => Effect.Effect<void, Socket.SocketError>,
+  pieces: readonly string[],
+  pause: Duration.Input
+) =>
+  Effect.forEach(pieces, (piece) => send(piece).pipe(Effect.delay(pause)), {
+    discard: true,
+  });
+
+export const lateServer = (pieces: readonly string[], pause: Duration.Input) =>
+  listen((pull, writer) =>
+    readText(pull).pipe(Effect.andThen(sendSlowly(writer.write, pieces, pause)))
+  );
+
 export const slowServer = (pieces: readonly string[], pause: Duration.Input) =>
   Effect.gen(function* startSlowServer() {
     const ended = yield* Deferred.make<boolean>();
 
     const port = yield* listen((pull, writer) =>
-      Effect.forEach(
-        pieces,
-        (piece) => writer.write(piece).pipe(Effect.delay(pause)),
-        { discard: true }
-      ).pipe(
+      sendSlowly(writer.write, pieces, pause).pipe(
         Effect.andThen(Effect.never),
         Effect.raceFirst(readText(pull)),
         Effect.andThen(Deferred.succeed(ended, true))
@@ -265,6 +401,14 @@ export const slowServer = (pieces: readonly string[], pause: Duration.Input) =>
 
     return { ended: Deferred.await(ended), port };
   });
+
+export const unreadSlowServer = (
+  pieces: readonly string[],
+  pause: Duration.Input
+) =>
+  listen((_pull, writer) =>
+    sendSlowly(writer.write, pieces, pause).pipe(Effect.andThen(Effect.never))
+  );
 
 export const closedPort = Effect.scoped(
   NodeSocketServer.make({ host: "127.0.0.1", port: 0 }).pipe(
@@ -307,6 +451,16 @@ export const openClient = (address: NetAddress.SocketAddress) =>
       readUntil,
     };
   });
+
+export const sendUntilStuck = (
+  client: Effect.Success<ReturnType<typeof openClient>>
+) =>
+  client
+    .send("a".repeat(8_000_000))
+    .pipe(
+      Effect.timeoutOption("300 millis"),
+      Effect.repeat({ until: Option.isNone })
+    );
 
 export const exchange = (address: NetAddress.SocketAddress, request: string) =>
   Effect.scoped(

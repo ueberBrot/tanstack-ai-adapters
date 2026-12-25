@@ -109,7 +109,7 @@ const parseHeaders = (lines: readonly string[]) =>
 const listValues = (headers: Headers, name: string) =>
   headers
     .filter(([field]) => field.toLowerCase() === name)
-    .flatMap(([, value]) => value.split(",").map((item) => item.trim()));
+    .flatMap(([, value]) => value.split(",").map(trimWhitespace));
 
 const parseBody: (headers: Headers, version: string) => Parsed<BodyFraming> = (
   headers,
@@ -208,7 +208,7 @@ const connectionTokensOf = (headers: Headers) =>
     headers
       .filter(([name]) => name.toLowerCase() === "connection")
       .flatMap(([, value]) =>
-        value.split(",").map((token) => token.trim().toLowerCase())
+        value.split(",").map((token) => trimWhitespace(token).toLowerCase())
       )
       .filter((token) => !framing.has(token))
   );
@@ -247,7 +247,10 @@ const headerOf = (line: string) => {
 
   return colon === -1
     ? ([line, ""] as const)
-    : ([line.slice(0, colon).trim(), line.slice(colon + 1).trim()] as const);
+    : ([
+        trimWhitespace(line.slice(0, colon)),
+        trimWhitespace(line.slice(colon + 1)),
+      ] as const);
 };
 
 export const clientResponseHead = (head: string) => {

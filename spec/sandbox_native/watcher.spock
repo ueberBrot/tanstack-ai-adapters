@@ -43,6 +43,10 @@
 // ends the program: it cannot tell such a namesake from the root made again with the same inode. The
 // Bun tests check the rest.
 //
+// The program neither follows nor reports an entry whose path below the root is longer than 4,095
+// bytes, since no path can name it. The four places of the model have short paths, so the model
+// leaves that out. The tests of the program check it.
+//
 // The program keeps 32 descriptors open, or as many as its second argument says. The model keeps
 // one, as the trace tests tell the program to, so that the tree of folders below the root already
 // needs the program to close one.

@@ -7,6 +7,7 @@ import * as Pull from "effect/Pull";
 import type * as Socket from "effect/socket/Socket";
 
 import { Refusal } from "./refusal.ts";
+import type { ByteWriter } from "./writer.ts";
 
 export type BytePull = Pull.Pull<
   Arr.NonEmptyReadonlyArray<Uint8Array>,
@@ -27,7 +28,7 @@ export const untilClosed: (
 export const encodeLatin1 = (text: string) =>
   Uint8Array.from(text, (character) => character.codePointAt(0) ?? 0);
 
-export const copyAll = (pull: BytePull, writer: Socket.Writer) =>
+export const copyAll = <E>(pull: BytePull, writer: ByteWriter<E>) =>
   pull.pipe(
     Effect.flatMap((chunks) => writer.writeAll(chunks)),
     Effect.forever,

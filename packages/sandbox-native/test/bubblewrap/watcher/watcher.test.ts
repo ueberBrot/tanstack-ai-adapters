@@ -181,9 +181,9 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     it.live(
-      "follows a new folder 5000 levels deep",
+      "follows a new folder as many levels deep as a path can name",
       Effect.fnUntraced(function* followsANewFolder() {
-        const depth = 5000;
+        const depth = 2045;
 
         const seen = yield* runTest(
           Effect.gen(function* deepFolders() {
@@ -215,8 +215,55 @@ describe.skipIf(!isLinux).each(runtimes)(
       })
     );
 
+    it.live(
+      "neither reports nor follows an entry whose path is too long to open",
+      Effect.fnUntraced(function* leavesOutTooLong() {
+        const { reported, watches } = yield* runTest(
+          Effect.gen(function* longPaths() {
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* fs.makeTempDirectoryScoped();
+
+            yield* Effect.addFinalizer(() =>
+              Effect.ignore(run('rm -rf "$1"/*', folder))
+            );
+
+            const { pid, until } = yield* watchWith([command], folder);
+
+            yield* until(ready);
+
+            yield* run(
+              `cd "$1" && perl -e 'my $name = "\\xc3\\xa9" x 127; for (1..18) { mkdir $name or die $!; chdir $name or die $!; for my $size (15, 16) { open my $file, ">", "f" x $size or die $! } }'`,
+              folder
+            );
+
+            const folders = Array.from({ length: 16 }, () => "é".repeat(127));
+            const longest = [...folders, "f".repeat(15)].join("/");
+            const before = yield* until(longest);
+
+            yield* run('touch "$1/end"', folder);
+
+            const after = yield* until("end");
+
+            const [count] = yield* run(
+              `cat /proc/${pid}/fdinfo/* | grep -c "^inotify wd:"`,
+              folder
+            );
+
+            return { reported: [...before, ...after], watches: count };
+          })
+        );
+
+        const sizes = reported.map(
+          (path) => new TextEncoder().encode(path).length
+        );
+
+        expect(Math.max(...sizes)).toBe(4095);
+        expect(watches).toBe("17");
+      })
+    );
+
     describe("a deep tree it skipped while it could not read its folder", () => {
-      const depth = name === "Bun" ? 2500 : 5000;
+      const depth = 2047;
       let folder: string;
       let watching: Effect.Success<ReturnType<typeof watchWith>>;
 

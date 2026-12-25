@@ -235,6 +235,7 @@ pure("undefined").
 % reads folders, reports on stdout and ends itself. The relay listens, connects to the proxy's
 % socket and holds its descriptors.
 power("programs/bubblewrap/folders.ts", "Date", "now").
+power("programs/bubblewrap/folders.ts", "TextEncoder", "").
 power("programs/bubblewrap/folders.ts", "node:fs", "closeSync").
 power("programs/bubblewrap/folders.ts", "node:fs", "constants").
 power("programs/bubblewrap/folders.ts", "node:fs", "fstatSync").
