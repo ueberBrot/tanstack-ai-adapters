@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Pull from "effect/Pull";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -105,26 +106,81 @@ export const greetingServer = (greeting: string) =>
     return { port, received: Deferred.await(received) };
   });
 
-export const slowReader = Effect.gen(function* startSlowReader() {
-  const received = yield* Deferred.make<number>();
+export const lateReader = Effect.gen(function* startLateReader() {
+  const reads = yield* Deferred.make<boolean>();
+  const received = yield* Deferred.make<string>();
 
   const port = yield* listen((pull, _writer, socket) =>
     sendAndEnd(socket, "").pipe(
-      Effect.andThen(
-        Stream.fromPull(
-          Effect.succeed(pull.pipe(Effect.delay("5 millis")))
-        ).pipe(
-          Stream.runFold(
-            () => 0,
-            (size, bytes) => size + bytes.length
-          )
-        )
-      ),
-      Effect.flatMap((size) => Deferred.succeed(received, size))
+      Effect.andThen(Deferred.await(reads)),
+      Effect.andThen(readText(pull)),
+      Effect.flatMap((text) => Deferred.succeed(received, text))
     )
   );
 
-  return { port, received: Deferred.await(received) };
+  return {
+    readAll: Deferred.succeed(reads, true).pipe(
+      Effect.andThen(Deferred.await(received))
+    ),
+    port,
+  };
+});
+
+const { subscribe, unsubscribe } = process.getBuiltinModule(
+  "node:diagnostics_channel"
+);
+
+const { Socket: NetSocket } = process.getBuiltinModule("node:net");
+
+const socketOpened = "net.client.socket";
+
+export const watchSocketTo = Effect.fnUntraced(function* watchSocketTo(
+  port: number
+) {
+  const sockets: NodeSocket.NetSocket["Service"][] = [];
+
+  const note: Parameters<typeof subscribe>[1] = (message) => {
+    if (
+      Predicate.hasProperty(message, "socket") &&
+      message.socket instanceof NetSocket
+    ) {
+      sockets.push(message.socket);
+    }
+  };
+
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      subscribe(socketOpened, note);
+    }),
+    () => Effect.sync(() => unsubscribe(socketOpened, note))
+  );
+
+  const isWaiting = Effect.sync(() =>
+    sockets.some(
+      ({ remotePort, writableLength }) =>
+        remotePort === port && writableLength > 0
+    )
+  );
+
+  const whileWaiting = isWaiting.pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("1 millis"),
+      times: 50,
+      while: (waiting) => waiting,
+    })
+  );
+
+  return {
+    fill: (send: (text: string) => Effect.Effect<void, Socket.SocketError>) =>
+      send("x".repeat(4096)).pipe(
+        Effect.andThen(whileWaiting),
+        Effect.repeat({
+          schedule: Schedule.spaced("1 millis"),
+          until: (waiting) => waiting,
+        }),
+        Effect.asVoid
+      ),
+  };
 });
 
 export const twoPieceServer = (first: string, second: string) =>

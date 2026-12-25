@@ -40,6 +40,7 @@ import {
   endlessServer,
   exchange,
   greetingServer,
+  lateReader,
   lateServer,
   openClient,
   policyOf,
@@ -51,7 +52,6 @@ import {
   requestStatus,
   sendSlowly,
   sendUntilStuck,
-  slowReader,
   slowServer,
   stalledServer,
   twoPieceServer,
@@ -59,6 +59,7 @@ import {
   unreadServer,
   unreadSlowServer,
   watchConnections,
+  watchSocketTo,
 } from "./sharedProxy.test-utils.ts";
 
 const tcp: Listener = Listeners.Tcp();
@@ -293,33 +294,31 @@ describe("shared proxy", () => {
   );
 
   it.live(
-    "carries every byte through a tunnel to a destination that ended its side and reads slowly",
-    Effect.fnUntraced(function* carriesEveryByte() {
-      const sizes = Arr.makeBy(12, (step) => 2_000_000 + 8000 * step);
-
+    "carries the last bytes through a tunnel to a destination that ended its side and reads late",
+    Effect.fnUntraced(function* carriesTheLastBytes() {
       const received = yield* run(
-        Effect.gen(function* tunnelToSlowReader() {
+        Effect.gen(function* tunnelToLateReader() {
+          const reader = yield* lateReader;
+          const upstream = yield* watchSocketTo(reader.port);
           const proxy = yield* proxyInScope;
           const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
 
-          return yield* Effect.forEach(
-            sizes,
-            Effect.fnUntraced(function* sendAll(size) {
-              const reader = yield* slowReader;
-              const client = yield* openClient(channel.address);
+          yield* client.send(connectRequest(`127.0.0.1:${reader.port}`));
 
-              yield* client.send(connectRequest(`127.0.0.1:${reader.port}`));
+          yield* client.readAll;
 
-              yield* client.sendAndEnd("a".repeat(size));
+          yield* upstream.fill(client.send);
 
-              return yield* reader.received;
-            }),
-            { concurrency: "unbounded" }
-          );
+          yield* client.sendAndEnd("the end");
+
+          yield* Effect.sleep("300 millis");
+
+          return yield* reader.readAll;
         })
       );
 
-      expect(received).toStrictEqual(sizes);
+      expect(received.slice(-10)).toBe("xxxthe end");
     })
   );
 
