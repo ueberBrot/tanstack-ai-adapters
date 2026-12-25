@@ -44,6 +44,9 @@ export const deniedThroughLinks = Effect.fnUntraced(function* throughLinks(
   const path = yield* Path.Path;
   const platform = yield* Platform;
 
+  const holdsAny = (folders: readonly string[], end: string) =>
+    folders.some((folder) => isWithinOnDisk(platform, path, end, folder));
+
   const lookups = yield* pipe(
     Arr.cartesian(roots, platform.refusesLinks ? [] : patterns),
     Effect.forEach(
@@ -57,10 +60,7 @@ export const deniedThroughLinks = Effect.fnUntraced(function* throughLinks(
 
         return Option.toArray(found).filter(
           ({ end, waypoints }) =>
-            waypoints.length > 0 &&
-            ![root, ...keptWritable].some((folder) =>
-              isWithinOnDisk(platform, path, end, folder)
-            )
+            waypoints.length > 0 && !holdsAny([root, ...keptWritable], end)
         );
       })
     )
