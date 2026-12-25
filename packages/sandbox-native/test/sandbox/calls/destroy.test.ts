@@ -47,7 +47,7 @@ const names = Record.keys(calls);
 
 describe.skipIf(!isSupported)("destroy()", () => {
   it.live(
-    "ends every open sandbox.fs call, also one whose file a command swaps for a named pipe between the check and the open",
+    "ends every open sandbox.fs call, also one whose program waits at a named pipe",
     Effect.fnUntraced(function* endsCalls() {
       const { openInstead, provider, started } = yield* openingPipes();
 

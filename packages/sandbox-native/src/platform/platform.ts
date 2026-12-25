@@ -57,8 +57,10 @@ export class Platform extends Context.Service<
         readonly tidy: string;
       };
       readonly mkdir: (path: string) => readonly string[];
+      readonly read: (path: string) => readonly string[];
       readonly rename: (from: string, to: string) => readonly string[];
       readonly stat: readonly string[];
+      readonly write: (path: string, parent: string) => readonly string[];
     };
     readonly groupOf: (handle: ChildProcessHandle) => Effect.Effect<
       Option.Option<{

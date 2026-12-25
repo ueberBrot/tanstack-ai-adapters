@@ -170,7 +170,7 @@ describe.skipIf(!isSupported)(
 
     it.live.each<{ readonly name: string; readonly steps: readonly Step[] }>([
       {
-        name: "refuse a pipe, wait at one that took the place of the file, and end with destroy()",
+        name: "refuse a pipe, stay open while the program waits at one, and end with destroy()",
         steps: [
           ["start_at_pipe", "c1"],
           ["start", "c2"],

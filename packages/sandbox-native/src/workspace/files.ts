@@ -8,7 +8,6 @@ import type * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
-import { shell } from "../platform/fileCommand.ts";
 import type { FileCommand } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
 import type { WorkspacePaths } from "./workspacePaths.ts";
@@ -39,21 +38,9 @@ type FileTools = Platform["Service"]["fileTools"];
 
 type FileResult = Effect.Success<ReturnType<FileCommand>>;
 
-const refuseSpecial =
-  'if [ -e "$1" ] && [ ! -f "$1" ] && [ ! -d "$1" ]; then echo "not a regular file" >&2; exit 1; fi';
-
-const readScript = `${refuseSpecial}; exec cat -- "$1"`;
-
-const writeScript = `${refuseSpecial}; { [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"`;
-
-const withParent = (host: string) => [
-  host,
-  host.slice(0, host.lastIndexOf("/")),
-];
-
 const existsCommand = (hosts: readonly string[]) => ["test", "-e", ...hosts];
 
-const commandsOf = ({ mkdir, rename, stat }: FileTools) => ({
+const commandsOf = ({ mkdir, read, rename, stat, write }: FileTools) => ({
   exists: existsCommand,
   list: (hosts: readonly string[]) => [
     "find",
@@ -73,11 +60,11 @@ const commandsOf = ({ mkdir, rename, stat }: FileTools) => ({
   ],
   lstat: (hosts: readonly string[]) => [...stat, ...hosts],
   mkdir: ([host = ""]: readonly string[]) => mkdir(host),
-  read: (hosts: readonly string[]) => shell(readScript, hosts),
+  read: ([host = ""]: readonly string[]) => read(host),
   remove: (hosts: readonly string[]) => ["rm", "-rf", "--", ...hosts],
   rename: ([from = "", to = ""]: readonly string[]) => rename(from, to),
-  write: (hosts: readonly string[]) =>
-    shell(writeScript, hosts.flatMap(withParent)),
+  write: ([host = ""]: readonly string[]) =>
+    write(host, host.slice(0, host.lastIndexOf("/"))),
 });
 
 type Operation = keyof ReturnType<typeof commandsOf>;
