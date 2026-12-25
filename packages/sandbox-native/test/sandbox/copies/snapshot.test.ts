@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
+import { pipe } from "effect/Function";
 
 import { quote } from "../../native.test-utils.ts";
 import { isSupported, nativeSandbox } from "../../platform.test-utils.ts";
@@ -10,6 +11,7 @@ import {
   attackOn,
   createWorld,
   foldersIn,
+  forkOf,
   homeOf,
   providerPausingCopies,
   recordFieldsOf,
@@ -99,6 +101,46 @@ describe.skipIf(!isSupported)("snapshots", () => {
 
       expect(yield* foldersIn(base)).toStrictEqual([]);
       expect(yield* recordsIn(base)).toBe(0);
+    })
+  );
+
+  it.live.each([
+    { put: 'echo mine > "$HOME/Library"', what: "a file" },
+    { put: 'ln -s missing "$HOME/Library"', what: "a link to nothing" },
+  ])(
+    "restore, like resume() and fork(), a sandbox that has $what in place of ~/Library",
+    Effect.fnUntraced(function* restoresWithoutLibrary({ put }) {
+      const { base } = yield* createWorld;
+      const options = { baseDir: base, fork: true };
+      const box = yield* filled(options);
+
+      yield* runInBox(box, `rm -r "$HOME/Library"; ${put}`);
+
+      const { id } = yield* Effect.promise(async () => await snapshotOf(box));
+
+      const opened = [
+        async () => await forkOf(box),
+        async () =>
+          await restoreWith(snapshotting(options), { snapshotId: id }),
+        async () => await snapshotting(options).resume({ id: box.id }),
+      ];
+
+      const outcomes = yield* pipe(
+        opened,
+        Effect.forEach((open) =>
+          rejection(async () => {
+            const made = await open();
+
+            const result = await made?.process.exec("cat src/one");
+
+            await made?.destroy();
+
+            expect(result?.stdout).toBe("one\n");
+          })
+        )
+      );
+
+      expect(outcomes).toStrictEqual(["resolved", "resolved", "resolved"]);
     })
   );
 
