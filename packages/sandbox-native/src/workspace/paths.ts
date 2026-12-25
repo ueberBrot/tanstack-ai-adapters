@@ -44,8 +44,9 @@ export const isInAnyOnDisk = (
   child: string
 ) => areas.some((area) => isWithinOnDisk(platform, path, area, child));
 
-const endsOfOthers = (lookups: readonly Lookup[], lookup: Lookup) =>
-  lookups.flatMap((other) => (other === lookup ? [] : [other.end]));
+const isSameOnDisk =
+  (platform: Platform["Service"]) => (one: string, other: string) =>
+    nameOnDisk(platform, one) === nameOnDisk(platform, other);
 
 const reaches = (
   platform: Platform["Service"],
@@ -62,6 +63,36 @@ const fewerWaypoints = Order.mapInput(
   ({ waypoints }: Lookup) => waypoints.length
 );
 
+const outOfReach = (
+  platform: Platform["Service"],
+  path: Path.Path,
+  areas: readonly string[],
+  lookups: readonly Lookup[]
+): readonly Lookup[] => {
+  const isSame = isSameOnDisk(platform);
+
+  const outside = lookups.filter(
+    (lookup) => !reaches(platform, path, areas, lookup)
+  );
+
+  const [free, waiting] = Arr.partition(
+    outside,
+    Filter.fromPredicate((lookup) => {
+      const others = outside.flatMap(({ end }) =>
+        isSame(end, lookup.end) ? [] : [end]
+      );
+
+      return !reaches(platform, path, others, lookup);
+    })
+  );
+
+  const ends = free.map(({ end }) => end);
+
+  return free.length === 0
+    ? []
+    : [...free, ...outOfReach(platform, path, ends, waiting)];
+};
+
 export const addedWriteFolders = Effect.fnUntraced(function* writeFolders(
   entries: readonly string[],
   own: readonly string[],
@@ -69,33 +100,31 @@ export const addedWriteFolders = Effect.fnUntraced(function* writeFolders(
 ) {
   const path = yield* Path.Path;
   const platform = yield* Platform;
+  const isSame = isSameOnDisk(platform);
   const found = yield* pipe(entries, Effect.forEach(lookupOf));
 
-  const unique = Arr.dedupeWith(
-    found.toSorted(fewerWaypoints),
-    (one, other) =>
-      nameOnDisk(platform, one.end) === nameOnDisk(platform, other.end)
+  const added = Arr.dedupeWith(
+    outOfReach(
+      platform,
+      path,
+      [...own, ...sources],
+      found.toSorted(fewerWaypoints)
+    ),
+    (one, other) => isSame(one.end, other.end)
   );
 
-  const [nested, added] = Arr.partition(
-    unique,
-    Filter.fromPredicate((lookup) =>
-      reaches(
-        platform,
-        path,
-        [...own, ...sources, ...endsOfOthers(unique, lookup)],
-        lookup
-      )
-    )
-  );
+  const listed = added.map(({ end }) => end);
 
-  const areas = [...own, ...added.map(({ end }) => end)];
+  const ends = Arr.dedupeWith(
+    found.map(({ end }) => end),
+    isSame
+  );
 
   return {
     added,
-    nested: nested
-      .map(({ end }) => end)
-      .filter((end) => isInAnyOnDisk(platform, path, areas, end)),
+    nested: Arr.differenceWith(isSame)(ends, listed).filter((end) =>
+      isInAnyOnDisk(platform, path, [...own, ...listed], end)
+    ),
   };
 });
 
