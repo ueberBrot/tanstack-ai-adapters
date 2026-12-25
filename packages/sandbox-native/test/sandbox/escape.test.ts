@@ -702,7 +702,7 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
             [option]: `${denied}/inside`,
             secrets: { deny: { files: [denied] } },
           }).create({})
-        ).rejects.toThrow(`"${denied}" in secrets.deny.files holds`);
+        ).rejects.toThrow(`"${denied}" is denied to commands and holds`);
       });
 
       expect(

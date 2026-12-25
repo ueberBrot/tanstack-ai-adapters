@@ -8,30 +8,59 @@ import * as Schema from "effect/Schema";
 
 import { RecordJson } from "../platform/record.ts";
 import type { SandboxRecord } from "../platform/record.ts";
+import { RulesRefused } from "../platform/rules.ts";
 import { pathOnDisk } from "../workspace/links.ts";
 
 const extension = ".json";
 
+export const writtenStateFolder = UserDirectories.UserDirectories.use(
+  (directories) => directories.state("tanstack-ai-sandbox-native")
+);
+
 export const stateFolder = Effect.gen(function* state() {
   const fs = yield* FileSystem.FileSystem;
-  const directories = yield* UserDirectories.UserDirectories;
-  const folder = yield* directories.state("tanstack-ai-sandbox-native");
+  const folder = yield* writtenStateFolder;
 
   yield* fs.makeDirectory(folder, { mode: 0o700, recursive: true });
 
   return yield* pathOnDisk(folder);
 });
 
-const decodeRecord = Schema.decodeUnknownEffect(RecordJson);
+const decodeRecord = Schema.decodeUnknownOption(RecordJson);
 
-const recordIn = Effect.fnUntraced(function* decodeFile(file: string) {
+const RootOfRecord = Schema.fromJsonString(
+  Schema.Struct({ root: Schema.String })
+);
+
+const decodeRoot = Schema.decodeUnknownEffect(RootOfRecord);
+
+const textIfThere = Effect.fnUntraced(function* readIfThere(file: string) {
   const fs = yield* FileSystem.FileSystem;
 
   return yield* fs.readFileString(file).pipe(
-    Effect.flatMap((text) => decodeRecord(text, { onExcessProperty: "error" })),
-    Effect.option
+    Effect.asSome,
+    Effect.catchReason("PlatformError", "NotFound", () =>
+      Effect.succeed(Option.none<string>())
+    )
   );
 });
+
+const rootIn = Effect.fnUntraced(
+  function* rootOfRecord(file: string) {
+    const text = yield* textIfThere(file);
+
+    return yield* text.pipe(Option.map(decodeRoot), Effect.transposeOption);
+  },
+  (root, file) =>
+    root.pipe(
+      Effect.mapError(
+        ({ message }) =>
+          new RulesRefused({
+            message: `bubblewrap: the sandbox of the record ${JSON.stringify(file)} cannot be hidden from commands, because the record cannot be read: ${message}. Remove the file when that sandbox is gone`,
+          })
+      )
+    )
+);
 
 const fileOf = Effect.fnUntraced(function* recordFile(root: string) {
   const path = yield* Path.Path;
@@ -55,9 +84,12 @@ export const writeRecord = Effect.fnUntraced(function* write(
 });
 
 export const readRecord = Effect.fnUntraced(function* read(root: string) {
-  const record = yield* recordIn(yield* fileOf(root));
+  const text = yield* textIfThere(yield* fileOf(root));
 
-  return record.pipe(Option.filter(({ root: recorded }) => recorded === root));
+  return text.pipe(
+    Option.flatMap((json) => decodeRecord(json, { onExcessProperty: "error" })),
+    Option.filter(({ root: recorded }) => recorded === root)
+  );
 });
 
 export const removeRecord = Effect.fnUntraced(function* remove(root: string) {
@@ -74,8 +106,8 @@ export const recordedRoots = Effect.gen(function* everyRoot() {
 
   const records = yield* Effect.forEach(
     names.filter((name) => name.endsWith(extension)),
-    (name) => recordIn(path.join(state, name)),
-    { concurrency: "unbounded" }
+    (name) => rootIn(path.join(state, name)),
+    { concurrency: 16 }
   );
 
   return Arr.getSomes(records).map(({ root }) => root);

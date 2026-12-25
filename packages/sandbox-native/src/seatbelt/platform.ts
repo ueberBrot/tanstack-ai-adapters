@@ -94,6 +94,7 @@ export const layer = Layer.effect(
         remove: () => Effect.void,
         write: (record) => withSpawner(writeRecord(record)),
       },
+      stateFolders: Effect.succeed([]),
       variables: certificateVariables,
       watch: (root, { onReady }) =>
         fs.watch(root, { recursive: true, onReady }),

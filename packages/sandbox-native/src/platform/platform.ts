@@ -103,6 +103,7 @@ export class Platform extends Context.Service<
         PlatformError | RecordNotWritten | Schema.SchemaError
       >;
     };
+    readonly stateFolders: Effect.Effect<readonly string[], PlatformError>;
     readonly variables: (
       rules: ProfileInput
     ) => Readonly<Record<string, string>>;

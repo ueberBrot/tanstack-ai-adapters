@@ -110,7 +110,11 @@ export const copyFolders = Effect.fnUntraced(function* copyWithoutDenied(
 ) {
   const platform = yield* Platform;
   const { command, modeOf, tidy } = platform.fileTools.copy;
-  const { paths: unreadable } = yield* deniedPaths(config.denyFiles);
+
+  const { paths: unreadable } = yield* deniedPaths([
+    ...config.denyFiles,
+    ...(yield* platform.stateFolders),
+  ]);
 
   const runInRoot = fileCommandRunner(
     platform.fileCommand({

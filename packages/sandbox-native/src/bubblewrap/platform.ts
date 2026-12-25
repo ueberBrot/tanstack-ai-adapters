@@ -37,6 +37,7 @@ import {
   removeRecord,
   stateFolder,
   writeRecord,
+  writtenStateFolder,
 } from "./record.ts";
 import {
   portsSocketInside,
@@ -64,7 +65,7 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
   surroundings: Parameters<LaunchOf<string>>[1]
 ) {
   const path = yield* Path.Path;
-  const { network, pinned, unreadable, writeDenied } = rules;
+  const { network, pinned, writeDenied } = rules;
   const relay = Networks.$is("Proxy")(network) ? network.relay : undefined;
 
   return yield* launch({
@@ -82,13 +83,11 @@ const launchCommand = Effect.fnUntraced(function* launchShell(
       ...rules,
       everything: true,
       hostPath: yield* hostPath,
-      otherSandboxes:
-        writeDenied.roots.length === 0 ? [] : yield* recordedRoots,
+      otherSandboxes: yield* recordedRoots,
       readable: [
         ...writeDenied.except.map((own) => path.dirname(own)),
         ...pinned,
       ],
-      unreadable: [...unreadable, yield* stateFolder],
     },
     script: (guard, started) =>
       relay === undefined
@@ -369,6 +368,7 @@ export const layer = Layer.effect(
         remove: (root) => onHost(removeRecord(root)),
         write: (record) => onHost(writeRecord(record)),
       },
+      stateFolders: onHost(Effect.all([writtenStateFolder])),
       variables: () => ({}),
       watch: (root, hooks) =>
         Stream.unwrap(
