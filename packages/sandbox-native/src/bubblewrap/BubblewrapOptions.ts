@@ -214,7 +214,8 @@ export interface BubblewrapSandboxOptions {
      * refused too. Matching respects case. An entry that does not exist is an
      * empty folder while a command runs, also on the host. An entry that leads
      * through a symbolic link in a writable folder, or through more than 32
-     * symbolic links, is refused.
+     * symbolic links, is refused. A named pipe stays writable: put it on
+     * `secrets.deny.files` instead.
      */
     readonly denyWrite?: readonly string[];
   };

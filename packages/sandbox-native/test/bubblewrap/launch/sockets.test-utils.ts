@@ -244,7 +244,10 @@ export const hostWith = (trees: readonly (typeof HostTree.Type)[]) => {
     access,
     lstat,
     exists: () => Effect.succeed(true),
-    readFileString: () => Effect.succeed(tableOf(sockets.map(({ at }) => at))),
+    readFileString: (path) =>
+      Effect.succeed(
+        path === "/proc/net/unix" ? tableOf(sockets.map(({ at }) => at)) : ""
+      ),
   });
 
   return {

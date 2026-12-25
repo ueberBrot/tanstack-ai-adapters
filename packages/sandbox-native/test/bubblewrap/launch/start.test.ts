@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 
 import { bubblewrapSandbox } from "../../../src/Bubblewrap.ts";
 import { launch } from "../../../src/bubblewrap/launch.ts";
-import type { PlanInput } from "../../../src/bubblewrap/plan.ts";
+import type { PlanInput } from "../../../src/bubblewrap/plan/input.ts";
 import { watchFolder } from "../../../src/bubblewrap/watch.ts";
 import { fileCommandRunner, shell } from "../../../src/platform/fileCommand.ts";
 import { Platform } from "../../../src/platform/platform.ts";

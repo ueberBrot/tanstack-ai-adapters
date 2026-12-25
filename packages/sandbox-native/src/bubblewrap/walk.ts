@@ -1,6 +1,8 @@
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 
@@ -23,6 +25,17 @@ export const isBelow = (folder: string, path: string) =>
 
 export const isIn = (folder: string, path: string) =>
   path === folder || isBelow(folder, path);
+
+export const existing = Effect.fnUntraced(function* existingOf(
+  paths: readonly string[]
+) {
+  const fs = yield* FileSystem.FileSystem;
+
+  return yield* pipe(
+    paths,
+    Effect.filter((at) => fs.exists(at))
+  );
+});
 
 export const typeLookup = Effect.gen(function* createTypeLookup() {
   const known = yield* Cache.make({

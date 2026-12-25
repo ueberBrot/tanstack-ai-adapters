@@ -12,8 +12,8 @@ import type { Launch, Surroundings } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import { removeRemade } from "./covers.ts";
 import { coverMode, hold } from "./placeholders.ts";
-import { placeholdersOf, placesOf } from "./plan.ts";
-import type { PlanInput } from "./plan.ts";
+import type { PlanInput } from "./plan/input.ts";
+import { placeholdersOf, placesOf } from "./plan/plan.ts";
 import { started } from "./start.ts";
 
 export const bwrap = "/usr/bin/bwrap";
