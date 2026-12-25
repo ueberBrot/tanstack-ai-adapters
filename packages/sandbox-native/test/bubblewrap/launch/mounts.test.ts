@@ -35,7 +35,7 @@ const universe = [
   ["b c", "a", "b c"],
 ].map(pathOf);
 
-const secondPathsWith = (table: string) =>
+const mountsWith = (table: string) =>
   mountedTwice.pipe(
     Effect.provide([
       FileSystem.layerNoop({ readFileString: () => Effect.succeed(table) }),
@@ -85,7 +85,9 @@ describe("the other paths of a file on Linux", () => {
             `${index + 1} ${holderOf(at, index) + 1} ${device} ${escaped(root)} ${escaped(at)} rw - ext4 /dev/disk rw\n`
         );
 
-        const secondPaths = yield* secondPathsWith(table.toReversed().join(""));
+        const { mountOf, secondPaths } = yield* mountsWith(
+          table.toReversed().join("")
+        );
 
         return universe.every((at) => {
           const { ofMountsInside, parts, same } = secondPaths(at);
@@ -106,9 +108,11 @@ describe("the other paths of a file on Linux", () => {
             ) &&
             universe.every(
               (other) =>
-                other === at ||
-                fileAt(other) !== fileAt(at) ||
-                same.includes(other)
+                (mountOf(other) === mountOf(at)) ===
+                  (holderOf(other) === holderOf(at)) &&
+                (other === at ||
+                  fileAt(other) !== fileAt(at) ||
+                  same.includes(other))
             ) &&
             outside.every(
               (other) => !holdsFileOf(fileAt(other)) || isFound(other)
@@ -122,7 +126,7 @@ describe("the other paths of a file on Linux", () => {
   it.live(
     "are none in a table that shows no mount of the root folder, as after chroot",
     Effect.fnUntraced(function* areNoneInA() {
-      const secondPaths = yield* secondPathsWith(
+      const { secondPaths } = yield* mountsWith(
         "30 20 0:1 / /data rw - ext4 /dev/disk rw\n"
       );
 

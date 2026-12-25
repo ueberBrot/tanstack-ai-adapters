@@ -385,7 +385,7 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
     }
   }
 
-  const everySecondPath = yield* mountedTwice;
+  const mounts = yield* mountedTwice;
 
   addOwnFolders(places, input);
 
@@ -402,8 +402,9 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
     !madeByBubblewrap.some((folder) => isIn(folder, at));
 
   const planner: Planner = {
+    mountOf: mounts.mountOf,
     secondPaths: (at) => {
-      const { ofMountsInside, parts, same } = everySecondPath(at);
+      const { ofMountsInside, parts, same } = mounts.secondPaths(at);
 
       return {
         ofMountsInside: ofMountsInside.filter(isHideable),

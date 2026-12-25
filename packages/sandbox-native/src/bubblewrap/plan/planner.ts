@@ -6,7 +6,7 @@ import { isReachable, outermostClosed } from "../sockets.ts";
 import { isBelow, isIn } from "../walk.ts";
 import type { TypeOf } from "../walk.ts";
 import type { PlanInput } from "./input.ts";
-import type { SecondPaths } from "./mounts.ts";
+import type { Mounts } from "./mounts.ts";
 import { isOpaque, isPrivate, nearest, PlaceOf } from "./places.ts";
 import type { Places } from "./places.ts";
 
@@ -16,10 +16,11 @@ export const isWrite = $is("Write");
 
 export interface Planner {
   readonly input: PlanInput;
+  readonly mountOf: Mounts["mountOf"];
   readonly needed: readonly string[];
   readonly places: Places;
   readonly roots: readonly string[];
-  readonly secondPaths: SecondPaths;
+  readonly secondPaths: Mounts["secondPaths"];
   readonly typeOf: TypeOf;
 }
 

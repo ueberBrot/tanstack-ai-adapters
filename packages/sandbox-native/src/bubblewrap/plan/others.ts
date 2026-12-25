@@ -13,14 +13,17 @@ import type { RecordedRoot } from "./input.ts";
 import { isPrivate, nearest, PlaceOf } from "./places.ts";
 import { isClosedOff, isWrite } from "./planner.ts";
 import type { Planner } from "./planner.ts";
+import { privateFolders } from "./programs.ts";
 
 const { Hidden, Other } = PlaceOf;
 
 const answerLimit = "10 seconds";
 
+export const unanswered = `gave no answer for ${answerLimit}`;
+
 const noAnswer = ({ record, root }: RecordedRoot) =>
   new RulesRefused({
-    message: `bubblewrap: the folder of the sandbox ${JSON.stringify(root)} gave no answer for ${answerLimit}, so it cannot be hidden from commands. A network drive may hang, also one that holds another sandbox: connect it again or unmount it. Remove the record ${JSON.stringify(record)} only when this sandbox is on that drive and is gone`,
+    message: `bubblewrap: the folder of the sandbox ${JSON.stringify(root)} ${unanswered}, so it cannot be hidden from commands. A network drive may hang, also one that holds another sandbox: connect it again or unmount it. Remove the record ${JSON.stringify(record)} only when this sandbox is on that drive and is gone`,
   });
 
 const mayBeThere = Effect.fnUntraced(function* exists(
@@ -57,13 +60,11 @@ const whereItLies = Effect.fnUntraced(function* withLinksFollowed(
 });
 
 const shownFoldersOf = Effect.fnUntraced(function* shownOf(
-  { input, needed, places, secondPaths }: Planner,
+  { input, mountOf, needed, places, roots, secondPaths }: Planner,
   sandbox: RecordedRoot
 ) {
   const path = yield* Path.Path;
   const { everything, readable, writeDenied } = input;
-  const root = yield* whereItLies(sandbox.root);
-  const { parts, same } = secondPaths(root);
   const mounted = new Set([...readable, ...input.writable]);
 
   const isInRoots = (at: string) =>
@@ -74,9 +75,24 @@ const shownFoldersOf = Effect.fnUntraced(function* shownOf(
     !isPrivate(nearest(places, at)) &&
     !needed.some((folder) => isIn(at, folder));
 
-  const shown = [root, ...same, ...parts].filter(
-    (at) => !mounted.has(at) && (isInRoots(at) || isSeenOutside(at))
+  const shownFrom = (root: string) => {
+    const { parts, same } = secondPaths(root);
+
+    return [root, ...same, ...parts].filter(
+      (at) => !mounted.has(at) && (isInRoots(at) || isSeenOutside(at))
+    );
+  };
+
+  const isOnOtherDrive = ["/", ...privateFolders, ...roots].every(
+    (known) => mountOf(known) !== mountOf(sandbox.root)
   );
+
+  if (isOnOtherDrive && shownFrom(sandbox.root).length === 0) {
+    return [];
+  }
+
+  const root = yield* whereItLies(sandbox.root);
+  const shown = shownFrom(root);
 
   if (shown.length === 0) {
     return [];

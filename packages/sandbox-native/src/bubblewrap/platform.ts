@@ -7,7 +7,6 @@ import { pipe } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Schedule from "effect/Schedule";
@@ -33,6 +32,7 @@ import {
 } from "./availability.ts";
 import { bwrap, launch } from "./launch.ts";
 import { coverMode, standInMode } from "./placeholders.ts";
+import { unanswered } from "./plan/others.ts";
 import {
   readRecord,
   recordedRoots,
@@ -369,9 +369,9 @@ export const layer = Layer.effect(
                 Effect.andThen(tryRules(rules)),
                 Effect.retry({
                   times: startRetries,
-                  while: (error) =>
-                    !Predicate.isTagged(error, "RulesRefused") &&
-                    !error.message.includes(relayFailure),
+                  while: ({ message }) =>
+                    !message.includes(relayFailure) &&
+                    !message.includes(unanswered),
                 })
               )
             )
