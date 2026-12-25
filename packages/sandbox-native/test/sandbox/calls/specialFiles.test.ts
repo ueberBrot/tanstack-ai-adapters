@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { SandboxFs } from "@tanstack/ai-sandbox";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
 import {
+  isLinux,
   isSupported,
   native,
   nativeSandbox,
@@ -16,20 +18,20 @@ const calls = [
     call: async (fs: SandboxFs, path: string, signal: AbortSignal) =>
       await fs.read(path, { signal }),
     name: "read()",
-    operation: "read",
+    operation: "read" as const,
   },
   {
     call: async (fs: SandboxFs, path: string, signal: AbortSignal) =>
       await fs.readBytes(path, { signal }),
     name: "readBytes()",
-    operation: "read",
+    operation: "read" as const,
   },
   {
     call: async (fs: SandboxFs, path: string, signal: AbortSignal) => {
       await fs.write(path, "text", { signal });
     },
     name: "write()",
-    operation: "write",
+    operation: "write" as const,
   },
 ];
 
@@ -74,6 +76,50 @@ describe.skipIf(!isSupported)(
         ).toBe(
           `${native.name}: "device" is outside the sandbox workspace or on its deny list`
         );
+      })
+    );
+  }
+);
+
+const swaps = {
+  read: {
+    command: `perl -e 'mkdir "ready"; while (1) { for ("text", "pipe") { link $_, "next"; rename "next", "file" } }'`,
+    paths: Arr.replicate("file", 60),
+  },
+  write: {
+    command: `perl -MPOSIX=mkfifo -e 'mkdir "ready"; while (1) { mkfifo "new$_/file", 0600 for 1 .. 10 }'`,
+    paths: Arr.makeBy(10, (at) => `new${at + 1}/file`),
+  },
+};
+
+describe.skipIf(isLinux || !isSupported)(
+  "a sandbox.fs call that finds a named pipe only when it opens its file",
+  () => {
+    it.live.each(calls)(
+      "never waits in $name",
+      Effect.fnUntraced(function* settlesInSwap({ call, operation }) {
+        const { command, paths } = swaps[operation];
+
+        const box = yield* destroyWhenScopeCloses(
+          async () => await nativeSandbox().create({})
+        );
+
+        yield* runInBox(box, "mkfifo pipe; echo text > text; cp text file");
+
+        yield* Effect.promise(async () => await box.process.spawn(command));
+
+        yield* runInBox(box, "until [ -d ready ]; do sleep 0.01; done");
+
+        const ends = yield* Effect.forEach(
+          paths,
+          (path) => endOf(async (signal) => await call(box.fs, path, signal)),
+          { concurrency: 10 }
+        );
+
+        expect({
+          refused: ends.some((end) => end.endsWith("not a regular file")),
+          stillOpen: ends.filter((end) => end === "still open"),
+        }).toStrictEqual({ refused: true, stillOpen: [] });
       })
     );
   }
