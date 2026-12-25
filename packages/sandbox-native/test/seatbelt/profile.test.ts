@@ -138,13 +138,14 @@ const openTerminalUnder = Effect.fnUntraced(function* openTerminal(
 const FolderName = Schema.Literals([
   "work",
   "tanstack-sandbox-Ab12Cd",
+  "._tanstack-sandbox-Ab12Cd",
   "TANSTACK-SANDBOX-ab12cd",
   "tanstack-sandbox-Ab12C",
   "tanstack-sandbox-Ab12Cd7",
 ]);
 
 const isSandboxFolderName = (name: string) =>
-  /^tanstack-sandbox-[\da-z]{6}$/iu.test(name);
+  /^(?:\._)?tanstack-sandbox-[\da-z]{6}$/iu.test(name);
 
 const NamesCase = Schema.Tuple([
   Schema.Array(FolderName).check(Schema.isMaxLength(2)),

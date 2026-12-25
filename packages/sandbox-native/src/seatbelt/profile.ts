@@ -126,7 +126,7 @@ const folderCount = (path: string) =>
   path.split("/").filter((part) => part.length > 0).length;
 
 const sandboxFolderBelow = (folder: string) =>
-  `(regex #"^${"/[^/]+".repeat(folderCount(folder))}(/[^/]+)*/${sandboxFolderName.prefix}${nameCharacter.repeat(sandboxFolderName.randomLength)}(/|$)")`;
+  `(regex #"^${"/[^/]+".repeat(folderCount(folder))}(/[^/]+)*/(\\._)?${sandboxFolderName.prefix}${nameCharacter.repeat(sandboxFolderName.randomLength)}(/|$)")`;
 
 const isBelow = (folder: string, path: string) =>
   foldersAbove(ignoringCase(path)).includes(ignoringCase(folder));

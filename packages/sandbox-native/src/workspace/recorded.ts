@@ -148,19 +148,26 @@ const isSymbolicLink = (path: string) =>
     Effect.map(Option.exists((type) => type === "SymbolicLink"))
   );
 
-const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
+const isInPlainFile = Effect.fnUntraced(function* appleDouble({
+  root,
+}: SandboxRecord) {
   const path = yield* Path.Path;
-  const { home, root, temp } = yield* foldersOf(record.root, Option.none());
 
-  const [homeType, tempType, appleDouble] = yield* Effect.all([
-    typeIfThere(home),
-    typeIfThere(temp),
-    typeIfThere(path.join(path.dirname(root), `._${path.basename(root)}`)),
-  ]);
+  return Option.isSome(
+    yield* typeIfThere(
+      path.join(path.dirname(root), `._${path.basename(root)}`)
+    )
+  );
+});
+
+const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
+  const { home, temp } = yield* foldersOf(record.root, Option.none());
+
+  const types = yield* Effect.all([typeIfThere(home), typeIfThere(temp)]);
 
   return (
-    Option.isNone(appleDouble) &&
-    [homeType, tempType].every(
+    !(yield* isInPlainFile(record)) &&
+    types.every(
       (type) => Option.getOrElse(type, () => "Directory") === "Directory"
     )
   );
@@ -301,7 +308,9 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     return;
   }
 
-  if (Option.isSome(disposable)) {
+  const isTrusted = Option.isSome(known) || !(yield* isInPlainFile(record));
+
+  if (isTrusted && Option.isSome(disposable)) {
     const dir = disposable.value;
 
     yield* removeFolders([dir]).pipe(
