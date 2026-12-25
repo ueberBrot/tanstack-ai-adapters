@@ -6,7 +6,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { Listeners } from "../net/listener.ts";
 import { publishedPorts, reservedPorts } from "../net/reservedPorts.ts";
-import { isMoreThanChange } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
 import type { Launch, Surroundings } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
@@ -68,6 +67,9 @@ const lockedFolder = String.raw`-type d \( -acl -o -flags +uchg,uappnd -o ! -per
 
 const freeIn = (folders: string, runOnFiles: string) =>
   String.raw`find "$@" -mindepth 1 \( ${folders} -execdir /usr/bin/perl -e "$free" "$flags" {} ';' -o ! -type d -links 1 ${runOnFiles} /usr/bin/perl -e "$free" "$flags" {} + \)`;
+
+const isMoreThanChange =
+  'printf "%s" "$failed" | grep -qv -e "No such file or directory$" -e "Not a directory$" -e "Directory not empty$"';
 
 const unlockScript = (keepsFlags: boolean) =>
   [
