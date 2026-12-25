@@ -8,7 +8,6 @@ import * as Predicate from "effect/Predicate";
 import type { ProfileInput } from "../platform/rules.ts";
 import { systemFailure } from "../platform/systemFailure.ts";
 import { linkLimit, typeIfThere } from "./disk.ts";
-import type { TypeAt } from "./disk.ts";
 import { isLastName, stepFrom } from "./linkStep.ts";
 import type { Step, Walker } from "./linkStep.ts";
 
@@ -66,10 +65,7 @@ const track = (
   trail.reachedAll &&= !Predicate.isTagged(step, "Missing");
 };
 
-export const followLinks = Effect.fnUntraced(function* lookup(
-  written: string,
-  typeOf: TypeAt = typeIfThere
-) {
+export const followLinks = Effect.fnUntraced(function* lookup(written: string) {
   const trail: Trail = {
     endLinks: [],
     folders: [],
@@ -84,7 +80,7 @@ export const followLinks = Effect.fnUntraced(function* lookup(
   };
 
   while (here.names.length > 0) {
-    const step = yield* stepFrom(typeOf, here);
+    const step = yield* stepFrom(typeIfThere, here);
 
     if (Predicate.isTagged(step, "NotFolder")) {
       return yield* notAFolder(step.at, written);

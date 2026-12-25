@@ -7,7 +7,6 @@ import * as Path from "effect/Path";
 import * as Record from "effect/Record";
 
 import { RulesRefused } from "../../platform/rules.ts";
-import { typeIfSeen } from "../../workspace/disk.ts";
 import { followLinks } from "../../workspace/links.ts";
 import { isBelow, isIn } from "../walk.ts";
 import type { RecordedRoot } from "./input.ts";
@@ -19,14 +18,14 @@ const { Hidden, Other } = PlaceOf;
 
 const answerLimit = "10 seconds";
 
-const notHidden = ({ record, root }: RecordedRoot, reason: string) =>
+const noAnswer = ({ record, root }: RecordedRoot) =>
   new RulesRefused({
-    message: `bubblewrap: the sandbox ${JSON.stringify(root)} cannot be hidden from commands, because its folder cannot be read: ${reason}. Remove the record ${JSON.stringify(record)} when that sandbox is gone`,
+    message: `bubblewrap: the folder of the sandbox ${JSON.stringify(root)} gave no answer for ${answerLimit}, so it cannot be hidden from commands. A network drive may hang, also one that holds another sandbox: connect it again or unmount it. Remove the record ${JSON.stringify(record)} only when this sandbox is on that drive and is gone`,
   });
 
 const mayBeThere = Effect.fnUntraced(function* exists(
   at: string,
-  sandbox: RecordedRoot
+  { record, root }: RecordedRoot
 ) {
   const fs = yield* FileSystem.FileSystem;
 
@@ -37,7 +36,12 @@ const mayBeThere = Effect.fnUntraced(function* exists(
     Effect.catchReason("PlatformError", "PermissionDenied", () =>
       Effect.succeed(true)
     ),
-    Effect.mapError(({ message }) => notHidden(sandbox, message))
+    Effect.mapError(
+      ({ message }) =>
+        new RulesRefused({
+          message: `bubblewrap: the sandbox ${JSON.stringify(root)} cannot be hidden from commands, because its folder cannot be read: ${message}. Remove the record ${JSON.stringify(record)} when that sandbox is gone`,
+        })
+    )
   );
 });
 
@@ -46,7 +50,7 @@ const whereItLies = Effect.fnUntraced(function* withLinksFollowed(
 ) {
   const path = yield* Path.Path;
 
-  return yield* followLinks(path.dirname(root), typeIfSeen).pipe(
+  return yield* followLinks(path.dirname(root)).pipe(
     Effect.map(({ end }) => path.join(end, path.basename(root))),
     Effect.orElseSucceed(() => root)
   );
@@ -98,10 +102,7 @@ export const hideOthers = Effect.fnUntraced(function* hideFoldersOfOthers(
       shownFoldersOf(planner, sandbox).pipe(
         Effect.timeoutOrElse({
           duration: answerLimit,
-          orElse: () =>
-            Effect.fail(
-              notHidden(sandbox, `it gave no answer for ${answerLimit}`)
-            ),
+          orElse: () => Effect.fail(noAnswer(sandbox)),
         })
       ),
     { concurrency: 16 }

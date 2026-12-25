@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { refuseClosed } from "../platform/closedFolder.ts";
+
 const holdOf = {
   keep: "tanstack-sandbox-keep-",
   remove: "tanstack-sandbox-hold-",
@@ -60,7 +62,9 @@ export const hold = ({ at, keep }: Placeholder) =>
         `${keep ? holdOf.keep : holdOf.remove}${yield* holdId}`
       );
 
-      yield* fs.makeDirectory(held, { mode: standInMode, recursive: true });
+      yield* fs
+        .makeDirectory(held, { mode: standInMode, recursive: true })
+        .pipe(refuseClosed("bubblewrap", at, keep ? at : path.dirname(at)));
 
       return held;
     }),

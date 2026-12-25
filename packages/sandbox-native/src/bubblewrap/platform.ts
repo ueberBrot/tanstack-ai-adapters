@@ -7,6 +7,7 @@ import { pipe } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner";
 import * as Schedule from "effect/Schedule";
@@ -368,7 +369,9 @@ export const layer = Layer.effect(
                 Effect.andThen(tryRules(rules)),
                 Effect.retry({
                   times: startRetries,
-                  while: ({ message }) => !message.includes(relayFailure),
+                  while: (error) =>
+                    !Predicate.isTagged(error, "RulesRefused") &&
+                    !error.message.includes(relayFailure),
                 })
               )
             )

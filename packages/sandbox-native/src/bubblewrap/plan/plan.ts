@@ -8,6 +8,7 @@ import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 
+import { refuseClosed } from "../../platform/closedFolder.ts";
 import { patternRegex, RulesRefused } from "../../platform/rules.ts";
 import { isRealFolder } from "../../workspace/disk.ts";
 import { pathOnDisk } from "../../workspace/links.ts";
@@ -94,33 +95,12 @@ const addOwnFolders = (
   }
 };
 
-const close = Effect.fnUntraced(function* closeAround(
+const denyFound = (
   planner: Planner,
-  target: string,
-  folder: string
-) {
-  if (planner.roots.includes(folder)) {
-    yield* new RulesRefused({
-      message: `bubblewrap: ${JSON.stringify(target)} is denied to commands, and bubblewrap cannot do that without the folder ${JSON.stringify(folder)}, which the sandbox needs, because your user may not list or write that folder. Give your user these rights`,
-    });
-  }
-
-  protect(planner, folder);
-});
-
-const denyFound = Effect.fnUntraced(function* denyWhereFound(
-  planner: Planner,
-  target: string,
   found: Effect.Success<ReturnType<typeof walkTo>>,
   as: DeniedAs
-) {
+) => {
   const { input, places } = planner;
-
-  if (Predicate.isTagged(found, "Closed")) {
-    yield* close(planner, target, found.at);
-
-    return;
-  }
 
   if (Predicate.isTagged(found, "Missing")) {
     if (isWrite(nearest(places, found.at))) {
@@ -141,7 +121,7 @@ const denyFound = Effect.fnUntraced(function* denyWhereFound(
   } else {
     protect(planner, found.at);
   }
-});
+};
 
 const reaching = (second: string) =>
   `reach a denied path at ${JSON.stringify(second)}, where it is mounted again`;
@@ -154,18 +134,13 @@ const deny = Effect.fnUntraced(function* denyPath(
   const { roots, secondPaths, typeOf } = planner;
   const found = yield* walkTo(typeOf, roots, target);
 
-  yield* denyFound(planner, target, found, as);
+  denyFound(planner, found, as);
 
   const { ofMountsInside, parts, same } = secondPaths(found.at);
 
   for (const second of [...same, ...parts, ...ofMountsInside]) {
     if (!(yield* isClosedOff(planner, second, as, reaching(second)))) {
-      yield* denyFound(
-        planner,
-        second,
-        yield* walkTo(typeOf, roots, second),
-        as
-      );
+      denyFound(planner, yield* walkTo(typeOf, roots, second), as);
     }
   }
 });
@@ -190,30 +165,14 @@ const openOthers = Effect.fnUntraced(function* openOthersIn(
 const denyNamesIn = Effect.fnUntraced(function* denyMatchesIn(
   planner: Planner,
   folder: string,
-  pattern: string
+  matches: RegExp
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { places, typeOf } = planner;
-  const matches = new RegExp(`^${patternRegex(pattern)}$`, "u");
-
-  const names = yield* fs.readDirectory(folder).pipe(
-    Effect.asSome,
-    Effect.catchReason(
-      "PlatformError",
-      "PermissionDenied",
-      () => Effect.succeedNone
-    )
-  );
-
-  if (Option.isNone(names)) {
-    yield* close(planner, path.join(folder, pattern), folder);
-
-    return;
-  }
 
   const [denied, others] = Arr.partition(
-    names.value,
+    yield* fs.readDirectory(folder),
     Filter.fromPredicate((name) => matches.test(name))
   );
 
@@ -240,6 +199,7 @@ const denyNames = Effect.fnUntraced(function* denyNamesOf(
   folder: string,
   pattern: string
 ) {
+  const path = yield* Path.Path;
   const { places, roots, secondPaths, typeOf } = planner;
   const found = yield* walkTo(typeOf, roots, folder);
 
@@ -252,15 +212,22 @@ const denyNames = Effect.fnUntraced(function* denyNamesOf(
     return;
   }
 
+  const matches = new RegExp(`^${patternRegex(pattern)}$`, "u");
+
   const writableSeconds = secondPaths(found.at).same.filter((second) =>
     isWrite(nearest(places, second))
   );
 
-  yield* denyNamesIn(planner, found.at, pattern);
+  const denyIn = (at: string) =>
+    denyNamesIn(planner, at, matches).pipe(
+      refuseClosed("bubblewrap", path.join(at, pattern), at)
+    );
+
+  yield* denyIn(found.at);
 
   for (const second of writableSeconds) {
     if (!(yield* isClosedOff(planner, second, "Read", reaching(second)))) {
-      yield* denyNamesIn(planner, second, pattern);
+      yield* denyIn(second);
     }
   }
 });

@@ -41,35 +41,40 @@ const readProgram = catOver("STDIN", "O_RDONLY");
 const writeProgram = `-d $ARGV[1] or system("mkdir", "-p", "--", $ARGV[1]) and exit 1;
 ${catOver("STDOUT", "O_WRONLY | O_CREAT | O_TRUNC")}`;
 
-const freeEntriesWithoutStat =
-  'for at in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$at" ] || [ -L "$at" ] || case $at in "$1/*" | "$1/.[!.]*" | "$1/..?*") ;; *) chmod -hN "$at" || chmod -N "$at" ;; esac; done';
+const freeProgram = `my ($setattrlist, $noFollow, $noFollowAny) = (221, 0x1, 0x801);
+my $flags = [0x40000, pack "L", 0];
+my $accessRules = [0x400000, pack "l L L x32 l L", 8, 44, 0x12cc16d, -1, 0];
+my $isLeft = 0;
+my @locks = shift eq "keep-flags" ? $accessRules : ($flags, $accessRules);
+sub unlock {
+  my ($at, $options) = @_;
+  for (@locks) {
+    my ($attribute, $none) = @$_;
+    syscall $setattrlist, $at, pack("S2 L5", 5, 0, $attribute), $none, length $none, $options;
+  }
+}
+for my $at (@ARGV) {
+  unlock($at, $noFollow);
+  my $mode = (lstat $at)[2];
+  defined $mode or $isLeft = 1;
+  -d _ or next;
+  chmod $mode & 07777 | 0700, $at;
+  opendir my $folder, $at or next;
+  chdir $folder or next;
+  lstat or unlock("./$_/", $noFollowAny) for readdir $folder;
+}
+exit $isLeft;`;
 
-const unlockScript = (keepsFlags: boolean) => {
-  const locked = keepsFlags ? "-acl" : "-acl -o -flags +uchg,uappnd";
+const lockedFolder = String.raw`-type d \( -acl -o -flags +uchg,uappnd -o ! -perm -u=rwx \)`;
 
-  const clearFlags = keepsFlags
-    ? ""
-    : "-execdir chflags -h nouchg,nouappnd {} +";
+const freeIn = (folders: string, runOnFiles: string) =>
+  String.raw`find "$@" -mindepth 1 \( ${folders} -execdir /usr/bin/perl -e "$free" "$flags" {} ';' -o ! -type d -links 1 ${runOnFiles} /usr/bin/perl -e "$free" "$flags" {} + \)`;
 
-  const freeFolder = [
-    ...(keepsFlags ? [] : ['chflags nouchg,nouappnd "$1"']),
-    'chmod -N "$1"',
-    'chmod u+rwx "$1"',
-    freeEntriesWithoutStat,
+const unlockScript = (keepsFlags: boolean) =>
+  [
+    `free='${freeProgram}'; flags=${keepsFlags ? "keep-flags" : "clear-flags"}; for at; do [ -L "$at" ] || /usr/bin/perl -e "$free" "$flags" "$at"; done`,
+    `${freeIn(lockedFolder, "-exec")} || ${freeIn("-type d", "-execdir")}`,
   ].join("; ");
-
-  const lockedFolder = String.raw`-type d \( ${locked} -o ! -perm -u=rwx \)`;
-  const lockedFile = String.raw`! -type d -links 1 \( ${locked} \)`;
-  const freeFile = String.raw`${clearFlags} \( -type l -execdir chmod -h u+rw {} + -execdir chmod -hN {} + -o -execdir chmod -N {} + \)`;
-
-  return [
-    `free='${freeFolder}'`,
-    `look='${freeEntriesWithoutStat}'`,
-    'for at; do [ -L "$at" ] || { [ -r "$at" ] && [ -x "$at" ]; } || /bin/sh -c "$free" sh "$at"; done',
-    String.raw`freeAll() { find "$@" \( ${lockedFolder} \( -depth 0 -exec /bin/sh -c "$free" sh {} ';' -o -execdir /bin/sh -c "$free" sh {} ';' \) -o ${lockedFile} ${freeFile} \); }`,
-    `freeAll "$@" || { find "$@" -type d -execdir /bin/sh -c "$look" sh {} ';'; freeAll "$@"; }`,
-  ].join("; ");
-};
 
 const publish = Effect.fnUntraced(function* publishPorts(
   ports: readonly number[]
