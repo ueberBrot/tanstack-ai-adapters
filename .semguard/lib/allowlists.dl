@@ -9,7 +9,6 @@ reader("packages/sandbox-native/src/platform/options.ts#expandPaths").
 reader("packages/sandbox-native/src/sandbox/place.ts#prepareFolders").
 
 % host-file-changes: the functions that change the host's files.
-changer("packages/sandbox-native/src/bubblewrap/covers.ts#removeRemade").
 changer("packages/sandbox-native/src/bubblewrap/placeholders.ts#hold").
 changer("packages/sandbox-native/src/bubblewrap/platform.ts#layer").
 changer("packages/sandbox-native/src/bubblewrap/platform.ts#createAllowedFolders").
@@ -45,6 +44,7 @@ starter("packages/sandbox-native/src/platform/fileCommand.ts#startFileCommand").
 starter("packages/sandbox-native/src/seatbelt/record.ts#xattr").
 starter("packages/sandbox-native/src/bubblewrap/watch.ts#startWatcher").
 starter("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
+starter("packages/sandbox-native/src/bubblewrap/covers.ts#removeMade").
 
 % no-effect-run: the functions that run an effect.
 runner("packages/sandbox-native/src/sandbox/runtime.ts#runWith").

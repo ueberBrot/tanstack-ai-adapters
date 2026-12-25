@@ -148,19 +148,24 @@ const isSymbolicLink = (path: string) =>
     Effect.map(Option.exists((type) => type === "SymbolicLink"))
   );
 
-const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
+const isInPlainFile = Effect.fnUntraced(function* appleDouble({
+  root,
+}: SandboxRecord) {
   const path = yield* Path.Path;
-  const { home, root, temp } = yield* foldersOf(record.root, Option.none());
+  const platform = yield* Platform;
+  const file = path.join(path.dirname(root), `._${path.basename(root)}`);
 
-  const [homeType, tempType, appleDouble] = yield* Effect.all([
-    typeIfThere(home),
-    typeIfThere(temp),
-    typeIfThere(path.join(path.dirname(root), `._${path.basename(root)}`)),
-  ]);
+  return platform.record.isInFolder && Option.isSome(yield* typeIfThere(file));
+});
+
+const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
+  const { home, temp } = yield* foldersOf(record.root, Option.none());
+
+  const types = yield* Effect.all([typeIfThere(home), typeIfThere(temp)]);
 
   return (
-    Option.isNone(appleDouble) &&
-    [homeType, tempType].every(
+    !(yield* isInPlainFile(record)) &&
+    types.every(
       (type) => Option.getOrElse(type, () => "Directory") === "Directory"
     )
   );
@@ -267,6 +272,20 @@ export const removeSnapshot = Effect.fnUntraced(function* removeOwnSnapshot(
   }
 });
 
+const removeDir = Effect.fnUntraced(function* removeUnlessForged(
+  record: SandboxRecord,
+  dir: string,
+  isKnown: boolean
+) {
+  if (isKnown || !(yield* isInPlainFile(record))) {
+    yield* removeFolders([dir]).pipe(
+      Effect.tapError(() =>
+        removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)), Effect.ignore)
+      )
+    );
+  }
+});
+
 export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   config: SandboxConfig,
   base: BaseFolder,
@@ -302,13 +321,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   }
 
   if (Option.isSome(disposable)) {
-    const dir = disposable.value;
-
-    yield* removeFolders([dir]).pipe(
-      Effect.tapError(() =>
-        removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)), Effect.ignore)
-      )
-    );
+    yield* removeDir(record, disposable.value, Option.isSome(known));
   }
 
   yield* removeRoot(record);

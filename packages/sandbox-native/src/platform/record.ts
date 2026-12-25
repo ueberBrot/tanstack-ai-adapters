@@ -66,6 +66,7 @@ const RecordFields = Schema.Struct({
   removeOnDestroy: Schema.Boolean,
   root: Schema.String,
   rootFolder: FolderIdentity,
+  sourceDir: Schema.OptionFromOptionalKey(Schema.String),
   workspace: Schema.String,
   workspaceFolder: FolderIdentity,
   workspaceRoot: Schema.String,

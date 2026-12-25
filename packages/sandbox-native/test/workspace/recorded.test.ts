@@ -9,12 +9,15 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
+import { FolderIdentity } from "../../src/platform/record.ts";
 import { removeSandbox } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import { folderIdentity } from "../../src/workspace/folders.ts";
+import { quote } from "../native.test-utils.ts";
 import {
   isLinux,
   isSupported,
@@ -23,12 +26,14 @@ import {
 } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
+  eventually,
   exFatVolume,
   hostWithCommands,
   hostWithPlatform,
   onHost,
   recordOf,
 } from "../sandbox.test-utils.ts";
+import { recordFieldsOf } from "../sandbox/copies/copies.test-utils.ts";
 
 const sh = Effect.fnUntraced(function* sh(
   script: string,
@@ -308,6 +313,46 @@ describe.skipIf(!isSupported)(
           resumed: true,
           wanted: [],
         });
+      })
+    );
+
+    it.live(
+      "resumes and removes dir also when a command that may write baseDir left a ._ file beside the sandbox folder",
+      Effect.fnUntraced(function* ignoresPlantedFile() {
+        const world = yield* createWorld();
+
+        const options = {
+          ...direct(world),
+          baseDir: world.base,
+          filesystem: { allowWrite: [world.base] },
+        };
+
+        const { id, process } = yield* Effect.promise(
+          async () => await nativeSandbox(options).create({})
+        );
+
+        const beside = `${world.base}/._${id.slice(world.base.length + 1)}`;
+
+        yield* Effect.promise(
+          async () => await process.exec(`: > ${quote(beside)}`)
+        );
+
+        expect(yield* existing([beside])).toStrictEqual(
+          isLinux ? [beside] : []
+        );
+
+        const resumed = yield* Effect.promise(
+          async () => await nativeSandbox(options).resume({ id })
+        );
+
+        yield* Effect.promise(async () => {
+          await nativeSandbox(options).destroy({ id });
+        });
+
+        expect({
+          left: yield* existing([id, world.d1]),
+          resumed: resumed !== null,
+        }).toStrictEqual({ left: [], resumed: true });
       })
     );
 
@@ -826,6 +871,96 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
           async () => await nativeSandbox(options).resume({ id: box.id })
         )
       ).toBeNull();
+    })
+  );
+
+  it.live.each([
+    {
+      by: "a command tried to write",
+      forge: async (box: SandboxHandle, from: string, to: string) => {
+        await box.process.exec(`mv ${quote(from)} ${quote(to)}`);
+      },
+      name: "command",
+      recorded: "Direct",
+    },
+    {
+      by: "sandbox.fs wrote",
+      forge: async (box: SandboxHandle, from: string, to: string) => {
+        await box.fs.rename(from, to);
+      },
+      name: "fs",
+      recorded: "Fork",
+    },
+  ])(
+    "keeps dir when $by a record that says to remove it into that ._ file",
+    Effect.fnUntraced(function* keepsDirDespiteForgery({
+      forge,
+      name,
+      recorded,
+    }) {
+      const dir = `${mount}/forged-by-${name}`;
+      const elsewhere = `${mount}/elsewhere`;
+      const forged = `${dir}/forged`;
+
+      yield* sh(
+        'mkdir -p "$1/boxes" "$2" "$1/scratch" && echo mine > "$1/keep"',
+        [dir, elsewhere]
+      );
+
+      const options = {
+        dir,
+        baseDir: `${dir}/boxes`,
+        removeOnDestroy: false,
+      };
+
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
+
+      const record = {
+        ...(yield* recordFieldsOf(box.id)),
+        dir,
+        mount: "Fork",
+        removeOnDestroy: true,
+        workspace: elsewhere,
+        workspaceFolder: yield* onHost(
+          folderIdentity(elsewhere).pipe(
+            Effect.flatMap(Effect.fromOption),
+            Effect.flatMap(Schema.encodeEffect(FolderIdentity))
+          )
+        ),
+      };
+
+      yield* sh(
+        `${native.writeRecord('"$1/scratch"', JSON.stringify(record))} && cat "$1/._scratch" > "$2"`,
+        [dir, forged]
+      );
+
+      const base = box.id.slice(0, box.id.lastIndexOf("/"));
+
+      yield* Effect.promise(async () => {
+        await forge(box, forged, `${base}/._${box.id.slice(base.length + 1)}`);
+      });
+
+      yield* eventually(
+        recordOf(box.id).pipe(
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(
+              Schema.fromJsonString(Schema.Struct({ mount: Schema.String }))
+            )
+          )
+        ),
+        (found) => found.mount === recorded,
+        "3 seconds"
+      );
+
+      yield* Effect.promise(async () => {
+        await nativeSandbox(options).destroy({ id: box.id });
+      });
+
+      expect(yield* existing([`${dir}/keep`, box.id])).toStrictEqual([
+        `${dir}/keep`,
+      ]);
     })
   );
 });

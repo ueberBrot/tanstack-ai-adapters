@@ -1,3 +1,4 @@
+import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import * as Effect from "effect/Effect";
@@ -10,7 +11,9 @@ import { layer, name } from "../src/bubblewrap/platform.ts";
 import { quote, state } from "./native.test-utils.ts";
 import type { NativePlatform } from "./native.test-utils.ts";
 
-const hostFiles = Layer.mergeAll(NodeFileSystem.layer, NodePath.layer);
+const host = NodeChildProcessSpawner.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer))
+);
 
 const recordFile = (word: string) =>
   `${quote(state)}/"$(basename ${word})".json`;
@@ -67,7 +70,7 @@ export const onLinux: NativePlatform = {
         ...command,
       ],
       surroundings,
-    }).pipe(Effect.provide(hostFiles)),
+    }).pipe(Effect.provide(host)),
   unlock: (word) => `sudo -n chattr -R -i ${word}`,
   unprotect: (word) => `chmod 644 ${word}`,
   writeRecord: (word, record) =>

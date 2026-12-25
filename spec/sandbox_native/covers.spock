@@ -9,11 +9,17 @@
 //
 // bubblewrap gives what it makes a mode that other programs do not give to an empty file of this
 // kind. The file can have looked like that before the command, and then it is the owner's.
+//
+// A command that started before the file was there does not keep its folder in place. It can move
+// the folder away and put a link there that leads to a folder outside the writable ones, which can
+// have a file of the same name. So the removal never leaves the writable folders.
 
 // The command that ends removes what bubblewrap made. False in a bug model.
 const CLEANS: Bool;
 // The command looks at the file before bubblewrap starts. False in a bug model.
 const LOOKS_BEFORE: Bool;
+// The removal follows a link that leads out of the writable folders. True only in a bug model.
+const LEAVES_WRITABLE: Bool;
 
 type File =
     | Missing
@@ -36,12 +42,16 @@ struct Cover {
     phase: Phase,
     // Whether the owner has a file at the path.
     owned: Bool,
+    // An older command led the folder of the path to a folder outside.
+    led_out: Bool,
+    // The file with the same name in that folder is there. It looks like one of bubblewrap.
+    outside: Bool,
 }
 
 impl Cover {
     action init() -> Cover {
         let alike = one_of({true, false});
-        Cover { file: Owned(alike), phase: Idle, owned: true }
+        Cover { file: Owned(alike), phase: Idle, owned: true, led_out: false, outside: true }
     }
 
     fn looks_remade(self) -> Bool {
@@ -59,6 +69,7 @@ impl Cover {
 
     action owner_removes(self) -> Cover {
         require self.owned;
+        require !self.led_out;
         Self {
             ..self,
             file: Missing,
@@ -69,6 +80,7 @@ impl Cover {
     // The owner's new file does not look like one of bubblewrap.
     action owner_makes(self) -> Cover {
         require self.file == Missing;
+        require !self.led_out;
         Self {
             ..self,
             file: Owned(false),
@@ -104,12 +116,25 @@ impl Cover {
         }
     }
 
+    // The file goes with the folder that the older command moves away.
+    action lead_out(self) -> Cover {
+        require let Covered(_alike) = self.phase;
+        require !self.led_out;
+        Self {
+            ..self,
+            file: Missing,
+            owned: false,
+            led_out: true,
+        }
+    }
+
     action end(self) -> Cover {
         require let Covered(alike) = self.phase;
         let goes = CLEANS && self.looks_remade() && !(LOOKS_BEFORE && alike);
         Self {
             ..self,
             file: if goes { Missing } else { self.file },
+            outside: !(self.led_out && LEAVES_WRITABLE && CLEANS && !(LOOKS_BEFORE && alike)),
             phase: Ended(alike),
         }
     }
@@ -122,6 +147,7 @@ impl Cover {
             self.bind(),
             self.fail(),
             self.cover(),
+            self.lead_out(),
             self.end(),
         }
     }
@@ -129,6 +155,10 @@ impl Cover {
     // Nothing that bubblewrap made stays. One case is left: the owner's file looked the same.
     fn leaves_nothing(self) -> Bool {
         self.phase == Ended(false) ==> self.file != Remade
+    }
+
+    fn keeps_what_lies_outside(self) -> Bool {
+        self.outside
     }
 
     fn keeps_the_owners_file(self) -> Bool {
@@ -139,11 +169,13 @@ impl Cover {
 model covers {
     const CLEANS = true;
     const LOOKS_BEFORE = true;
+    const LEAVES_WRITABLE = false;
     init = Cover::init;
     next = Cover::next;
     invariants = [
         Cover::leaves_nothing,
         Cover::keeps_the_owners_file,
+        Cover::keeps_what_lies_outside,
     ];
     // The command has ended and the owner keeps the file.
     deadlock = false;
@@ -161,4 +193,11 @@ model cleans_blindly {
     ..covers;
     const LOOKS_BEFORE = false;
     expect = invariant(Cover::keeps_the_owners_file);
+}
+
+// A command removes a file outside the writable folders.
+model follows_links_out {
+    ..covers;
+    const LEAVES_WRITABLE = true;
+    expect = invariant(Cover::keeps_what_lies_outside);
 }
