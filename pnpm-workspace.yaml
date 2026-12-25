@@ -14,6 +14,7 @@ catalog:
   vite-plus: 1.11.0
   vitest-spock: 0.18.0
 overrides:
+  minimatch@10: ^11.0.8
   vite@*: "catalog:"
 allowBuilds:
   cbor-extract: true
