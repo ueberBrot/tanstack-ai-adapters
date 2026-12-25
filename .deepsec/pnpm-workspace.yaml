@@ -1,3 +1,10 @@
 packages: []
 minimumReleaseAgeStrict: true
 strictDepBuilds: false
+overrides:
+  cross-spawn@7: ^7.1.1
+  minimatch@10: ^11.0.8
+  minimatch@11: ^11.0.8
+  semver@7: ^7.8.6
+  tar@7: ^8.0.2
+  zod@4: ^4.6.6
