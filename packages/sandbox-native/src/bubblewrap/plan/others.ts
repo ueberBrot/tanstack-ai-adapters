@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Record from "effect/Record";
 
@@ -12,7 +13,7 @@ import { isPrivate, nearest, PlaceOf } from "./places.ts";
 import { isClosedOff, isWrite } from "./planner.ts";
 import type { Planner } from "./planner.ts";
 
-const { Other } = PlaceOf;
+const { Hidden, Other } = PlaceOf;
 
 const mayBeThere = Effect.fnUntraced(function* exists(
   at: string,
@@ -37,13 +38,13 @@ const mayBeThere = Effect.fnUntraced(function* exists(
 });
 
 const shownFoldersOf = Effect.fnUntraced(function* shownOf(
-  { input, places, secondPaths }: Planner,
+  { input, needed, places, secondPaths }: Planner,
   sandbox: RecordedRoot
 ) {
   const path = yield* Path.Path;
-  const { allowWrite, everything, readable, writable, writeDenied } = input;
+  const { everything, readable, writable, writeDenied } = input;
   const { parts, same } = secondPaths(sandbox.root);
-  const mounted = [...readable, ...writable];
+  const mounted = new Set([...readable, ...writable]);
 
   const isInRoots = (at: string) =>
     writeDenied.roots.some((root) => isBelow(root, at));
@@ -51,10 +52,10 @@ const shownFoldersOf = Effect.fnUntraced(function* shownOf(
   const isSeenOutside = (at: string) =>
     everything &&
     !isPrivate(nearest(places, at)) &&
-    ![...allowWrite, ...mounted].some((folder) => isIn(at, folder));
+    !needed.some((folder) => isIn(at, folder));
 
   const shown = [sandbox.root, ...same, ...parts].filter(
-    (at) => !mounted.includes(at) && (isInRoots(at) || isSeenOutside(at))
+    (at) => !mounted.has(at) && (isInRoots(at) || isSeenOutside(at))
   );
 
   if (shown.length === 0) {
@@ -98,7 +99,13 @@ export const hideOthers = Effect.fnUntraced(function* hideFoldersOfOthers(
     }
 
     for (const at of folders) {
-      places.set(at, Other({ inWritable: isWrite(nearest(places, at)) }));
+      const type = yield* planner.typeOf(at);
+
+      if (Option.contains(type, "Directory")) {
+        places.set(at, Other({ inWritable: isWrite(nearest(places, at)) }));
+      } else if (Option.isSome(type) && type.value !== "SymbolicLink") {
+        places.set(at, Hidden());
+      }
     }
   }
 });
