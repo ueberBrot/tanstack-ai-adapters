@@ -7,7 +7,7 @@ import * as Path from "effect/Path";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
 import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
-import { pathOnDisk } from "./links.ts";
+import { withCanonicalParent } from "./links.ts";
 
 export const sandboxFolderName = {
   prefix: "tanstack-sandbox-",
@@ -77,7 +77,7 @@ export const createRoot = Effect.fnUntraced(function* createRootFolder(
 ) {
   const fs = yield* FileSystem.FileSystem;
 
-  return yield* pathOnDisk(
+  return yield* withCanonicalParent(
     yield* fs.makeTempDirectory({
       directory: base,
       prefix: sandboxFolderName.prefix,
@@ -102,7 +102,7 @@ export const removeFolders = Effect.fnUntraced(function* remove(
 
   yield* removeOwn(
     shell(
-      `find "$@" -type d ! -perm -u=rwx -exec chmod u+rwx {} ';' 2>/dev/null; rm -rf -- "$@"`,
+      `for at; do [ -L "$at" ] || chmod u+rwx -- "$at" 2>/dev/null; done; for run in -execdir -exec; do find "$@" -type d ! -perm -u=rwx "$run" chmod u+rwx {} ';' 2>/dev/null && break; done; rm -rf -- "$@"`,
       folders
     )
   ).pipe(

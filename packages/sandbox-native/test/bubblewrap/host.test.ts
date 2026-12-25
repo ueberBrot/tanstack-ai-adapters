@@ -630,6 +630,57 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
   );
 
   it.live(
+    "removes no file outside dir when a command that started before a socket led the folder of that socket elsewhere",
+    Effect.fnUntraced(function* removesNothingOutside() {
+      const root = yield* visibleFolder;
+      const dir = `${root}/dir`;
+      const socket = `${dir}/sockets/app`;
+
+      yield* sh(
+        'mkdir -p "$1/dir/sockets" "$1/outside"; : > "$1/outside/app"; chmod 444 "$1/outside/app"',
+        [root]
+      );
+
+      const box = yield* sandboxOf({ dir });
+
+      const older = yield* Effect.promise(
+        async () =>
+          await box.process.spawn(
+            `echo up; read -r _; mv sockets moved && ln -s ${quote(root)}/outside sockets && : > swapped`
+          )
+      );
+
+      yield* Effect.promise(
+        async () => await older.stdout[Symbol.asyncIterator]().next()
+      );
+
+      yield* listenOn([socket]);
+
+      const hiding = yield* Effect.promise(
+        async () => await box.process.spawn("echo up; read -r _")
+      );
+
+      yield* Effect.promise(
+        async () => await hiding.stdout[Symbol.asyncIterator]().next()
+      );
+
+      yield* Effect.promise(async () => {
+        await older.stdin.write("go\n");
+      });
+
+      yield* eventually(exists(`${dir}/swapped`), identity, "4 seconds");
+
+      yield* Effect.promise(async () => {
+        await hiding.stdin.write("go\n");
+
+        await hiding.wait();
+      });
+
+      expect(yield* sh('ls "$1/outside"', [root])).toBe("app\n");
+    })
+  );
+
+  it.live(
     "refuses create() with the text of bwrap when the host lets nobody make a namespace, and leaves no folder",
     Effect.fnUntraced(function* refusesCreateWithThe() {
       const baseDir = yield* visibleFolder;

@@ -114,6 +114,7 @@ export const layer = Layer.effect(
       listener: Effect.succeed(Listeners.Tcp()),
       prepare: () => Effect.void,
       record: {
+        isInFolder: true,
         read: (root) => withSpawner(readRecord(root)),
         remove: () => Effect.void,
         write: (record) => withSpawner(writeRecord(record)),

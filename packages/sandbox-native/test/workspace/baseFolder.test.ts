@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as UserDirectories from "effect/persistence/UserDirectories";
@@ -11,8 +12,28 @@ import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { createSandbox } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../../src/workspace/baseInDir.ts";
-import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
+
+const replacingNewFolderWithLinkTo =
+  (target: string) => (fs: FileSystem.FileSystem) =>
+    FileSystem.make({
+      ...fs,
+      makeTempDirectory: Effect.fnUntraced(function* makeThenReplace(options) {
+        const made = yield* fs.makeTempDirectory(options);
+
+        yield* fs.remove(made, { recursive: true });
+
+        yield* fs.symlink(target, made);
+
+        return made;
+      }),
+    });
 
 const refused = () => Effect.succeed("refused");
 
@@ -169,6 +190,80 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
     })
   );
 
+  it.live(
+    "leads later sandboxes to no other folder when a command may write the folder of a link above baseDir",
+    Effect.fnUntraced(function* keepsLinkAboveBase() {
+      const root = yield* onHost(
+        Effect.gen(function* linkAboveBase() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const made = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
+
+          yield* fs.makeDirectory(`${made}/code`);
+
+          yield* fs.makeDirectory(`${made}/data`);
+
+          yield* fs.makeDirectory(`${made}/elsewhere`);
+
+          yield* fs.symlink(`${made}/data`, `${made}/code/link`);
+
+          return made;
+        })
+      );
+
+      const createThenRun = (command: string) =>
+        Effect.tryPromise({
+          catch: String,
+          try: async () => {
+            const box = await nativeSandbox({
+              baseDir: `${root}/code/link/boxes`,
+              filesystem: { allowWrite: [`${root}/code`] },
+            }).create({});
+
+            await box.process.exec(command);
+
+            await box.destroy();
+
+            return "made";
+          },
+        }).pipe(Effect.match({ onFailure: identity, onSuccess: identity }));
+
+      const outcomes = yield* Effect.all([
+        createThenRun(
+          `rm "${root}/code/link"; ln -s "${root}/elsewhere" "${root}/code/link"`
+        ),
+        createThenRun("true"),
+      ]);
+
+      const { elsewhere, link } = yield* onHost(
+        Effect.gen(function* readFolders() {
+          const fs = yield* FileSystem.FileSystem;
+
+          return {
+            elsewhere: yield* fs.readDirectory(`${root}/elsewhere`),
+            link: yield* fs.readLink(`${root}/code/link`),
+          };
+        })
+      );
+
+      const outcome = isLinux
+        ? `leads through the symbolic link "${root}/code/link", which a command could replace`
+        : "made";
+
+      expect({
+        elsewhere,
+        link,
+        outcomes: outcomes.map((text) => text.includes(outcome)),
+      }).toStrictEqual({
+        elsewhere: [],
+        link: `${root}/data`,
+        outcomes: [true, true],
+      });
+    })
+  );
+
   it.live.each([
     { base: "dir/out/boxes", dir: "dir" },
     { base: "dir/out/boxes", dir: "real" },
@@ -262,6 +357,76 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
 
       expect({ left, outcome }).toStrictEqual({
         left: [],
+        outcome: "refused",
+      });
+    })
+  );
+
+  it.live.each([
+    { leadsTo: "a folder outside baseDir", target: "precious" },
+    {
+      leadsTo: "the folder of another sandbox",
+      target: "base/tanstack-sandbox-Other1",
+    },
+  ])(
+    "refuses a new sandbox folder that a command replaced with a link to $leadsTo, and removes nothing there",
+    Effect.fnUntraced(function* refusesReplacedFolder({ target }) {
+      const { base, kept } = yield* onHost(
+        Effect.gen(function* folderWithFile() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const root = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
+
+          yield* fs.makeDirectory(`${root}/${target}`, { recursive: true });
+
+          yield* fs.makeDirectory(`${root}/base`, { recursive: true });
+
+          yield* fs.writeFileString(`${root}/${target}/file`, "mine");
+
+          return { base: `${root}/base`, kept: `${root}/${target}` };
+        })
+      );
+
+      const { run } = startRuntime(native.layer);
+      const config = Result.getOrThrow(native.decodeOptions({}));
+
+      const outcome = yield* Effect.promise(
+        async () =>
+          await run(
+            createSandbox(
+              config,
+              {
+                adapter: Option.none(),
+                network: false,
+                workspaceRoot: "/workspace",
+                writeWorkspace: true,
+              },
+              () => Effect.succeed(base)
+            ).pipe(
+              Effect.as("made"),
+              Effect.catch(refused),
+              Effect.updateService(
+                FileSystem.FileSystem,
+                replacingNewFolderWithLinkTo(kept)
+              )
+            )
+          )
+      );
+
+      const left = yield* onHost(
+        Effect.gen(function* listKept() {
+          const fs = yield* FileSystem.FileSystem;
+
+          return yield* fs
+            .readDirectory(kept)
+            .pipe(Effect.orElseSucceed(() => []));
+        })
+      );
+
+      expect({ left, outcome }).toStrictEqual({
+        left: ["file"],
         outcome: "refused",
       });
     })

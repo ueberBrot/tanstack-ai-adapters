@@ -228,8 +228,12 @@ export const createHandle = ({
   const watch: NonNullable<SandboxFs["watch"]> = async (path, onEvent) => {
     const base = path.replace(/\/$/u, "");
 
-    const report: OnChange = (event) => {
-      onEvent({
+    const notify: (
+      event: Parameters<typeof onEvent>[0]
+    ) => Promise<void> | void = onEvent;
+
+    const report: OnChange = async (event) => {
+      await notify({
         path: `${base}/${event.path}`,
         type: Predicate.isTagged(event, "Update") ? "change" : "rename",
       });

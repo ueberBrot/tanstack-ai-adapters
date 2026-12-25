@@ -94,6 +94,7 @@ export class Platform extends Context.Service<
       Scope.Scope
     >;
     readonly record: {
+      readonly isInFolder: boolean;
       readonly read: (
         root: string
       ) => Effect.Effect<Option.Option<SandboxRecord>, PlatformError>;

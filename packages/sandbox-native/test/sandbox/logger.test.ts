@@ -42,22 +42,48 @@ const collectWarnings = () => {
   return { logger, warnings };
 };
 
-const failingWatch = Layer.effect(
-  Platform,
-  Platform.useSync((platform) =>
-    Platform.of({
-      ...platform,
-      watch: (_root, { onReady }) =>
-        Stream.unwrap(
-          Effect.sync(() => {
-            onReady();
+const watchingWith = (watch: Platform["Service"]["watch"]) =>
+  Layer.effect(
+    Platform,
+    Platform.useSync((platform) => Platform.of({ ...platform, watch }))
+  ).pipe(Layer.provide(native.layer));
 
-            return Stream.fail(new RulesRefused({ message: "it ended" }));
-          })
-        ),
+const failingWatch = watchingWith((_root, { onReady }) =>
+  Stream.unwrap(
+    Effect.sync(() => {
+      onReady();
+
+      return Stream.fail(new RulesRefused({ message: "it ended" }));
     })
   )
-).pipe(Layer.provide(native.layer));
+);
+
+const watchOfTwoFiles = watchingWith((_root, { onReady }) =>
+  Stream.fromEffectDrain(Effect.sync(onReady)).pipe(
+    Stream.concat(
+      Stream.make(
+        { _tag: "Create" as const, path: "one" },
+        { _tag: "Create" as const, path: "two" }
+      )
+    ),
+    Stream.concat(Stream.never)
+  )
+);
+
+const boxSeeingTwoFiles = (logger: Pick<Logger, "warn">) =>
+  destroyWhenScopeCloses(
+    async () =>
+      await createProvider(
+        native.name,
+        watchOfTwoFiles,
+        Result.getOrThrow(native.decodeOptions({ logger }))
+      ).create({})
+  );
+
+type WatchWithPromises = (
+  path: string,
+  onEvent: (event: { readonly path: string }) => Promise<void>
+) => Promise<{ readonly stop: () => Promise<void> }>;
 
 const loggingLayer = Layer.merge(
   native.layer,
@@ -158,6 +184,67 @@ describe.skipIf(!isSupported)("the logger option", () => {
       });
 
       expect(log).not.toHaveBeenCalled();
+    })
+  );
+
+  it.live(
+    "gets each failure of an fs.watch callback with its reason, and the watch goes on",
+    Effect.fnUntraced(function* getsFailedWatchCallback() {
+      const { logger, warnings } = collectWarnings();
+      const log = yield* spyOnConsoleLog;
+      const seen: string[] = [];
+      const box = yield* boxSeeingTwoFiles(logger);
+
+      yield* Effect.promise(async () => {
+        await box.fs.watch?.(".", ({ path }) => {
+          seen.push(path);
+
+          throw new Error(`no room for ${path}`);
+        });
+
+        await expect
+          .poll(() => ({ seen, warnings }))
+          .toStrictEqual({
+            seen: ["./one", "./two"],
+            warnings: [
+              ["fs.watch callback failed", { error: "no room for ./one" }],
+              ["fs.watch callback failed", { error: "no room for ./two" }],
+            ],
+          });
+      });
+
+      expect(log).not.toHaveBeenCalled();
+    })
+  );
+
+  it.live(
+    "gets the reason of an fs.watch callback whose promise rejects, and the next event does not wait for that promise",
+    Effect.fnUntraced(function* getsRejectedWatchCallback() {
+      const { logger, warnings } = collectWarnings();
+      const seen: string[] = [];
+      const box = yield* boxSeeingTwoFiles(logger);
+      const sawBoth = Promise.withResolvers<boolean>();
+      const watch: WatchWithPromises | undefined = box.fs.watch?.bind(box.fs);
+
+      yield* Effect.promise(async () => {
+        await watch?.(".", async ({ path }) => {
+          seen.push(path);
+
+          if (seen.length === 2) {
+            sawBoth.resolve(true);
+          }
+
+          await sawBoth.promise;
+
+          throw new Error("no room");
+        });
+
+        const warning = ["fs.watch callback failed", { error: "no room" }];
+
+        await expect.poll(() => warnings).toStrictEqual([warning, warning]);
+      });
+
+      expect(seen).toStrictEqual(["./one", "./two"]);
     })
   );
 

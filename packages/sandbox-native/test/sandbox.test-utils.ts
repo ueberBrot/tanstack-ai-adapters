@@ -220,7 +220,7 @@ export const recordOf = (root: string) =>
   );
 
 export const onHost = <A, E>(
-  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | Platform>
+  effect: Effect.Effect<A, E, Layer.Success<typeof hostWithPlatform>>
 ) => effect.pipe(Effect.provide(hostWithPlatform));
 
 export const textOf = async (output: AsyncIterable<string>) => {
@@ -243,6 +243,7 @@ export const writeRecordOf = (root: string) =>
         network: true,
         removeOnDestroy: true,
         rootFolder: { born: 3, device: 1n, inode: 2n },
+        sourceDir: Option.none(),
         workspace: `${root}/workspace`,
         workspaceFolder: { born: 3, device: 1n, inode: 2n },
         workspaceRoot: "/workspace",

@@ -65,7 +65,7 @@ describe("a symbolic link whose target names something below a file, or goes up 
   );
 
   it.live(
-    "gives an entry inside a folder of the sandbox the relative deny rules, but not one that a link there leads outside",
+    "gives an entry inside a folder of the sandbox the relative deny rules, but not one that a link there leads outside, and nothing to an entry in the source of a copy",
     () =>
       Effect.gen(function* entriesInside() {
         const fs = yield* FileSystem.FileSystem;
@@ -80,8 +80,14 @@ describe("a symbolic link whose target names something below a file, or goes up 
 
         expect(
           yield* addedWriteFolders(
-            [`${own}/link`, `${own}/link/new`, `${own}/new`],
-            [own]
+            [
+              `${own}/link`,
+              `${own}/link/new`,
+              `${own}/new`,
+              `${root}/source/new`,
+            ],
+            [own],
+            [`${root}/source`]
           )
         ).toStrictEqual({ added: [], nested: [`${own}/new`] });
       }).pipe(Effect.provide(hostWithPlatform))

@@ -61,8 +61,10 @@ const runInRoot = Effect.fnUntraced(function* setUpInRoot(
 });
 
 const prepareScript = [
-  'target="$1"; link="$2"; shift 2',
+  'target="$1"; library="$2"; shift 2',
   'mkdir -p -- "$@" || exit 1',
+  'mkdir -p -- "$library"',
+  'link="$library/Keychains"',
   'if [ -n "$target" ] && [ ! -e "$link" ] && [ ! -L "$link" ]; then ln -s -- "$target" "$link"; fi',
   "exit 0",
 ].join("\n");
@@ -76,7 +78,6 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
   const path = yield* Path.Path;
   const directories = yield* UserDirectories.UserDirectories;
 
-  const library = path.join(home, "Library");
   const inRoot = isWithin(path, root, workspace);
 
   const keychains = keychain
@@ -85,9 +86,8 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
 
   yield* runInRoot(root, prepareScript, [
     keychains,
-    path.join(library, "Keychains"),
+    path.join(home, "Library"),
     temp,
-    library,
     ...(inRoot && isNew ? [workspace] : []),
   ]);
 
@@ -159,7 +159,7 @@ const writeRecord = Effect.fnUntraced(function* recordPlaced(
   { adapter, network, workspaceRoot, writeWorkspace }: SandboxAccess,
   placed: Pick<
     SandboxRecord,
-    "dir" | "mount" | "removeOnDestroy" | "root" | "workspace"
+    "dir" | "mount" | "removeOnDestroy" | "root" | "sourceDir" | "workspace"
   >
 ) {
   const record = {
@@ -210,6 +210,8 @@ export const placeCopy = Effect.fnUntraced(function* copyIntoNewRoot(
   const record = yield* writeRecord(config, access, {
     dir: Option.none(),
     removeOnDestroy: removedOnDestroy(config, mount),
+    sourceDir:
+      from.mount === "Direct" ? Option.some(from.workspace) : from.sourceDir,
     mount,
     root,
     workspace,
@@ -241,6 +243,7 @@ const placeNew = Effect.fnUntraced(function* placeInNewRoot(
     dir: yield* pathOfDir(config),
     mount: Option.isSome(config.dir) ? "Direct" : "Clone",
     removeOnDestroy: config.removeOnDestroy,
+    sourceDir: Option.none(),
     workspace: prepared.workspace,
   });
 
