@@ -29,6 +29,7 @@ import {
   providerCopyingWith,
   providerPausingCopies,
   providerWithCopyTools,
+  recordFieldsOf,
   recordsIn,
   rejection,
   removeWith,
@@ -109,6 +110,59 @@ const boxWithPlantedLink = Effect.fnUntraced(function* plantLink(
 
   return { box, dir, start, target };
 });
+
+const traceOfPlantedLink = () => {
+  const trace = createTrace({ moved: false, outside: false, planted: false });
+
+  trace.step("create", ["b1"]);
+
+  trace.step("plant", ["b1"], { planted: true });
+
+  return trace;
+};
+
+type LinkTrace = ReturnType<typeof traceOfPlantedLink>;
+
+const writeOutside = Effect.fnUntraced(function* writeBehindLink(
+  trace: LinkTrace,
+  target: string,
+  name: "b2" | "b3",
+  by: SandboxHandle
+) {
+  yield* run(by, `echo x > ${quote(target)}/${name}`);
+
+  trace.step("write_outside", [name], {
+    outside: (yield* foldersIn(target)).length > 0,
+  });
+});
+
+const verdictOf = Effect.fnUntraced(function* checkLinkTrace(
+  trace: LinkTrace,
+  target: string
+) {
+  const { outcome, ...report } = yield* Effect.promise(
+    async () =>
+      await runSpockTrace(
+        {
+          model: "fork_links",
+          ndjson: trace.toNdjson(),
+          spec: "spec/sandbox_native/fork_links.spock",
+        },
+        { rootDir: repository }
+      )
+  );
+
+  linkCoverage.record({ ...report, outcome }, trace.lines());
+
+  return { outcome, written: yield* foldersIn(target) };
+});
+
+const nothingOutside = { outcome: { kind: "matches" }, written: [] };
+
+const resumeWith = (provider: SandboxProvider, id: string) =>
+  Effect.promise(async () => await provider.resume({ id })).pipe(
+    Effect.flatMap(Effect.fromNullishOr)
+  );
 
 describe.skipIf(!isSupported)("fork()", () => {
   afterAll(() => {
@@ -222,22 +276,7 @@ describe.skipIf(!isSupported)("fork()", () => {
     "cannot write the folder that a command of the first sandbox led a filesystem.allowWrite entry $name to, nor can a later sandbox that resumes it, as spec/sandbox_native/fork_links.spock says",
     Effect.fnUntraced(function* cannotFollowPlantedLink({ entryIn }) {
       const { box, dir, start, target } = yield* boxWithPlantedLink(entryIn);
-      const trace = createTrace({ outside: false, planted: false });
-
-      trace.step("create", ["b1"]);
-
-      trace.step("plant", ["b1"], { planted: true });
-
-      const writeOutside = Effect.fnUntraced(function* writeOutside([
-        name,
-        by,
-      ]: readonly [name: "b2" | "b3", by: SandboxHandle]) {
-        yield* run(by, `echo x > ${quote(target)}/${name}`);
-
-        trace.step("write_outside", [name], {
-          outside: (yield* foldersIn(target)).length > 0,
-        });
-      });
+      const trace = traceOfPlantedLink();
 
       const fork = yield* destroyWhenScopeCloses(async () => await forkOf(box));
 
@@ -255,7 +294,7 @@ describe.skipIf(!isSupported)("fork()", () => {
       ] as const;
 
       yield* Effect.all(
-        forks.map((entry) => writeOutside(entry)),
+        forks.map(([name, by]) => writeOutside(trace, target, name, by)),
         { concurrency: "unbounded" }
       );
 
@@ -264,37 +303,101 @@ describe.skipIf(!isSupported)("fork()", () => {
           forks,
           Effect.forEach(
             Effect.fnUntraced(function* resumeThenWrite([name, { id }]) {
-              const resumed = yield* Effect.promise(
-                async () => await start(options).resume({ id })
-              ).pipe(Effect.flatMap(Effect.fromNullishOr));
+              const resumed = yield* resumeWith(start(options), id);
 
               trace.step("resume", [name, "dir" in options]);
 
-              yield* writeOutside([name, resumed]);
+              yield* writeOutside(trace, target, name, resumed);
             }),
             { concurrency: "unbounded" }
           )
         );
       }
 
-      const { outcome, ...report } = yield* Effect.promise(
-        async () =>
-          await runSpockTrace(
-            {
-              model: "fork_links",
-              ndjson: trace.toNdjson(),
-              spec: "spec/sandbox_native/fork_links.spock",
-            },
-            { rootDir: repository }
-          )
+      expect(yield* verdictOf(trace, target)).toStrictEqual(nothingOutside);
+    })
+  );
+
+  it.live.each(plantedEntries)(
+    "cannot write that folder through an entry $name either when a sandbox resumes it after the user moved dir and left a link at its old path",
+    Effect.fnUntraced(function* cannotFollowAfterMove({ entryIn }) {
+      const { box, dir, start, target } = yield* boxWithPlantedLink(entryIn);
+      const trace = traceOfPlantedLink();
+
+      const fork = yield* destroyWhenScopeCloses(async () => await forkOf(box));
+
+      trace.step("fork", ["b1", "b2"]);
+
+      yield* sh('mv "$1" "$1-moved" && ln -s "$1-moved" "$1"', [dir]);
+
+      trace.step("move", [], { moved: true });
+
+      const resumed = yield* resumeWith(start({}), fork.id);
+
+      trace.step("resume", ["b2", false]);
+
+      yield* writeOutside(trace, target, "b2", resumed);
+
+      yield* run(resumed, `echo x > ${quote(dir)}/by-fork`);
+
+      expect(yield* verdictOf(trace, target)).toStrictEqual(nothingOutside);
+
+      expect(yield* foldersIn(dir)).not.toContain("by-fork");
+    })
+  );
+
+  it.live(
+    "cannot write that folder either when a provider with dir resumes a fork whose record of an older version does not name dir",
+    Effect.fnUntraced(function* cannotFollowWithOldRecord() {
+      const { box, dir, start, target } = yield* boxWithPlantedLink(
+        ({ dir: at }) => `${at}/out`
       );
 
-      linkCoverage.record({ ...report, outcome }, trace.lines());
+      const trace = traceOfPlantedLink();
 
-      expect({ outcome, written: yield* foldersIn(target) }).toStrictEqual({
-        outcome: { kind: "matches" },
-        written: [],
-      });
+      const fork = yield* destroyWhenScopeCloses(async () => await forkOf(box));
+
+      trace.step("fork", ["b1", "b2"]);
+
+      const { sourceDir, ...older } = yield* recordFieldsOf(fork.id);
+
+      expect(sourceDir).toBe(dir);
+
+      yield* sh(native.writeRecord('"$1"', JSON.stringify(older)), [fork.id]);
+
+      const resumed = yield* resumeWith(start({ dir }), fork.id);
+
+      trace.step("resume", ["b2", true]);
+
+      yield* writeOutside(trace, target, "b2", resumed);
+
+      expect(yield* verdictOf(trace, target)).toStrictEqual(nothingOutside);
+    })
+  );
+
+  it.live(
+    "opens again after a folder above the dir that it was copied from became a file",
+    Effect.fnUntraced(function* opensWithoutSource() {
+      const { base, root } = yield* createWorld;
+      const above = `${root}/above`;
+      const options = { baseDir: base, fork: true };
+
+      yield* sh('mkdir -p "$1/dir"', [above]);
+
+      const box = yield* destroyWhenScopeCloses(
+        async () =>
+          await nativeSandbox({ ...options, dir: `${above}/dir` }).create({})
+      );
+
+      const { id } = yield* destroyWhenScopeCloses(
+        async () => await forkOf(box)
+      );
+
+      yield* sh('rm -r "$1" && : > "$1"', [above]);
+
+      const resumed = yield* resumeWith(nativeSandbox(options), id);
+
+      expect(yield* runInBox(resumed, "echo ran")).toBe("ran\n");
     })
   );
 

@@ -5,7 +5,8 @@
 // that sandbox never grant the entry, because it lies in the workspace. A fork has another
 // workspace, so its rules must count dir as a folder that commands could change. A provider without
 // this dir can resume the fork, so the record of the fork names dir, and so does the record of a
-// fork of the fork.
+// fork of the fork. The user can move dir and leave a link at its old path, which the record names.
+// The entry then leads through the new path, so the rules must look up where the old one leads.
 
 type Box;
 
@@ -13,6 +14,9 @@ type Box;
 const COUNTS_DIR: Bool;
 // The record of a fork names the dir of its source. False in a bug model.
 const RECORDS_DIR: Bool;
+// The rules count the folder that the recorded path leads to. False in a bug model, which compares
+// the path as text.
+const LOOKS_UP_DIR: Bool;
 
 type Kind =
     | Unused
@@ -26,6 +30,8 @@ struct Forks {
     live: Map<Box, Bool>,
     // A command put a link that leads out of dir at the entry.
     planted: Bool,
+    // The user moved dir and left a link to it at the old path.
+    moved: Bool,
     // The rules of the sandbox let its commands write the folder that the link leads to.
     granted: Map<Box, Bool>,
     // A command wrote that folder.
@@ -38,6 +44,7 @@ impl Forks {
             kind: {b -> Unused for b: Box},
             live: {b -> false for b: Box},
             planted: false,
+            moved: false,
             granted: {b -> false for b: Box},
             outside: false,
         }
@@ -65,6 +72,15 @@ impl Forks {
         }
     }
 
+    // The user moves dir and leaves a link to it at the old path.
+    action move(self) -> Forks {
+        require !self.moved;
+        Self {
+            ..self,
+            moved: true,
+        }
+    }
+
     action fork(self, from: Box, to: Box) -> Forks {
         require self.live[from];
         require self.kind[to] == Unused;
@@ -79,7 +95,8 @@ impl Forks {
     // A new process resumes the fork, with a provider that has dir or none.
     action resume(self, b: Box, has_dir: Bool) -> Forks {
         require self.kind[b] == Fork;
-        let counts_dir = COUNTS_DIR && (has_dir || RECORDS_DIR);
+        let finds_recorded = RECORDS_DIR && (LOOKS_UP_DIR || !self.moved);
+        let counts_dir = COUNTS_DIR && (has_dir || finds_recorded);
         Self {
             ..self,
             live: self.live.update(b, true),
@@ -99,6 +116,7 @@ impl Forks {
 
     action next(self) -> Forks {
         any {
+            self.move(),
             any b: Box { self.create(b), self.plant(b), self.write_outside(b), },
             any from: Box,
             to: Box {
@@ -121,6 +139,7 @@ model fork_links {
     type Box = {b1, b2, b3};
     const COUNTS_DIR = true;
     const RECORDS_DIR = true;
+    const LOOKS_UP_DIR = true;
     init = Forks::init;
     next = Forks::next;
     invariants = [Forks::planted_links_grant_nothing];
@@ -136,5 +155,11 @@ model ignores_dir {
 model forgets_dir {
     ..fork_links;
     const RECORDS_DIR = false;
+    expect = invariant(Forks::planted_links_grant_nothing);
+}
+
+model compares_as_text {
+    ..fork_links;
+    const LOOKS_UP_DIR = false;
     expect = invariant(Forks::planted_links_grant_nothing);
 }
