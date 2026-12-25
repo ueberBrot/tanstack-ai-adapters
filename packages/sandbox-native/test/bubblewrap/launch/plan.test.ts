@@ -20,7 +20,7 @@ import {
   forgedRow,
   HostTree,
   hostWith,
-  withoutSockets,
+  withEmptyTables,
 } from "./sockets.test-utils.ts";
 
 const files = [
@@ -93,7 +93,7 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
       patterns,
     },
     everything,
-  }).pipe(withoutSockets);
+  }).pipe(withEmptyTables);
 });
 
 const tagsIn = (
