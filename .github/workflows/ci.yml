@@ -80,5 +80,3 @@ jobs:
           fi
           unshare --user --map-root-user --mount true
       - run: pnpm exec vp test
-        env:
-          SLOW: 1

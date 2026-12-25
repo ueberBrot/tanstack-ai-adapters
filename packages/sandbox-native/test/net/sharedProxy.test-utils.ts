@@ -168,6 +168,14 @@ export const watchConnections = () => {
     connections.filter(({ writableLength }) => writableLength > 0)
   );
 
+  const staysUnread = unread.pipe(
+    Effect.repeat({
+      schedule: Schedule.spaced("1 millis"),
+      times: 50,
+      while: Arr.isReadonlyArrayNonEmpty,
+    })
+  );
+
   return {
     endedUnread: unread.pipe(
       Effect.repeat({
@@ -178,7 +186,7 @@ export const watchConnections = () => {
     ),
     fill: (send: (text: string) => Effect.Effect<void, Socket.SocketError>) =>
       send("x".repeat(4096)).pipe(
-        Effect.andThen(unread),
+        Effect.andThen(staysUnread),
         Effect.repeat({
           schedule: Schedule.spaced("1 millis"),
           until: Arr.isReadonlyArrayNonEmpty,

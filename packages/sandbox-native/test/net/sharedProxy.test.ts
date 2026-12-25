@@ -2,7 +2,7 @@ import * as NodeDns from "@effect/platform-node-shared/NodeDns";
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";
-import { afterAll, describe, expect, it } from "@effect/vitest";
+import { afterAll, afterEach, describe, expect, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -1070,6 +1070,10 @@ const publishesFirstTwo = (opened: number[]) => () =>
   );
 
 describe("a port that a sandbox on macOS published", () => {
+  afterEach(() => {
+    publishedPorts.clear();
+  });
+
   it.live(
     "belongs to no later channel, and no proxy tunnels to it, also with loopback on the list",
     Effect.fnUntraced(function* belongsToNoChannel() {
@@ -1336,6 +1340,10 @@ const checkAgainstProbeSpec = async (
 };
 
 describe("the attach of a channel against spec/sandbox_native/proxy_probe.spock", () => {
+  afterEach(() => {
+    publishedPorts.clear();
+  });
+
   afterAll(() => {
     probeCoverage.assertCoverage({
       requireActions: [

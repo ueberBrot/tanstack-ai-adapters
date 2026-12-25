@@ -7,7 +7,9 @@ import * as Predicate from "effect/Predicate";
 
 import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import {
+  eventually,
   inSequence,
+  isRunning,
   leaveTheGroup,
   onHost,
   stopProcess,
@@ -197,6 +199,12 @@ const swapTrial = Effect.fnUntraced(function* swapTrial(
   for (const pid of pids) {
     stopProcess(pid);
   }
+
+  yield* eventually(
+    Effect.sync(() => pids.some(isRunning)),
+    (someRun) => !someRun,
+    "4 seconds"
+  );
 
   const left = yield* onHost(
     Effect.gen(function* countVictim() {

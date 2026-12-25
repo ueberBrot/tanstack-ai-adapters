@@ -146,7 +146,7 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
           "/bin/sh",
           [
             "-c",
-            'sleep 0 & echo "{\\"child-pid\\": $!}" >&3; echo ok >&5; exec 3>&- 5>&-; exec sleep 60',
+            '(until grep -q sleep "/proc/$$/comm"; do :; done) & echo "{\\"child-pid\\": $!}" >&3; echo ok >&5; exec 3>&- 5>&-; exec sleep 60',
           ],
           {
             additionalFds: {
