@@ -17,6 +17,9 @@ export const shell = (script: string, args: readonly string[]) => [
   ...args,
 ];
 
+export const isMoreThanChange =
+  'printf "%s" "$failed" | grep -qv -e "No such file or directory$" -e "Not a directory$" -e "Directory not empty$"';
+
 const endGrace = "10 seconds";
 
 const startFileCommand = Effect.fnUntraced(function* startInScope(

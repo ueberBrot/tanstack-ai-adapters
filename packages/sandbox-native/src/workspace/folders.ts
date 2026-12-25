@@ -4,7 +4,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
+import {
+  fileCommandRunner,
+  isMoreThanChange,
+  shell,
+} from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
 import type { FolderIdentity, SandboxRecord } from "../platform/record.ts";
 import { withCanonicalParent } from "./links.ts";
@@ -105,7 +109,7 @@ export const removeFolders = Effect.fnUntraced(function* remove(
 
   yield* removeOwn(
     shell(
-      `{ ${openScript}; rm -rf -- "$@"; } 2>/dev/null || { { ${platform.fileTools.unlock(keepsFlags)}; } 2>/dev/null; rm -rf -- "$@"; }`,
+      `{ ${openScript}; } 2>/dev/null; failed=$(LC_ALL=C rm -rf -- "$@" 2>&1) && exit; if ${isMoreThanChange}; then { ${platform.fileTools.unlock(keepsFlags)}; } 2>/dev/null; fi; rm -rf -- "$@"`,
       folders
     )
   ).pipe(

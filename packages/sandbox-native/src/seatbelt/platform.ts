@@ -6,6 +6,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { Listeners } from "../net/listener.ts";
 import { publishedPorts, reservedPorts } from "../net/reservedPorts.ts";
+import { isMoreThanChange } from "../platform/fileCommand.ts";
 import { Platform } from "../platform/platform.ts";
 import type { Launch, Surroundings } from "../platform/platform.ts";
 import { RulesRefused } from "../platform/rules.ts";
@@ -44,7 +45,6 @@ ${catOver("STDOUT", "O_WRONLY | O_CREAT | O_TRUNC")}`;
 const freeProgram = `my ($setattrlist, $noFollow, $noFollowAny) = (221, 0x1, 0x801);
 my $flags = [0x40000, pack "L", 0];
 my $accessRules = [0x400000, pack "l L L x32 l L", 8, 44, 0x12cc16d, -1, 0];
-my $isLeft = 0;
 my @locks = shift eq "keep-flags" ? $accessRules : ($flags, $accessRules);
 sub unlock {
   my ($at, $options) = @_;
@@ -56,14 +56,13 @@ sub unlock {
 for my $at (@ARGV) {
   unlock($at, $noFollow);
   my $mode = (lstat $at)[2];
-  defined $mode or $isLeft = 1;
+  defined $mode or warn "$!\n";
   -d _ or next;
   chmod $mode & 07777 | 0700, $at;
   opendir my $folder, $at or next;
   chdir $folder or next;
   lstat or unlock("./$_/", $noFollowAny) for readdir $folder;
-}
-exit $isLeft;`;
+}`;
 
 const lockedFolder = String.raw`-type d \( -acl -o -flags +uchg,uappnd -o ! -perm -u=rwx \)`;
 
@@ -73,7 +72,8 @@ const freeIn = (folders: string, runOnFiles: string) =>
 const unlockScript = (keepsFlags: boolean) =>
   [
     `free='${freeProgram}'; flags=${keepsFlags ? "keep-flags" : "clear-flags"}; for at; do [ -L "$at" ] || /usr/bin/perl -e "$free" "$flags" "$at"; done`,
-    `${freeIn(lockedFolder, "-exec")} || ${freeIn("-type d", "-execdir")}`,
+    `failed=$(LC_ALL=C; export LC_ALL; ${freeIn(lockedFolder, "-exec")} 2>&1)`,
+    `if ${isMoreThanChange}; then ${freeIn("-type d", "-execdir")}; fi`,
   ].join("; ");
 
 const publish = Effect.fnUntraced(function* publishPorts(
