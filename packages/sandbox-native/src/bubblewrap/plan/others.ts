@@ -7,6 +7,8 @@ import * as Path from "effect/Path";
 import * as Record from "effect/Record";
 
 import { RulesRefused } from "../../platform/rules.ts";
+import { typeIfSeen } from "../../workspace/disk.ts";
+import { followLinks } from "../../workspace/links.ts";
 import { isBelow, isIn } from "../walk.ts";
 import type { RecordedRoot } from "./input.ts";
 import { isPrivate, nearest, PlaceOf } from "./places.ts";
@@ -15,9 +17,16 @@ import type { Planner } from "./planner.ts";
 
 const { Hidden, Other } = PlaceOf;
 
+const answerLimit = "10 seconds";
+
+const notHidden = ({ record, root }: RecordedRoot, reason: string) =>
+  new RulesRefused({
+    message: `bubblewrap: the sandbox ${JSON.stringify(root)} cannot be hidden from commands, because its folder cannot be read: ${reason}. Remove the record ${JSON.stringify(record)} when that sandbox is gone`,
+  });
+
 const mayBeThere = Effect.fnUntraced(function* exists(
   at: string,
-  { record, root }: RecordedRoot
+  sandbox: RecordedRoot
 ) {
   const fs = yield* FileSystem.FileSystem;
 
@@ -28,12 +37,18 @@ const mayBeThere = Effect.fnUntraced(function* exists(
     Effect.catchReason("PlatformError", "PermissionDenied", () =>
       Effect.succeed(true)
     ),
-    Effect.mapError(
-      ({ message }) =>
-        new RulesRefused({
-          message: `bubblewrap: the sandbox ${JSON.stringify(root)} cannot be hidden from commands, because its folder cannot be read: ${message}. Remove the record ${JSON.stringify(record)} when that sandbox is gone`,
-        })
-    )
+    Effect.mapError(({ message }) => notHidden(sandbox, message))
+  );
+});
+
+const whereItLies = Effect.fnUntraced(function* withLinksFollowed(
+  root: string
+) {
+  const path = yield* Path.Path;
+
+  return yield* followLinks(path.dirname(root), typeIfSeen).pipe(
+    Effect.map(({ end }) => path.join(end, path.basename(root))),
+    Effect.orElseSucceed(() => root)
   );
 });
 
@@ -42,19 +57,20 @@ const shownFoldersOf = Effect.fnUntraced(function* shownOf(
   sandbox: RecordedRoot
 ) {
   const path = yield* Path.Path;
-  const { everything, readable, writable, writeDenied } = input;
-  const { parts, same } = secondPaths(sandbox.root);
-  const mounted = new Set([...readable, ...writable]);
+  const { everything, readable, writeDenied } = input;
+  const root = yield* whereItLies(sandbox.root);
+  const { parts, same } = secondPaths(root);
+  const mounted = new Set([...readable, ...input.writable]);
 
   const isInRoots = (at: string) =>
-    writeDenied.roots.some((root) => isBelow(root, at));
+    writeDenied.roots.some((writable) => isBelow(writable, at));
 
   const isSeenOutside = (at: string) =>
     everything &&
     !isPrivate(nearest(places, at)) &&
     !needed.some((folder) => isIn(at, folder));
 
-  const shown = [sandbox.root, ...same, ...parts].filter(
+  const shown = [root, ...same, ...parts].filter(
     (at) => !mounted.has(at) && (isInRoots(at) || isSeenOutside(at))
   );
 
@@ -62,7 +78,7 @@ const shownFoldersOf = Effect.fnUntraced(function* shownOf(
     return [];
   }
 
-  return (yield* mayBeThere(path.join(sandbox.root, "tmp"), sandbox))
+  return (yield* mayBeThere(path.join(root, "tmp"), sandbox))
     ? shown
     : yield* pipe(
         shown.filter(isInRoots),
@@ -78,7 +94,16 @@ export const hideOthers = Effect.fnUntraced(function* hideFoldersOfOthers(
 
   const shown = yield* Effect.forEach(
     input.otherSandboxes,
-    (sandbox) => shownFoldersOf(planner, sandbox),
+    (sandbox) =>
+      shownFoldersOf(planner, sandbox).pipe(
+        Effect.timeoutOrElse({
+          duration: answerLimit,
+          orElse: () =>
+            Effect.fail(
+              notHidden(sandbox, `it gave no answer for ${answerLimit}`)
+            ),
+        })
+      ),
     { concurrency: 16 }
   );
 

@@ -28,6 +28,8 @@ const { $is, Absent, Hidden, Link, Private, Read, Write } = PlaceOf;
 
 const isAbsent = $is("Absent");
 
+const isOther = $is("Other");
+
 const madeByBubblewrap = ["/dev", "/proc"];
 
 const seal = (places: Places, at: string, except: readonly string[]) => {
@@ -92,12 +94,33 @@ const addOwnFolders = (
   }
 };
 
-const denyFound = (
+const close = Effect.fnUntraced(function* closeAround(
   planner: Planner,
+  target: string,
+  folder: string
+) {
+  if (planner.roots.includes(folder)) {
+    yield* new RulesRefused({
+      message: `bubblewrap: ${JSON.stringify(target)} is denied to commands, and bubblewrap cannot do that without the folder ${JSON.stringify(folder)}, which the sandbox needs, because your user may not list or write that folder. Give your user these rights`,
+    });
+  }
+
+  protect(planner, folder);
+});
+
+const denyFound = Effect.fnUntraced(function* denyWhereFound(
+  planner: Planner,
+  target: string,
   found: Effect.Success<ReturnType<typeof walkTo>>,
   as: DeniedAs
-) => {
+) {
   const { input, places } = planner;
+
+  if (Predicate.isTagged(found, "Closed")) {
+    yield* close(planner, target, found.at);
+
+    return;
+  }
 
   if (Predicate.isTagged(found, "Missing")) {
     if (isWrite(nearest(places, found.at))) {
@@ -118,7 +141,7 @@ const denyFound = (
   } else {
     protect(planner, found.at);
   }
-};
+});
 
 const reaching = (second: string) =>
   `reach a denied path at ${JSON.stringify(second)}, where it is mounted again`;
@@ -131,13 +154,18 @@ const deny = Effect.fnUntraced(function* denyPath(
   const { roots, secondPaths, typeOf } = planner;
   const found = yield* walkTo(typeOf, roots, target);
 
-  denyFound(planner, found, as);
+  yield* denyFound(planner, target, found, as);
 
   const { ofMountsInside, parts, same } = secondPaths(found.at);
 
   for (const second of [...same, ...parts, ...ofMountsInside]) {
     if (!(yield* isClosedOff(planner, second, as, reaching(second)))) {
-      denyFound(planner, yield* walkTo(typeOf, roots, second), as);
+      yield* denyFound(
+        planner,
+        second,
+        yield* walkTo(typeOf, roots, second),
+        as
+      );
     }
   }
 });
@@ -162,14 +190,30 @@ const openOthers = Effect.fnUntraced(function* openOthersIn(
 const denyNamesIn = Effect.fnUntraced(function* denyMatchesIn(
   planner: Planner,
   folder: string,
-  matches: RegExp
+  pattern: string
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { places, typeOf } = planner;
+  const matches = new RegExp(`^${patternRegex(pattern)}$`, "u");
+
+  const names = yield* fs.readDirectory(folder).pipe(
+    Effect.asSome,
+    Effect.catchReason(
+      "PlatformError",
+      "PermissionDenied",
+      () => Effect.succeedNone
+    )
+  );
+
+  if (Option.isNone(names)) {
+    yield* close(planner, path.join(folder, pattern), folder);
+
+    return;
+  }
 
   const [denied, others] = Arr.partition(
-    yield* fs.readDirectory(folder),
+    names.value,
     Filter.fromPredicate((name) => matches.test(name))
   );
 
@@ -208,17 +252,15 @@ const denyNames = Effect.fnUntraced(function* denyNamesOf(
     return;
   }
 
-  const matches = new RegExp(`^${patternRegex(pattern)}$`, "u");
-
   const writableSeconds = secondPaths(found.at).same.filter((second) =>
     isWrite(nearest(places, second))
   );
 
-  yield* denyNamesIn(planner, found.at, matches);
+  yield* denyNamesIn(planner, found.at, pattern);
 
   for (const second of writableSeconds) {
     if (!(yield* isClosedOff(planner, second, "Read", reaching(second)))) {
-      yield* denyNamesIn(planner, second, matches);
+      yield* denyNamesIn(planner, second, pattern);
     }
   }
 });
@@ -341,15 +383,22 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets(
   }
 });
 
-const visible = (places: Places) =>
-  [...places]
+const visible = (places: Places, own: readonly string[]) => {
+  const isShownIn = (above: string, at: string) =>
+    own.some((folder) => isBelow(above, folder) && isIn(folder, at));
+
+  return [...places]
     .filter(
       ([at]) =>
         ![...places].some(
-          ([above, place]) => isBelow(above, at) && isOpaque(place)
+          ([above, place]) =>
+            isBelow(above, at) &&
+            isOpaque(place) &&
+            !(isOther(place) && isShownIn(above, at))
         )
     )
     .toSorted(Order.mapInput(Order.String, ([at]) => at));
+};
 
 export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
   const places: Places = new Map();
@@ -418,7 +467,7 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   yield* pinFoldersAbove(planner);
 
-  return visible(places);
+  return visible(places, [...roots, ...input.readable]);
 });
 
 export const placeholdersOf = (

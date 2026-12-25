@@ -20,6 +20,15 @@ const lstatIfThere = Effect.fnUntraced(function* lstat(path: string) {
 export const typeIfThere = (path: string) =>
   lstatIfThere(path).pipe(Effect.map(Option.map(({ type }) => type)));
 
+export const typeIfSeen = (path: string) =>
+  typeIfThere(path).pipe(
+    Effect.catchReason(
+      "PlatformError",
+      "PermissionDenied",
+      () => Effect.succeedNone
+    )
+  );
+
 export type TypeAt = (
   at: string
 ) => Effect.Effect<

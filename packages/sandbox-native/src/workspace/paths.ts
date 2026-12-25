@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import { Platform } from "../platform/platform.ts";
 import { ignoringCase, RulesRefused } from "../platform/rules.ts";
 import { linkLimit } from "./disk.ts";
+import type { TypeAt } from "./disk.ts";
 import { followLinks } from "./links.ts";
 import type { Lookup } from "./links.ts";
 
@@ -29,8 +30,8 @@ const tooManyLinks = (provider: string, written: string) =>
     message: `${provider}: ${JSON.stringify(written)} leads through more than ${linkLimit} symbolic links: name the path that they lead to`,
   });
 
-export const lookupOf = (written: string) =>
-  followLinks(written).pipe(
+export const lookupOf = (written: string, typeOf?: TypeAt) =>
+  followLinks(written, typeOf).pipe(
     Effect.catchTag("TooManyLinks", () =>
       Platform.use(({ name }) => Effect.fail(tooManyLinks(name, written)))
     )
@@ -107,7 +108,11 @@ export const addedWriteFolders = Effect.fnUntraced(function* writeFolders(
   const path = yield* Path.Path;
   const platform = yield* Platform;
   const isSame = isSameOnDisk(platform);
-  const found = yield* pipe(entries, Effect.forEach(lookupOf));
+
+  const found = yield* pipe(
+    entries,
+    Effect.forEach((entry) => lookupOf(entry))
+  );
 
   const added = Arr.dedupeWith(
     outOfReach(

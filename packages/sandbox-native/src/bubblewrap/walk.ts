@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 
 import { recordsFolderName } from "../platform/record.ts";
@@ -15,11 +16,12 @@ import { placeholderAt } from "./placeholders.ts";
 
 type Found = Data.TaggedEnum<{
   Blocked: { readonly at: string };
+  Closed: { readonly at: string };
   Missing: { readonly at: string; readonly keep: boolean };
   There: { readonly at: string };
 }>;
 
-const { Blocked, Missing, There } = Data.taggedEnum<Found>();
+const { Blocked, Closed, Missing, There } = Data.taggedEnum<Found>();
 
 export const isBelow = (folder: string, path: string) =>
   path !== folder && path.startsWith(folder === "/" ? "/" : `${folder}/`);
@@ -49,12 +51,32 @@ export const typeLookup = Effect.gen(function* createTypeLookup() {
 
 export type TypeOf = Effect.Success<typeof typeLookup>;
 
+const isWritable = Effect.fnUntraced(function* mayMakeIn(folder: string) {
+  const fs = yield* FileSystem.FileSystem;
+
+  return yield* Effect.isSuccess(fs.access(folder, { writable: true }));
+});
+
+const closedIfDenied = <A, R>(
+  at: string,
+  look: Effect.Effect<A, PlatformError.PlatformError, R>
+) =>
+  look.pipe(
+    Effect.catchReason("PlatformError", "PermissionDenied", () =>
+      Effect.succeed(Closed({ at }))
+    )
+  );
+
 const missingAt = Effect.fnUntraced(function* firstMissing(
   roots: readonly string[],
   folder: string,
   missing: string
 ) {
-  if (roots.some((root) => isBelow(root, folder))) {
+  if (!roots.some((root) => isIn(root, folder))) {
+    return Missing({ at: missing, keep: false });
+  }
+
+  if (!roots.includes(folder)) {
     const { isHeld, keep } = yield* placeholderAt(folder);
 
     if (isHeld) {
@@ -62,7 +84,9 @@ const missingAt = Effect.fnUntraced(function* firstMissing(
     }
   }
 
-  return Missing({ at: missing, keep: false });
+  return (yield* isWritable(folder))
+    ? Missing({ at: missing, keep: false })
+    : Closed({ at: folder });
 });
 
 const lastFolder = Effect.fnUntraced(function* placeholderOrFolder(
@@ -73,9 +97,11 @@ const lastFolder = Effect.fnUntraced(function* placeholderOrFolder(
     return There({ at: folder });
   }
 
+  const isKept = !(yield* isWritable(folder));
+
   return yield* placeholderAt(folder).pipe(
     Effect.map(({ isUsed, keep }) =>
-      isUsed ? There({ at: folder }) : Missing({ at: folder, keep })
+      isUsed || isKept ? There({ at: folder }) : Missing({ at: folder, keep })
     ),
     Effect.catchReason("PlatformError", "PermissionDenied", () =>
       Effect.succeed(There({ at: folder }))
@@ -102,10 +128,17 @@ export const walkTo = Effect.fnUntraced(function* walk(
   let here: Walker = { at: "/", links: 0, names: target.split("/") };
 
   while (here.names.length > 0) {
-    const step = yield* stepFrom(typeOf, here);
+    const step = yield* closedIfDenied(here.at, stepFrom(typeOf, here));
+
+    if (Predicate.isTagged(step, "Closed")) {
+      return step;
+    }
 
     if (Predicate.isTagged(step, "Missing")) {
-      return yield* missingAt(roots, here.at, step.next.at);
+      return yield* closedIfDenied(
+        here.at,
+        missingAt(roots, here.at, step.next.at)
+      );
     }
 
     if (Predicate.isTagged(step, "NotFolder")) {
