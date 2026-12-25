@@ -54,6 +54,7 @@ const inSrc = {
   ],
   "missing-permission-is-an-answer": [
     'import * as Effect from "effect/Effect";\nexport const seen = Effect.catchReason("PlatformError", "PermissionDenied", () => Effect.succeedNone);',
+    'import * as Effect from "effect/Effect";\nexport const seen = Effect.catchReason("PlatformError", `PermissionDenied`, () => Effect.succeedNone);',
     'import * as Effect from "effect/Effect";\nexport const seen = Effect.catchReasons("PlatformError", { PermissionDenied: () => Effect.succeedNone });',
   ],
   "no-effect-run": [

@@ -1,4 +1,3 @@
-import * as NodeChildProcessSpawner from "@effect/platform-node-shared/NodeChildProcessSpawner";
 import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -9,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Predicate from "effect/Predicate";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { hold } from "../../../src/bubblewrap/placeholders.ts";
 import type { PlanInput } from "../../../src/bubblewrap/plan/input.ts";
+import { PlaceOf } from "../../../src/bubblewrap/plan/places.ts";
 import { placeholdersOf, placesOf } from "../../../src/bubblewrap/plan/plan.ts";
 import { layer as platformLayer } from "../../../src/bubblewrap/platform.ts";
 import { isIn } from "../../../src/bubblewrap/walk.ts";
@@ -161,6 +162,45 @@ const withoutTable = (table: string) =>
           )
         : Effect.succeed(""),
   });
+
+const cannotStart = systemFailure("NotFound", {
+  description: "bubblewrap is not started here",
+  method: "spawn",
+  module: "ChildProcess",
+});
+
+const prepareOn = (
+  disk: Layer.Layer<FileSystem.FileSystem>,
+  paths: readonly string[] = []
+) =>
+  Platform.use(({ prepare }) =>
+    prepare({
+      allowWrite: [],
+      keychain: false,
+      network: Networks.Offline(),
+      pinned: [],
+      sockets: [],
+      trustd: false,
+      unreadable: [],
+      waypoints: [],
+      writable: [],
+      writeDenied: { paths, except: [], patterns: [], roots: [] },
+    })
+  ).pipe(
+    Effect.provide(
+      platformLayer.pipe(
+        Layer.provide(UserDirectories.layer),
+        Layer.provide(
+          Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.fail(cannotStart))
+          )
+        ),
+        Layer.provide([disk, NodePath.layer])
+      )
+    ),
+    Effect.flip
+  );
 
 const neverBelow = <A>(path: string, answer: A) =>
   path.startsWith("/hangs") ? Effect.never : Effect.succeed(answer);
@@ -643,6 +683,67 @@ describe("the places of a command", () => {
   );
 
   it.effect(
+    "looks at no sandbox on a drive below /run that hangs, because commands do not see it",
+    Effect.fnUntraced(function* skipsUnseenDrive() {
+      const planning = yield* Effect.forkChild(
+        hiddenBy(
+          {
+            otherSandboxes: [{ record: "/state/a.json", root: "/run/hangs/a" }],
+          },
+          FileSystem.layerNoop({
+            exists: () => Effect.never,
+            lstat: (path) =>
+              path.startsWith("/run/hangs")
+                ? Effect.never
+                : Effect.succeed(folderInfo),
+            readFileString: (path) =>
+              Effect.succeed(
+                path === "/proc/self/mountinfo"
+                  ? "1 0 0:1 / / rw - ext4 /dev/disk rw\n2 1 0:2 / /run/hangs rw - fuse drive rw\n"
+                  : ""
+              ),
+          })
+        )
+      );
+
+      yield* TestClock.adjust("10 seconds");
+
+      expect(yield* Fiber.join(planning)).toStrictEqual([]);
+    })
+  );
+
+  it.effect(
+    "hides a sandbox where commands see it, when its record names a link below /run",
+    Effect.fnUntraced(function* hidesBehindUnseenLink() {
+      const places = yield* placesOf({
+        ...socketPlan,
+        otherSandboxes: [{ record: "/state/a.json", root: "/run/boxes/a" }],
+      }).pipe(
+        Effect.provide([
+          FileSystem.layerNoop({
+            access: () => Effect.void,
+            exists: () => Effect.succeed(true),
+            lstat: (path) =>
+              Effect.succeed(
+                path === "/run/boxes"
+                  ? { ...folderInfo, type: "SymbolicLink" }
+                  : folderInfo
+              ),
+            readFileString: () => Effect.succeed(""),
+            readLink: () => Effect.succeed("/srv/moved"),
+          }),
+          NodePath.layer,
+        ])
+      );
+
+      expect(places).toContainEqual([
+        "/srv/moved/a",
+        PlaceOf.Other({ inWritable: false }),
+      ]);
+    })
+  );
+
+  it.effect(
     "looks once for a sandbox whose folder gives no answer, because every look keeps a thread of the process",
     Effect.fnUntraced(function* looksOnce() {
       const looks = yield* Ref.make(0);
@@ -660,37 +761,45 @@ describe("the places of a command", () => {
           Effect.succeed(path.endsWith("a.json") ? `{"root":"/hangs/a"}` : ""),
       });
 
-      const preparing = yield* Effect.forkChild(
-        Platform.use(({ prepare }) =>
-          prepare({
-            allowWrite: [],
-            keychain: false,
-            network: Networks.Offline(),
-            pinned: [],
-            sockets: [],
-            trustd: false,
-            unreadable: [],
-            waypoints: [],
-            writable: [],
-            writeDenied: { except: [], paths: [], patterns: [], roots: [] },
-          })
-        ).pipe(
-          Effect.provide(
-            platformLayer.pipe(
-              Layer.provide(UserDirectories.layer),
-              Layer.provide(NodeChildProcessSpawner.layer),
-              Layer.provide([disk, NodePath.layer])
-            )
-          ),
-          Effect.flip
-        )
-      );
+      const preparing = yield* Effect.forkChild(prepareOn(disk));
 
       yield* TestClock.adjust("10 minutes");
 
       expect((yield* Fiber.join(preparing)).message).toContain("/hangs/a");
 
       expect(yield* Ref.get(looks)).toBe(1);
+    })
+  );
+
+  it.effect(
+    "tries again after a folder above a denied path was closed for a moment",
+    Effect.fnUntraced(function* triesAgain() {
+      const looks = yield* Ref.make(0);
+
+      const refused = yield* prepareOn(
+        FileSystem.layerNoop({
+          lstat: (path) =>
+            path === "/dir/key"
+              ? Ref.getAndUpdate(looks, (count) => count + 1).pipe(
+                  Effect.filterOrFail(
+                    (count) => count > 0,
+                    () =>
+                      systemFailure("PermissionDenied", {
+                        method: "lstat",
+                        module: "FileSystem",
+                      })
+                  ),
+                  Effect.as(folderInfo)
+                )
+              : Effect.succeed(folderInfo),
+          makeDirectory: () => Effect.void,
+          readDirectory: () => Effect.succeed([]),
+          readFileString: () => Effect.succeed(""),
+        }),
+        ["/dir/key"]
+      );
+
+      expect(refused.message).toContain("bubblewrap is not started here");
     })
   );
 

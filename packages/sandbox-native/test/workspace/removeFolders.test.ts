@@ -49,6 +49,14 @@ const locksOfMacos = [
     name: "denied every use of a folder, a folder in it and a file in each",
   },
   {
+    lock: 'mkdir out; : > out/file; chmod +a "everyone deny readsecurity" out',
+    name: "denied every look at the rules of a folder",
+  },
+  {
+    lock: 'mkdir out; : > out/file; chmod +a "everyone deny readattr" out',
+    name: "denied every look at the attributes of a folder",
+  },
+  {
     lock: `: > file; chmod +a ${denyAll.replace("readattr,readsecurity,", "")} . "$HOME" "$TMPDIR"`,
     name: "denied the use of the workspace, the home and the temp folder",
   },

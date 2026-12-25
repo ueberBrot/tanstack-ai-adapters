@@ -348,6 +348,7 @@ describe.skipIf(!isLinux)(
         const second = yield* sandboxOf({
           dir: `${first.id}/${dir}`,
           filesystem: { allowWrite: [world], denyWrite: ["kept"] },
+          secrets: { deny: { files: [`${first.id}/home/secret`] } },
         });
 
         const { stdout } = yield* Effect.promise(
