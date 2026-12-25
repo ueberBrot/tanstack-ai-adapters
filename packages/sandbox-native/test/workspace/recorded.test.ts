@@ -26,6 +26,7 @@ import {
 } from "../platform.test-utils.ts";
 import type { NativeSandboxOptions } from "../platform.test-utils.ts";
 import {
+  eventually,
   exFatVolume,
   hostWithCommands,
   hostWithPlatform,
@@ -875,22 +876,28 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
 
   it.live.each([
     {
-      by: "a command",
+      by: "a command tried to write",
       forge: async (box: SandboxHandle, from: string, to: string) => {
         await box.process.exec(`mv ${quote(from)} ${quote(to)}`);
       },
       name: "command",
+      recorded: "Direct",
     },
     {
-      by: "sandbox.fs",
+      by: "sandbox.fs wrote",
       forge: async (box: SandboxHandle, from: string, to: string) => {
         await box.fs.rename(from, to);
       },
       name: "fs",
+      recorded: "Fork",
     },
   ])(
-    "keeps dir when $by wrote a record that says to remove it into that ._ file",
-    Effect.fnUntraced(function* keepsDirDespiteForgery({ forge, name }) {
+    "keeps dir when $by a record that says to remove it into that ._ file",
+    Effect.fnUntraced(function* keepsDirDespiteForgery({
+      forge,
+      name,
+      recorded,
+    }) {
       const dir = `${mount}/forged-by-${name}`;
       const elsewhere = `${mount}/elsewhere`;
       const forged = `${dir}/forged`;
@@ -933,7 +940,21 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
 
       yield* Effect.promise(async () => {
         await forge(box, forged, `${base}/._${box.id.slice(base.length + 1)}`);
+      });
 
+      yield* eventually(
+        recordOf(box.id).pipe(
+          Effect.flatMap(
+            Schema.decodeUnknownEffect(
+              Schema.fromJsonString(Schema.Struct({ mount: Schema.String }))
+            )
+          )
+        ),
+        (found) => found.mount === recorded,
+        "3 seconds"
+      );
+
+      yield* Effect.promise(async () => {
         await nativeSandbox(options).destroy({ id: box.id });
       });
 
