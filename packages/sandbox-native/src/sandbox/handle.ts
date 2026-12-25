@@ -22,15 +22,12 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import {
-  collectText,
-  exitCodeOf,
-  signalNumberOf,
-} from "../platform/exitStatus.ts";
+import { exitCodeOf, signalNumberOf } from "../platform/exitStatus.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { createSandboxFs, requireExisting } from "../workspace/files.ts";
 import type { OnChange } from "../workspace/watch.ts";
 import type { forkSandbox, snapshotSandbox } from "./copies.ts";
+import { resultOf } from "./result.ts";
 import { runWith } from "./runtime.ts";
 import type { Runtime, Services } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
@@ -70,23 +67,6 @@ class SandboxDestroyed extends Data.TaggedError("SandboxDestroyed")<{
     return `${this.provider}: sandbox ${this.id} was destroyed`;
   }
 }
-
-const resultOf = ({
-  ended,
-  handle,
-  stop,
-}: Effect.Success<ReturnType<Sandbox["start"]>>) =>
-  Effect.all(
-    {
-      exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
-      stderr: collectText(handle.stderr),
-      stdout: collectText(handle.stdout),
-    },
-    { concurrency: "unbounded" }
-  ).pipe(
-    Effect.tap(ended),
-    Effect.onError(() => stop)
-  );
 
 const awaitOrInterrupt = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
@@ -174,7 +154,7 @@ export const createHandle = ({
 
   const exec: SandboxProcess["exec"] = async (command, options) =>
     await run(
-      start(command, options).pipe(Effect.flatMap(resultOf)),
+      start(command, options).pipe(Effect.flatMap(resultOf(provider))),
       options?.signal
     );
 

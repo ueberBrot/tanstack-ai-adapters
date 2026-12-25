@@ -160,6 +160,19 @@ export const createSandboxFs = (
 ) => {
   const commands = commandsOf(fileTools);
 
+  const failWith = Effect.fnUntraced(function* failOperation(
+    operation: Operation,
+    paths: readonly string[],
+    stderr: string
+  ) {
+    return yield* new FileOperationFailed({
+      path: paths.join(" -> "),
+      provider: (yield* Platform).name,
+      operation,
+      stderr,
+    });
+  });
+
   const failed = Effect.fnUntraced(function* fail(
     operation: Operation,
     paths: readonly string[],
@@ -171,12 +184,7 @@ export const createSandboxFs = (
       Effect.catchTag("PlatformError", () => Effect.void)
     );
 
-    return yield* new FileOperationFailed({
-      path: paths.join(" -> "),
-      provider: (yield* Platform).name,
-      operation,
-      stderr,
-    });
+    return yield* failWith(operation, paths, stderr);
   });
 
   const succeeded =
@@ -192,7 +200,12 @@ export const createSandboxFs = (
   ) {
     const hosts = yield* pipe(paths, Effect.forEach(toHost));
     const start = onlyRead.has(operation) ? file.read : file.write;
-    const result = yield* start(commands[operation](hosts), input);
+
+    const result = yield* start(commands[operation](hosts), input).pipe(
+      Effect.catchTag("OutputTooLarge", ({ message }) =>
+        failWith(operation, paths, message)
+      )
+    );
 
     const { stdout } = yield* succeeded(operation, paths)(result);
 
