@@ -3,6 +3,7 @@ import { UnsupportedCapabilityError } from "@tanstack/ai-sandbox";
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { pipe } from "effect/Function";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
@@ -68,6 +69,45 @@ const lockedIn = Effect.fnUntraced(function* lockFileIn(dir: string) {
   yield* Effect.acquireRelease(sh(native.lock('"$1"'), [locked]), () =>
     sh(native.unlock('"$1"'), [locked]).pipe(Effect.orDie)
   );
+});
+
+interface PlantedWorld {
+  readonly dir: string;
+  readonly root: string;
+}
+
+const plantedEntries = [
+  { entryIn: ({ dir }: PlantedWorld) => `${dir}/out`, name: "in dir" },
+  {
+    entryIn: ({ root }: PlantedWorld) => `${root}/into/out`,
+    name: "that a link outside dir leads into dir",
+  },
+];
+
+const boxWithPlantedLink = Effect.fnUntraced(function* plantLink(
+  entryIn: (world: PlantedWorld) => string
+) {
+  const world = yield* createWorld;
+  const { base, dir, root } = world;
+  const target = `${root}/target`;
+
+  yield* sh('mkdir "$1/target" "$1/dir/out"; ln -s "$1/dir" "$1/into"', [root]);
+
+  const start = (options: NativeSandboxOptions) =>
+    nativeSandbox({
+      baseDir: base,
+      filesystem: { allowWrite: [entryIn(world)] },
+      fork: true,
+      ...options,
+    });
+
+  const box = yield* destroyWhenScopeCloses(
+    async () => await start({ dir }).create({})
+  );
+
+  yield* runInBox(box, `rmdir out && ln -s ${quote(target)} out`);
+
+  return { box, dir, start, target };
 });
 
 describe.skipIf(!isSupported)("fork()", () => {
@@ -178,47 +218,20 @@ describe.skipIf(!isSupported)("fork()", () => {
     })
   );
 
-  it.live.each([
-    {
-      entryIn: ({ dir }: { readonly dir: string }) => `${dir}/out`,
-      name: "in dir",
-    },
-    {
-      entryIn: ({ root }: { readonly root: string }) => `${root}/into/out`,
-      name: "that a link outside dir leads into dir",
-    },
-  ])(
+  it.live.each(plantedEntries)(
     "cannot write the folder that a command of the first sandbox led a filesystem.allowWrite entry $name to, nor can a later sandbox that resumes it, as spec/sandbox_native/fork_links.spock says",
     Effect.fnUntraced(function* cannotFollowPlantedLink({ entryIn }) {
-      const world = yield* createWorld;
-      const { base, dir, root } = world;
-      const target = `${root}/target`;
-
-      yield* sh('mkdir "$1/target" "$1/dir/out"; ln -s "$1/dir" "$1/into"', [
-        root,
-      ]);
-
-      const filesystem = { allowWrite: [entryIn(world)] };
-
-      const start = (options: NativeSandboxOptions) =>
-        nativeSandbox({ baseDir: base, fork: true, filesystem, ...options });
-
-      const box = yield* destroyWhenScopeCloses(
-        async () => await start({ dir }).create({})
-      );
-
+      const { box, dir, start, target } = yield* boxWithPlantedLink(entryIn);
       const trace = createTrace({ outside: false, planted: false });
 
       trace.step("create", ["b1"]);
 
-      yield* runInBox(box, `rmdir out && ln -s ${quote(target)} out`);
-
       trace.step("plant", ["b1"], { planted: true });
 
-      const writeOutside = Effect.fnUntraced(function* writeOutside(
-        name: "b2" | "b3",
-        by: SandboxHandle
-      ) {
+      const writeOutside = Effect.fnUntraced(function* writeOutside([
+        name,
+        by,
+      ]: readonly [name: "b2" | "b3", by: SandboxHandle]) {
         yield* run(by, `echo x > ${quote(target)}/${name}`);
 
         trace.step("write_outside", [name], {
@@ -241,41 +254,28 @@ describe.skipIf(!isSupported)("fork()", () => {
         ["b3", forkOfFork],
       ] as const;
 
-      for (const [name, made] of forks) {
-        yield* writeOutside(name, made);
-      }
+      yield* Effect.all(
+        forks.map((entry) => writeOutside(entry)),
+        { concurrency: "unbounded" }
+      );
 
       for (const options of [{ dir }, {}]) {
-        for (const [name, { id }] of forks) {
-          const resumed = yield* destroyWhenScopeCloses(
-            async () => await start(options).resume({ id })
-          ).pipe(Effect.flatMap(Effect.fromNullishOr));
+        yield* pipe(
+          forks,
+          Effect.forEach(
+            Effect.fnUntraced(function* resumeThenWrite([name, { id }]) {
+              const resumed = yield* Effect.promise(
+                async () => await start(options).resume({ id })
+              ).pipe(Effect.flatMap(Effect.fromNullishOr));
 
-          trace.step("resume", [name, "dir" in options]);
+              trace.step("resume", [name, "dir" in options]);
 
-          yield* writeOutside(name, resumed);
-        }
+              yield* writeOutside([name, resumed]);
+            }),
+            { concurrency: "unbounded" }
+          )
+        );
       }
-
-      const snapshotting = start({ snapshots: true });
-
-      const reopened = yield* destroyWhenScopeCloses(
-        async () => await snapshotting.resume({ id: fork.id })
-      ).pipe(Effect.flatMap(Effect.fromNullishOr));
-
-      const { id: snapshotId } = yield* Effect.acquireRelease(
-        Effect.promise(async () => await snapshotOf(reopened)),
-        ({ id }) =>
-          Effect.promise(async () => {
-            await removeWith(snapshotting, id);
-          })
-      );
-
-      const restored = yield* destroyWhenScopeCloses(
-        async () => await restoreWith(snapshotting, { snapshotId })
-      );
-
-      yield* run(restored, `echo x > ${quote(target)}/by-restored`);
 
       const { outcome, ...report } = yield* Effect.promise(
         async () =>
@@ -295,6 +295,39 @@ describe.skipIf(!isSupported)("fork()", () => {
         outcome: { kind: "matches" },
         written: [],
       });
+    })
+  );
+
+  it.live(
+    "cannot write that folder through that filesystem.allowWrite entry after a snapshot and restoreSnapshot() either",
+    Effect.fnUntraced(function* restoredCannotFollow() {
+      const { box, start, target } = yield* boxWithPlantedLink(
+        ({ dir }) => `${dir}/out`
+      );
+
+      const fork = yield* destroyWhenScopeCloses(async () => await forkOf(box));
+
+      const snapshotting = start({ snapshots: true });
+
+      const reopened = yield* Effect.promise(
+        async () => await snapshotting.resume({ id: fork.id })
+      ).pipe(Effect.flatMap(Effect.fromNullishOr));
+
+      const { id: snapshotId } = yield* Effect.acquireRelease(
+        Effect.promise(async () => await snapshotOf(reopened)),
+        ({ id }) =>
+          Effect.promise(async () => {
+            await removeWith(snapshotting, id);
+          })
+      );
+
+      const restored = yield* destroyWhenScopeCloses(
+        async () => await restoreWith(snapshotting, { snapshotId })
+      );
+
+      yield* run(restored, `echo x > ${quote(target)}/by-restored`);
+
+      expect(yield* foldersIn(target)).toStrictEqual([]);
     })
   );
 
