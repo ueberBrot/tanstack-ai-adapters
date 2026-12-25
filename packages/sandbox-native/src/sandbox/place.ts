@@ -61,8 +61,10 @@ const runInRoot = Effect.fnUntraced(function* setUpInRoot(
 });
 
 const prepareScript = [
-  'target="$1"; link="$2"; shift 2',
+  'target="$1"; library="$2"; shift 2',
   'mkdir -p -- "$@" || exit 1',
+  'mkdir -p -- "$library"',
+  'link="$library/Keychains"',
   'if [ -n "$target" ] && [ ! -e "$link" ] && [ ! -L "$link" ]; then ln -s -- "$target" "$link"; fi',
   "exit 0",
 ].join("\n");
@@ -76,7 +78,6 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
   const path = yield* Path.Path;
   const directories = yield* UserDirectories.UserDirectories;
 
-  const library = path.join(home, "Library");
   const inRoot = isWithin(path, root, workspace);
 
   const keychains = keychain
@@ -85,9 +86,8 @@ const prepareFolders = Effect.fnUntraced(function* prepare(
 
   yield* runInRoot(root, prepareScript, [
     keychains,
-    path.join(library, "Keychains"),
+    path.join(home, "Library"),
     temp,
-    library,
     ...(inRoot && isNew ? [workspace] : []),
   ]);
 
