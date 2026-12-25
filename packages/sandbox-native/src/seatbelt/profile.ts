@@ -218,9 +218,9 @@ const writeDeniedRules = ({
       scopedRule(
         denyWrites,
         subpaths([path]),
-        subpaths(except.filter((own) => isBelow(path, own))).map(
-          (filter) => `(require-not ${filter})`
-        )
+        subpaths(
+          except.filter((own) => own === path || isBelow(path, own))
+        ).map((filter) => `(require-not ${filter})`)
       )
     ),
     ...rule(denyUnlink, literals(Arr.dedupe(paths.flatMap(foldersAbove)))),

@@ -11,8 +11,9 @@ import * as Record from "effect/Record";
 
 import { typeLookup, walkTo } from "../../src/bubblewrap/walk.ts";
 import { systemFailure } from "../../src/platform/systemFailure.ts";
+import { deniedPaths } from "../../src/workspace/deniedPaths.ts";
 import { followLinks, pathOnDisk } from "../../src/workspace/links.ts";
-import { addedWriteFolders, deniedPaths } from "../../src/workspace/paths.ts";
+import { addedWriteFolders } from "../../src/workspace/paths.ts";
 import {
   folderInfo,
   hostWithCommands,
