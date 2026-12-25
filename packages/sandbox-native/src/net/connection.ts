@@ -21,12 +21,7 @@ import { Blocked, blockedReport, reportHost, reportPath } from "./blocked.ts";
 import { advanceBody, startBody } from "./http/body.ts";
 import type { BodyFraming, BodyProgress } from "./http/body.ts";
 import { Refusal, textResponse } from "./http/refusal.ts";
-import {
-  arrivals,
-  relay,
-  writerClosedWhen,
-  writesWithin,
-} from "./http/relay.ts";
+import { arrivals, relay } from "./http/relay.ts";
 import {
   clientResponseHead,
   forwardHead,
@@ -41,6 +36,8 @@ import {
   untilClosed,
 } from "./http/stream.ts";
 import type { BytePull } from "./http/stream.ts";
+import { writerClosedWhen, writesWithin } from "./http/writer.ts";
+import type { ByteWriter, Destination } from "./http/writer.ts";
 import { withoutOwnAddresses } from "./ownAddress.ts";
 import { allowsAddress, allowsBridge, allowsHost } from "./policy/policy.ts";
 import type { Policy } from "./policy/policy.ts";
@@ -266,7 +263,7 @@ const headTimeout = (limits: Limits) =>
 
 const sendBody = Effect.fnUntraced(function* sendBody(
   pull: BytePull,
-  writer: Socket.Writer,
+  writer: ByteWriter<Refusal | Socket.SocketError>,
   framing: BodyFraming,
   first: Uint8Array
 ) {
@@ -320,7 +317,7 @@ const writeText = (
 
 const sendRequest = Effect.fnUntraced(function* sendRequest(
   pull: BytePull,
-  upstream: Socket.Socket,
+  upstream: Destination<Refusal | Socket.SocketError>,
   request: ForwardRequest,
   rest: Uint8Array,
   untilAnswerEnds: Effect.Effect<void, Refusal>
@@ -381,10 +378,11 @@ const handle = Effect.fnUntraced(function* handle(
 
     const relayToEnd = (
       from: BytePull,
-      to: Socket.Socket,
+      to: Destination<Refusal | Socket.SocketError>,
       first: string | Uint8Array
     ) =>
       relay(counted(from), to, first).pipe(
+        Effect.catchTag("Refusal", () => Effect.void),
         Effect.andThen(Deferred.succeed(halfClosed, true))
       );
 

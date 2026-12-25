@@ -13,9 +13,10 @@ import * as ScopedCache from "effect/ScopedCache";
 import * as Socket from "effect/socket/Socket";
 import type { SocketServerError } from "effect/socket/SocketServer";
 
-import { relay as copy, writerClosedWhen } from "./http/relay.ts";
+import { relay as copy } from "./http/relay.ts";
 import { readHead, untilClosed } from "./http/stream.ts";
 import type { BytePull } from "./http/stream.ts";
+import { writerClosedWhen } from "./http/writer.ts";
 import { letProcessExit } from "./letProcessExit.ts";
 import {
   connectionClosed,

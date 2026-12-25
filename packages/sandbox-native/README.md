@@ -119,7 +119,9 @@ When you call `resume()` for a sandbox with network access, use the same `networ
 
 A sandbox keeps the model hosts of the adapter that created it, also after `resume()`. When a thread changes its adapter and keeps its sandbox, list the hosts of the second adapter in `network.allow`. When you create a sandbox before the run with `ensure()`, pass it the `adapterName`, or list the hosts.
 
-The proxy serves at most 512 connections of a sandbox at once, and closes every further one at once. A connection that is open on both sides may stay quiet for as long as it likes. The proxy ends a connection after 5 to 10 minutes when one side has ended it and nothing more arrives from the other side. It also ends one when the server takes no more bytes for 5 minutes.
+The proxy serves at most 512 connections of a sandbox at once, and closes every further one at once. A connection that is open on both sides may stay quiet for as long as it likes. When one side has ended it, the proxy closes it once nothing more has arrived for 5 to 10 minutes. It waits longer while the client still has to read what arrived.
+
+When a server takes no more bytes for 5 minutes, the proxy stops the upload to it. A request without an answer then gets status 504. An answer that already runs goes on, until nothing more has arrived for 5 to 10 minutes.
 
 To close the network, set `policy: { capabilities: { network: "deny" } }`. Then commands reach nothing, the model host included.
 
