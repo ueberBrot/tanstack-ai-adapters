@@ -39,7 +39,12 @@ type FileTools = Platform["Service"]["fileTools"];
 
 type FileResult = Effect.Success<ReturnType<FileCommand>>;
 
-const writeScript = '{ [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"';
+const refuseSpecial =
+  'if [ -e "$1" ] && [ ! -f "$1" ] && [ ! -d "$1" ]; then echo "not a regular file" >&2; exit 1; fi';
+
+const readScript = `${refuseSpecial}; exec cat -- "$1"`;
+
+const writeScript = `${refuseSpecial}; { [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"`;
 
 const withParent = (host: string) => [
   host,
@@ -68,7 +73,7 @@ const commandsOf = ({ mkdir, rename, stat }: FileTools) => ({
   ],
   lstat: (hosts: readonly string[]) => [...stat, ...hosts],
   mkdir: ([host = ""]: readonly string[]) => mkdir(host),
-  read: (hosts: readonly string[]) => ["cat", "--", ...hosts],
+  read: (hosts: readonly string[]) => shell(readScript, hosts),
   remove: (hosts: readonly string[]) => ["rm", "-rf", "--", ...hosts],
   rename: ([from = "", to = ""]: readonly string[]) => rename(from, to),
   write: (hosts: readonly string[]) =>
