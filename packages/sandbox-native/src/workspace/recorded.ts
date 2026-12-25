@@ -274,6 +274,20 @@ export const removeSnapshot = Effect.fnUntraced(function* removeOwnSnapshot(
   }
 });
 
+const removeDir = Effect.fnUntraced(function* removeUnlessForged(
+  record: SandboxRecord,
+  dir: string,
+  isKnown: boolean
+) {
+  if (isKnown || !(yield* isInPlainFile(record))) {
+    yield* removeFolders([dir]).pipe(
+      Effect.tapError(() =>
+        removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)), Effect.ignore)
+      )
+    );
+  }
+});
+
 export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   config: SandboxConfig,
   base: BaseFolder,
@@ -308,16 +322,8 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     return;
   }
 
-  const isTrusted = Option.isSome(known) || !(yield* isInPlainFile(record));
-
-  if (isTrusted && Option.isSome(disposable)) {
-    const dir = disposable.value;
-
-    yield* removeFolders([dir]).pipe(
-      Effect.tapError(() =>
-        removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)), Effect.ignore)
-      )
-    );
+  if (Option.isSome(disposable)) {
+    yield* removeDir(record, disposable.value, Option.isSome(known));
   }
 
   yield* removeRoot(record);
