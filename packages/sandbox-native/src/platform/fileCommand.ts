@@ -42,7 +42,7 @@ const startFileCommand = Effect.fnUntraced(function* startInScope(
     );
 
     yield* Effect.addFinalizer((exit) =>
-      Exit.hasInterrupts(exit) ? stop : Effect.void
+      Exit.isFailure(exit) ? stop : Effect.void
     );
   }
 

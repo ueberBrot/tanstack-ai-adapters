@@ -85,7 +85,7 @@ const resultOf = ({
     { concurrency: "unbounded" }
   ).pipe(
     Effect.tap(ended),
-    Effect.onInterrupt(() => stop)
+    Effect.onError(() => stop)
   );
 
 const awaitOrInterrupt = <A, E>(fiber: Fiber.Fiber<A, E>) =>
@@ -192,7 +192,7 @@ export const createHandle = ({
       abort
     );
 
-    runtime.runFork(handle.exitStatus.pipe(Effect.onInterrupt(() => stop)), {
+    runtime.runFork(handle.exitStatus.pipe(Effect.onError(() => stop)), {
       signal: abort,
     });
 
