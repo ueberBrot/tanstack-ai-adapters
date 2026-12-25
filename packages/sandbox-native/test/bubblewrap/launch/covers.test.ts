@@ -105,7 +105,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
             everything: true,
             hostPath: "",
             waypoints: [],
-            otherSandboxes: make === "folder" ? [at] : [],
+            otherSandboxes: make === "folder" ? [{ record: "", root: at }] : [],
             readable: [],
             sockets: ["/"],
             unreadable: make === "file" ? [at] : [],

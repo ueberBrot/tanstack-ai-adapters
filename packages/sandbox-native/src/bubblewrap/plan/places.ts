@@ -8,7 +8,7 @@ export type Place =
   | { readonly _tag: "Absent"; readonly keep: boolean }
   | { readonly _tag: "Hidden" }
   | { readonly _tag: "Link"; readonly to: string }
-  | { readonly _tag: "Other" }
+  | { readonly _tag: "Other"; readonly inWritable: boolean }
   | { readonly _tag: "Private" }
   | { readonly _tag: "Read" }
   | { readonly _tag: "Write" };

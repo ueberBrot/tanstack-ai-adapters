@@ -6,6 +6,7 @@ import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 
+import { recordsFolderName } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import { typeIfThere } from "../workspace/disk.ts";
 import { stepFrom } from "../workspace/linkStep.ts";
@@ -72,15 +73,25 @@ const lastFolder = Effect.fnUntraced(function* placeholderOrFolder(
     return There({ at: folder });
   }
 
-  const { isUsed, keep } = yield* placeholderAt(folder);
-
-  return isUsed ? There({ at: folder }) : Missing({ at: folder, keep });
+  return yield* placeholderAt(folder).pipe(
+    Effect.map(({ isUsed, keep }) =>
+      isUsed ? There({ at: folder }) : Missing({ at: folder, keep })
+    ),
+    Effect.catchReason("PlatformError", "PermissionDenied", () =>
+      Effect.succeed(There({ at: folder }))
+    )
+  );
 });
 
-const refusedLink = (target: string, link: string) =>
-  new RulesRefused({
-    message: `bubblewrap: ${JSON.stringify(target)} leads through the symbolic link ${JSON.stringify(link)}, which a command could replace: name the path that the link leads to`,
+const refusedLink = (target: string, link: string) => {
+  const remedy = target.endsWith(`/${recordsFolderName}`)
+    ? "the sandboxes keep their records there, so set XDG_STATE_HOME to a path without that link"
+    : "name the path that the link leads to";
+
+  return new RulesRefused({
+    message: `bubblewrap: ${JSON.stringify(target)} leads through the symbolic link ${JSON.stringify(link)}, which a command could replace: ${remedy}`,
   });
+};
 
 export const walkTo = Effect.fnUntraced(function* walk(
   typeOf: TypeOf,

@@ -62,7 +62,9 @@ export const mountedTwice = Effect.gen(function* readMountTable() {
   const mounts = mountsIn(table);
   const holderOf = holderIn(mounts);
 
-  return (at: string) => {
+  const isVisible = ({ at, id }: Mount) => holderOf(at)?.id === id;
+
+  const secondsOf = (at: string) => {
     const holder = holderOf(at);
 
     if (holder === undefined) {
@@ -84,15 +86,21 @@ export const mountedTwice = Effect.gen(function* readMountTable() {
     });
 
     const parts = ofDevice.flatMap((mount) =>
-      isBelow(onDevice, mount.root) &&
-      !isIn(at, mount.at) &&
-      holderOf(mount.at)?.id === mount.id
+      isBelow(onDevice, mount.root) && !isIn(at, mount.at) && isVisible(mount)
         ? [mount.at]
         : []
     );
 
     return { parts, same };
   };
+
+  return (at: string) => ({
+    ...secondsOf(at),
+    ofMountsInside: mounts
+      .filter((mount) => isBelow(at, mount.at) && isVisible(mount))
+      .flatMap((mount) => Object.values(secondsOf(mount.at)).flat())
+      .filter((second) => !isIn(at, second)),
+  });
 });
 
 export type SecondPaths = Effect.Success<typeof mountedTwice>;

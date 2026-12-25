@@ -12,22 +12,23 @@ import { patternRegex, RulesRefused } from "../../platform/rules.ts";
 import { isRealFolder } from "../../workspace/disk.ts";
 import { pathOnDisk } from "../../workspace/links.ts";
 import type { Placeholder } from "../placeholders.ts";
-import { hostSockets, isReachable, outermostClosed } from "../sockets.ts";
+import { hostSockets, isConnectable } from "../sockets.ts";
 import { existing, isBelow, isIn, typeLookup, walkTo } from "../walk.ts";
 import type { TypeOf } from "../walk.ts";
 import type { PlanInput } from "./input.ts";
 import { mountedTwice } from "./mounts.ts";
-import type { SecondPaths } from "./mounts.ts";
-import { foldersOfOthers } from "./others.ts";
+import { hideOthers } from "./others.ts";
 import { isOpaque, isPrivate, nearest, PlaceOf } from "./places.ts";
 import type { Places } from "./places.ts";
+import { hide, isClosedOff, isWrite, protect } from "./planner.ts";
+import type { DeniedAs, Planner } from "./planner.ts";
 import { privateFolders, programFolders } from "./programs.ts";
 
-const { $is, Absent, Hidden, Link, Other, Private, Read, Write } = PlaceOf;
-
-const isWrite = $is("Write");
+const { $is, Absent, Hidden, Link, Private, Read, Write } = PlaceOf;
 
 const isAbsent = $is("Absent");
+
+const madeByBubblewrap = ["/dev", "/proc"];
 
 const seal = (places: Places, at: string, except: readonly string[]) => {
   for (const [below, place] of places) {
@@ -74,16 +75,12 @@ const refuseMoved = Effect.fnUntraced(function* realRoots(
   );
 });
 
-const addOwnFolders = Effect.fnUntraced(function* addOwn(
+const addOwnFolders = (
   places: Places,
-  secondPaths: SecondPaths,
-  input: PlanInput
-) {
-  const { allowWrite, readOnly, readable, writable } = input;
-
+  { allowWrite, readOnly, readable, writable }: PlanInput
+) => {
   const tagged = [
     [Write, allowWrite],
-    [Other, yield* foldersOfOthers(places, secondPaths, input)],
     [Read, readable],
     [readOnly === true ? Read : Write, writable],
   ] as const;
@@ -93,41 +90,12 @@ const addOwnFolders = Effect.fnUntraced(function* addOwn(
       places.set(folder, placeOf());
     }
   }
-});
-
-interface Planner {
-  readonly input: PlanInput;
-  readonly places: Places;
-  readonly programs: ReadonlyMap<string, string>;
-  readonly roots: readonly string[];
-  readonly secondPaths: SecondPaths;
-  readonly typeOf: TypeOf;
-}
-
-const protect = (places: Places, at: string) => {
-  if (isWrite(nearest(places, at))) {
-    places.set(at, Read());
-  }
-};
-
-const hide = ({ input, places, roots }: Planner, at: string) => {
-  const isSeen =
-    input.everything ||
-    [...roots, ...input.readable].some((root) => isIn(root, at));
-
-  const isShown =
-    !isPrivate(nearest(places, at)) ||
-    [...places.keys()].some((below) => isBelow(at, below));
-
-  if (isSeen && isShown) {
-    places.set(at, Hidden());
-  }
 };
 
 const denyFound = (
   planner: Planner,
   found: Effect.Success<ReturnType<typeof walkTo>>,
-  as: "Hidden" | "Read"
+  as: DeniedAs
 ) => {
   const { input, places } = planner;
 
@@ -148,31 +116,29 @@ const denyFound = (
   if (isThere && as === "Hidden") {
     hide(planner, found.at);
   } else {
-    protect(places, found.at);
+    protect(planner, found.at);
   }
 };
+
+const reaching = (second: string) =>
+  `reach a denied path at ${JSON.stringify(second)}, where it is mounted again`;
 
 const deny = Effect.fnUntraced(function* denyPath(
   planner: Planner,
   target: string,
-  as: "Hidden" | "Read"
+  as: DeniedAs
 ) {
   const { roots, secondPaths, typeOf } = planner;
   const found = yield* walkTo(typeOf, roots, target);
 
   denyFound(planner, found, as);
 
-  const { parts, same: seconds } = secondPaths(found.at);
+  const { ofMountsInside, parts, same } = secondPaths(found.at);
 
-  for (const second of [...seconds, ...parts]) {
-    yield* walkTo(typeOf, roots, second).pipe(
-      Effect.andThen((same) =>
-        Effect.sync(() => {
-          denyFound(planner, same, as);
-        })
-      ),
-      Effect.catchReason("PlatformError", "PermissionDenied", () => Effect.void)
-    );
+  for (const second of [...same, ...parts, ...ofMountsInside]) {
+    if (!(yield* isClosedOff(planner, second, as, reaching(second)))) {
+      denyFound(planner, yield* walkTo(typeOf, roots, second), as);
+    }
   }
 });
 
@@ -248,8 +214,12 @@ const denyNames = Effect.fnUntraced(function* denyNamesOf(
     isWrite(nearest(places, second))
   );
 
-  for (const at of [found.at, ...writableSeconds]) {
-    yield* denyNamesIn(planner, at, matches);
+  yield* denyNamesIn(planner, found.at, matches);
+
+  for (const second of writableSeconds) {
+    if (!(yield* isClosedOff(planner, second, "Read", reaching(second)))) {
+      yield* denyNamesIn(planner, second, matches);
+    }
   }
 });
 
@@ -313,25 +283,6 @@ const pinFoldersAbove = Effect.fnUntraced(function* pinFolders({
   }
 });
 
-const placeThatHides = Effect.fnUntraced(function* placeOver(
-  { places, programs }: Planner,
-  at: string,
-  socket: string
-) {
-  const closed = yield* outermostClosed(at, [...places.keys()]);
-
-  if (Option.isNone(closed)) {
-    return at;
-  }
-
-  return places.has(closed.value) ||
-    [...programs].flat().some((folder) => isIn(closed.value, folder))
-    ? yield* new RulesRefused({
-        message: `bubblewrap: a command could connect to the unix socket ${JSON.stringify(socket)}, and bubblewrap cannot hide it without the folder ${JSON.stringify(closed.value)}, which the sandbox or PATH needs, because your user may not list that folder. Let your user list it, or move the socket`,
-      })
-    : closed.value;
-});
-
 const hideSocket = Effect.fnUntraced(function* hideSocketAt(
   planner: Planner,
   at: string,
@@ -348,7 +299,7 @@ const hideSocket = Effect.fnUntraced(function* hideSocketAt(
     return;
   }
 
-  const isReached = yield* isReachable(at, (step) =>
+  const isReached = yield* isConnectable(at, (step) =>
     isWrite(nearest(places, step))
   );
 
@@ -357,8 +308,19 @@ const hideSocket = Effect.fnUntraced(function* hideSocketAt(
     Effect.orElseSucceed(() => true)
   );
 
-  if (isReached && mayBeSocket) {
-    places.set(yield* placeThatHides(planner, at, named), Hidden());
+  if (!isReached || !mayBeSocket) {
+    return;
+  }
+
+  if (
+    !(yield* isClosedOff(
+      planner,
+      at,
+      "Hidden",
+      `connect to the unix socket ${JSON.stringify(named)}`
+    ))
+  ) {
+    places.set(at, Hidden());
   }
 });
 
@@ -409,7 +371,7 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   const everySecondPath = yield* mountedTwice;
 
-  yield* addOwnFolders(places, everySecondPath, input);
+  addOwnFolders(places, input);
 
   const programs = input.everything
     ? yield* programFolders(input.hostPath)
@@ -419,20 +381,28 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   const needed = [...roots, ...input.readable, ...[...programs].flat()];
 
-  const isUnneeded = (at: string) => !needed.some((folder) => isIn(at, folder));
+  const isHideable = (at: string) =>
+    !needed.some((folder) => isIn(at, folder)) &&
+    !madeByBubblewrap.some((folder) => isIn(folder, at));
 
   const planner: Planner = {
     secondPaths: (at) => {
-      const { parts, same } = everySecondPath(at);
+      const { ofMountsInside, parts, same } = everySecondPath(at);
 
-      return { parts: parts.filter(isUnneeded), same: same.filter(isUnneeded) };
+      return {
+        ofMountsInside: ofMountsInside.filter(isHideable),
+        parts: parts.filter(isHideable),
+        same: same.filter(isHideable),
+      };
     },
     typeOf: yield* typeLookup,
     input,
+    needed,
     places,
-    programs,
     roots,
   };
+
+  yield* hideOthers(planner);
 
   yield* denyWrites(planner);
 

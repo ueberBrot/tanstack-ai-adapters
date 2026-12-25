@@ -117,18 +117,11 @@ const foldersAbove = Effect.fnUntraced(function* foldersOf(at: string) {
   return folders;
 });
 
-export const isReachable = Effect.fnUntraced(function* canConnect(
-  at: string,
+const isPassed = Effect.fnUntraced(function* mayPass(
+  steps: readonly (readonly [path: string, use: keyof typeof uses])[],
   isWritable: (path: string) => boolean
 ) {
   const fs = yield* FileSystem.FileSystem;
-
-  const steps = [
-    ...(yield* foldersAbove(at))
-      .toReversed()
-      .map((folder) => [folder, "enter"] as const),
-    [at, "connect"] as const,
-  ];
 
   let isOpened = false;
 
@@ -149,6 +142,30 @@ export const isReachable = Effect.fnUntraced(function* canConnect(
   }
 
   return true;
+});
+
+const foldersToEnter = (at: string) =>
+  foldersAbove(at).pipe(
+    Effect.map((folders) =>
+      folders.toReversed().map((folder) => [folder, "enter"] as const)
+    )
+  );
+
+export const isReachable = Effect.fnUntraced(function* canReach(
+  at: string,
+  isWritable: (path: string) => boolean
+) {
+  return yield* isPassed(yield* foldersToEnter(at), isWritable);
+});
+
+export const isConnectable = Effect.fnUntraced(function* canConnect(
+  at: string,
+  isWritable: (path: string) => boolean
+) {
+  return yield* isPassed(
+    [...(yield* foldersToEnter(at)), [at, "connect"]],
+    isWritable
+  );
 });
 
 const opensToBubblewrap = Effect.fnUntraced(

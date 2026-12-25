@@ -77,7 +77,10 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
   return yield* placesOf({
     allowWrite: under(allowWrite),
     hostPath: "/usr/bin",
-    otherSandboxes: under(otherSandboxes),
+    otherSandboxes: under(otherSandboxes).map((at) => ({
+      record: `${at}.json`,
+      root: at,
+    })),
     readable: [],
     sockets: [],
     unreadable: under(unreadable),
@@ -560,6 +563,36 @@ describe("the places of a command", () => {
       expect(refused).toBeInstanceOf(RulesRefused);
 
       expect(refused.message).toContain(table);
+    })
+  );
+
+  it.live(
+    "names the record of a sandbox whose folder cannot be looked at, as on a dead mount",
+    Effect.fnUntraced(function* namesTheRecordOf() {
+      const sandbox = { record: "/state/a.json", root: "/dead/a" };
+
+      const refused = yield* hiddenBy(
+        { otherSandboxes: [sandbox] },
+        FileSystem.layerNoop({
+          exists: () =>
+            Effect.fail(
+              systemFailure("Unknown", {
+                method: "access",
+                module: "FileSystem",
+              })
+            ),
+          lstat: () => Effect.succeed(folderInfo),
+          readFileString: () => Effect.succeed(""),
+        })
+      ).pipe(Effect.flip);
+
+      expect(refused).toBeInstanceOf(RulesRefused);
+
+      expect(refused.message).toContain(sandbox.root);
+
+      expect(refused.message).toContain(
+        `Remove the record "${sandbox.record}"`
+      );
     })
   );
 

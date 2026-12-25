@@ -57,13 +57,18 @@ const mountOf = ([at, place]: Places[number]) =>
         sealed: [at],
       })
     ),
-    Match.tag("Other", () =>
-      removeRemade(at).pipe(
-        Effect.as({
-          args: ["--ro-bind", at, at, "--tmpfs", at],
-          sealed: [at],
-        })
-      )
+    Match.tag("Other", ({ inWritable }) =>
+      inWritable
+        ? removeRemade(at).pipe(
+            Effect.as({
+              args: ["--ro-bind", at, at, "--tmpfs", at],
+              sealed: [at],
+            })
+          )
+        : Effect.succeed({
+            args: ["--perms", "0555", "--tmpfs", at],
+            sealed: [],
+          })
     ),
     Match.tag("Hidden", () => hidden(at)),
     Match.tag("Link", ({ to }) =>

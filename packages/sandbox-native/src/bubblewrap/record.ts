@@ -6,15 +6,16 @@ import * as Path from "effect/Path";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as Schema from "effect/Schema";
 
-import { RecordJson } from "../platform/record.ts";
+import { RecordJson, recordsFolderName } from "../platform/record.ts";
 import type { SandboxRecord } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import { pathOnDisk } from "../workspace/links.ts";
+import type { RecordedRoot } from "./plan/input.ts";
 
 const extension = ".json";
 
 export const writtenStateFolder = UserDirectories.UserDirectories.use(
-  (directories) => directories.state("tanstack-ai-sandbox-native")
+  (directories) => directories.state(recordsFolderName)
 );
 
 export const stateFolder = Effect.gen(function* state() {
@@ -46,10 +47,17 @@ const textIfThere = Effect.fnUntraced(function* readIfThere(file: string) {
 });
 
 const rootIn = Effect.fnUntraced(
-  function* rootOfRecord(file: string) {
-    const text = yield* textIfThere(file);
+  function* rootOfRecord(record: string) {
+    const text = yield* textIfThere(record);
 
-    return yield* text.pipe(Option.map(decodeRoot), Effect.transposeOption);
+    const decoded = yield* text.pipe(
+      Option.map(decodeRoot),
+      Effect.transposeOption
+    );
+
+    return decoded.pipe(
+      Option.map(({ root }) => ({ record, root }) satisfies RecordedRoot)
+    );
   },
   (root, file) =>
     root.pipe(
@@ -110,5 +118,5 @@ export const recordedRoots = Effect.gen(function* everyRoot() {
     { concurrency: 16 }
   );
 
-  return Arr.getSomes(records).map(({ root }) => root);
+  return Arr.getSomes(records);
 });

@@ -50,7 +50,7 @@ const escaped = (path: string) => path.replaceAll(" ", String.raw`\040`);
 
 describe("the other paths of a file on Linux", () => {
   it.live.prop(
-    "are all those at which a mount shows the same file or a part of the same folder, for every order of mounts",
+    "are all those at which a mount shows the same file or a part of what the folder shows, for every order of mounts",
     [Mounts],
     ([mounts]) =>
       Effect.gen(function* compareWithModel() {
@@ -88,13 +88,22 @@ describe("the other paths of a file on Linux", () => {
         const secondPaths = yield* secondPathsWith(table.toReversed().join(""));
 
         return universe.every((at) => {
-          const { parts, same } = secondPaths(at);
-          const isFound = holdsIn([...same, ...parts]);
+          const { ofMountsInside, parts, same } = secondPaths(at);
+          const others = [...parts, ...ofMountsInside];
+          const isFound = holdsIn([...same, ...others]);
           const outside = universe.filter((other) => !isIn(at, other));
+
+          const holdsFileOf = holdsIn(
+            universe.flatMap((below) =>
+              isIn(at, below) ? [fileAt(below)] : []
+            )
+          );
 
           return (
             same.every((other) => fileAt(other) === fileAt(at)) &&
-            parts.every((other) => isIn(fileAt(at), fileAt(other))) &&
+            others.every(
+              (other) => !isIn(at, other) && holdsFileOf(fileAt(other))
+            ) &&
             universe.every(
               (other) =>
                 other === at ||
@@ -102,7 +111,7 @@ describe("the other paths of a file on Linux", () => {
                 same.includes(other)
             ) &&
             outside.every(
-              (other) => !isIn(fileAt(at), fileAt(other)) || isFound(other)
+              (other) => !holdsFileOf(fileAt(other)) || isFound(other)
             )
           );
         });
@@ -118,8 +127,8 @@ describe("the other paths of a file on Linux", () => {
       );
 
       expect([secondPaths("/home/a"), secondPaths("/data/a")]).toStrictEqual([
-        { parts: [], same: [] },
-        { parts: [], same: [] },
+        { ofMountsInside: [], parts: [], same: [] },
+        { ofMountsInside: [], parts: [], same: [] },
       ]);
     })
   );

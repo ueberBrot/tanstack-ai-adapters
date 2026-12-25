@@ -1,56 +1,104 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Filter from "effect/Filter";
 import { pipe } from "effect/Function";
 import * as Path from "effect/Path";
+import * as Record from "effect/Record";
 
-import { existing, isBelow, isIn } from "../walk.ts";
-import type { PlanInput } from "./input.ts";
-import type { SecondPaths } from "./mounts.ts";
-import { isPrivate, nearest } from "./places.ts";
-import type { Places } from "./places.ts";
+import { RulesRefused } from "../../platform/rules.ts";
+import { isBelow, isIn } from "../walk.ts";
+import type { RecordedRoot } from "./input.ts";
+import { isPrivate, nearest, PlaceOf } from "./places.ts";
+import { isClosedOff, isWrite } from "./planner.ts";
+import type { Planner } from "./planner.ts";
 
-export const foldersOfOthers = Effect.fnUntraced(function* othersToHide(
-  places: Places,
-  secondPaths: SecondPaths,
-  {
-    allowWrite,
-    everything,
-    otherSandboxes,
-    readable,
-    writable,
-    writeDenied: { roots },
-  }: PlanInput
+const { Other } = PlaceOf;
+
+const mayBeThere = Effect.fnUntraced(function* exists(
+  at: string,
+  { record, root }: RecordedRoot
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const own = [...allowWrite, ...readable, ...writable];
 
-  const [inRoots, outside] = Arr.partition(
-    otherSandboxes.flatMap((other) => [other, ...secondPaths(other).same]),
-    Filter.fromPredicate((other) => roots.some((root) => isBelow(root, other)))
-  );
-
-  const mayBeSeen = outside.filter(
-    (other) =>
-      everything &&
-      !isPrivate(nearest(places, other)) &&
-      !own.some((folder) => isIn(other, folder))
-  );
-
-  const live = yield* pipe(
-    mayBeSeen,
-    Effect.filter((other) =>
-      fs
-        .exists(path.join(other, "tmp"))
-        .pipe(
-          Effect.catchReason("PlatformError", "PermissionDenied", () =>
-            Effect.succeed(false)
-          )
-        )
+  return yield* fs.exists(at).pipe(
+    Effect.catchReason("PlatformError", "BadResource", () =>
+      Effect.succeed(false)
+    ),
+    Effect.catchReason("PlatformError", "PermissionDenied", () =>
+      Effect.succeed(true)
+    ),
+    Effect.mapError(
+      ({ message }) =>
+        new RulesRefused({
+          message: `bubblewrap: the sandbox ${JSON.stringify(root)} cannot be hidden from commands, because its folder cannot be read: ${message}. Remove the record ${JSON.stringify(record)} when that sandbox is gone`,
+        })
     )
   );
+});
 
-  return [...(yield* existing(inRoots)), ...live];
+const shownFoldersOf = Effect.fnUntraced(function* shownOf(
+  { input, places, secondPaths }: Planner,
+  sandbox: RecordedRoot
+) {
+  const path = yield* Path.Path;
+  const { allowWrite, everything, readable, writable, writeDenied } = input;
+  const { parts, same } = secondPaths(sandbox.root);
+  const mounted = [...readable, ...writable];
+
+  const isInRoots = (at: string) =>
+    writeDenied.roots.some((root) => isBelow(root, at));
+
+  const isSeenOutside = (at: string) =>
+    everything &&
+    !isPrivate(nearest(places, at)) &&
+    ![...allowWrite, ...mounted].some((folder) => isIn(at, folder));
+
+  const shown = [sandbox.root, ...same, ...parts].filter(
+    (at) => !mounted.includes(at) && (isInRoots(at) || isSeenOutside(at))
+  );
+
+  if (shown.length === 0) {
+    return [];
+  }
+
+  return (yield* mayBeThere(path.join(sandbox.root, "tmp"), sandbox))
+    ? shown
+    : yield* pipe(
+        shown.filter(isInRoots),
+        Effect.filter((at) => mayBeThere(at, sandbox))
+      );
+});
+
+export const hideOthers = Effect.fnUntraced(function* hideFoldersOfOthers(
+  planner: Planner
+) {
+  const path = yield* Path.Path;
+  const { input, places } = planner;
+
+  const shown = yield* Effect.forEach(
+    input.otherSandboxes,
+    (sandbox) => shownFoldersOf(planner, sandbox),
+    { concurrency: 16 }
+  );
+
+  const siblings = Arr.groupBy(Arr.dedupe(shown.flat()), path.dirname);
+
+  for (const folders of Record.values(siblings)) {
+    const [first] = folders;
+
+    if (
+      yield* isClosedOff(
+        planner,
+        first,
+        "Hidden",
+        `reach the folder ${JSON.stringify(first)} of another sandbox`
+      )
+    ) {
+      continue;
+    }
+
+    for (const at of folders) {
+      places.set(at, Other({ inWritable: isWrite(nearest(places, at)) }));
+    }
+  }
 });
