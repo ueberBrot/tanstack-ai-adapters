@@ -315,6 +315,46 @@ describe.skipIf(!isSupported)(
       })
     );
 
+    it.live(
+      "resumes and removes dir also when a command that may write baseDir left a ._ file beside the sandbox folder",
+      Effect.fnUntraced(function* ignoresPlantedFile() {
+        const world = yield* createWorld();
+
+        const options = {
+          ...direct(world),
+          baseDir: world.base,
+          filesystem: { allowWrite: [world.base] },
+        };
+
+        const { id, process } = yield* Effect.promise(
+          async () => await nativeSandbox(options).create({})
+        );
+
+        const beside = `${world.base}/._${id.slice(world.base.length + 1)}`;
+
+        yield* Effect.promise(
+          async () => await process.exec(`: > ${quote(beside)}`)
+        );
+
+        expect(yield* existing([beside])).toStrictEqual(
+          isLinux ? [beside] : []
+        );
+
+        const resumed = yield* Effect.promise(
+          async () => await nativeSandbox(options).resume({ id })
+        );
+
+        yield* Effect.promise(async () => {
+          await nativeSandbox(options).destroy({ id });
+        });
+
+        expect({
+          left: yield* existing([id, world.d1]),
+          resumed: resumed !== null,
+        }).toStrictEqual({ left: [], resumed: true });
+      })
+    );
+
     it.live.each([
       {
         creator: () => ({ removeOnDestroy: true }),
