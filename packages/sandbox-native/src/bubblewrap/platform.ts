@@ -365,6 +365,7 @@ export const layer = Layer.effect(
         ),
       publish: () => onHost(publishInState),
       record: {
+        isInFolder: false,
         read: (root) => onHost(readRecord(root)),
         remove: (root) => onHost(removeRecord(root)),
         write: (record) => onHost(writeRecord(record)),

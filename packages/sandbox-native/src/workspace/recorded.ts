@@ -152,12 +152,10 @@ const isInPlainFile = Effect.fnUntraced(function* appleDouble({
   root,
 }: SandboxRecord) {
   const path = yield* Path.Path;
+  const platform = yield* Platform;
+  const file = path.join(path.dirname(root), `._${path.basename(root)}`);
 
-  return Option.isSome(
-    yield* typeIfThere(
-      path.join(path.dirname(root), `._${path.basename(root)}`)
-    )
-  );
+  return platform.record.isInFolder && Option.isSome(yield* typeIfThere(file));
 });
 
 const isIntact = Effect.fnUntraced(function* intact(record: SandboxRecord) {
