@@ -2,12 +2,14 @@ import * as NodePath from "@effect/platform-node-shared/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import { hold } from "../../../src/bubblewrap/placeholders.ts";
 import type { PlanInput } from "../../../src/bubblewrap/plan/input.ts";
@@ -152,6 +154,9 @@ const withoutTable = (table: string) =>
           )
         : Effect.succeed(""),
   });
+
+const neverBelow = <A>(path: string, answer: A) =>
+  path.startsWith("/hangs") ? Effect.never : Effect.succeed(answer);
 
 const namesSocket = (message: string, at: string) =>
   at
@@ -585,6 +590,36 @@ describe("the places of a command", () => {
           readFileString: () => Effect.succeed(""),
         })
       ).pipe(Effect.flip);
+
+      expect(refused).toBeInstanceOf(RulesRefused);
+
+      expect(refused.message).toContain(sandbox.root);
+
+      expect(refused.message).toContain(
+        `Remove the record "${sandbox.record}"`
+      );
+    })
+  );
+
+  it.effect(
+    "names the record of a sandbox whose folder gives no answer, as on a network drive that hangs",
+    Effect.fnUntraced(function* namesHangingSandbox() {
+      const sandbox = { record: "/state/a.json", root: "/hangs/a" };
+
+      const planning = yield* Effect.forkChild(
+        hiddenBy(
+          { otherSandboxes: [sandbox] },
+          FileSystem.layerNoop({
+            exists: (path) => neverBelow(path, true),
+            lstat: (path) => neverBelow(path, folderInfo),
+            readFileString: () => Effect.succeed(""),
+          })
+        ).pipe(Effect.flip)
+      );
+
+      yield* TestClock.adjust("10 seconds");
+
+      const refused = yield* Fiber.join(planning);
 
       expect(refused).toBeInstanceOf(RulesRefused);
 

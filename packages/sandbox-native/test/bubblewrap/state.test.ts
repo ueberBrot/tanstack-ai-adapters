@@ -329,6 +329,51 @@ describe.skipIf(!isLinux)(
       })
     );
 
+    it.live.each([
+      { dir: "workspace", name: "the workspace" },
+      { dir: "workspace/sub", name: "a folder in the workspace" },
+    ])(
+      "shows nothing but dir when dir is $name and an allowWrite entry holds the whole sandbox",
+      Effect.fnUntraced(function* showsOnlyDir({ dir }) {
+        const world = yield* visibleFolder;
+        const first = yield* sandboxOf({ baseDir: `${world}/boxes` });
+
+        yield* sh(
+          'mkdir -p "$1/$2" && echo mine | tee "$1/$2/file" "$1/$2/kept" > "$1/home/secret"',
+          [first.id, dir]
+        );
+
+        const second = yield* sandboxOf({
+          dir: `${first.id}/${dir}`,
+          filesystem: { allowWrite: [world], denyWrite: ["kept"] },
+        });
+
+        const { stdout } = yield* Effect.promise(
+          async () =>
+            await second.process.exec(
+              `cat file; echo new > made; echo evil > kept; cd ${first.id}; ls; cat home/secret; echo evil > home/made; echo evil > made; mv workspace moved; echo ran`
+            )
+        );
+
+        const viaFs = yield* Effect.promise(
+          async () => await second.fs.read("made")
+        );
+
+        expect({
+          stdout,
+          viaFs,
+          files: yield* sh(
+            'cd "$1" && ls && ls home && cat home/secret "$2/kept"',
+            [first.id, dir]
+          ),
+        }).toStrictEqual({
+          files: "home\ntmp\nworkspace\nLibrary\nsecret\nmine\nmine\n",
+          stdout: "mine\nworkspace\nran\n",
+          viaFs: "new\n",
+        });
+      })
+    );
+
     it.live(
       "lets no command read a second mount of a folder inside another sandbox, but what is mounted into that sandbox",
       Effect.fnUntraced(function* letsNoCommandRead() {
@@ -396,6 +441,50 @@ describe.skipIf(!isLinux)(
         );
 
         yield* sh('chmod 700 "$1"', [baseDir]);
+
+        expect({
+          files: yield* sh('ls "$1/workspace"', [first.id]),
+          stdout,
+        }).toStrictEqual({ files: "", stdout: "ran\n" });
+      })
+    );
+
+    it.live.each([
+      { at: "outside", name: "a folder that no command may write" },
+      { at: "area", name: "a folder that the command may write" },
+    ])(
+      "stays out of reach, and keeps no later sandbox from starting, when its baseDir is replaced with a link to where it now lies in $name, with the mode 000",
+      Effect.fnUntraced(function* staysBehindLink({ at }) {
+        const world = yield* visibleFolder;
+        const area = `${world}/area`;
+        const closed = `${world}/${at}/closed`;
+
+        yield* sh('mkdir "$1/area" "$1/outside"', [world]);
+
+        const first = yield* sandboxOf({ baseDir: `${area}/boxes` });
+
+        yield* Effect.acquireRelease(
+          sh('mv "$1" "$2" && ln -s "$2" "$1" && chmod 000 "$2"', [
+            `${area}/boxes`,
+            closed,
+          ]),
+          () =>
+            sh('chmod 700 "$2" && rm "$1" && mv "$2" "$1"', [
+              `${area}/boxes`,
+              closed,
+            ]).pipe(Effect.orDie)
+        );
+
+        const box = yield* sandboxOf({ filesystem: { allowWrite: [area] } });
+
+        const { stdout } = yield* Effect.promise(
+          async () =>
+            await box.process.exec(
+              `chmod 700 ${closed}; echo evil > ${first.id}/workspace/file; echo ran`
+            )
+        );
+
+        yield* sh('chmod 700 "$1"', [closed]);
 
         expect({
           files: yield* sh('ls "$1/workspace"', [first.id]),
