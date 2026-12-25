@@ -9,27 +9,31 @@ import { connectionClosed } from "./listener.ts";
 
 const mostConnections = 512;
 
-export const limitConnections = Effect.fnUntraced(function* limitServer(
-  server: SocketServer.SocketServer["Service"]
-) {
+const servesUpTo =
+  <A, E, R>(
+    open: Semaphore.Semaphore,
+    handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
+  ) =>
+  (socket: Socket.Socket) =>
+    handler(socket).pipe(
+      Effect.andThen(connectionClosed),
+      Semaphore.withPermitsIfAvailable(open, 1),
+      Effect.tap(
+        Option.match({
+          onNone: () => endConnection(socket),
+          onSome: () => Effect.void,
+        })
+      )
+    );
+
+export const limitConnections = Effect.fnUntraced(function* limitServer({
+  address,
+  run,
+}: SocketServer.SocketServer["Service"]) {
   const open = yield* Semaphore.make(mostConnections);
 
   return {
-    ...server,
-    run: <R, E, A>(
-      handler: (socket: Socket.Socket) => Effect.Effect<A, E, R>
-    ) =>
-      server.run((socket) =>
-        handler(socket).pipe(
-          Effect.andThen(connectionClosed),
-          Semaphore.withPermitsIfAvailable(open, 1),
-          Effect.flatMap(
-            Option.match({
-              onNone: () => endConnection(socket),
-              onSome: () => Effect.void,
-            })
-          )
-        )
-      ),
-  };
+    run: (handler) => run(servesUpTo(open, handler)),
+    address,
+  } satisfies SocketServer.SocketServer["Service"];
 });
