@@ -54,9 +54,12 @@ const tree = [
   'mkdir -p "$HOME/.config" && echo login > "$HOME/.config/login" && chmod 600 "$HOME/.config/login"',
 ].join("\n");
 
-const holdCopies = isLinux
-  ? `exec perl -e '$| = 1; while (1) { $n++; mkdir "d$n"; for $m (1..20) { mkdir "d$n/$m" } print "up\\n" if $n == 1000 }'`
-  : `mkdir w s; mkfifo s/fifo; echo x > s/file; exec perl -e '$| = 1; for $n (1..1000) { open(F, ">w/plain$n") } while (1) { for $from ("s/fifo", "s/file") { for $n (0..4) { link($from, "s/t"); rename("s/t", "w/$n") } } print "up\\n" if !$up++ }'`;
+const lastingCopies = isLinux
+  ? { command: "echo up; exec sleep 60", providerOf: providerPausingCopies }
+  : {
+      command: `mkdir w s; mkfifo s/fifo; echo x > s/file; exec perl -e '$| = 1; for $n (1..1000) { open(F, ">w/plain$n") } while (1) { for $from ("s/fifo", "s/file") { for $n (0..4) { link($from, "s/t"); rename("s/t", "w/$n") } } print "up\\n" if !$up++ }'`,
+      providerOf: nativeSandbox,
+    };
 
 const repository = new URL("../../../../..", import.meta.url).pathname;
 
@@ -1094,11 +1097,11 @@ describe.skipIf(!isSupported)("fork()", () => {
       name: "create() with its name",
     },
   ])(
-    "does not keep $name waiting when a command makes the copy last",
+    "does not keep $name waiting while a copy lasts",
     Effect.fnUntraced(function* endsHeldCopy({ copy, destroy }) {
       const { base } = yield* createWorld;
 
-      const provider = nativeSandbox({
+      const provider = lastingCopies.providerOf({
         baseDir: base,
         fork: true,
         snapshots: true,
@@ -1109,7 +1112,7 @@ describe.skipIf(!isSupported)("fork()", () => {
       );
 
       const holding = yield* Effect.promise(
-        async () => await box.process.spawn(holdCopies)
+        async () => await box.process.spawn(lastingCopies.command)
       );
 
       yield* Effect.promise(
