@@ -74,13 +74,17 @@ export type OnChange = (event: FileSystem.WatchEvent) => void;
 const reportIn =
   ({ watchedPath }: WorkspacePaths, folder: string, onChange: OnChange) =>
   (event: FileSystem.WatchEvent) =>
-    Effect.sync(() => {
+    Effect.try(() => {
       const path = watchedPath(folder, event.path);
 
       if (Option.isSome(path)) {
         onChange({ ...event, path: path.value });
       }
-    });
+    }).pipe(
+      Effect.catch(({ cause }) =>
+        Effect.logWarning("fs.watch callback failed", Cause.fail(cause))
+      )
+    );
 
 type Roots = RcMap.RcMap<
   string,
