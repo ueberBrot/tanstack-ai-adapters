@@ -1,0 +1,140 @@
+// A filesystem.allowWrite entry in dir, and the forks of a native sandbox that works in dir
+// (packages/sandbox-native).
+//
+// A command of the first sandbox can put a link that leads out of dir at the entry. The rules of
+// that sandbox never grant the entry, because it lies in the workspace. A fork has another
+// workspace, so its rules must count dir as a folder that commands could change. A provider without
+// this dir can resume the fork, so the record of the fork names dir, and so does the record of a
+// fork of the fork.
+
+type Box;
+
+// The rules of a fork count dir as such a folder. False in a bug model.
+const COUNTS_DIR: Bool;
+// The record of a fork names the dir of its source. False in a bug model.
+const RECORDS_DIR: Bool;
+
+type Kind =
+    | Unused
+    // The sandbox works in dir.
+    | Direct
+    | Fork
+
+struct Forks {
+    kind: Map<Box, Kind>,
+    // The sandbox runs commands. Its provider can have another dir, or none.
+    live: Map<Box, Bool>,
+    // A command put a link that leads out of dir at the entry.
+    planted: Bool,
+    // The rules of the sandbox let its commands write the folder that the link leads to.
+    granted: Map<Box, Bool>,
+    // A command wrote that folder.
+    outside: Bool,
+}
+
+impl Forks {
+    action init() -> Forks {
+        Forks {
+            kind: {b -> Unused for b: Box},
+            live: {b -> false for b: Box},
+            planted: false,
+            granted: {b -> false for b: Box},
+            outside: false,
+        }
+    }
+
+    action create(self, b: Box) -> Forks {
+        require all c: Box {
+            self.kind[c] == Unused
+        };
+        Self {
+            ..self,
+            kind: self.kind.update(b, Direct),
+            live: self.live.update(b, true),
+        }
+    }
+
+    // A command of the sandbox in dir puts the link at the entry.
+    action plant(self, b: Box) -> Forks {
+        require self.live[b];
+        require self.kind[b] == Direct;
+        require !self.planted;
+        Self {
+            ..self,
+            planted: true,
+        }
+    }
+
+    action fork(self, from: Box, to: Box) -> Forks {
+        require self.live[from];
+        require self.kind[to] == Unused;
+        Self {
+            ..self,
+            kind: self.kind.update(to, Fork),
+            live: self.live.update(to, true),
+            granted: self.granted.update(to, self.planted && !COUNTS_DIR),
+        }
+    }
+
+    // A new process resumes the fork, with a provider that has dir or none.
+    action resume(self, b: Box, has_dir: Bool) -> Forks {
+        require self.kind[b] == Fork;
+        let counts_dir = COUNTS_DIR && (has_dir || RECORDS_DIR);
+        Self {
+            ..self,
+            live: self.live.update(b, true),
+            granted: self.granted.update(b, self.planted && !counts_dir),
+        }
+    }
+
+    // A command tries to write the folder that the link leads to.
+    action write_outside(self, b: Box) -> Forks {
+        require self.live[b];
+        require self.planted;
+        Self {
+            ..self,
+            outside: self.outside || self.granted[b],
+        }
+    }
+
+    action next(self) -> Forks {
+        any {
+            any b: Box { self.create(b), self.plant(b), self.write_outside(b), },
+            any from: Box,
+            to: Box {
+                self.fork(from, to)
+            },
+            any b: Box,
+            has_dir: Bool {
+                self.resume(b, has_dir)
+            },
+        }
+    }
+
+    // No command writes a folder that another command chose with a link.
+    fn planted_links_grant_nothing(self) -> Bool {
+        !self.outside
+    }
+}
+
+model fork_links {
+    type Box = {b1, b2, b3};
+    const COUNTS_DIR = true;
+    const RECORDS_DIR = true;
+    init = Forks::init;
+    next = Forks::next;
+    invariants = [Forks::planted_links_grant_nothing];
+    deadlock = false;
+}
+
+model ignores_dir {
+    ..fork_links;
+    const COUNTS_DIR = false;
+    expect = invariant(Forks::planted_links_grant_nothing);
+}
+
+model forgets_dir {
+    ..fork_links;
+    const RECORDS_DIR = false;
+    expect = invariant(Forks::planted_links_grant_nothing);
+}

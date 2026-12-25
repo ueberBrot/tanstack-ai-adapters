@@ -1,15 +1,19 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterAll, describe, expect, it } from "@effect/vitest";
 import { UnsupportedCapabilityError } from "@tanstack/ai-sandbox";
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { createCoverageTracker, createTrace } from "vitest-spock";
+import { runSpockTrace } from "vitest-spock/node";
 
+import { quote } from "../../native.test-utils.ts";
 import {
   isLinux,
   isSupported,
   native,
   nativeSandbox,
 } from "../../platform.test-utils.ts";
+import type { NativeSandboxOptions } from "../../platform.test-utils.ts";
 import {
   abortOnceFolderAppears,
   destroyAll,
@@ -27,6 +31,7 @@ import {
   recordsIn,
   rejection,
   removeWith,
+  restoreWith,
   run,
   runInBox,
   sh,
@@ -51,6 +56,10 @@ const holdCopies = isLinux
   ? `exec perl -e '$| = 1; while (1) { $n++; mkdir "d$n"; for $m (1..20) { mkdir "d$n/$m" } print "up\\n" if $n == 1000 }'`
   : `mkdir w s; mkfifo s/fifo; echo x > s/file; exec perl -e '$| = 1; for $n (1..1000) { open(F, ">w/plain$n") } while (1) { for $from ("s/fifo", "s/file") { for $n (0..4) { link($from, "s/t"); rename("s/t", "w/$n") } } print "up\\n" if !$up++ }'`;
 
+const repository = new URL("../../../../..", import.meta.url).pathname;
+
+const linkCoverage = createCoverageTracker();
+
 const lockedIn = Effect.fnUntraced(function* lockFileIn(dir: string) {
   const locked = `${dir}/locked`;
 
@@ -62,6 +71,12 @@ const lockedIn = Effect.fnUntraced(function* lockFileIn(dir: string) {
 });
 
 describe.skipIf(!isSupported)("fork()", () => {
+  afterAll(() => {
+    linkCoverage.assertCoverage({
+      requireActions: linkCoverage.snapshot().leafActions,
+    });
+  });
+
   it.live(
     "copies the files, links, modes, pipes and odd names of a hostile workspace and home, and both sides change on their own",
     Effect.fnUntraced(function* copiesEverything() {
@@ -160,6 +175,156 @@ describe.skipIf(!isSupported)("fork()", () => {
         before,
         { length: 1 },
       ]);
+    })
+  );
+
+  it.live.each([
+    {
+      entryIn: ({ dir }: { readonly dir: string }) => `${dir}/out`,
+      name: "in dir",
+    },
+    {
+      entryIn: ({ root }: { readonly root: string }) => `${root}/into/out`,
+      name: "that a link outside dir leads into dir",
+    },
+  ])(
+    "cannot write the folder that a command of the first sandbox led a filesystem.allowWrite entry $name to, nor can a later sandbox that resumes it, as spec/sandbox_native/fork_links.spock says",
+    Effect.fnUntraced(function* cannotFollowPlantedLink({ entryIn }) {
+      const world = yield* createWorld;
+      const { base, dir, root } = world;
+      const target = `${root}/target`;
+
+      yield* sh('mkdir "$1/target" "$1/dir/out"; ln -s "$1/dir" "$1/into"', [
+        root,
+      ]);
+
+      const filesystem = { allowWrite: [entryIn(world)] };
+
+      const start = (options: NativeSandboxOptions) =>
+        nativeSandbox({ baseDir: base, fork: true, filesystem, ...options });
+
+      const box = yield* destroyWhenScopeCloses(
+        async () => await start({ dir }).create({})
+      );
+
+      const trace = createTrace({ outside: false, planted: false });
+
+      trace.step("create", ["b1"]);
+
+      yield* runInBox(box, `rmdir out && ln -s ${quote(target)} out`);
+
+      trace.step("plant", ["b1"], { planted: true });
+
+      const writeOutside = Effect.fnUntraced(function* writeOutside(
+        name: "b2" | "b3",
+        by: SandboxHandle
+      ) {
+        yield* run(by, `echo x > ${quote(target)}/${name}`);
+
+        trace.step("write_outside", [name], {
+          outside: (yield* foldersIn(target)).length > 0,
+        });
+      });
+
+      const fork = yield* destroyWhenScopeCloses(async () => await forkOf(box));
+
+      trace.step("fork", ["b1", "b2"]);
+
+      const forkOfFork = yield* destroyWhenScopeCloses(
+        async () => await forkOf(fork)
+      );
+
+      trace.step("fork", ["b2", "b3"]);
+
+      const forks = [
+        ["b2", fork],
+        ["b3", forkOfFork],
+      ] as const;
+
+      for (const [name, made] of forks) {
+        yield* writeOutside(name, made);
+      }
+
+      for (const options of [{ dir }, {}]) {
+        for (const [name, { id }] of forks) {
+          const resumed = yield* destroyWhenScopeCloses(
+            async () => await start(options).resume({ id })
+          ).pipe(Effect.flatMap(Effect.fromNullishOr));
+
+          trace.step("resume", [name, "dir" in options]);
+
+          yield* writeOutside(name, resumed);
+        }
+      }
+
+      const snapshotting = start({ snapshots: true });
+
+      const reopened = yield* destroyWhenScopeCloses(
+        async () => await snapshotting.resume({ id: fork.id })
+      ).pipe(Effect.flatMap(Effect.fromNullishOr));
+
+      const { id: snapshotId } = yield* Effect.acquireRelease(
+        Effect.promise(async () => await snapshotOf(reopened)),
+        ({ id }) =>
+          Effect.promise(async () => {
+            await removeWith(snapshotting, id);
+          })
+      );
+
+      const restored = yield* destroyWhenScopeCloses(
+        async () => await restoreWith(snapshotting, { snapshotId })
+      );
+
+      yield* run(restored, `echo x > ${quote(target)}/by-restored`);
+
+      const { outcome, ...report } = yield* Effect.promise(
+        async () =>
+          await runSpockTrace(
+            {
+              model: "fork_links",
+              ndjson: trace.toNdjson(),
+              spec: "spec/sandbox_native/fork_links.spock",
+            },
+            { rootDir: repository }
+          )
+      );
+
+      linkCoverage.record({ ...report, outcome }, trace.lines());
+
+      expect({ outcome, written: yield* foldersIn(target) }).toStrictEqual({
+        outcome: { kind: "matches" },
+        written: [],
+      });
+    })
+  );
+
+  it.live(
+    "never writes dir, also when a provider without this dir resumes it and its filesystem.allowWrite holds dir",
+    Effect.fnUntraced(function* keepsDirFromResumedFork() {
+      const { base, dir, root } = yield* createWorld;
+      const options = { baseDir: base, fork: true };
+
+      const box = yield* destroyWhenScopeCloses(
+        async () => await nativeSandbox({ ...options, dir }).create({})
+      );
+
+      const { id } = yield* destroyWhenScopeCloses(
+        async () => await forkOf(box)
+      );
+
+      const resumed = yield* destroyWhenScopeCloses(
+        async () =>
+          await nativeSandbox({
+            ...options,
+            filesystem: { allowWrite: [root] },
+          }).resume({ id })
+      ).pipe(Effect.flatMap(Effect.fromNullishOr));
+
+      yield* run(resumed, `echo x > ${quote(dir)}/by-fork`);
+
+      yield* runInBox(resumed, `echo x > ${quote(root)}/by-fork`);
+
+      expect(yield* foldersIn(dir)).toStrictEqual([]);
     })
   );
 
