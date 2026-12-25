@@ -564,6 +564,12 @@ describe.skipIf(!isSupported)(
         name: "dir leads to the folder that the entry names through a link",
         options: (area: string) => ({ dir: area }),
       },
+      {
+        entry: "shared/tool",
+        leadsTo: ".",
+        name: "another entry leads to a folder above both entries",
+        options: () => ({}),
+      },
     ])(
       "cannot take a filesystem.allowWrite entry from later sandboxes and forks with a link: one in $name",
       Effect.fnUntraced(function* keepsOtherEntry({ entry, leadsTo, options }) {

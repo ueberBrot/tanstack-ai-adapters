@@ -376,10 +376,10 @@ describe.skipIf(!isSupported)("fork()", () => {
   );
 
   it.live(
-    "opens again after a folder above the dir that it was copied from became a file",
+    "opens again after a folder above the dir that it was copied from became a file, and cannot write that dir when it is back",
     Effect.fnUntraced(function* opensWithoutSource() {
       const { base, root } = yield* createWorld;
-      const above = `${root}/above`;
+      const above = `${root}/work/above`;
       const options = { baseDir: base, fork: true };
 
       yield* sh('mkdir -p "$1/dir"', [above]);
@@ -393,11 +393,23 @@ describe.skipIf(!isSupported)("fork()", () => {
         async () => await forkOf(box)
       );
 
-      yield* sh('rm -r "$1" && : > "$1"', [above]);
+      yield* sh('mv "$1" "$1-moved" && : > "$1"', [above]);
 
-      const resumed = yield* resumeWith(nativeSandbox(options), id);
+      const resumed = yield* resumeWith(
+        nativeSandbox({
+          ...options,
+          filesystem: { allowWrite: [`${root}/work`] },
+        }),
+        id
+      );
 
       expect(yield* runInBox(resumed, "echo ran")).toBe("ran\n");
+
+      yield* sh('rm "$1" && mv "$1-moved" "$1"', [above]);
+
+      yield* run(resumed, `echo x > ${quote(above)}/dir/by-fork`);
+
+      expect(yield* foldersIn(`${above}/dir`)).toStrictEqual([]);
     })
   );
 
