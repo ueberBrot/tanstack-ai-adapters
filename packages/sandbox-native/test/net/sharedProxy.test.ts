@@ -811,6 +811,78 @@ describe("shared proxy", () => {
   );
 
   it.live(
+    "serves 512 connections of a channel at once, closes one more, and serves as many again after they ended",
+    Effect.fnUntraced(function* limitsConnections() {
+      const watched = watchConnections();
+
+      const rounds = yield* run(
+        Effect.gen(function* fillTwice() {
+          const echo = yield* echoServer;
+
+          const proxy = yield* proxyOf({
+            limits: { headTimeout: "1 minute" },
+            listen: watched.listen,
+          });
+
+          const { address } = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const blockedRequest = connectRequest("example.org:443");
+
+          const requests = [
+            "",
+            "malformed\r\n\r\n",
+            blockedRequest,
+            connectRequest(`127.0.0.1:${echo}`),
+          ];
+
+          const fill = Effect.gen(function* fillChannel() {
+            const clients = yield* Effect.replicateEffect(
+              openClient(address),
+              512
+            );
+
+            const oneMore = yield* exchange(address, blockedRequest).pipe(
+              Effect.orElseSucceed(() => "")
+            );
+
+            const heads = yield* Effect.forEach(
+              clients,
+              (client, index) =>
+                client
+                  .sendAndEnd(requests[index % requests.length] ?? "")
+                  .pipe(Effect.andThen(client.readAll)),
+              { concurrency: 16 }
+            );
+
+            return {
+              answers: heads.map((head) => head.split("\r\n")[0]),
+              oneMore,
+            };
+          }).pipe(
+            Effect.scoped,
+            Effect.tap(() => watched.allClosed)
+          );
+
+          return [yield* fill, yield* fill];
+        })
+      );
+
+      const answers = [
+        "",
+        "HTTP/1.1 400 Bad Request",
+        "HTTP/1.1 403 Forbidden",
+        "HTTP/1.1 200 Connection Established",
+      ];
+
+      const full = {
+        answers: Arr.makeBy(512, (index) => answers[index % answers.length]),
+        oneMore: "",
+      };
+
+      expect(rounds).toStrictEqual([full, full]);
+    })
+  );
+
+  it.live(
     "applies the policy of the channel a request arrives on",
     Effect.fnUntraced(function* appliesThePolicyOf() {
       const statuses = yield* run(
