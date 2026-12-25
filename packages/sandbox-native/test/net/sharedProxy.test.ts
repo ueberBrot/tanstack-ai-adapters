@@ -612,6 +612,44 @@ describe("shared proxy", () => {
     })
   );
 
+  it.live.each([
+    { name: "tunnel", request: connectRequest },
+    {
+      name: "request",
+      request: (authority: string) =>
+        `POST http://${authority}/ HTTP/1.1\r\nContent-Length: 1000000000000\r\n\r\n`,
+    },
+  ])(
+    "ends a $name whose destination takes no more bytes, since it cannot tell whether the client is gone",
+    Effect.fnUntraced(function* endsAStuckUpload({ request }) {
+      const watched = watchConnections();
+
+      const closed = yield* run(
+        Effect.gen(function* fillDestination() {
+          const server = yield* unreadServer("");
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+            listen: watched.listen,
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(request(`127.0.0.1:${server.port}`));
+
+          yield* client
+            .send("a".repeat(8_000_000))
+            .pipe(Effect.ignore, Effect.forkScoped);
+
+          return yield* Effect.timeoutOption(watched.allClosed, "3 seconds");
+        })
+      );
+
+      expect(closed).toStrictEqual(Option.some(true));
+    })
+  );
+
   it.live(
     "keeps a tunnel that one side ended for as long as the other side sends pieces",
     Effect.fnUntraced(function* keepsAHalfOpenTunnel() {

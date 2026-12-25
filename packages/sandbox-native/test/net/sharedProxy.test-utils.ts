@@ -213,8 +213,8 @@ export const watchConnections = () => {
   );
 
   return {
-    allClosed: Effect.sync(() =>
-      connections.every(({ closed }) => closed)
+    allClosed: Effect.sync(
+      () => connections.length > 1 && connections.every(({ closed }) => closed)
     ).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("1 millis"),

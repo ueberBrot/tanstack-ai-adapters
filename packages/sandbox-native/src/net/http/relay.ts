@@ -1,5 +1,7 @@
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
+import * as Ref from "effect/Ref";
 import * as Socket from "effect/socket/Socket";
 
 import { copyAll } from "./stream.ts";
@@ -30,3 +32,50 @@ export const writerClosedWhen = (
         : Effect.void
     )
   );
+
+export const writesWithin = (
+  { reader, writer }: Socket.Socket,
+  duration: Duration.Input
+) => {
+  const inTime = Effect.timeoutOrElse({
+    duration,
+    orElse: () =>
+      Effect.fail(
+        new Socket.SocketError({
+          reason: new Socket.SocketWriteError({
+            cause: new Error("The other side takes no more bytes"),
+          }),
+        })
+      ),
+  });
+
+  return Socket.make({
+    writer: writer.pipe(
+      Effect.map(({ write, writeAll }) => ({
+        write: (chunk) => inTime(write(chunk)),
+        writeAll: (chunks) => inTime(writeAll(chunks)),
+      }))
+    ),
+    reader,
+  });
+};
+
+export const arrivals = Effect.fnUntraced(function* arrivals(
+  idleTimeout: Duration.Input
+) {
+  const pulls = yield* Ref.make(0);
+
+  return {
+    counted: (pull: BytePull) =>
+      Effect.tap(pull, () => Ref.update(pulls, (count) => count + 1)),
+    untilIdle: Ref.get(pulls).pipe(
+      Effect.flatMap((before) =>
+        Ref.get(pulls).pipe(
+          Effect.delay(idleTimeout),
+          Effect.map((now) => now === before)
+        )
+      ),
+      Effect.repeat({ until: (idle) => idle })
+    ),
+  };
+});

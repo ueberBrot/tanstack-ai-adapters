@@ -1,5 +1,6 @@
 import * as NodeSocket from "@effect/platform-node-shared/NodeSocket";
 import * as Bytes from "effect/Bytes";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,7 +21,12 @@ import { Blocked, blockedReport, reportHost, reportPath } from "./blocked.ts";
 import { advanceBody, startBody } from "./http/body.ts";
 import type { BodyFraming, BodyProgress } from "./http/body.ts";
 import { Refusal, textResponse } from "./http/refusal.ts";
-import { relay, writerClosedWhen } from "./http/relay.ts";
+import {
+  arrivals,
+  relay,
+  writerClosedWhen,
+  writesWithin,
+} from "./http/relay.ts";
 import {
   clientResponseHead,
   forwardHead,
@@ -60,7 +66,7 @@ type ForwardRequest = Extract<ProxyRequest, { readonly _tag: "Forward" }>;
 const connectionEstablished = "HTTP/1.1 200 Connection Established\r\n\r\n";
 
 const closedUnanswered = new Refusal({
-  reason: "The server closed the connection before it answered",
+  reason: "The connection to the server ended before it answered",
   status: "BadGateway",
 });
 
@@ -186,7 +192,7 @@ const awaitsEveryWrite = { writableHighWaterMark: 0 };
 const connectTo = Effect.fnUntraced(function* connectToAddress(
   address: NetAddress.IpAddress,
   port: number,
-  timeout: Duration.Input
+  { connectTimeout, idleTimeout }: Limits
 ) {
   const attempt = yield* Scope.fork(yield* Effect.scope);
 
@@ -195,7 +201,7 @@ const connectTo = Effect.fnUntraced(function* connectToAddress(
       ...awaitsEveryWrite,
       allowHalfOpen: true,
       host: NetAddress.formatIp(address),
-      openTimeout: timeout,
+      openTimeout: connectTimeout,
       port,
     });
 
@@ -203,7 +209,10 @@ const connectTo = Effect.fnUntraced(function* connectToAddress(
 
     yield* writerClosedWhen(socket, constTrue);
 
-    return { pull: untilClosed(pull), socket };
+    return {
+      pull: untilClosed(pull),
+      socket: writesWithin(socket, idleTimeout),
+    };
   }).pipe(
     Scope.provide(attempt),
     Effect.onError((cause) => Scope.close(attempt, Exit.failCause(cause)))
@@ -230,7 +239,7 @@ const connect = Effect.fnUntraced(function* connect(
 
   return yield* Effect.firstSuccessOf(
     addresses.map((address) =>
-      connectTo(address, destination.port, context.limits.connectTimeout)
+      connectTo(address, destination.port, context.limits)
     )
   ).pipe(
     Effect.mapError(
@@ -314,7 +323,7 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
   upstream: Socket.Socket,
   request: ForwardRequest,
   rest: Uint8Array,
-  untilIdle: Effect.Effect<void, Refusal>
+  untilAnswerEnds: Effect.Effect<void, Refusal>
 ) {
   const writer = yield* upstream.writer;
 
@@ -324,7 +333,7 @@ const sendRequest = Effect.fnUntraced(function* sendRequest(
 
   yield* discardAll(pull);
 
-  yield* untilIdle;
+  yield* untilAnswerEnds;
 });
 
 const reportPage = ({ blocked }: ConnectionContext, request: ProxyRequest) =>
@@ -364,31 +373,39 @@ const handle = Effect.fnUntraced(function* handle(
   }
 
   const upstream = yield* connect(context, request.destination);
+  const { idleTimeout, maxHeadBytes } = context.limits;
+  const { counted, untilIdle } = yield* arrivals(idleTimeout);
 
   if (Predicate.isTagged(request, "Connect")) {
+    const halfClosed = yield* Deferred.make<boolean>();
+
+    const relayToEnd = (
+      from: BytePull,
+      to: Socket.Socket,
+      first: string | Uint8Array
+    ) =>
+      relay(counted(from), to, first).pipe(
+        Effect.andThen(Deferred.succeed(halfClosed, true))
+      );
+
     yield* Effect.all(
       [
-        relay(pull, upstream.socket, rest),
-        relay(upstream.pull, client, connectionEstablished),
+        relayToEnd(pull, upstream.socket, rest),
+        relayToEnd(upstream.pull, client, connectionEstablished),
       ],
       { concurrency: 2, discard: true }
+    ).pipe(
+      Effect.raceFirst(
+        Deferred.await(halfClosed).pipe(Effect.andThen(untilIdle))
+      )
     );
 
     return;
   }
 
-  const { idleTimeout, maxHeadBytes } = context.limits;
   const answered = yield* Ref.make(false);
-  const arrived = yield* Ref.make(0);
 
-  const untilIdle = Ref.get(arrived).pipe(
-    Effect.flatMap((before) =>
-      Ref.get(arrived).pipe(
-        Effect.delay(idleTimeout),
-        Effect.map((now) => now === before)
-      )
-    ),
-    Effect.repeat({ until: (idle) => idle }),
+  const untilAnswerEnds = untilIdle.pipe(
     Effect.andThen(Ref.get(answered)),
     Effect.filterOrFail(
       (final) => final,
@@ -401,21 +418,23 @@ const handle = Effect.fnUntraced(function* handle(
     Effect.asVoid
   );
 
-  const pullCounted = Effect.tap(upstream.pull, () =>
-    Ref.update(arrived, (pulls) => pulls + 1)
-  );
-
-  yield* sendRequest(pull, upstream.socket, request, rest, untilIdle).pipe(
+  yield* sendRequest(
+    pull,
+    upstream.socket,
+    request,
+    rest,
+    untilAnswerEnds
+  ).pipe(
     Effect.scoped,
     Effect.catchTag("Refusal", (refusal) =>
       Effect.flatMap(Ref.get(answered), (final) =>
-        final ? untilIdle : Effect.fail(refusal)
+        final ? untilAnswerEnds : Effect.fail(refusal)
       )
     ),
     Effect.raceFirst(
       client.writer.pipe(
         Effect.flatMap((writer) =>
-          relayResponse(pullCounted, writer, maxHeadBytes, answered)
+          relayResponse(counted(upstream.pull), writer, maxHeadBytes, answered)
         )
       )
     ),
