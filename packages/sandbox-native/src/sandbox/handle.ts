@@ -148,6 +148,15 @@ export const createHandle = ({
 
   const ensureLive = Effect.suspend(() => (isLive() ? Effect.void : destroyed));
 
+  const runWhileLive = async <A, E>(
+    effect: Effect.Effect<A, E, Services>,
+    signal?: AbortSignal
+  ) =>
+    await run(
+      Effect.andThen(ensureLive, untilClosed(sandbox.calls, effect, destroyed)),
+      signal
+    );
+
   const start = Effect.fnUntraced(function* startWhileLive(
     command: string,
     options: ProcessOptions | undefined,
@@ -224,13 +233,7 @@ export const createHandle = ({
       );
     }
 
-    return await run(
-      Effect.andThen(
-        ensureLive,
-        untilClosed(sandbox.copies, copying, destroyed)
-      ),
-      signal
-    );
+    return await runWhileLive(copying, signal);
   };
 
   const process = { exec, spawn } satisfies SandboxProcess;
@@ -239,8 +242,7 @@ export const createHandle = ({
     sandbox.paths,
     sandbox.file,
     sandbox.fileTools,
-    async (effect, signal) =>
-      await run(Effect.andThen(ensureLive, effect), signal)
+    runWhileLive
   );
 
   const watch: NonNullable<SandboxFs["watch"]> = async (path, onEvent) => {
@@ -253,9 +255,8 @@ export const createHandle = ({
       });
     };
 
-    const { stop } = await run(
-      ensureLive.pipe(
-        Effect.andThen(sandbox.paths.follow(path)),
+    const { stop } = await runWhileLive(
+      sandbox.paths.follow(path).pipe(
         Effect.flatMap(requireExisting(sandbox.file.read, path)),
         Effect.flatMap((folder) => sandbox.watch(folder, report))
       )
