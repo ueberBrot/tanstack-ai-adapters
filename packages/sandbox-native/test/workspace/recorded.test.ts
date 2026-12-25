@@ -9,12 +9,15 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
 
+import { FolderIdentity } from "../../src/platform/record.ts";
 import { removeSandbox } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import { folderIdentity } from "../../src/workspace/folders.ts";
+import { quote } from "../native.test-utils.ts";
 import {
   isLinux,
   isSupported,
@@ -29,6 +32,7 @@ import {
   onHost,
   recordOf,
 } from "../sandbox.test-utils.ts";
+import { recordFieldsOf } from "../sandbox/copies/copies.test-utils.ts";
 
 const sh = Effect.fnUntraced(function* sh(
   script: string,
@@ -826,6 +830,76 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
           async () => await nativeSandbox(options).resume({ id: box.id })
         )
       ).toBeNull();
+    })
+  );
+
+  it.live.each([
+    {
+      by: "a command",
+      forge: async (box: SandboxHandle, from: string, to: string) => {
+        await box.process.exec(`mv ${quote(from)} ${quote(to)}`);
+      },
+      name: "command",
+    },
+    {
+      by: "sandbox.fs",
+      forge: async (box: SandboxHandle, from: string, to: string) => {
+        await box.fs.rename(from, to);
+      },
+      name: "fs",
+    },
+  ])(
+    "keeps dir when $by wrote a record that says to remove it into that ._ file",
+    Effect.fnUntraced(function* keepsDirDespiteForgery({ forge, name }) {
+      const dir = `${mount}/forged-by-${name}`;
+      const elsewhere = `${mount}/elsewhere`;
+      const forged = `${dir}/forged`;
+
+      yield* sh(
+        'mkdir -p "$1/boxes" "$2" "$1/scratch" && echo mine > "$1/keep"',
+        [dir, elsewhere]
+      );
+
+      const options = {
+        dir,
+        baseDir: `${dir}/boxes`,
+        removeOnDestroy: false,
+      };
+
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
+
+      const record = {
+        ...(yield* recordFieldsOf(box.id)),
+        dir,
+        mount: "Fork",
+        removeOnDestroy: true,
+        workspace: elsewhere,
+        workspaceFolder: yield* onHost(
+          folderIdentity(elsewhere).pipe(
+            Effect.flatMap(Effect.fromOption),
+            Effect.flatMap(Schema.encodeEffect(FolderIdentity))
+          )
+        ),
+      };
+
+      yield* sh(
+        `${native.writeRecord('"$1/scratch"', JSON.stringify(record))} && cat "$1/._scratch" > "$2"`,
+        [dir, forged]
+      );
+
+      const base = box.id.slice(0, box.id.lastIndexOf("/"));
+
+      yield* Effect.promise(async () => {
+        await forge(box, forged, `${base}/._${box.id.slice(base.length + 1)}`);
+
+        await nativeSandbox(options).destroy({ id: box.id });
+      });
+
+      expect(yield* existing([`${dir}/keep`, box.id])).toStrictEqual([
+        `${dir}/keep`,
+      ]);
     })
   );
 });
