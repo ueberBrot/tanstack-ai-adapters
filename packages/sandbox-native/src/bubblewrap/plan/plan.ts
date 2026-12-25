@@ -162,7 +162,9 @@ const deny = Effect.fnUntraced(function* denyPath(
 
   denyFound(planner, found, as);
 
-  for (const second of secondPaths(found.at)) {
+  const { parts, same: seconds } = secondPaths(found.at);
+
+  for (const second of [...seconds, ...parts]) {
     yield* walkTo(typeOf, roots, second).pipe(
       Effect.andThen((same) =>
         Effect.sync(() => {
@@ -242,7 +244,7 @@ const denyNames = Effect.fnUntraced(function* denyNamesOf(
 
   const matches = new RegExp(`^${patternRegex(pattern)}$`, "u");
 
-  const writableSeconds = secondPaths(found.at).filter((second) =>
+  const writableSeconds = secondPaths(found.at).same.filter((second) =>
     isWrite(nearest(places, second))
   );
 
@@ -371,7 +373,7 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets(
       Effect.orElseSucceed(() => ({ at: named }))
     );
 
-    for (const socket of [at, ...planner.secondPaths(at)]) {
+    for (const socket of [at, ...planner.secondPaths(at).same]) {
       yield* hideSocket(planner, socket, named);
     }
   }
@@ -417,11 +419,14 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   const needed = [...roots, ...input.readable, ...[...programs].flat()];
 
-  const holdsNeeded = (at: string) => needed.some((folder) => isIn(at, folder));
+  const isUnneeded = (at: string) => !needed.some((folder) => isIn(at, folder));
 
   const planner: Planner = {
-    secondPaths: (at) =>
-      everySecondPath(at).filter((second) => !holdsNeeded(second)),
+    secondPaths: (at) => {
+      const { parts, same } = everySecondPath(at);
+
+      return { parts: parts.filter(isUnneeded), same: same.filter(isUnneeded) };
+    },
     typeOf: yield* typeLookup,
     input,
     places,

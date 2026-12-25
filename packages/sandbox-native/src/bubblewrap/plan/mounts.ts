@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { RulesRefused } from "../../platform/rules.ts";
-import { isIn } from "../walk.ts";
+import { isBelow, isIn } from "../walk.ts";
 
 const mountTable = "/proc/self/mountinfo";
 
@@ -66,13 +66,15 @@ export const mountedTwice = Effect.gen(function* readMountTable() {
     const holder = holderOf(at);
 
     if (holder === undefined) {
-      return [];
+      return { parts: [], same: [] };
     }
 
     const onDevice = path.join(holder.root, path.relative(holder.at, at));
 
-    return mounts.flatMap((mount) => {
-      if (mount.device !== holder.device || !isIn(mount.root, onDevice)) {
+    const ofDevice = mounts.filter(({ device }) => device === holder.device);
+
+    const same = ofDevice.flatMap((mount) => {
+      if (!isIn(mount.root, onDevice)) {
         return [];
       }
 
@@ -80,6 +82,16 @@ export const mountedTwice = Effect.gen(function* readMountTable() {
 
       return second !== at && holderOf(second)?.id === mount.id ? [second] : [];
     });
+
+    const parts = ofDevice.flatMap((mount) =>
+      isBelow(onDevice, mount.root) &&
+      !isIn(at, mount.at) &&
+      holderOf(mount.at)?.id === mount.id
+        ? [mount.at]
+        : []
+    );
+
+    return { parts, same };
   };
 });
 

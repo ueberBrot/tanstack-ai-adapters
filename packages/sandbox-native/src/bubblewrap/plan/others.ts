@@ -28,7 +28,7 @@ export const foldersOfOthers = Effect.fnUntraced(function* othersToHide(
   const own = [...allowWrite, ...readable, ...writable];
 
   const [inRoots, outside] = Arr.partition(
-    otherSandboxes.flatMap((other) => [other, ...secondPaths(other)]),
+    otherSandboxes.flatMap((other) => [other, ...secondPaths(other).same]),
     Filter.fromPredicate((other) => roots.some((root) => isBelow(root, other)))
   );
 

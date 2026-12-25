@@ -43,11 +43,14 @@ const secondPathsWith = (table: string) =>
     ])
   );
 
+const holdsIn = (folders: readonly string[]) => (path: string) =>
+  folders.some((folder) => isIn(folder, path));
+
 const escaped = (path: string) => path.replaceAll(" ", String.raw`\040`);
 
 describe("the other paths of a file on Linux", () => {
   it.live.prop(
-    "are all those at which a mount shows the same file, for every order of mounts",
+    "are all those at which a mount shows the same file or a part of the same folder, for every order of mounts",
     [Mounts],
     ([mounts]) =>
       Effect.gen(function* compareWithModel() {
@@ -69,7 +72,12 @@ describe("the other paths of a file on Linux", () => {
 
           return mount === undefined
             ? "none"
-            : `${mount.device} ${path.join(mount.root, path.relative(mount.at, at))}`;
+            : path.resolve(
+                "/",
+                mount.device,
+                `.${mount.root}`,
+                path.relative(mount.at, at)
+              );
         };
 
         const table = mounted.map(
@@ -80,15 +88,21 @@ describe("the other paths of a file on Linux", () => {
         const secondPaths = yield* secondPathsWith(table.toReversed().join(""));
 
         return universe.every((at) => {
-          const found = secondPaths(at);
+          const { parts, same } = secondPaths(at);
+          const isFound = holdsIn([...same, ...parts]);
+          const outside = universe.filter((other) => !isIn(at, other));
 
           return (
-            found.every((other) => fileAt(other) === fileAt(at)) &&
+            same.every((other) => fileAt(other) === fileAt(at)) &&
+            parts.every((other) => isIn(fileAt(at), fileAt(other))) &&
             universe.every(
               (other) =>
                 other === at ||
                 fileAt(other) !== fileAt(at) ||
-                found.includes(other)
+                same.includes(other)
+            ) &&
+            outside.every(
+              (other) => !isIn(fileAt(at), fileAt(other)) || isFound(other)
             )
           );
         });
@@ -104,8 +118,8 @@ describe("the other paths of a file on Linux", () => {
       );
 
       expect([secondPaths("/home/a"), secondPaths("/data/a")]).toStrictEqual([
-        [],
-        [],
+        { parts: [], same: [] },
+        { parts: [], same: [] },
       ]);
     })
   );

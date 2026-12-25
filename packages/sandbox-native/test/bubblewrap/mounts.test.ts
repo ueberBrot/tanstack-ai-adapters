@@ -89,6 +89,37 @@ describe.skipIf(!isLinux)("a folder that is mounted at two places", () => {
   );
 
   it.live(
+    "hides a folder inside a denied folder where it is mounted, and applies a * entry only to the folder it names",
+    Effect.fnUntraced(function* hidesAFolderInside() {
+      const world = yield* visibleFolder;
+
+      yield* sh(
+        'cd "$1" && mkdir -p secret/keys dir/data/sub && echo secret > secret/keys/a && echo 1 > dir/data/sub/a.json',
+        [world]
+      );
+
+      yield* mountAgain(`${world}/secret/keys`, `${world}/keys`);
+
+      yield* mountAgain(`${world}/dir/data/sub`, `${world}/dir/again`);
+
+      const box = yield* sandboxOf({
+        dir: `${world}/dir`,
+        filesystem: { denyWrite: ["data/*.json"] },
+        secrets: { deny: { files: [`${world}/secret`] } },
+      });
+
+      const { stdout } = yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            `cat ${world}/keys/a; echo 2 > again/a.json; cat data/sub/a.json`
+          )
+      );
+
+      expect(stdout).toBe("2\n");
+    })
+  );
+
+  it.live(
     "still runs a command when a denied folder is mounted where the sandbox works",
     Effect.fnUntraced(function* stillRunsACommand() {
       const world = yield* visibleFolder;
