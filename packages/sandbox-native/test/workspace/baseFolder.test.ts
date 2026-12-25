@@ -14,6 +14,21 @@ import { outsideRemovedDir } from "../../src/workspace/baseInDir.ts";
 import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
 import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 
+const replacingNewFolderWithLinkTo =
+  (target: string) => (fs: FileSystem.FileSystem) =>
+    FileSystem.make({
+      ...fs,
+      makeTempDirectory: Effect.fnUntraced(function* makeThenReplace(options) {
+        const made = yield* fs.makeTempDirectory(options);
+
+        yield* fs.remove(made, { recursive: true });
+
+        yield* fs.symlink(target, made);
+
+        return made;
+      }),
+    });
+
 const refused = () => Effect.succeed("refused");
 
 describe("the baseDir without the option", () => {
@@ -262,6 +277,76 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
 
       expect({ left, outcome }).toStrictEqual({
         left: [],
+        outcome: "refused",
+      });
+    })
+  );
+
+  it.live.each([
+    { leadsTo: "a folder outside baseDir", target: "precious" },
+    {
+      leadsTo: "the folder of another sandbox",
+      target: "base/tanstack-sandbox-Other1",
+    },
+  ])(
+    "refuses a new sandbox folder that a command replaced with a link to $leadsTo, and removes nothing there",
+    Effect.fnUntraced(function* refusesReplacedFolder({ target }) {
+      const { base, kept } = yield* onHost(
+        Effect.gen(function* folderWithFile() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const root = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
+
+          yield* fs.makeDirectory(`${root}/${target}`, { recursive: true });
+
+          yield* fs.makeDirectory(`${root}/base`, { recursive: true });
+
+          yield* fs.writeFileString(`${root}/${target}/file`, "mine");
+
+          return { base: `${root}/base`, kept: `${root}/${target}` };
+        })
+      );
+
+      const { run } = startRuntime(native.layer);
+      const config = Result.getOrThrow(native.decodeOptions({}));
+
+      const outcome = yield* Effect.promise(
+        async () =>
+          await run(
+            createSandbox(
+              config,
+              {
+                adapter: Option.none(),
+                network: false,
+                workspaceRoot: "/workspace",
+                writeWorkspace: true,
+              },
+              () => Effect.succeed(base)
+            ).pipe(
+              Effect.as("made"),
+              Effect.catch(refused),
+              Effect.updateService(
+                FileSystem.FileSystem,
+                replacingNewFolderWithLinkTo(kept)
+              )
+            )
+          )
+      );
+
+      const left = yield* onHost(
+        Effect.gen(function* listKept() {
+          const fs = yield* FileSystem.FileSystem;
+
+          return yield* fs
+            .readDirectory(kept)
+            .pipe(Effect.orElseSucceed(() => []));
+        })
+      );
+
+      expect({ left, outcome }).toStrictEqual({
+        left: ["file"],
         outcome: "refused",
       });
     })
