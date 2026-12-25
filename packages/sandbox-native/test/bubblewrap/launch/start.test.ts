@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 
 import { bubblewrapSandbox } from "../../../src/Bubblewrap.ts";
 import { launch } from "../../../src/bubblewrap/launch.ts";
-import type { PlanInput } from "../../../src/bubblewrap/plan.ts";
+import type { PlanInput } from "../../../src/bubblewrap/plan/input.ts";
 import { watchFolder } from "../../../src/bubblewrap/watch.ts";
 import { fileCommandRunner, shell } from "../../../src/platform/fileCommand.ts";
 import { Platform } from "../../../src/platform/platform.ts";
@@ -307,7 +307,9 @@ describe.skipIf(!isLinux)("the start of a command in bubblewrap", () => {
         change: 'rm -r "$1/below"',
         left: "./folder/file\n./outside/file\nbefore\n",
         name: "the folder of another sandbox",
-        rules: ({ folder }) => ({ otherSandboxes: [`${folder}/below`] }),
+        rules: ({ folder }) => ({
+          otherSandboxes: [{ record: "", root: `${folder}/below` }],
+        }),
       },
       {
         change: 'rm -r "$1/below"',

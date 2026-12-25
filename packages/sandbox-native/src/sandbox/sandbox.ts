@@ -50,7 +50,7 @@ const refuseDenied = Effect.fnUntraced(function* checkDenied(
 
     if (folder !== undefined) {
       yield* new RulesRefused({
-        message: `${platform.name}: ${JSON.stringify(denied)} in secrets.deny.files holds ${JSON.stringify(folder)}, a folder of the sandbox, so no command could use it: deny a folder further below, or choose another baseDir or dir`,
+        message: `${platform.name}: ${JSON.stringify(denied)} is denied to commands and holds ${JSON.stringify(folder)}, a folder of the sandbox, so no command could use it: deny a folder further below in secrets.deny.files, or choose another baseDir or dir`,
       });
     }
   }
@@ -152,7 +152,11 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
       ...config.passEnv,
     ]);
 
-    const denied = yield* deniedPaths(config.denyFiles);
+    const denied = yield* deniedPaths([
+      ...config.denyFiles,
+      ...(yield* platform.stateFolders),
+    ]);
+
     const unreadable = denied.paths;
 
     const unwritable = yield* deniedPaths(

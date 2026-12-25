@@ -10,7 +10,7 @@ There is no web app, no database and no user account.
 
 The boundary is the sandbox, not a login. These parts hold it:
 
-- `src/seatbelt/profile.ts` writes the Seatbelt profile, `src/bubblewrap/plan.ts` and `launch.ts` the mounts of bubblewrap.
+- `src/seatbelt/profile.ts` writes the Seatbelt profile, `src/bubblewrap/plan/` and `launch.ts` the mounts of bubblewrap.
 - `src/net/sharedProxy.ts` is one proxy per provider. Each sandbox gets a channel of its own with the hosts of `network.allow`. `reservedPorts` and `publishedPorts` are shared by all providers of the host process. They keep a sandbox from the proxies, from other channels and from ports of other sandboxes.
 - `src/sandbox/bridges.ts` opens a tool bridge on `127.0.0.1` only for the sandbox of the run that started it.
 - `src/workspace/files.ts` runs each call of `sandbox.fs` as a small command in a sandbox of its own.

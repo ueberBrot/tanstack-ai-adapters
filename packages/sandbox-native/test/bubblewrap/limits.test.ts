@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { SandboxHandle, SpawnHandle } from "@tanstack/ai-sandbox";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import { identity } from "effect/Function";
 
@@ -338,6 +339,40 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
       expect(yield* answers).toBe("host");
 
       expect(stdout).toBe("host");
+    })
+  );
+
+  it.live(
+    "is that a command writes into a named pipe of a host program, also in filesystem.denyWrite, but not into one in secrets.deny.files",
+    Effect.fnUntraced(function* isThatACommand() {
+      const root = yield* visibleFolder;
+
+      yield* sh('cd "$1" && mkfifo open unwritable secret', [root]);
+
+      const box = yield* sandboxOf({
+        filesystem: { denyWrite: [`${root}/unwritable`] },
+        secrets: { deny: { files: [`${root}/secret`] } },
+      });
+
+      const pipes = ["open", "unwritable", "secret"];
+
+      const reading = yield* Effect.forkScoped(
+        sh('cd "$1" && shift && for pipe; do cat "$pipe"; done', [
+          root,
+          ...pipes,
+        ])
+      );
+
+      yield* Effect.promise(
+        async () =>
+          await box.process.exec(
+            pipes.map((pipe) => `echo ${pipe} > ${root}/${pipe}`).join("; ")
+          )
+      );
+
+      yield* sh('echo host > "$1"', [`${root}/secret`]);
+
+      expect(yield* Fiber.join(reading)).toBe("open\nunwritable\nhost\n");
     })
   );
 

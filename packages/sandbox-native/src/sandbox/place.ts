@@ -203,9 +203,13 @@ export const placeCopy = Effect.fnUntraced(function* copyIntoNewRoot(
   }
 
   const source = yield* foldersOf(from.root, Option.some(from.workspace));
-  const { home, workspace } = yield* foldersOf(root, Option.none());
+  const { home, temp, workspace } = yield* foldersOf(root, Option.none());
 
-  yield* runInRoot(root, 'mkdir -- "$@"', [home, workspace]);
+  yield* runInRoot(root, 'mkdir -- "$@"', [
+    home,
+    workspace,
+    ...(mount === "Snapshot" ? [] : [temp]),
+  ]);
 
   const record = yield* writeRecord(config, access, {
     dir: Option.none(),

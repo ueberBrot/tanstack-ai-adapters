@@ -18,7 +18,8 @@
 // snapshot wait for each other. Either way the source of a copy stays until the copy ends.
 //
 // The new folder has its record before the first file is copied, because a command that starts
-// during the copy must not write it. A copy that fails, that destroy() stops, or whose signal
+// during the copy must not write it. On Linux a fork and a restored sandbox also have their temp
+// folder by then, because only a sandbox that has one is hidden from the commands of others. A copy that fails, that destroy() stops, or whose signal
 // aborts, removes its folder and its record.
 //
 // A command can change the files of its own sandbox while they are copied. The spec takes the
