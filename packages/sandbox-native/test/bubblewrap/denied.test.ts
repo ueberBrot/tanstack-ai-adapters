@@ -76,7 +76,7 @@ const build = [
 const close = [
   'cd "$1" || exit 1; shift',
   'while [ "$#" -gt 0 ]; do',
-  '  [ -L "$1" ] || [ ! -d "$1" ] || chmod "$2" "$1"; shift 2',
+  '  [ "$(realpath -m "$1")" != "$(pwd)/$1" ] || [ ! -d "$1" ] || chmod "$2" "$1"; shift 2',
   "done",
 ].join("\n");
 
@@ -247,6 +247,13 @@ const attackWith = Effect.fnUntraced(function* attackCase(
   };
 });
 
+const refusesFor = ({ closed, tree }: DeniedCase, message: string) =>
+  closed.some(([folders]) =>
+    message.includes(`/root/${folders.join("/")}". Run chmod 755`)
+  ) ||
+  (tree.some(([kind]) => kind === "file") &&
+    message.endsWith("leads through a path that is not a folder"));
+
 const held = (denied: DeniedCase) =>
   attackWith(denied, true).pipe(
     Effect.map(
@@ -255,11 +262,9 @@ const held = (denied: DeniedCase) =>
     ),
     Effect.catchIf(
       (error) =>
-        Predicate.isTagged(error, "RulesRefused") &&
-        (denied.tree.some(([kind]) => kind === "link") ||
-          denied.closed.some(([folders]) =>
-            error.message.includes(`/root/${folders.join("/")}". Run chmod 755`)
-          )),
+        refusesFor(denied, error.message) ||
+        (Predicate.isTagged(error, "RulesRefused") &&
+          denied.tree.some(([kind]) => kind === "link")),
       () => Effect.succeed(true)
     ),
     Effect.scoped
