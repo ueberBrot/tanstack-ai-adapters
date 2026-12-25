@@ -81,7 +81,10 @@ const sourceFolders = Effect.fnUntraced(function* foldersOfSource(
   const given = yield* deniedPaths(mount === "Fork" ? Option.toArray(dir) : []);
 
   const recorded = yield* deniedPaths(Option.toArray(sourceDir)).pipe(
-    Effect.catchReason("PlatformError", "BadResource", () => deniedPaths([]))
+    Effect.orElseSucceed(() => ({
+      paths: Option.toArray(sourceDir),
+      waypoints: [],
+    }))
   );
 
   return {

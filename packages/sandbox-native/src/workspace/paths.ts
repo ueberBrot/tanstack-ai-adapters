@@ -1,6 +1,5 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Filter from "effect/Filter";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -75,22 +74,29 @@ const outOfReach = (
     (lookup) => !reaches(platform, path, areas, lookup)
   );
 
-  const [free, waiting] = Arr.partition(
-    outside,
-    Filter.fromPredicate((lookup) => {
-      const others = outside.flatMap(({ end }) =>
-        isSame(end, lookup.end) ? [] : [end]
-      );
+  const othersIn = (all: readonly Lookup[], { end }: Lookup) =>
+    all.flatMap((other) => (isSame(other.end, end) ? [] : [other.end]));
 
-      return !reaches(platform, path, others, lookup);
-    })
+  const free = outside.filter(
+    (lookup) =>
+      !lookup.waypoints.some(({ at }) =>
+        isInAnyOnDisk(platform, path, othersIn(outside, lookup), at)
+      )
   );
 
-  const ends = free.map(({ end }) => end);
+  const granted = free.filter(
+    (lookup) =>
+      !isInAnyOnDisk(platform, path, othersIn(free, lookup), lookup.end)
+  );
 
-  return free.length === 0
+  const ends = granted.map(({ end }) => end);
+
+  return granted.length === 0
     ? []
-    : [...free, ...outOfReach(platform, path, ends, waiting)];
+    : [
+        ...granted,
+        ...outOfReach(platform, path, ends, Arr.difference(outside, granted)),
+      ];
 };
 
 export const addedWriteFolders = Effect.fnUntraced(function* writeFolders(
