@@ -119,7 +119,7 @@ When you call `resume()` for a sandbox with network access, use the same `networ
 
 A sandbox keeps the model hosts of the adapter that created it, also after `resume()`. When a thread changes its adapter and keeps its sandbox, list the hosts of the second adapter in `network.allow`. When you create a sandbox before the run with `ensure()`, pass it the `adapterName`, or list the hosts.
 
-The proxy serves at most 512 connections of a sandbox at once, and closes every further one at once. A connection that is open on both sides may stay quiet for as long as it likes. When one side has ended it, the proxy closes it once nothing more has arrived for 5 to 10 minutes. It waits longer while the client still has to read what arrived.
+The proxy serves at most 512 connections of a sandbox at once, and closes every further one at once. A connection that is open on both sides may stay quiet for as long as it likes. When one side has ended it, the proxy closes it once nothing more has arrived for 5 to 10 minutes. It waits longer while the client still has to read what arrived. When the proxy stops a quiet connection or an upload, both sides see a normal end, so a protocol without lengths cannot tell that something is missing.
 
 When a server takes no more bytes for 5 minutes, the proxy stops the upload to it. A request without an answer then gets status 504. An answer that already runs goes on, until nothing more has arrived for 5 to 10 minutes.
 
@@ -199,7 +199,7 @@ The systems differ in how they open the port:
   - Commands cannot watch a folder for changes through macOS. For hot reload, let the dev server look at the files itself, in Vite with `server.watch.usePolling: true`.
 - **Linux.** Every command has a network of its own, so the port on your computer is a free one on `127.0.0.1`. It opens with the first `connect()` and closes with `destroy()`.
   - The server may listen on `127.0.0.1`, `::1` or every address. Your network cannot reach it. Every program of your computer can.
-  - For each new connection, the provider asks the running commands which of them has a server on the port, and takes the newest one. When none has, it closes the connection. It serves at most 512 connections to a port at once, and closes every further one. A command that does not answer, for example because it is stopped, delays a connection by 5 seconds. The provider asks for 15 seconds at most, and then closes the connection. It can stop earlier when the client resets the connection. A client that closes its connection normally can still reach the server in this time.
+  - For each new connection, the provider asks the running commands which of them has a server on the port, and takes the newest one. When none has, it closes the connection. It serves at most 512 connections to a port at once, and closes every further one. A client that is gone keeps its place until the server ends its side, or its command ends. A command that does not answer, for example because it is stopped, delays a connection by 5 seconds. The provider asks for 15 seconds at most, and then closes the connection. It can stop earlier when the client resets the connection. A client that closes its connection normally can still reach the server in this time.
   - The port `61080` is refused, because every command has its proxy there.
 
 A command that calls its own server gets status 403 from the proxy, because the proxy forwards to no loopback address. `curl --noproxy '*'` calls the server directly.
