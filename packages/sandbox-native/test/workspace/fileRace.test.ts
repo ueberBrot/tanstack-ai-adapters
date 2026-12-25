@@ -16,7 +16,7 @@ import {
   withHostFileSystem,
 } from "../sandbox.test-utils.ts";
 
-const parts = 4;
+const parts = 10;
 
 const rounds = 20;
 
@@ -31,13 +31,15 @@ perl -e 'while (1) { unlink "r"; symlink $ENV{SECRET_FILE}, "r"; unlink "r"; lin
 perl -e 'while (1) { rmdir "l"; unlink "l"; symlink $ENV{SECRETS}, "l"; unlink "l"; mkdir "l"; }' &
 wait`;
 
-const watchParts = 4;
+const watchParts = 10;
 
 const watchRounds = 20;
 
 const watchRoundsPerPart = watchRounds / watchParts;
 
 const watchesPerRound = 10;
+
+const moreWatchRounds = 10;
 
 const swapWatchedFolder = `
 mkdir RS
@@ -84,12 +86,17 @@ const pause = Effect.fnUntraced(function* pause(milliseconds: number) {
   yield* Effect.sleep(milliseconds);
 });
 
+const memoryFolder = isLinux ? { directory: "/dev/shm" } : {};
+
 const raceFolders = Effect.gen(function* folders() {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
   const root = yield* fs.realPath(
-    yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-race-" })
+    yield* fs.makeTempDirectoryScoped({
+      ...memoryFolder,
+      prefix: "seatbelt-race-",
+    })
   );
 
   const secrets = path.join(root, "fake-ssh");
@@ -115,6 +122,7 @@ const swapperBox = Effect.fnUntraced(function* swapperBox(
       Effect.promise(
         async () =>
           await nativeSandbox({
+            baseDir: folders.root,
             secrets: { deny: { files: [folders.secrets] } },
           }).create({})
       ),
@@ -263,6 +271,15 @@ describe.skipIf(!isSupported)(
           });
         });
 
+        yield* eventually(
+          Effect.promise(
+            async () =>
+              await settle(async () => await box.fs.exists("w/escaped--1.txt"))
+          ),
+          ({ value }) => value !== true,
+          "2 seconds"
+        );
+
         const results = yield* Effect.promise(
           async () =>
             await inSequence(
@@ -316,16 +333,21 @@ describe.skipIf(!isSupported)(
         const watchOnce = async () =>
           await settle(async () => await box.fs.watch?.("w", record));
 
-        const watchers = yield* Effect.promise(
-          async () =>
-            await inSequence(
-              watchRoundsPerPart,
-              async () =>
-                await Promise.all(
-                  Array.from({ length: watchesPerRound }, watchOnce)
-                )
-            )
+        const watchRound = async () =>
+          await Promise.all(Array.from({ length: watchesPerRound }, watchOnce));
+
+        const isAccepted = (watches: Awaited<ReturnType<typeof watchRound>>) =>
+          watches.some(({ value }) => value !== undefined);
+
+        const planned = yield* Effect.promise(
+          async () => await inSequence(watchRoundsPerPart, watchRound)
         );
+
+        const watchers = planned.some(isAccepted)
+          ? planned.flat()
+          : yield* Effect.promise(watchRound).pipe(
+              Effect.repeat({ times: moreWatchRounds, until: isAccepted })
+            );
 
         yield* Effect.promise(async () => {
           await swapper.kill("SIGKILL");
@@ -347,12 +369,12 @@ describe.skipIf(!isSupported)(
 
         yield* Effect.promise(async () => {
           await Promise.all(
-            watchers.flat().map(async ({ value }) => await value?.stop())
+            watchers.map(async ({ value }) => await value?.stop())
           );
         });
 
         expect({
-          accepted: watchers.flat().some(({ value }) => value !== undefined),
+          accepted: isAccepted(watchers),
           outside: events.filter((path) => /activity|id_rsa/u.test(path)),
         }).toStrictEqual({ accepted: true, outside: [] });
       })
