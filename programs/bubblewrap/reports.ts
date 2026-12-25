@@ -9,9 +9,13 @@ export const afterRepeats = 5;
 
 let isReady = false;
 
-const say = (...line: [] | [EventType, string]) => {
-  if (isReady) {
-    fs.writeSync(1, `${JSON.stringify(line)}\n`);
+const write = (line: readonly string[]) => {
+  fs.writeSync(1, `${JSON.stringify(line)}\n`);
+};
+
+const say = (type: EventType, path: string) => {
+  if (isReady && !folders.isTooLong(path)) {
+    write([type, path]);
   }
 };
 
@@ -169,7 +173,7 @@ const notedKind = (had: boolean, isOwn: boolean | null) =>
 const ready = () => {
   isReady = true;
 
-  say();
+  write([]);
 };
 
 const compare = (path: string, was: Entry, now: Entry, isKept: boolean) => {

@@ -1,5 +1,6 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
 import { afterAll, describe, expect, it } from "@effect/vitest";
+import * as Arr from "effect/Array";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -553,6 +554,46 @@ describe("the ports socket", () => {
       expect(yield* next.readAll).toBe("");
     })
   );
+
+  it.effect(
+    "takes a further command while 512 clients are joined",
+    Effect.fnUntraced(function* takesAFurtherCommand() {
+      const ports = yield* publishedPorts;
+      const first = yield* startRelay(ports);
+
+      for (const text of Arr.makeBy(512, String)) {
+        const client = yield* ports.connect;
+        const { id } = yield* first.question;
+
+        yield* joinAs(ports, id, text);
+
+        yield* client.readUntil((received) => received === text);
+      }
+
+      const further = yield* openClient(ports.socket);
+
+      yield* further.send(`relay${messageEnd}`);
+
+      expect(yield* further.readHead).toBe(`ready${messageEnd}`);
+    })
+  );
+
+  it.effect(
+    "waits for the first line of 512 connections and closes the next one, so a command cannot use up the files of the host",
+    Effect.fnUntraced(function* waitsForAFew() {
+      const ports = yield* publishedPorts;
+
+      yield* Effect.replicateEffect(
+        openClient(ports.socket).pipe(Effect.tap(({ send }) => send("rel"))),
+        512,
+        { discard: true }
+      );
+
+      const next = yield* openClient(ports.socket);
+
+      expect(yield* next.readAll).toBe("");
+    })
+  );
 });
 
 describe("a published port on the host", () => {
@@ -674,6 +715,31 @@ describe("a published port on the host", () => {
 
       expect(yield* hostPortOf(published)).toBeGreaterThan(0);
     }, Effect.provide(NodeFileSystem.layer))
+  );
+
+  it.effect(
+    "serves 512 clients and closes the next one, while another port still serves",
+    Effect.fnUntraced(function* limitsEachPort() {
+      const ports = yield* publishedPorts;
+      const silent = yield* startRelay(ports);
+
+      yield* Effect.replicateEffect(
+        ports.connect.pipe(Effect.tap(() => silent.question)),
+        512,
+        { discard: true }
+      );
+
+      const next = yield* ports.connect;
+
+      expect(yield* next.readAll).toBe("");
+
+      yield* openClient(at(yield* ports.hostPortOf(published + 1)));
+
+      expect(yield* silent.question).toHaveProperty(
+        "text",
+        `open ${published + 1}`
+      );
+    })
   );
 
   it.live.each([

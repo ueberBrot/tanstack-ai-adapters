@@ -40,6 +40,8 @@ import {
   endlessServer,
   exchange,
   greetingServer,
+  lateReader,
+  lateServer,
   openClient,
   policyOf,
   proxyInScope,
@@ -48,10 +50,16 @@ import {
   resettingServer,
   runFirst,
   requestStatus,
+  sendSlowly,
+  sendUntilStuck,
   slowServer,
   stalledServer,
   twoPieceServer,
+  unreadAnswer,
+  unreadServer,
+  unreadSlowServer,
   watchConnections,
+  watchSocketTo,
 } from "./sharedProxy.test-utils.ts";
 
 const tcp: Listener = Listeners.Tcp();
@@ -78,6 +86,22 @@ const run = Effect.fnUntraced(function* run<A, E>(
     Effect.provide(NodeFileSystem.layer)
   );
 });
+
+const uploadRequest = (authority: string) =>
+  `POST http://${authority}/ HTTP/1.1\r\nContent-Length: 1000000000000\r\n\r\n`;
+
+const proxiedUploads = [
+  { name: "tunnel", request: connectRequest },
+  { name: "request", request: uploadRequest },
+];
+
+const proxiedRequests = [
+  { name: "tunnel", request: connectRequest },
+  {
+    name: "request",
+    request: (authority: string) => `GET http://${authority}/ HTTP/1.1\r\n\r\n`,
+  },
+];
 
 const longText = `HTTP/1.1 200 OK\r\nX-Fill: ${"a".repeat(20_000)}\r\n\r\n`;
 
@@ -266,6 +290,35 @@ describe("shared proxy", () => {
         received: `${established}hello`,
         sent: "ping",
       });
+    })
+  );
+
+  it.live(
+    "carries the last bytes through a tunnel to a destination that ended its side and reads late",
+    Effect.fnUntraced(function* carriesTheLastBytes() {
+      const received = yield* run(
+        Effect.gen(function* tunnelToLateReader() {
+          const reader = yield* lateReader;
+          const upstream = yield* watchSocketTo(reader.port);
+          const proxy = yield* proxyInScope;
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(connectRequest(`127.0.0.1:${reader.port}`));
+
+          yield* client.readAll;
+
+          yield* upstream.fill(client.send);
+
+          yield* client.sendAndEnd("the end");
+
+          yield* Effect.sleep("300 millis");
+
+          return yield* reader.readAll;
+        })
+      );
+
+      expect(received.slice(-10)).toBe("xxxthe end");
     })
   );
 
@@ -545,6 +598,270 @@ describe("shared proxy", () => {
     })
   );
 
+  it.live.each(["client", "destination"])(
+    "ends a tunnel that is quiet once its %s ended its side",
+    Effect.fnUntraced(function* endsAQuietTunnel(side) {
+      const watched = watchConnections();
+
+      const closed = yield* run(
+        Effect.gen(function* endOneSide() {
+          const server = yield* unreadServer("");
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+            listen: watched.listen,
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(connectRequest(`127.0.0.1:${server.port}`));
+
+          yield* client.readHead;
+
+          yield* side === "client" ? client.sendAndEnd("") : server.answer;
+
+          return yield* Effect.timeoutOption(watched.allClosed, "3 seconds");
+        })
+      );
+
+      expect(closed).toStrictEqual(Option.some(true));
+    })
+  );
+
+  it.live.each(proxiedUploads)(
+    "ends a $name whose destination takes no more bytes, since it cannot tell whether the client is gone",
+    Effect.fnUntraced(function* endsAStuckUpload({ request }) {
+      const watched = watchConnections();
+
+      const closed = yield* run(
+        Effect.gen(function* fillDestination() {
+          const server = yield* unreadServer("");
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+            listen: watched.listen,
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(request(`127.0.0.1:${server.port}`));
+
+          yield* client
+            .send("a".repeat(8_000_000))
+            .pipe(Effect.ignore, Effect.forkScoped);
+
+          return yield* Effect.timeoutOption(watched.allClosed, "3 seconds");
+        })
+      );
+
+      expect(closed).toStrictEqual(Option.some(true));
+    })
+  );
+
+  it.live(
+    "keeps a tunnel that one side ended for as long as the other side sends pieces",
+    Effect.fnUntraced(function* keepsAHalfOpenTunnel() {
+      const pieces = ["a", "b", "c", "d"];
+
+      const seen = yield* run(
+        Effect.gen(function* sendPieces() {
+          const late = yield* lateServer(pieces, "150 millis");
+          const greeter = yield* greetingServer("");
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "400 millis" },
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const reader = yield* openClient(channel.address);
+          const sender = yield* openClient(channel.address);
+
+          yield* reader.sendAndEnd(connectRequest(`127.0.0.1:${late}`));
+
+          yield* sender.send(connectRequest(`127.0.0.1:${greeter.port}`));
+
+          yield* sender.readAll;
+
+          yield* sendSlowly(sender.send, pieces, "150 millis");
+
+          yield* sender.sendAndEnd("");
+
+          return {
+            fromDestination: yield* reader.readAll,
+            toDestination: yield* greeter.received,
+          };
+        })
+      );
+
+      expect(seen).toStrictEqual({
+        fromDestination: `${established}abcd`,
+        toDestination: "abcd",
+      });
+    })
+  );
+
+  it.live.each(proxiedRequests)(
+    "keeps the rest of an answer for a client that ended its side of a $name and reads late",
+    Effect.fnUntraced(function* keepsTheRest({ request }) {
+      const watched = watchConnections();
+
+      const received = yield* run(
+        Effect.gen(function* readLate() {
+          const server = yield* unreadAnswer(watched);
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+            listen: watched.listen,
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          const head = request(`127.0.0.1:${server.port}`);
+
+          yield* client.sendAndEnd(`${head}question`);
+
+          yield* server.isUnread;
+
+          yield* Effect.sleep("500 millis");
+
+          return yield* client.readAll;
+        })
+      );
+
+      expect(received.slice(-10)).toBe("xxxthe end");
+    })
+  );
+
+  it.live.each(proxiedRequests)(
+    "ends a $name whose client ended its side and is gone before it read the answer",
+    Effect.fnUntraced(function* endsForAGoneClient({ request }) {
+      const watched = watchConnections();
+
+      const closed = yield* run(
+        Effect.gen(function* leaveUnread() {
+          const server = yield* unreadAnswer(watched);
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+            listen: watched.listen,
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const connection = yield* Scope.make();
+
+          const client = yield* openClient(channel.address).pipe(
+            Scope.provide(connection)
+          );
+
+          const head = request(`127.0.0.1:${server.port}`);
+
+          yield* client.sendAndEnd(`${head}question`);
+
+          yield* server.isUnread;
+
+          yield* Scope.close(connection, Exit.void);
+
+          return yield* Effect.timeoutOption(watched.allClosed, "3 seconds");
+        })
+      );
+
+      expect(closed).toStrictEqual(Option.some(true));
+    })
+  );
+
+  it.live.each(proxiedUploads)(
+    "keeps the answer of a $name whose destination takes no more bytes, for as long as pieces arrive",
+    Effect.fnUntraced(function* keepsARunningAnswer({ request }) {
+      const received = yield* run(
+        Effect.gen(function* answerWithoutReading() {
+          const server = yield* unreadSlowServer(
+            ["HTTP/1.1 200 OK\r\n\r\n", "a", "b", "c", "d", "e", "f"],
+            "150 millis"
+          );
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "400 millis" },
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(request(`127.0.0.1:${server}`));
+
+          yield* client
+            .send("a".repeat(8_000_000))
+            .pipe(Effect.ignore, Effect.forkScoped);
+
+          return yield* client.readUntil((text) => text.endsWith("f"));
+        })
+      );
+
+      expect(received.slice(-10)).toBe("\r\n\r\nabcdef");
+    })
+  );
+
+  it.live(
+    "tells the client of an upload that the server took no more bytes",
+    Effect.fnUntraced(function* tellsAboutAStuckUpload() {
+      const received = yield* run(
+        Effect.gen(function* fillServer() {
+          const server = yield* unreadServer("");
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(uploadRequest(`127.0.0.1:${server.port}`));
+
+          yield* client
+            .send("a".repeat(8_000_000))
+            .pipe(Effect.ignore, Effect.forkScoped);
+
+          return yield* client.readUntil((text) => text.endsWith("\n"));
+        })
+      );
+
+      expect(received).toMatch(/^HTTP\/1\.1 504 Gateway Timeout\r\n/u);
+      expect(received).toContain("took no more bytes for 100ms");
+    })
+  );
+
+  it.live(
+    "keeps a quiet tunnel that both sides hold open",
+    Effect.fnUntraced(function* keepsAQuietTunnel() {
+      const received = yield* run(
+        Effect.gen(function* pauseBeforePing() {
+          const echo = yield* echoServer;
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "20 millis" },
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(connectRequest(`127.0.0.1:${echo}`));
+
+          yield* client.readHead;
+
+          yield* Effect.sleep("300 millis");
+
+          yield* client.sendAndEnd("ping");
+
+          return yield* client.readAll;
+        })
+      );
+
+      expect(received).toBe(`${established}ping`);
+    })
+  );
+
   it.live(
     "ends a connection whose refusal cannot be written, as Bun never finishes a write to a client that is gone",
     Effect.fnUntraced(function* endsAConnectionWhose() {
@@ -634,6 +951,78 @@ describe("shared proxy", () => {
   );
 
   it.live(
+    "serves 512 connections of a channel at once, closes one more, and serves as many again after they ended",
+    Effect.fnUntraced(function* limitsConnections() {
+      const watched = watchConnections();
+
+      const rounds = yield* run(
+        Effect.gen(function* fillTwice() {
+          const echo = yield* echoServer;
+
+          const proxy = yield* proxyOf({
+            limits: { headTimeout: "1 minute" },
+            listen: watched.listen,
+          });
+
+          const { address } = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const blockedRequest = connectRequest("example.org:443");
+
+          const requests = [
+            "",
+            "malformed\r\n\r\n",
+            blockedRequest,
+            connectRequest(`127.0.0.1:${echo}`),
+          ];
+
+          const fill = Effect.gen(function* fillChannel() {
+            const clients = yield* Effect.replicateEffect(
+              openClient(address),
+              512
+            );
+
+            const oneMore = yield* exchange(address, blockedRequest).pipe(
+              Effect.orElseSucceed(() => "")
+            );
+
+            const heads = yield* Effect.forEach(
+              clients,
+              (client, index) =>
+                client
+                  .sendAndEnd(requests[index % requests.length] ?? "")
+                  .pipe(Effect.andThen(client.readAll)),
+              { concurrency: 16 }
+            );
+
+            return {
+              answers: heads.map((head) => head.split("\r\n")[0]),
+              oneMore,
+            };
+          }).pipe(
+            Effect.scoped,
+            Effect.tap(() => watched.allClosed)
+          );
+
+          return [yield* fill, yield* fill];
+        })
+      );
+
+      const answers = [
+        "",
+        "HTTP/1.1 400 Bad Request",
+        "HTTP/1.1 403 Forbidden",
+        "HTTP/1.1 200 Connection Established",
+      ];
+
+      const full = {
+        answers: Arr.makeBy(512, (index) => answers[index % answers.length]),
+        oneMore: "",
+      };
+
+      expect(rounds).toStrictEqual([full, full]);
+    })
+  );
+
+  it.live(
     "applies the policy of the channel a request arrives on",
     Effect.fnUntraced(function* appliesThePolicyOf() {
       const statuses = yield* run(
@@ -719,12 +1108,7 @@ describe("shared proxy", () => {
 
           yield* client.send(connectRequest(`127.0.0.1:${stalled.port}`));
 
-          yield* client
-            .send("a".repeat(8_000_000))
-            .pipe(
-              Effect.timeoutOption("300 millis"),
-              Effect.repeat({ until: Option.isNone })
-            );
+          yield* sendUntilStuck(client);
 
           yield* Scope.close(sandbox, Exit.void);
 

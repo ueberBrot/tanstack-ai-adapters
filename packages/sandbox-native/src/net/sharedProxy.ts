@@ -16,6 +16,7 @@ import type { Blocked } from "./blocked.ts";
 import { serveConnection } from "./connection.ts";
 import type { Limits } from "./connection.ts";
 import { endConnection, letProcessExit } from "./letProcessExit.ts";
+import { limitConnections } from "./limitConnections.ts";
 import { holdPort, listenOnLoopback } from "./listener.ts";
 import type { Listen, Listener } from "./listener.ts";
 import type { Policy } from "./policy/policy.ts";
@@ -104,6 +105,7 @@ const openServer = Effect.fnUntraced(function* openOnFreePort(
   const socket = yield* Scope.fork(proxyScope, "sequential");
 
   const server = yield* listen(listener).pipe(
+    Effect.flatMap(limitConnections),
     Scope.provide(socket),
     Effect.onError(() => closeScope(socket))
   );
