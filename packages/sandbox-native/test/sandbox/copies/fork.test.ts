@@ -282,6 +282,37 @@ describe.skipIf(!isSupported)("fork()", () => {
     })
   );
 
+  it.live.skipIf(!isLinux)(
+    "shows its files to no command of another sandbox while it is copied",
+    Effect.fnUntraced(function* showsItsFilesTo() {
+      const base = yield* Effect.acquireRelease(
+        sh("mktemp -d /var/tmp/sandbox-copies-XXXXXX", []).pipe(
+          Effect.map((made) => made.trim())
+        ),
+        (made) => sh('rm -rf "$1"', [made]).pipe(Effect.orDie)
+      );
+
+      const provider = providerPausingCopies({ baseDir: base, fork: true });
+
+      const [source, box] = yield* Effect.all([
+        destroyWhenScopeCloses(async () => await provider.create({})),
+        destroyWhenScopeCloses(async () => await provider.create({})),
+      ]);
+
+      yield* runInBox(source, "echo mine > file");
+
+      const { acted, made } = yield* whilePaused(
+        base,
+        async () => await forkOf(source),
+        (half) => run(box, `ls -A ${half}/..; echo end`)
+      );
+
+      yield* destroyAll([made]);
+
+      expect(acted.stdout).toBe("end\n");
+    })
+  );
+
   it.live(
     "can be removed also when dir holds a file that you locked",
     Effect.fnUntraced(function* removesLocked() {

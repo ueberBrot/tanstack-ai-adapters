@@ -5,11 +5,6 @@ import { quote } from "../native.test-utils.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { destroyWhenScopeCloses, eventually } from "../sandbox.test-utils.ts";
 import {
-  forkOf,
-  providerPausingCopies,
-  whilePaused,
-} from "../sandbox/copies/copies.test-utils.ts";
-import {
   connectTo,
   mountAgain,
   outcomeOf,
@@ -406,38 +401,6 @@ describe.skipIf(!isLinux)(
           files: yield* sh('ls "$1/workspace"', [first.id]),
           stdout,
         }).toStrictEqual({ files: "", stdout: "ran\n" });
-      })
-    );
-
-    it.live(
-      "shows no command the files of a fork that is still being copied",
-      Effect.fnUntraced(function* showsNoCommandThe() {
-        const world = yield* visibleFolder;
-
-        const provider = providerPausingCopies({ baseDir: world, fork: true });
-
-        const source = yield* destroyWhenScopeCloses(
-          async () => await provider.create({})
-        );
-
-        yield* Effect.promise(async () => {
-          await source.fs.write("file", "source");
-        });
-
-        const box = yield* sandboxOf({ baseDir: world });
-
-        const { acted, made } = yield* whilePaused(
-          world,
-          async () => await forkOf(source),
-          (half) =>
-            Effect.promise(
-              async () => await box.process.exec(`ls -A ${half}/..; echo end`)
-            )
-        );
-
-        yield* destroyWhenScopeCloses(async () => await Promise.resolve(made));
-
-        expect(acted.stdout).toBe("end\n");
       })
     );
 
