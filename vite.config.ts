@@ -6,7 +6,7 @@ import { selectJsPlugins } from "ultracite/oxlint/js-plugins";
 import ultraciteVitest from "ultracite/oxlint/vitest";
 import { configDefaults, defineConfig } from "vite-plus";
 
-const thirdPartySkills = [".agents/**", ".claude/**"];
+const toolFolders = [".agents/**", ".claude/**", ".deepsec/**"];
 
 const landminesRules = Object.fromEntries(
   Object.keys(landmines.rules).map((rule) => [rule, "error"] as const)
@@ -95,10 +95,7 @@ const publicApiDocs = selectJsPlugins(["jsdoc-js", "tsdoc"]).overrides.map(
 export default defineConfig({
   fmt: {
     ...ultraciteFormat,
-    ignorePatterns: [
-      ...(ultraciteFormat.ignorePatterns ?? []),
-      ...thirdPartySkills,
-    ],
+    ignorePatterns: [...(ultraciteFormat.ignorePatterns ?? []), ...toolFolders],
   },
   lint: {
     env: { node: true },
@@ -109,10 +106,7 @@ export default defineConfig({
       quality,
       { jsPlugins: landmines.jsPlugins, rules: landminesRules },
     ],
-    ignorePatterns: [
-      ...(ultraciteCore.ignorePatterns ?? []),
-      ...thirdPartySkills,
-    ],
+    ignorePatterns: [...(ultraciteCore.ignorePatterns ?? []), ...toolFolders],
     jsPlugins: [
       { name: "app", specifier: "./lint/plugin.ts" },
       ...(antiSlop.jsPlugins ?? []),
