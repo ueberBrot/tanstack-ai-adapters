@@ -5,6 +5,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as Stream from "effect/Stream";
 
 import { collectText, exitCodeOf } from "./exitStatus.ts";
+import { limitOutput } from "./outputLimit.ts";
 import { Platform, startRetries } from "./platform.ts";
 import type { Launch, LaunchOf } from "./platform.ts";
 
@@ -42,7 +43,7 @@ const startFileCommand = Effect.fnUntraced(function* startInScope(
     );
 
     yield* Effect.addFinalizer((exit) =>
-      Exit.hasInterrupts(exit) ? stop : Effect.void
+      Exit.isFailure(exit) ? stop : Effect.void
     );
   }
 
@@ -72,8 +73,8 @@ export const fileCommandRunner = (
     return yield* Effect.all(
       {
         exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
-        stderr: collectText(handle.stderr),
-        stdout: Stream.mkUint8Array(handle.stdout),
+        stderr: collectText(limitOutput(handle.stderr)),
+        stdout: Stream.mkUint8Array(limitOutput(handle.stdout)),
       },
       { concurrency: "unbounded" }
     );

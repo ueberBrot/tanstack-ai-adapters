@@ -7,6 +7,8 @@ named(Symbol, reader) :- reader(Symbol).
 named(Symbol, changer) :- changer(Symbol).
 named(Symbol, requirement) :- requirement(Symbol).
 named(Symbol, starter) :- starter(Symbol).
+named(Symbol, interrupt_only) :- interrupt_only(Symbol).
+named(Symbol, own_output) :- own_output(Symbol).
 named(Symbol, runner) :- runner(Symbol).
 named(Symbol, opens) :- opens(Symbol).
 named(Symbol, listens) :- listens(Symbol).

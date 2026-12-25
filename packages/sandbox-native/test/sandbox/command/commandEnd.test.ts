@@ -4,8 +4,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
+import * as Sink from "effect/Sink";
 
-import type { Platform } from "../../../src/platform/platform.ts";
+import type { LaunchOf, Platform } from "../../../src/platform/platform.ts";
+import { systemFailure } from "../../../src/platform/systemFailure.ts";
 import {
   isLinux,
   isSupported,
@@ -14,9 +16,11 @@ import {
 import {
   destroyWhenScopeCloses,
   hostWithPlatform,
+  isRunning,
   providerWith,
   textOf,
 } from "../../sandbox.test-utils.ts";
+import { rejection } from "../copies/copies.test-utils.ts";
 
 const leftover =
   '(trap "" TERM; while :; do echo x >> beats; sleep 0.02; done) >/dev/null 2>&1 & sleep 0.1';
@@ -44,6 +48,21 @@ const output = async (box: SandboxHandle, command: string) => {
 
   return stdout;
 };
+
+const unreadable = systemFailure("Unknown", {
+  method: "read",
+  module: "stdout",
+});
+
+const withoutOutput =
+  (launchOf: LaunchOf<string>) =>
+  (...launched: Parameters<LaunchOf<string>>) =>
+    launchOf(...launched).pipe(
+      Effect.map((launch) => ({
+        ...launch,
+        options: { ...launch.options, stdout: Sink.fail(unreadable) },
+      }))
+    );
 
 const blockThisProcess = (milliseconds: number) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
@@ -165,6 +184,39 @@ describe.skipIf(!isSupported)("the end of a command", () => {
         ran: { exitCode: 143, stderr: "", stdout: "started\n" },
         spawned: "started\n",
       });
+    })
+  );
+
+  it.live(
+    "comes before exec() rejects when its output cannot be read",
+    Effect.fnUntraced(function* endsOnFailure() {
+      const pids: number[] = [];
+
+      const provider = providerWith((platform) => ({
+        command: (rules) => withoutOutput(platform.command(rules)),
+        groupOf: (handle) => {
+          pids.push(handle.pid);
+
+          return platform.groupOf(handle);
+        },
+      }));
+
+      const box = yield* destroyWhenScopeCloses(
+        async () => await provider.create({})
+      );
+
+      pids.length = 0;
+
+      const error = yield* rejection(
+        async () => await box.process.exec("echo text; exec sleep 60")
+      );
+
+      expect({ error, running: pids.filter(isRunning) }).toStrictEqual({
+        error: unreadable.message,
+        running: [],
+      });
+
+      expect(pids).toHaveLength(1);
     })
   );
 
