@@ -39,6 +39,8 @@ const watchRoundsPerPart = watchRounds / watchParts;
 
 const watchesPerRound = 10;
 
+const moreWatchRounds = 10;
+
 const swapWatchedFolder = `
 mkdir RS
 ln -s "$OUTSIDE" LOUT
@@ -120,7 +122,7 @@ const swapperBox = Effect.fnUntraced(function* swapperBox(
       Effect.promise(
         async () =>
           await nativeSandbox({
-            baseDir: `${folders.root}/boxes`,
+            baseDir: folders.root,
             secrets: { deny: { files: [folders.secrets] } },
           }).create({})
       ),
@@ -269,6 +271,15 @@ describe.skipIf(!isSupported)(
           });
         });
 
+        yield* eventually(
+          Effect.promise(
+            async () =>
+              await settle(async () => await box.fs.exists("w/escaped--1.txt"))
+          ),
+          ({ value }) => value !== true,
+          "2 seconds"
+        );
+
         const results = yield* Effect.promise(
           async () =>
             await inSequence(
@@ -335,7 +346,7 @@ describe.skipIf(!isSupported)(
         const watchers = planned.some(isAccepted)
           ? planned.flat()
           : yield* Effect.promise(watchRound).pipe(
-              Effect.repeat({ until: isAccepted })
+              Effect.repeat({ times: moreWatchRounds, until: isAccepted })
             );
 
         yield* Effect.promise(async () => {
@@ -362,9 +373,10 @@ describe.skipIf(!isSupported)(
           );
         });
 
-        expect(
-          events.filter((path) => /activity|id_rsa/u.test(path))
-        ).toStrictEqual([]);
+        expect({
+          accepted: isAccepted(watchers),
+          outside: events.filter((path) => /activity|id_rsa/u.test(path)),
+        }).toStrictEqual({ accepted: true, outside: [] });
       })
     );
 
