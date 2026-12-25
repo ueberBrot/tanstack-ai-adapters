@@ -545,6 +545,113 @@ describe.skipIf(!isSupported)(
       })
     );
 
+    it.live.each([
+      {
+        entry: "shared/tool",
+        leadsTo: "shared",
+        name: "dir leads to a folder above the entry",
+        options: (area: string) => ({ dir: area }),
+      },
+      {
+        entry: "shared/tool",
+        leadsTo: "shared",
+        name: "another entry leads to a folder above the entry",
+        options: () => ({}),
+      },
+      {
+        entry: "via/tool",
+        leadsTo: "shared/tool",
+        name: "dir leads to the folder that the entry names through a link",
+        options: (area: string) => ({ dir: area }),
+      },
+    ])(
+      "cannot take a filesystem.allowWrite entry from later sandboxes and forks with a link: one in $name",
+      Effect.fnUntraced(function* keepsOtherEntry({ entry, leadsTo, options }) {
+        const world = yield* onHost(
+          Effect.gen(function* makeWorld() {
+            const fs = yield* FileSystem.FileSystem;
+
+            return yield* fs.makeTempDirectory({
+              directory: root,
+              prefix: "taken-",
+            });
+          })
+        );
+
+        const area = `${world}/area`;
+        const planted = `${area}/out`;
+        const target = `${world}/${leadsTo}`;
+        const shared = `${world}/shared`;
+        const tool = `${shared}/tool`;
+
+        yield* createFolders(planted, tool, `${world}/boxes`);
+
+        yield* linkTo(shared, `${world}/via`);
+
+        const given = options(area);
+
+        const provider = nativeSandbox({
+          ...given,
+          baseDir: `${world}/boxes`,
+          filesystem: {
+            allowWrite: [
+              ...("dir" in given ? [] : [area]),
+              planted,
+              `${world}/${entry}`,
+            ],
+          },
+          fork: true,
+        });
+
+        const first = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const { exitCode } = yield* Effect.promise(
+          async () =>
+            await first.process.exec(
+              `rmdir ${quote(planted)} && ln -s ${quote(target)} ${quote(planted)}`
+            )
+        );
+
+        expect(exitCode).toBe(0);
+
+        const later = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        const fork = yield* destroyWhenScopeCloses(
+          async () => await first.fork?.()
+        );
+
+        yield* Effect.promise(async () => {
+          await Promise.all(
+            Record.toEntries({ fork, later }).map(async ([name, box]) => {
+              await box?.process.exec(
+                `echo x > ${quote(tool)}/${name}; echo x > ${quote(shared)}/${name}`
+              );
+            })
+          );
+        });
+
+        const written = yield* onHost(
+          Effect.gen(function* listShared() {
+            const fs = yield* FileSystem.FileSystem;
+
+            return yield* fs.readDirectory(shared, {
+              recursive: true,
+            });
+          })
+        );
+
+        expect(written.toSorted()).toStrictEqual([
+          "tool",
+          "tool/fork",
+          "tool/later",
+        ]);
+      })
+    );
+
     it.live(
       "writes its own home and temp folder when dir and baseDir name the same folder in different case",
       Effect.fnUntraced(function* writesHomeInAnyCase() {
