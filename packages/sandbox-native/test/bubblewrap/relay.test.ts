@@ -102,6 +102,11 @@ const accept = Effect.fnUntraced(function* accept(
   };
 });
 
+const connectTo = (port: number) =>
+  NodeSocket.makeNet({ allowHalfOpen: true, host: "127.0.0.1", port }).pipe(
+    Effect.flatMap(endOf)
+  );
+
 const startRelay = Effect.fnUntraced(function* startRelay(runtime: string) {
   const fs = yield* FileSystem.FileSystem;
   const folder = yield* fs.makeTempDirectoryScoped();
@@ -110,10 +115,18 @@ const startRelay = Effect.fnUntraced(function* startRelay(runtime: string) {
   const ports = yield* accept({ path: paths.ports });
   const server = yield* accept({ host: "127.0.0.1", port: 0 });
   const port = yield* closedPort;
+  const bridge = yield* closedPort;
 
   const { stdout } = yield* ChildProcess.make(
     runtime,
-    ["-e", programs.relay, paths.proxy, String(port), paths.ports],
+    [
+      "-e",
+      programs.relay,
+      paths.proxy,
+      String(port),
+      paths.ports,
+      String(bridge),
+    ],
     { killSignal: "SIGKILL", stderr: "inherit" }
   );
 
@@ -135,12 +148,16 @@ const startRelay = Effect.fnUntraced(function* startRelay(runtime: string) {
 
       return { command: yield* server.next, host };
     }),
+    "a tool bridge": Effect.gen(function* openBridge() {
+      const command = yield* connectTo(bridge);
+      const host = yield* proxy.next;
+
+      yield* host.message;
+
+      return { command, host };
+    }),
     "the proxy": Effect.gen(function* openProxy() {
-      const command = yield* NodeSocket.makeNet({
-        allowHalfOpen: true,
-        host: "127.0.0.1",
-        port,
-      }).pipe(Effect.flatMap(endOf));
+      const command = yield* connectTo(port);
 
       return { host: yield* proxy.next, command };
     }),
@@ -196,6 +213,30 @@ describe.each(runtimes)("the relay of a command on $name", ({ command }) => {
       });
 
       expect(received).toStrictEqual(sizes);
+    })
+  );
+
+  it.live.each([
+    { answer: `HTTP/1.1 403 Forbidden${messageEnd}no`, name: "refuses it" },
+    { answer: "HTTP/1.1 200 Conn", name: "ends within its answer" },
+    { answer: "", name: "ends without an answer" },
+  ])(
+    "closes both sides of a tunnel to a tool bridge when the proxy $name",
+    Effect.fnUntraced(function* closesBothSides({ answer }) {
+      const relay = yield* startRelay(command);
+      const { command: caller, host } = yield* relay["a tool bridge"];
+
+      yield* Effect.scoped(host.say(answer));
+
+      const closed = yield* Effect.all({
+        command: Effect.timeoutOption(caller.read, "2 seconds"),
+        host: Effect.timeoutOption(host.read, "2 seconds"),
+      });
+
+      expect(closed).toStrictEqual({
+        command: Option.some(0),
+        host: Option.some(0),
+      });
     })
   );
 });
