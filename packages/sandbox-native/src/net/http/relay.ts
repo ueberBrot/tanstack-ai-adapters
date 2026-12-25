@@ -64,18 +64,16 @@ export const arrivals = Effect.fnUntraced(function* arrivals(
   idleTimeout: Duration.Input
 ) {
   const pulls = yield* Ref.make(0);
+  const count = Ref.update(pulls, (before) => before + 1);
 
   return {
-    counted: (pull: BytePull) =>
-      Effect.tap(pull, () => Ref.update(pulls, (count) => count + 1)),
-    untilIdle: Ref.get(pulls).pipe(
-      Effect.flatMap((before) =>
-        Ref.get(pulls).pipe(
-          Effect.delay(idleTimeout),
-          Effect.map((now) => now === before)
-        )
-      ),
-      Effect.repeat({ until: (idle) => idle })
-    ),
+    counted: (pull: BytePull) => Effect.tap(pull, () => count),
+    untilIdle: Effect.gen(function* isIdle() {
+      const before = yield* Ref.get(pulls);
+
+      yield* Effect.sleep(idleTimeout);
+
+      return before === (yield* Ref.get(pulls));
+    }).pipe(Effect.repeat({ until: (idle) => idle })),
   };
 });
