@@ -140,6 +140,16 @@ const elsewhere = [
     rule: "layers",
   },
   {
+    code: "export const clean = (value: string) => value.trim();",
+    file: `${src}/net/http/planted.ts`,
+    rule: "no-unicode-trim",
+  },
+  {
+    code: 'import * as Str from "effect/String";\nexport const clean = Str.trimEnd;',
+    file: `${src}/net/http/plantedToo.ts`,
+    rule: "no-unicode-trim",
+  },
+  {
     code: 'export { createHandle } from "../../sandbox-native/src/sandbox/handle.ts";',
     file: "packages/isolate-agentos/src/planted.ts",
     rule: "public-api",
