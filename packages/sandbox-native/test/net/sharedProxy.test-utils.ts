@@ -213,6 +213,14 @@ export const watchConnections = () => {
   );
 
   return {
+    allClosed: Effect.sync(() =>
+      connections.every(({ closed }) => closed)
+    ).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("1 millis"),
+        until: (closed) => closed,
+      })
+    ),
     endedUnread: unread.pipe(
       Effect.repeat({
         schedule: Schedule.spaced("1 millis"),
@@ -283,16 +291,26 @@ export const recordingServer = (response: string) =>
     };
   });
 
+export const sendSlowly = (
+  send: (piece: string) => Effect.Effect<void, Socket.SocketError>,
+  pieces: readonly string[],
+  pause: Duration.Input
+) =>
+  Effect.forEach(pieces, (piece) => send(piece).pipe(Effect.delay(pause)), {
+    discard: true,
+  });
+
+export const lateServer = (pieces: readonly string[], pause: Duration.Input) =>
+  listen((pull, writer) =>
+    readText(pull).pipe(Effect.andThen(sendSlowly(writer.write, pieces, pause)))
+  );
+
 export const slowServer = (pieces: readonly string[], pause: Duration.Input) =>
   Effect.gen(function* startSlowServer() {
     const ended = yield* Deferred.make<boolean>();
 
     const port = yield* listen((pull, writer) =>
-      Effect.forEach(
-        pieces,
-        (piece) => writer.write(piece).pipe(Effect.delay(pause)),
-        { discard: true }
-      ).pipe(
+      sendSlowly(writer.write, pieces, pause).pipe(
         Effect.andThen(Effect.never),
         Effect.raceFirst(readText(pull)),
         Effect.andThen(Deferred.succeed(ended, true))

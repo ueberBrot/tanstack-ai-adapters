@@ -40,6 +40,7 @@ import {
   endlessServer,
   exchange,
   greetingServer,
+  lateServer,
   openClient,
   policyOf,
   proxyInScope,
@@ -48,11 +49,13 @@ import {
   resettingServer,
   runFirst,
   requestStatus,
+  sendSlowly,
   sendUntilStuck,
   slowReader,
   slowServer,
   stalledServer,
   twoPieceServer,
+  unreadServer,
   watchConnections,
 } from "./sharedProxy.test-utils.ts";
 
@@ -575,6 +578,109 @@ describe("shared proxy", () => {
       );
 
       expect(received).toMatch(/^HTTP\/1\.1 200 OK\r\n/u);
+    })
+  );
+
+  it.live.each(["client", "destination"])(
+    "ends a tunnel that is quiet once its %s ended its side",
+    Effect.fnUntraced(function* endsAQuietTunnel(side) {
+      const watched = watchConnections();
+
+      const closed = yield* run(
+        Effect.gen(function* endOneSide() {
+          const server = yield* unreadServer("");
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+            listen: watched.listen,
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(connectRequest(`127.0.0.1:${server.port}`));
+
+          yield* client.readHead;
+
+          yield* side === "client" ? client.sendAndEnd("") : server.answer;
+
+          return yield* Effect.timeoutOption(watched.allClosed, "3 seconds");
+        })
+      );
+
+      expect(closed).toStrictEqual(Option.some(true));
+    })
+  );
+
+  it.live(
+    "keeps a tunnel that one side ended for as long as the other side sends pieces",
+    Effect.fnUntraced(function* keepsAHalfOpenTunnel() {
+      const pieces = ["a", "b", "c", "d"];
+
+      const seen = yield* run(
+        Effect.gen(function* sendPieces() {
+          const late = yield* lateServer(pieces, "150 millis");
+          const greeter = yield* greetingServer("");
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "400 millis" },
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const reader = yield* openClient(channel.address);
+          const sender = yield* openClient(channel.address);
+
+          yield* reader.sendAndEnd(connectRequest(`127.0.0.1:${late}`));
+
+          yield* sender.send(connectRequest(`127.0.0.1:${greeter.port}`));
+
+          yield* sender.readAll;
+
+          yield* sendSlowly(sender.send, pieces, "150 millis");
+
+          yield* sender.sendAndEnd("");
+
+          return {
+            fromDestination: yield* reader.readAll,
+            toDestination: yield* greeter.received,
+          };
+        })
+      );
+
+      expect(seen).toStrictEqual({
+        fromDestination: `${established}abcd`,
+        toDestination: "abcd",
+      });
+    })
+  );
+
+  it.live(
+    "keeps a quiet tunnel that both sides hold open",
+    Effect.fnUntraced(function* keepsAQuietTunnel() {
+      const received = yield* run(
+        Effect.gen(function* pauseBeforePing() {
+          const echo = yield* echoServer;
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "20 millis" },
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(connectRequest(`127.0.0.1:${echo}`));
+
+          yield* client.readHead;
+
+          yield* Effect.sleep("300 millis");
+
+          yield* client.sendAndEnd("ping");
+
+          return yield* client.readAll;
+        })
+      );
+
+      expect(received).toBe(`${established}ping`);
     })
   );
 
