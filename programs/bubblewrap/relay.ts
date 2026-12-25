@@ -47,19 +47,7 @@ const join = (client: Socket, proxy: Socket) => {
 const open = (connected?: () => void) =>
   connect({ path: socketPath, ...options }, connected);
 
-const accept = (client: Socket, proxy: Socket, head: Buffer, end: number) => {
-  if (head.toString("latin1", 9, 10) !== "2") {
-    client.destroy();
-
-    return;
-  }
-
-  if (head.length > end + 4) {
-    proxy.unshift(head.subarray(end + 4));
-  }
-
-  join(client, proxy);
-};
+const isAccepted = (head: Buffer) => head.toString("latin1", 9, 10) === "2";
 
 const tunnel = (bridge: number) => (client: Socket) => {
   const to = `127.0.0.1:${bridge}`;
@@ -70,9 +58,15 @@ const tunnel = (bridge: number) => (client: Socket) => {
 
   let head = Buffer.alloc(0);
 
-  client.on("error", destroy(proxy));
+  const refuse = () => {
+    client.destroy();
 
-  proxy.on("error", destroy(client));
+    proxy.destroy();
+  };
+
+  client.on("error", refuse);
+
+  proxy.on("error", refuse).on("end", refuse);
 
   proxy.on("readable", function answer() {
     for (
@@ -85,9 +79,15 @@ const tunnel = (bridge: number) => (client: Socket) => {
       const end = head.indexOf(messageEnd);
 
       if (end !== -1) {
-        proxy.off("readable", answer);
+        proxy.off("readable", answer).off("end", refuse);
 
-        accept(client, proxy, head, end);
+        if (isAccepted(head)) {
+          proxy.unshift(head.subarray(end + messageEnd.length));
+
+          join(client, proxy);
+        } else {
+          refuse();
+        }
 
         return;
       }
