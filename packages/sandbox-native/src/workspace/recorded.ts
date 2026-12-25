@@ -27,6 +27,8 @@ const ownName = new RegExp(
 
 const roundedByNodeNotByBun = 1;
 
+const shiftedByExFat = 1000;
+
 class SnapshotNotRestored extends Data.TaggedError("SnapshotNotRestored")<{
   readonly id: string;
   readonly provider: string;
@@ -65,7 +67,9 @@ const isSameFolder = Effect.fnUntraced(function* sameFolder(
     return (
       now.device === device &&
       now.inode === inode &&
-      (birthTimeMovesBack ? later : Math.abs(later)) <= roundedByNodeNotByBun
+      (birthTimeMovesBack
+        ? later <= shiftedByExFat
+        : Math.abs(later) <= roundedByNodeNotByBun)
     );
   });
 });
