@@ -49,6 +49,7 @@ import {
   runFirst,
   requestStatus,
   sendUntilStuck,
+  slowReader,
   slowServer,
   stalledServer,
   twoPieceServer,
@@ -267,6 +268,37 @@ describe("shared proxy", () => {
         received: `${established}hello`,
         sent: "ping",
       });
+    })
+  );
+
+  it.live(
+    "carries every byte through a tunnel to a destination that ended its side and reads slowly",
+    Effect.fnUntraced(function* carriesEveryByte() {
+      const sizes = Arr.makeBy(12, (step) => 2_000_000 + 8000 * step);
+
+      const received = yield* run(
+        Effect.gen(function* tunnelToSlowReader() {
+          const proxy = yield* proxyInScope;
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+
+          return yield* Effect.forEach(
+            sizes,
+            Effect.fnUntraced(function* sendAll(size) {
+              const reader = yield* slowReader;
+              const client = yield* openClient(channel.address);
+
+              yield* client.send(connectRequest(`127.0.0.1:${reader.port}`));
+
+              yield* client.sendAndEnd("a".repeat(size));
+
+              return yield* reader.received;
+            }),
+            { concurrency: "unbounded" }
+          );
+        })
+      );
+
+      expect(received).toStrictEqual(sizes);
     })
   );
 

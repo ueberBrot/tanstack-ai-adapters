@@ -105,6 +105,28 @@ export const greetingServer = (greeting: string) =>
     return { port, received: Deferred.await(received) };
   });
 
+export const slowReader = Effect.gen(function* startSlowReader() {
+  const received = yield* Deferred.make<number>();
+
+  const port = yield* listen((pull, _writer, socket) =>
+    sendAndEnd(socket, "").pipe(
+      Effect.andThen(
+        Stream.fromPull(
+          Effect.succeed(pull.pipe(Effect.delay("5 millis")))
+        ).pipe(
+          Stream.runFold(
+            () => 0,
+            (size, bytes) => size + bytes.length
+          )
+        )
+      ),
+      Effect.flatMap((size) => Deferred.succeed(received, size))
+    )
+  );
+
+  return { port, received: Deferred.await(received) };
+});
+
 export const twoPieceServer = (first: string, second: string) =>
   listen((pull, writer) =>
     writer

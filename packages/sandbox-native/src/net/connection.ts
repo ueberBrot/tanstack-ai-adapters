@@ -3,6 +3,7 @@ import * as Bytes from "effect/Bytes";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { constTrue } from "effect/Function";
 import type * as HttpStatus from "effect/http/HttpStatus";
 import type * as Dns from "effect/net/Dns";
 import * as Host from "effect/net/Host";
@@ -180,6 +181,8 @@ const resolve = Effect.fnUntraced(function* resolve(
   return yield* withoutOwnAddresses(context.policy, destination, addresses);
 });
 
+const awaitsEveryWrite = { writableHighWaterMark: 0 };
+
 const connectTo = Effect.fnUntraced(function* connectToAddress(
   address: NetAddress.IpAddress,
   port: number,
@@ -189,6 +192,7 @@ const connectTo = Effect.fnUntraced(function* connectToAddress(
 
   return yield* Effect.gen(function* openSocket() {
     const socket = yield* NodeSocket.makeNet({
+      ...awaitsEveryWrite,
       allowHalfOpen: true,
       host: NetAddress.formatIp(address),
       openTimeout: timeout,
@@ -197,7 +201,7 @@ const connectTo = Effect.fnUntraced(function* connectToAddress(
 
     const pull = yield* Socket.readerBytes(socket);
 
-    yield* writerClosedWhen(socket, Exit.hasInterrupts);
+    yield* writerClosedWhen(socket, constTrue);
 
     return { pull: untilClosed(pull), socket };
   }).pipe(
