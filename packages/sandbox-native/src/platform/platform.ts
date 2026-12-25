@@ -103,6 +103,7 @@ export class Platform extends Context.Service<
         PlatformError | RecordNotWritten | Schema.SchemaError
       >;
     };
+    readonly refusesLinks: boolean;
     readonly variables: (
       rules: ProfileInput
     ) => Readonly<Record<string, string>>;
