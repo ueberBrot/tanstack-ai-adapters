@@ -6,10 +6,15 @@
 % an interrupt. The callback of an `onInterrupt` is a function written in place that calls
 % `Fiber.interrupt`. The `interrupt_only` list in .semguard/lib/allowlists.dl names the functions
 % whose resource something else frees after a failure. A function counts by its own name, the
-% innermost one that holds the `onInterrupt`.
+% innermost one that holds the `onInterrupt`. The same mistake in a finalizer, an
+% `Exit.hasInterrupts` in the function that `Effect.addFinalizer` gets, is reported too: there,
+% `Exit.isFailure` also covers a failure. The file commands of Linux had it.
 interrupt(E, File, Line) :- ts:expr(E, _, member, "onInterrupt", File, Line), ts:operand(E, 0, Module),
   ts:names(Module, "effect/Effect").
 interrupt(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, "effect/Effect#onInterrupt").
+interrupt(E, File, Line) :- ts:expr(E, F, member, "hasInterrupts", File, Line), ts:operand(E, 0, Module),
+  ts:names(Module, "effect/Exit"), ts:argument(Call, _, F), ts:operand(Call, 0, Adds),
+  ts:expr(Adds, _, member, "addFinalizer", _, _).
 passes(E) :- interrupt(E, _, _), ts:operand(Call, 0, E), ts:argument(Call, _, F), ts:expr(Inner, F, call, _, _, _),
   ts:operand(Inner, 0, Member), ts:expr(Member, _, member, "interrupt", _, _), ts:operand(Member, 0, Module),
   ts:names(Module, "effect/Fiber").

@@ -29,6 +29,7 @@ const inSrc = {
   ],
   "interrupt-is-not-every-failure": [
     'import * as Effect from "effect/Effect";\nexport const go = (stop: Effect.Effect<void>) => Effect.never.pipe(Effect.onInterrupt(() => stop));',
+    'import * as Effect from "effect/Effect";\nimport * as Exit from "effect/Exit";\nexport const go = (stop: Effect.Effect<void>) => Effect.addFinalizer((exit) => (Exit.hasInterrupts(exit) ? stop : Effect.void));',
   ],
   "invalidate-in-one-place": [
     'import * as RcMap from "effect/RcMap";\nexport const drop = (map: RcMap.RcMap<string, string>) => RcMap.invalidate(map, "a");',
