@@ -1,0 +1,19 @@
+% Only the functions of the `unseen` list catch `PermissionDenied` in sandbox-native's src, and each one takes the answer that hides or refuses more.
+%
+% `typeIfSeen` turned a missing permission into "nothing is there". A denied path below a folder of
+% mode 000 can be a symbolic link, which the provider then did not follow, so a command read and
+% wrote what the link led to. `chmod 000` needs no right that a command lacks. A missing permission
+% says nothing about the path, so refuse with `refuseClosed` of platform/closedFolder.ts. A function
+% that has another safe answer belongs on the `unseen` list in .semguard/lib/allowlists.dl.
+%
+% The string `"PermissionDenied"` counts anywhere in src, also in `Predicate.isTagged` and as a key of
+% `catchReasons`. A function counts by its own name, the innermost one that holds the string.
+%
+% Gap: a handler that takes every failure, such as `Effect.orElseSucceed` or `Effect.option`, passes.
+denied(E, File, Line) :- ts:expr(E, _, string, "PermissionDenied", File, Line),
+  startsWith(File, "packages/sandbox-native/src/").
+holder(E, Symbol) :- denied(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
+inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+allowed(E) :- holder(E, Symbol), !inner(E, Symbol), unseen(Symbol).
+denied(E, File, Line), !allowed(E);
+ts:identifier(Name, name, File, Line), Name = "PermissionDenied", startsWith(File, "packages/sandbox-native/src/")

@@ -112,6 +112,14 @@ writes("packages/sandbox-native/src/bubblewrap/platform.ts", "bwrap", "--ro-bind
 % no-kernel-link-chains: the functions that read a symbolic link, one link per system call.
 follower("packages/sandbox-native/src/workspace/linkStep.ts#stepFrom").
 
+% missing-permission-is-an-answer: the functions that catch a missing permission. `refuseClosed` and
+% `lookupOf` refuse. `lastFolder` takes the path as there, and `mayBeThere` takes the other sandbox as
+% there, so both are denied or hidden.
+unseen("packages/sandbox-native/src/platform/closedFolder.ts#refuseClosed").
+unseen("packages/sandbox-native/src/workspace/paths.ts#lookupOf").
+unseen("packages/sandbox-native/src/bubblewrap/walk.ts#lastFolder").
+unseen("packages/sandbox-native/src/bubblewrap/plan/others.ts#mayBeThere").
+
 % layers: each folder or file of src, and its layer.
 layer("packages/sandbox-native/src/net", 0).
 layer("packages/sandbox-native/src/platform", 1).
