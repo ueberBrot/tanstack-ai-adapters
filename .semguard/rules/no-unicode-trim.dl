@@ -5,6 +5,11 @@
 % `Transfer-Encoding: \xA0chunked` as chunked and sent the line on as it was. A server that ignores
 % the invalid value would take the body for a second request.
 %
+% `trims` finds the name as a member, in an import and taken out of an object with `{ }`, also when
+% the code gives it another name there.
+%
 % Gap: a regular expression with `\s` matches a non-breaking space too, and passes.
-ts:expr(_, _, member, Name, File, Line), matchesRegex(Name, "^trim(Start|End|Left|Right)?$"),
+trims(Name, File, Line) :- ts:expr(_, _, member, Name, File, Line).
+trims(Name, File, Line) :- ts:identifier(Name, _, File, Line).
+trims(Name, File, Line), matchesRegex(Name, "^trim(Start|End|Left|Right)?$"),
 startsWith(File, "packages/sandbox-native/src/net/http/")
