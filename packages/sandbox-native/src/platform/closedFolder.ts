@@ -1,11 +1,25 @@
 import * as Effect from "effect/Effect";
 import type { PlatformError } from "effect/PlatformError";
+import * as CommandLine from "effect/process/CommandLine";
+import * as Result from "effect/Result";
 
 import { RulesRefused } from "./rules.ts";
 
+const openingOf = (folder: string) =>
+  CommandLine.join(["chmod", "u+rwx", folder]).pipe(
+    Result.filterOrFail(
+      (line) => !/\p{Cc}/u.test(line),
+      () => "a control character"
+    ),
+    Result.match({
+      onFailure: () => "give your user every right on it",
+      onSuccess: (line) => `run: ${line}`,
+    })
+  );
+
 export const closedFolder = (provider: string, at: string, folder: string) =>
   new RulesRefused({
-    message: `${provider}: the rules for ${JSON.stringify(at)} cannot be set up, because your user does not have every right on the folder ${JSON.stringify(folder)}. Run chmod u+rwx ${JSON.stringify(folder)}`,
+    message: `${provider}: the rules for ${JSON.stringify(at)} cannot be set up, because your user does not have every right on the folder ${JSON.stringify(folder)}. If this folder is not yours, take the path out of your options. If it is yours, ${openingOf(folder)}`,
   });
 
 export const refuseClosed =

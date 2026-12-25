@@ -81,6 +81,9 @@ const inSrc = {
     'import * as Effect from "effect/Effect";\nconst E = Effect;\nexport const go = E.void;',
     "const { parse } = JSON;\nexport const go = parse;",
   ],
+  "no-path-in-a-written-command": [
+    `export const advice = (folder: string) => \`Run chmod u+rwx \${JSON.stringify(folder)}\`;`,
+  ],
   "no-try-in-effect-generator": [
     'import * as Effect from "effect/Effect";\nexport const go = Effect.gen(function* g() {\n  try {\n    yield* Effect.void;\n  } finally {\n    yield* Effect.void;\n  }\n});',
   ],

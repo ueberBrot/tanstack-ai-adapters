@@ -13,7 +13,6 @@ const FolderName = Schema.Array(
     "$(touch made)",
     "`touch made`",
     "; touch made;",
-    "\ntouch made\n",
     "$HOME",
     "'",
     '"',
@@ -64,8 +63,8 @@ describe("the advice to open a folder", () => {
     { arbitrary: { runs: 50 } }
   );
 
-  it.each(["\u0003", "\u001B[201~", "\t", "\u009B"])(
-    "gives no line to paste for a folder whose name has the control character %j, which a terminal acts on",
+  it.each(["\ntouch made\n", "\u0003", "\u001B[201~", "\t", "\u009B"])(
+    "gives no line to paste for a folder whose name has the control character %j, which a terminal or a log acts on",
     (control) => {
       const { message } = closedFolder("sandbox", "/denied", `/dir/${control}`);
 
