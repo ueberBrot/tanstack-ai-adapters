@@ -8,14 +8,14 @@ import * as Queue from "effect/Queue";
 import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
-import { isSupported, native } from "../../platform.test-utils.ts";
+import { isSupported } from "../../platform.test-utils.ts";
 import {
   destroyWhenScopeCloses,
   isRunning,
   providerWith,
 } from "../../sandbox.test-utils.ts";
 import { runInBox, workspaceOf } from "../copies/copies.test-utils.ts";
-import { endOf } from "./calls.test-utils.ts";
+import { destroyed, endOf, openingPipes } from "./calls.test-utils.ts";
 
 const calls = {
   exists: async (fs: SandboxFs, signal: AbortSignal) =>
@@ -44,35 +44,6 @@ const calls = {
 };
 
 const names = Record.keys(calls);
-
-const openingPipes = Effect.fnUntraced(function* openingPipes() {
-  const started = yield* Queue.unbounded<number>();
-
-  let pipe: string | undefined;
-
-  const provider = providerWith((platform) => ({
-    fileCommand: (rules) => (command, surroundings) =>
-      platform.fileCommand(rules)(
-        pipe === undefined ? command : ["/bin/cat", "--", pipe],
-        surroundings
-      ),
-    groupOf: (handle) =>
-      Effect.tap(platform.groupOf(handle), () =>
-        Queue.offer(started, handle.pid)
-      ),
-  }));
-
-  return {
-    provider,
-    started,
-    openInstead: (path: string | undefined) => {
-      pipe = path;
-    },
-  };
-});
-
-const destroyed = ({ id }: SandboxHandle) =>
-  `${native.name}: sandbox ${id} was destroyed`;
 
 describe.skipIf(!isSupported)("destroy()", () => {
   it.live(

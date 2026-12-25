@@ -1,0 +1,150 @@
+// The sandbox.fs calls of one sandbox and its destroy() (packages/sandbox-native).
+//
+// Each call runs as a small program that opens a path. A command of the sandbox owns the files
+// there, so it can put a named pipe at the path. A program that opens a pipe waits until another
+// one opens the other end, which may never happen.
+//
+// The program refuses a path that is no regular file. A command can still swap the file for a pipe
+// between that check and the open, and nothing rules that out. So a call may stay open for as long
+// as a command likes, but never past destroy(): that stops the program and rejects the call.
+//
+// TanStack makes such calls by itself and without an abort signal, for example when it takes a
+// lent login back at the end of a run.
+
+type Call;
+
+// A call refuses a pipe that is there before it. False in a bug model.
+const REFUSES_PIPES: Bool;
+// destroy() ends the open calls. False in a bug model.
+const ENDS_CALLS: Bool;
+
+type Status =
+    | Idle
+    // The program of the call runs. It may wait at a pipe that took the place of its file.
+    | Open
+    | Resolved
+    | Refused
+    // Rejected, because the sandbox was destroyed.
+    | Ended
+    // Only in a bug model: the call waits at a pipe that was there before it.
+    | Hung
+
+struct Calls {
+    gone: Bool,
+    calls: Map<Call, Status>,
+}
+
+impl Calls {
+    action init() -> Calls {
+        Calls { gone: false, calls: {c -> Idle for c: Call} }
+    }
+
+    fn is_open(self, c: Call) -> Bool {
+        self.calls[c] in {Open, Hung}
+    }
+
+    fn may_start(self, c: Call) -> Bool {
+        !self.gone && !self.is_open(c)
+    }
+
+    action start(self, c: Call) -> Calls {
+        require self.may_start(c);
+        Self {
+            ..self,
+            calls: self.calls.update(c, Open),
+        }
+    }
+
+    // A call on a path where a command made a pipe before.
+    action start_at_pipe(self, c: Call) -> Calls {
+        require self.may_start(c);
+        Self {
+            ..self,
+            calls: self.calls.update(c, if REFUSES_PIPES { Refused } else { Hung }),
+        }
+    }
+
+    action finish(self, c: Call) -> Calls {
+        require self.calls[c] == Open;
+        Self {
+            ..self,
+            calls: self.calls.update(c, Resolved),
+        }
+    }
+
+    action destroy(self) -> Calls {
+        require !self.gone;
+        Self {
+            ..self,
+            gone: true,
+            calls:
+                {
+                    c -> if ENDS_CALLS && self.is_open(c) {
+                        Ended
+                    } else {
+                        self.calls[c]
+                    } for c: Call
+                },
+        }
+    }
+
+    action start_after_destroy(self, c: Call) -> Calls {
+        require self.gone;
+        Self {
+            ..self,
+            calls: self.calls.update(c, Ended),
+        }
+    }
+
+    action next(self) -> Calls {
+        any {
+            self.destroy(),
+            any c: Call {
+                self.start(c),
+                self.start_at_pipe(c),
+                self.finish(c),
+                self.start_after_destroy(c),
+            },
+        }
+    }
+
+    fn no_call_outlives_destroy(self) -> Bool {
+        self.gone
+        ==> all c: Call {
+            !self.is_open(c)
+        }
+    }
+
+    fn no_call_waits_at_an_old_pipe(self) -> Bool {
+        all c: Call {
+            self.calls[c] != Hung
+        }
+    }
+}
+
+model calls {
+    type Call = {c1, c2, c3};
+    const REFUSES_PIPES = true;
+    const ENDS_CALLS = true;
+    init = Calls::init;
+    next = Calls::next;
+    invariants = [
+        Calls::no_call_outlives_destroy,
+        Calls::no_call_waits_at_an_old_pipe,
+    ];
+    symmetry = [Call];
+}
+
+// A command makes a pipe where the host reads a file, and the call never settles.
+model opens_pipes {
+    ..calls;
+    const REFUSES_PIPES = false;
+    expect = invariant(Calls::no_call_waits_at_an_old_pipe);
+}
+
+// destroy() resolves while a call is open. Its program runs on and keeps the host process alive.
+model leaves_calls_open {
+    ..calls;
+    const ENDS_CALLS = false;
+    expect = invariant(Calls::no_call_outlives_destroy);
+}
