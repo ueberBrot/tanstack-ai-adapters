@@ -10,6 +10,8 @@ import { Adapter } from "../net/policy/modelHosts.ts";
 import type { HostPattern } from "../net/policy/policy.ts";
 import type { SandboxConfig } from "./options.ts";
 
+export const recordsFolderName = "tanstack-ai-sandbox-native";
+
 export class RecordNotWritten extends Data.TaggedError("RecordNotWritten")<{
   readonly provider: string;
   readonly root: string;

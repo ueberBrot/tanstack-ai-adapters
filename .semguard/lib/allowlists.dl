@@ -4,7 +4,7 @@
 reader("packages/sandbox-native/src/bubblewrap/platform.ts#hostPath").
 reader("packages/sandbox-native/src/workspace/baseFolder.ts#systemTemp").
 reader("packages/sandbox-native/src/sandbox/sandbox.ts#hostVariables").
-reader("packages/sandbox-native/src/bubblewrap/record.ts#stateFolder").
+reader("packages/sandbox-native/src/bubblewrap/record.ts#writtenStateFolder").
 reader("packages/sandbox-native/src/platform/options.ts#expandPaths").
 reader("packages/sandbox-native/src/sandbox/place.ts#prepareFolders").
 

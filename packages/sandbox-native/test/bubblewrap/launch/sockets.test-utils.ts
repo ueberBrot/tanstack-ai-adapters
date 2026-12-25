@@ -123,13 +123,21 @@ const placed = (
   };
 };
 
-export const withoutSockets = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+const emptyTables = new Map([
+  ["/proc/net/unix", tableOf([])],
+  ["/proc/self/mountinfo", ""],
+]);
+
+export const withEmptyTables = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.updateService(effect, FileSystem.FileSystem, (fs) => ({
     ...fs,
-    readFileString: (path, encoding) =>
-      path === "/proc/net/unix"
-        ? Effect.succeed(tableOf([]))
-        : fs.readFileString(path, encoding),
+    readFileString: (path, encoding) => {
+      const table = emptyTables.get(path);
+
+      return table === undefined
+        ? fs.readFileString(path, encoding)
+        : Effect.succeed(table);
+    },
   }));
 
 const refused = (method: string, _tag: "NotFound" | "PermissionDenied") =>
@@ -244,7 +252,10 @@ export const hostWith = (trees: readonly (typeof HostTree.Type)[]) => {
     access,
     lstat,
     exists: () => Effect.succeed(true),
-    readFileString: () => Effect.succeed(tableOf(sockets.map(({ at }) => at))),
+    readFileString: (path) =>
+      Effect.succeed(
+        path === "/proc/net/unix" ? tableOf(sockets.map(({ at }) => at)) : ""
+      ),
   });
 
   return {

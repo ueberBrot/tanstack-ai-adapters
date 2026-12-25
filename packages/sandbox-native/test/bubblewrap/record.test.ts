@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
-import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -230,13 +229,19 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
   it.live(
     "leaves no unfinished file when it cannot be put in place",
     Effect.fnUntraced(function* leavesNoUnfinishedFile() {
-      const name = `tanstack-sandbox-${uuidV4Unsafe()}`;
-      const root = `/boxes/${name}`;
-      const record = `${state}/${name}.json`;
+      const home = yield* visibleFolder;
+      const name = "tanstack-sandbox-Ab12Cd";
+      const record = `${home}/tanstack-ai-sandbox-native/${name}.json`;
 
       yield* sh('mkdir -p "$1/full"', [record]);
 
-      const exit = yield* Effect.exit(writeRecordOf(root));
+      const exit = yield* writeRecordOf(`/boxes/${name}`).pipe(
+        Effect.provideService(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env: { XDG_STATE_HOME: home } })
+        ),
+        Effect.exit
+      );
 
       const failure = Exit.isFailure(exit)
         ? Cause.squash(exit.cause)
@@ -246,7 +251,7 @@ describe.skipIf(!isLinux)("the record of a sandbox on Linux", () => {
         Predicate.hasProperty(failure, "message") ? String(failure.message) : ""
       ).toContain(record);
 
-      const left = yield* sh('ls -d "$1"*; rm -r "$1"*', [record]);
+      const left = yield* sh('ls -d "$1"*', [record]);
 
       expect(left).toBe(`${record}\n`);
     })

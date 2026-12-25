@@ -10,16 +10,17 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { hold } from "../../../src/bubblewrap/placeholders.ts";
-import { placeholdersOf, placesOf } from "../../../src/bubblewrap/plan.ts";
-import type { PlanInput } from "../../../src/bubblewrap/plan.ts";
+import type { PlanInput } from "../../../src/bubblewrap/plan/input.ts";
+import { placeholdersOf, placesOf } from "../../../src/bubblewrap/plan/plan.ts";
 import { isIn } from "../../../src/bubblewrap/walk.ts";
 import { RulesRefused } from "../../../src/platform/rules.ts";
+import { systemFailure } from "../../../src/platform/systemFailure.ts";
 import { folderInfo, onHost } from "../../sandbox.test-utils.ts";
 import {
   forgedRow,
   HostTree,
   hostWith,
-  withoutSockets,
+  withEmptyTables,
 } from "./sockets.test-utils.ts";
 
 const files = [
@@ -76,7 +77,10 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
   return yield* placesOf({
     allowWrite: under(allowWrite),
     hostPath: "/usr/bin",
-    otherSandboxes: under(otherSandboxes),
+    otherSandboxes: under(otherSandboxes).map((at) => ({
+      record: `${at}.json`,
+      root: at,
+    })),
     readable: [],
     sockets: [],
     unreadable: under(unreadable),
@@ -92,7 +96,7 @@ const planIn = Effect.fnUntraced(function* planWorkspace(
       patterns,
     },
     everything,
-  }).pipe(withoutSockets);
+  }).pipe(withEmptyTables);
 });
 
 const tagsIn = (
@@ -135,9 +139,19 @@ const hiddenBy = (
     Effect.provide([layer, NodePath.layer])
   );
 
-const everyPathAFolder = FileSystem.layerNoop({
-  lstat: () => Effect.succeed(folderInfo),
-});
+const withoutTable = (table: string) =>
+  FileSystem.layerNoop({
+    lstat: () => Effect.succeed(folderInfo),
+    readFileString: (path) =>
+      path === table
+        ? Effect.fail(
+            systemFailure("PermissionDenied", {
+              method: "readFileString",
+              module: "FileSystem",
+            })
+          )
+        : Effect.succeed(""),
+  });
 
 const namesSocket = (message: string, at: string) =>
   at
@@ -539,14 +553,46 @@ describe("the places of a command", () => {
     })
   );
 
-  it.live(
-    "refuses when the host does not say which sockets are open",
-    Effect.fnUntraced(function* refusesWhenTheHost() {
-      const refused = yield* hiddenBy({}, everyPathAFolder).pipe(Effect.flip);
+  it.live.each(["/proc/net/unix", "/proc/self/mountinfo"])(
+    "refuses when the host does not show %s, which tells what to hide",
+    Effect.fnUntraced(function* refusesWhenTheHost(table: string) {
+      const refused = yield* hiddenBy({}, withoutTable(table)).pipe(
+        Effect.flip
+      );
 
       expect(refused).toBeInstanceOf(RulesRefused);
 
-      expect(refused.message).toContain("/proc/net/unix");
+      expect(refused.message).toContain(table);
+    })
+  );
+
+  it.live(
+    "names the record of a sandbox whose folder cannot be looked at, as on a dead mount",
+    Effect.fnUntraced(function* namesTheRecordOf() {
+      const sandbox = { record: "/state/a.json", root: "/dead/a" };
+
+      const refused = yield* hiddenBy(
+        { otherSandboxes: [sandbox] },
+        FileSystem.layerNoop({
+          exists: () =>
+            Effect.fail(
+              systemFailure("Unknown", {
+                method: "access",
+                module: "FileSystem",
+              })
+            ),
+          lstat: () => Effect.succeed(folderInfo),
+          readFileString: () => Effect.succeed(""),
+        })
+      ).pipe(Effect.flip);
+
+      expect(refused).toBeInstanceOf(RulesRefused);
+
+      expect(refused.message).toContain(sandbox.root);
+
+      expect(refused.message).toContain(
+        `Remove the record "${sandbox.record}"`
+      );
     })
   );
 

@@ -5,7 +5,7 @@ import * as Stream from "effect/Stream";
 import { launch } from "../../../src/bubblewrap/launch.ts";
 import { state } from "../../native.test-utils.ts";
 import { onHost } from "../../sandbox.test-utils.ts";
-import { withoutSockets } from "./sockets.test-utils.ts";
+import { withEmptyTables } from "./sockets.test-utils.ts";
 
 const launchWith = (env: Readonly<Record<string, string>>) =>
   launch({
@@ -23,7 +23,7 @@ const launchWith = (env: Readonly<Record<string, string>>) =>
     },
     script: (guard) => [guard, "sh"],
     surroundings: { cwd: "/usr", env },
-  }).pipe(withoutSockets, Effect.scoped);
+  }).pipe(withEmptyTables, Effect.scoped);
 
 const secretEnv = { LD_PRELOAD: "/workspace/evil.so", TOKEN: "a-secret" };
 

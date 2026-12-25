@@ -9,7 +9,7 @@ import { runSpockTrace } from "vitest-spock/node";
 
 import { launch } from "../../../src/bubblewrap/launch.ts";
 import { hostWithCommands } from "../../sandbox.test-utils.ts";
-import { withoutSockets } from "./sockets.test-utils.ts";
+import { withEmptyTables } from "./sockets.test-utils.ts";
 
 const repository = new URL("../../../../..", import.meta.url).pathname;
 
@@ -144,7 +144,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
             everything: true,
             hostPath: "",
             waypoints: [],
-            otherSandboxes: make === "folder" ? [at] : [],
+            otherSandboxes: make === "folder" ? [{ record: "", root: at }] : [],
             readable: [],
             sockets: ["/"],
             unreadable: make === "file" ? [at] : [],
@@ -158,7 +158,7 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
           },
           script: () => [],
           surroundings: { cwd: "/", env: {} },
-        }).pipe(withoutSockets, Scope.provide(scope));
+        }).pipe(withEmptyTables, Scope.provide(scope));
 
         trace.step("look", [], { phase: { Looked: alike } });
       }),

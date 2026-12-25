@@ -214,7 +214,8 @@ export interface BubblewrapSandboxOptions {
      * empty folder while a command runs, also on the host. An entry that leads
      * through a symbolic link in a writable folder, or through more than 32
      * symbolic links, is refused. A link that a `*` entry matches, or that lies
-     * in a protected folder, is protected itself, but not its target.
+     * in a protected folder, is protected itself, but not its target. A named
+     * pipe stays writable: put it on `secrets.deny.files` instead.
      */
     readonly denyWrite?: readonly string[];
   };
