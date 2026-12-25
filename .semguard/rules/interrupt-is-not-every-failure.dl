@@ -1,0 +1,19 @@
+% `Effect.onInterrupt` of sandbox-native's src only passes an interrupt on with `Fiber.interrupt`. What must also be stopped after a failure goes to `Effect.onError`.
+%
+% `exec()` stopped its command with `Effect.onInterrupt(() => stop)`. `onInterrupt` does not run when
+% the effect fails: a read error of the output, or output above the limit, rejected `exec()` and left
+% the command running, with no handle to stop it. `Effect.onError` runs for a failure, a defect and
+% an interrupt. The callback of an `onInterrupt` is a function written in place that calls
+% `Fiber.interrupt`. The `interrupt_only` list in .semguard/lib/allowlists.dl names the functions
+% whose resource something else frees after a failure. A function counts by its own name, the
+% innermost one that holds the `onInterrupt`.
+interrupt(E, File, Line) :- ts:expr(E, _, member, "onInterrupt", File, Line), ts:operand(E, 0, Module),
+  ts:names(Module, "effect/Effect").
+interrupt(E, File, Line) :- ts:expr(E, _, name, _, File, Line), ts:names(E, "effect/Effect#onInterrupt").
+passes(E) :- interrupt(E, _, _), ts:operand(Call, 0, E), ts:argument(Call, _, F), ts:expr(Inner, F, call, _, _, _),
+  ts:operand(Inner, 0, Member), ts:expr(Member, _, member, "interrupt", _, _), ts:operand(Member, 0, Module),
+  ts:names(Module, "effect/Fiber").
+holder(E, Symbol) :- interrupt(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
+inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+may(E) :- holder(E, Symbol), !inner(E, Symbol), interrupt_only(Symbol).
+interrupt(E, File, Line), startsWith(File, "packages/sandbox-native/src/"), !passes(E), !may(E)

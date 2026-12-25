@@ -25,6 +25,20 @@ changer("packages/sandbox-native/src/workspace/folders.ts#createRoot").
 % effect requires, never a value a function gets.
 requirement("packages/sandbox-native/src/workspace/files.ts#FileServices").
 
+% interrupt-is-not-every-failure: the function that destroys the connection of an interrupted
+% handler. After a failure, the socket server closes it.
+interrupt_only("packages/sandbox-native/src/net/listener.ts#servesToTheEnd").
+
+% limit-collected-output: the functions that collect without a limit. `collectText` gets its limit
+% from its caller. The others read what bwrap, the provider's own watcher and `xattr` print.
+own_output("packages/sandbox-native/src/platform/exitStatus.ts#collectText").
+own_output("packages/sandbox-native/src/bubblewrap/platform.ts#groupOf").
+own_output("packages/sandbox-native/src/bubblewrap/platform.ts#tryCommand").
+own_output("packages/sandbox-native/src/bubblewrap/start.ts#answerStart").
+own_output("packages/sandbox-native/src/bubblewrap/start.ts#awaitStart").
+own_output("packages/sandbox-native/src/bubblewrap/watch.ts#watchFolder").
+own_output("packages/sandbox-native/src/seatbelt/record.ts#xattr").
+
 % process-start-chokepoint: the functions that start a process.
 starter("packages/sandbox-native/src/sandbox/command.ts#startCommand").
 starter("packages/sandbox-native/src/platform/fileCommand.ts#startFileCommand").

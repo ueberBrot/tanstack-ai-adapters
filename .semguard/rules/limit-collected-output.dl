@@ -1,0 +1,25 @@
+% sandbox-native's src collects a program's output only through `limitOutput`, or in a function of the `own_output` list.
+%
+% `exec()` and `sandbox.fs.read()` kept all output of a command, or of a file that a command made, in
+% the memory of the host process. Endless output, or a sparse file of a terabyte, ended the app with
+% every sandbox in it. So each collector gets its stream as `limitOutput(...)`, written in place as
+% its first argument: `collectText` of platform/exitStatus.ts, and `mkString`, `mkUint8Array`,
+% `mkArrayBuffer` and `runCollect` of `effect/Stream`. A collector handed on without a call, as in
+% `Stream.mkString` at the end of a `pipe`, counts as one without a limit. The `own_output` list in
+% .semguard/lib/allowlists.dl names the functions that read what a program of the provider itself
+% prints, which no command can make long. A function counts by its own name, the innermost one that
+% holds the collector. subpath-imports and no-namespace-aliases keep the names.
+collects("mkArrayBuffer").
+collects("mkString").
+collects("mkUint8Array").
+collects("runCollect").
+collector(E, File, Line) :- ts:expr(E, _, member, Name, File, Line), collects(Name),
+  ts:operand(E, 0, Module), ts:names(Module, "effect/Stream").
+collector(E, File, Line) :- ts:expr(E, _, name, _, File, Line),
+  ts:names(E, "packages/sandbox-native/src/platform/exitStatus.ts#collectText").
+limited(E) :- collector(E, _, _), ts:operand(Call, 0, E), ts:argument(Call, 0, Stream),
+  ts:operand(Stream, 0, Limit), ts:names(Limit, "packages/sandbox-native/src/platform/outputLimit.ts#limitOutput").
+holder(E, Symbol) :- collector(E, _, _), symbol(Symbol, _, _), startsWith(E, Symbol).
+inner(E, Symbol) :- holder(E, Symbol), holder(E, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+own(E) :- holder(E, Symbol), !inner(E, Symbol), own_output(Symbol).
+collector(E, File, Line), startsWith(File, "packages/sandbox-native/src/"), !limited(E), !own(E)

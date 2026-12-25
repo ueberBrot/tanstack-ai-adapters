@@ -27,8 +27,16 @@ const inSrc = {
     'import * as Effect from "effect/Effect";\nimport * as FileSystem from "effect/FileSystem";\nexport const wipe = Effect.gen(function* w() {\n  const fs = yield* FileSystem.FileSystem;\n  yield* fs.remove("/x");\n});',
     'import * as Effect from "effect/Effect";\nimport * as FileSystem from "effect/FileSystem";\nexport const wipe = Effect.flatMap(FileSystem.FileSystem, (it) => it["remove"]("/x"));',
   ],
+  "interrupt-is-not-every-failure": [
+    'import * as Effect from "effect/Effect";\nexport const go = (stop: Effect.Effect<void>) => Effect.never.pipe(Effect.onInterrupt(() => stop));',
+  ],
   "invalidate-in-one-place": [
     'import * as RcMap from "effect/RcMap";\nexport const drop = (map: RcMap.RcMap<string, string>) => RcMap.invalidate(map, "a");',
+  ],
+  "limit-collected-output": [
+    'import * as Stream from "effect/Stream";\nexport const go = (output: Stream.Stream<Uint8Array>) => Stream.mkUint8Array(output);',
+    'import * as Stream from "effect/Stream";\nexport const go = (output: Stream.Stream<string>) => output.pipe(Stream.mkString);',
+    'import { collectText } from "../platform/exitStatus.ts";\nexport const go = collectText;',
   ],
   "listen-chokepoint": [
     'import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";\nexport const go = NodeSocketServer.make({ port: 0 });',
