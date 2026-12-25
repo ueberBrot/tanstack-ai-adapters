@@ -308,6 +308,6 @@ export default defineConfig({
     globalSetup: ["./programs/build.ts"],
     include: ["packages/*/test/**/*.test.ts", "lint/*.test.ts"],
     exclude: [...configDefaults.exclude, "packages/isolate-agentos/test/**"],
-    maxWorkers: "70%",
+    maxWorkers: "60%",
   },
 });
