@@ -22,15 +22,12 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import {
-  collectText,
-  exitCodeOf,
-  signalNumberOf,
-} from "../platform/exitStatus.ts";
+import { exitCodeOf, signalNumberOf } from "../platform/exitStatus.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { createSandboxFs, requireExisting } from "../workspace/files.ts";
 import type { OnChange } from "../workspace/watch.ts";
 import type { forkSandbox, snapshotSandbox } from "./copies.ts";
+import { resultOf } from "./result.ts";
 import { runWith } from "./runtime.ts";
 import type { Runtime, Services } from "./runtime.ts";
 import type { Sandbox } from "./sandbox.ts";
@@ -70,23 +67,6 @@ class SandboxDestroyed extends Data.TaggedError("SandboxDestroyed")<{
     return `${this.provider}: sandbox ${this.id} was destroyed`;
   }
 }
-
-const resultOf = ({
-  ended,
-  handle,
-  stop,
-}: Effect.Success<ReturnType<Sandbox["start"]>>) =>
-  Effect.all(
-    {
-      exitCode: handle.exitStatus.pipe(Effect.map(exitCodeOf)),
-      stderr: collectText(handle.stderr),
-      stdout: collectText(handle.stdout),
-    },
-    { concurrency: "unbounded" }
-  ).pipe(
-    Effect.tap(ended),
-    Effect.onInterrupt(() => stop)
-  );
 
 const awaitOrInterrupt = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
@@ -148,6 +128,15 @@ export const createHandle = ({
 
   const ensureLive = Effect.suspend(() => (isLive() ? Effect.void : destroyed));
 
+  const runWhileLive = async <A, E>(
+    effect: Effect.Effect<A, E, Services>,
+    signal?: AbortSignal
+  ) =>
+    await run(
+      Effect.andThen(ensureLive, untilClosed(sandbox.calls, effect, destroyed)),
+      signal
+    );
+
   const start = Effect.fnUntraced(function* startWhileLive(
     command: string,
     options: ProcessOptions | undefined,
@@ -165,7 +154,7 @@ export const createHandle = ({
 
   const exec: SandboxProcess["exec"] = async (command, options) =>
     await run(
-      start(command, options).pipe(Effect.flatMap(resultOf)),
+      start(command, options).pipe(Effect.flatMap(resultOf(provider))),
       options?.signal
     );
 
@@ -183,7 +172,7 @@ export const createHandle = ({
       abort
     );
 
-    runtime.runFork(handle.exitStatus.pipe(Effect.onInterrupt(() => stop)), {
+    runtime.runFork(handle.exitStatus.pipe(Effect.onError(() => stop)), {
       signal: abort,
     });
 
@@ -224,13 +213,7 @@ export const createHandle = ({
       );
     }
 
-    return await run(
-      Effect.andThen(
-        ensureLive,
-        untilClosed(sandbox.copies, copying, destroyed)
-      ),
-      signal
-    );
+    return await runWhileLive(copying, signal);
   };
 
   const process = { exec, spawn } satisfies SandboxProcess;
@@ -239,8 +222,7 @@ export const createHandle = ({
     sandbox.paths,
     sandbox.file,
     sandbox.fileTools,
-    async (effect, signal) =>
-      await run(Effect.andThen(ensureLive, effect), signal)
+    runWhileLive
   );
 
   const watch: NonNullable<SandboxFs["watch"]> = async (path, onEvent) => {
@@ -257,9 +239,8 @@ export const createHandle = ({
       });
     };
 
-    const { stop } = await run(
-      ensureLive.pipe(
-        Effect.andThen(sandbox.paths.follow(path)),
+    const { stop } = await runWhileLive(
+      sandbox.paths.follow(path).pipe(
         Effect.flatMap(requireExisting(sandbox.file.read, path)),
         Effect.flatMap((folder) => sandbox.watch(folder, report))
       )

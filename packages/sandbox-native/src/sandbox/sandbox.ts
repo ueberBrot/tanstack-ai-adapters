@@ -252,7 +252,7 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
       unreadable
     );
 
-    const copies = yield* Scope.fork(scope, "parallel");
+    const calls = yield* Scope.fork(scope, "parallel");
     const commands = yield* Scope.fork(scope, "parallel");
 
     const watch = yield* createFolderWatch(commands, paths);
@@ -279,7 +279,7 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
       watch,
       blockedListeners,
       bridgePorts,
-      copies,
+      calls,
       file,
       hostPortOf,
       network,

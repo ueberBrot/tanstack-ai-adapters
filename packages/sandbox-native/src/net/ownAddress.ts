@@ -9,6 +9,7 @@ import { Blocked } from "./blocked.ts";
 import { Refusal } from "./http/refusal.ts";
 import { allowsHost } from "./policy/policy.ts";
 import type { Policy } from "./policy/policy.ts";
+import { publishedPorts, reservedPorts } from "./reservedPorts.ts";
 
 const isOwnAddress = (address: NetAddress.IpAddress) =>
   NodeDatagramSocket.make({ bind: { address } }).pipe(
@@ -33,10 +34,13 @@ export const withoutOwnAddresses = Effect.fnUntraced(function* refuseOwn(
   destination: Host.HostPort,
   addresses: readonly NetAddress.IpAddress[]
 ) {
+  const { port } = destination;
+  const isHeld = reservedPorts.has(port) || publishedPorts.has(port);
+
   const [usable, unchecked] = yield* Effect.partition(addresses, (address) => {
     const canonical = canonicalAddress(address);
 
-    return policy.allow !== "all" && allowsHost(policy, canonical)
+    return !isHeld && policy.allow !== "all" && allowsHost(policy, canonical)
       ? Effect.succeed({ own: false, address })
       : isOwnAddress(canonical).pipe(Effect.map((own) => ({ address, own })));
   });

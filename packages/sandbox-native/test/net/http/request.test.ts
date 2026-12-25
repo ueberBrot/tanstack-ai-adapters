@@ -371,6 +371,22 @@ describe("request and response heads", () => {
       head: "POST http://example.com/ HTTP/1.1\r\nContent-Length: 5x",
       name: "a Content-Length with a letter",
     },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nTransfer-Encoding: \u00A0chunked",
+      name: "a Transfer-Encoding after a non-breaking space",
+    },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\u00A0",
+      name: "a Transfer-Encoding before a non-breaking space",
+    },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nContent-Length: \u00A05",
+      name: "a Content-Length after a non-breaking space",
+    },
+    {
+      head: "POST http://example.com/ HTTP/1.1\r\nContent-Length: 5\u00A0",
+      name: "a Content-Length before a non-breaking space",
+    },
   ])("refuses $name with 400", ({ head }) => {
     expect(statusOf(head)).toStrictEqual(Option.some("BadRequest"));
   });

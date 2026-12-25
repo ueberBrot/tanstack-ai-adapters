@@ -26,6 +26,21 @@ export const underProfile =
       options,
     });
 
+const catOver = (handle: string, flags: string) => `use Fcntl;
+sub check { die "not a regular file\\n" if -e $_[0] && !-f _ && !-d _ }
+sysopen ${handle}, $ARGV[0], ${flags} | O_NONBLOCK or do {
+  my $reason = $!;
+  check($ARGV[0]);
+  die "$reason\\n";
+};
+check(*${handle});
+exec "cat" or die "$!\\n"`;
+
+const readProgram = catOver("STDIN", "O_RDONLY");
+
+const writeProgram = `-d $ARGV[1] or system("mkdir", "-p", "--", $ARGV[1]) and exit 1;
+${catOver("STDOUT", "O_WRONLY | O_CREAT | O_TRUNC")}`;
+
 const publish = Effect.fnUntraced(function* publishPorts(
   ports: readonly number[]
 ) {
@@ -75,6 +90,7 @@ export const layer = Layer.effect(
           tidy: String.raw`find "$@" -acl \( -type d -exec chmod -N {} ';' -o -exec chmod -hN {} + \); chflags -R nouchg,nouappnd "$@"`,
         },
         mkdir: (path) => ["mkdir", "-p", "--", path],
+        read: (path) => ["perl", "-e", readProgram, "--", path],
         rename: (from, to) => [
           "perl",
           "-e",
@@ -84,6 +100,14 @@ export const layer = Layer.effect(
           to,
         ],
         stat: ["stat", "-f", "0o%p %z", "--"],
+        write: (path, parent) => [
+          "perl",
+          "-e",
+          writeProgram,
+          "--",
+          path,
+          parent,
+        ],
       },
       groupOf: () => Effect.succeedNone,
       ignoresCase: true,
