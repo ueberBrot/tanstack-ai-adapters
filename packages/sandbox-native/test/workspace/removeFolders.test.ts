@@ -41,6 +41,10 @@ const locksOfMacos = [
     name: "denied the deletion of a file and of a link",
   },
   {
+    lock: 'ln -s missing link; chmod -h +a "everyone deny delete,read" link',
+    name: "denied the deletion of a link and every read of it",
+  },
+  {
     lock: `mkdir -p out/in; : > out/in/.file; : > file; chmod +a ${denyAll} out/in/.file; chmod 000 out/in file; chmod +a ${denyAll} out/in file; chmod 000 out; chmod +a ${denyAll} out`,
     name: "denied every use of a folder, a folder in it and a file in each",
   },
@@ -229,6 +233,38 @@ describe.skipIf(!isSupported || isLinux)("destroy() on macOS", () => {
       expect(yield* sh('[ -e "$1/twin" ] || echo locked', [root])).toBe(
         "locked\n"
       );
+    })
+  );
+
+  it.live(
+    "leaves the access control list of a folder outside when a link that no one may look at leads there",
+    Effect.fnUntraced(function* leavesListOutside() {
+      const { base, dir, root } = yield* createWorld;
+
+      yield* Effect.addFinalizer(() => unlockAll(root));
+
+      yield* sh(
+        `cd "$1" && mkdir out && ln -s "$1/out" dir/link && mkdir dir/folder && chmod +a ${denyAll} out dir/folder && chmod -h +a ${denyAll} dir/link`,
+        [root]
+      );
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            dir,
+            baseDir: base,
+            removeOnDestroy: true,
+          }).create({})
+      );
+
+      const outcome = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect({
+        outcome,
+        outside: yield* sh('[ -e "$1/out" ] || echo locked', [root]),
+      }).toStrictEqual({ outcome: "resolved", outside: "locked\n" });
     })
   );
 
