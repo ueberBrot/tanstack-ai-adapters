@@ -357,22 +357,22 @@ describe.skipIf(!isLinux)("a limit of bubblewrapSandbox()", () => {
       const pipes = ["open", "unwritable", "secret"];
 
       const reading = yield* Effect.forkScoped(
-        sh(
-          'cd "$1" && shift && for pipe; do timeout 3 cat "$pipe"; done; echo end',
-          [root, ...pipes]
-        )
+        sh('cd "$1" && shift && for pipe; do cat "$pipe"; done', [
+          root,
+          ...pipes,
+        ])
       );
 
       yield* Effect.promise(
         async () =>
           await box.process.exec(
-            pipes
-              .map((pipe) => `timeout 2 sh -c 'echo ${pipe} > ${root}/${pipe}'`)
-              .join("; ")
+            pipes.map((pipe) => `echo ${pipe} > ${root}/${pipe}`).join("; ")
           )
       );
 
-      expect(yield* Fiber.join(reading)).toBe("open\nunwritable\nend\n");
+      yield* sh('echo host > "$1"', [`${root}/secret`]);
+
+      expect(yield* Fiber.join(reading)).toBe("open\nunwritable\nhost\n");
     })
   );
 
