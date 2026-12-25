@@ -104,6 +104,7 @@ export class Platform extends Context.Service<
       >;
     };
     readonly stateFolders: Effect.Effect<readonly string[], PlatformError>;
+    readonly refusesLinks: boolean;
     readonly variables: (
       rules: ProfileInput
     ) => Readonly<Record<string, string>>;

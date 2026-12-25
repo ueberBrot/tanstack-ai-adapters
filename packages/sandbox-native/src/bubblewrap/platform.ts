@@ -345,6 +345,7 @@ export const layer = Layer.effect(
         stat: ["stat", "-c", "0x%f %s", "--"],
       },
       ignoresCase: false,
+      refusesLinks: true,
       listener: onHost(socketInState).pipe(
         Effect.map((path) => Listeners.Unix({ path }))
       ),

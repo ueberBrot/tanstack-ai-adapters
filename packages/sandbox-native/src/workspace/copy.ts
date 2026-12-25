@@ -8,8 +8,9 @@ import type { PlatformError } from "effect/PlatformError";
 import { fileCommandRunner, shell } from "../platform/fileCommand.ts";
 import type { SandboxConfig } from "../platform/options.ts";
 import { Platform } from "../platform/platform.ts";
+import { deniedPaths } from "./deniedPaths.ts";
 import { typeIfThere } from "./disk.ts";
-import { deniedPaths, isInAnyOnDisk, isWithinOnDisk } from "./paths.ts";
+import { isInAnyOnDisk, isWithinOnDisk } from "./paths.ts";
 
 export class CopyFailed extends Data.TaggedError("CopyFailed")<{
   readonly from: string;
