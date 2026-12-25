@@ -784,7 +784,7 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
       yield* remount();
 
       yield* sh(
-        'while [ "$(date +%s)" -le "$2" ]; do sleep 0.05; done; mkdir "$1" && echo mine > "$1/new-work"',
+        'while [ "$(date +%s)" -le "$(($2 + 1))" ]; do sleep 0.05; done; mkdir "$1" && echo mine > "$1/new-work"',
         [dir, born]
       );
 
@@ -834,7 +834,7 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
       const after = yield* identity;
 
       expect(after).toStrictEqual({ ...before, born: after.born });
-      expect(after.born - before.born).toBeLessThanOrEqual(1);
+      expect(after.born - before.born).toBeLessThanOrEqual(1000);
 
       const later = nativeSandbox(options);
 
@@ -847,6 +847,63 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
       });
 
       expect(yield* existing([box.id, dir])).toStrictEqual([]);
+    })
+  );
+
+  it.live.each([
+    { ends: "resumes and removes", isSame: true, later: 1000 },
+    { ends: "keeps", isSame: false, later: 1001 },
+  ])(
+    "$ends dir and the sandbox folder when macOS shows them as born $later ms later than at create()",
+    Effect.fnUntraced(function* showsLaterBirth({ isSame, later }) {
+      const world = yield* createWorld();
+      const dir = `${mount}/born-${later}-later`;
+      const options = { dir, baseDir: world.base, removeOnDestroy: true };
+
+      yield* Effect.addFinalizer(() =>
+        sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
+      );
+
+      const { id } = yield* Effect.promise(
+        async () => await nativeSandbox(options).create({})
+      );
+
+      const earlier = (folder: string) =>
+        onHost(
+          folderIdentity(folder).pipe(
+            Effect.flatMap(Effect.fromOption),
+            Effect.map((found) => ({ ...found, born: found.born - later })),
+            Effect.flatMap(Schema.encodeEffect(FolderIdentity))
+          )
+        );
+
+      yield* sh(
+        native.writeRecord(
+          '"$1"',
+          JSON.stringify({
+            ...(yield* recordFieldsOf(id)),
+            rootFolder: yield* earlier(id),
+            workspaceFolder: yield* earlier(dir),
+          })
+        ),
+        [id]
+      );
+
+      const resumed = yield* Effect.promise(
+        async () => await nativeSandbox(options).resume({ id })
+      );
+
+      yield* Effect.promise(async () => {
+        await nativeSandbox(options).destroy({ id });
+      });
+
+      expect({
+        left: yield* existing([id, dir]),
+        resumed: resumed !== null,
+      }).toStrictEqual({
+        left: isSame ? [] : [id, dir],
+        resumed: isSame,
+      });
     })
   );
 
