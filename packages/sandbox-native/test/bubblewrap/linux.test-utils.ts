@@ -1,10 +1,16 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Result from "effect/Result";
 
 import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import type { BubblewrapSandboxOptions } from "../../src/Bubblewrap.ts";
+import { decodeOptions } from "../../src/bubblewrap/options.ts";
+import { layer, name } from "../../src/bubblewrap/platform.ts";
+import { createProvider } from "../../src/sandbox/provider.ts";
 import {
   hostWithCommands,
   processId,
@@ -50,6 +56,25 @@ export const sandboxOf = (options: BubblewrapSandboxOptions = {}) =>
       Effect.promise(async () => {
         await box.destroy();
       })
+  );
+
+const directoriesIn = (state: string) =>
+  Layer.effect(
+    UserDirectories.UserDirectories,
+    UserDirectories.UserDirectories.useSync((directories) => ({
+      ...directories,
+      state: (app: string) => Effect.succeed(`${state}/${app}`),
+    }))
+  ).pipe(Layer.provide(UserDirectories.layer));
+
+export const providerIn = (
+  state: string,
+  options: BubblewrapSandboxOptions = {}
+) =>
+  createProvider(
+    name,
+    layer.pipe(Layer.provide(directoriesIn(state))),
+    Result.getOrThrow(decodeOptions(options))
   );
 
 const listener = `

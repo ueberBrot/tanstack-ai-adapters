@@ -145,6 +145,7 @@ const plainHttp = "http";
 
 export const looseRecord = JSON.stringify({
   network: true,
+  root: "/nowhere",
   workspaceRoot: "/workspace",
   writeWorkspace: true,
 });
