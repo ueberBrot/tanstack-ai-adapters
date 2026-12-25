@@ -74,6 +74,22 @@ const refuseWritableBase = Effect.fnUntraced(function* checkBaseOfSnapshots(
   }
 });
 
+const sourceFolders = Effect.fnUntraced(function* foldersOfSource(
+  { dir }: SandboxConfig,
+  { mount, sourceDir }: SandboxRecord
+) {
+  const given = yield* deniedPaths(mount === "Fork" ? Option.toArray(dir) : []);
+
+  const recorded = yield* deniedPaths(Option.toArray(sourceDir)).pipe(
+    Effect.catchReason("PlatformError", "BadResource", () => deniedPaths([]))
+  );
+
+  return {
+    paths: [...given.paths, ...recorded.paths],
+    waypoints: [...given.waypoints, ...recorded.waypoints],
+  };
+});
+
 const hostVariables = (names: readonly string[]) =>
   Effect.all(
     Record.fromIterableWith(names, (name) => [
@@ -136,20 +152,21 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
     const denied = yield* deniedPaths(config.denyFiles);
     const unreadable = denied.paths;
 
-    const unwritable = yield* deniedPaths([
-      ...config.denyWrite.filter((entry) => !isRelativePattern(entry)),
-      ...(record.mount === "Fork" ? Option.toArray(config.dir) : []),
-      ...Option.toArray(record.sourceDir),
-    ]);
+    const unwritable = yield* deniedPaths(
+      config.denyWrite.filter((entry) => !isRelativePattern(entry))
+    );
+
+    const sources = yield* sourceFolders(config, record);
 
     const own = [workspace, home, temp];
 
     yield* refuseDenied(unreadable, own);
 
-    const { added, nested } = yield* addedWriteFolders(config.allowWrite, own, [
-      ...Option.toArray(toDir).map(({ end }) => end),
-      ...Option.toArray(record.sourceDir),
-    ]);
+    const { added, nested } = yield* addedWriteFolders(
+      config.allowWrite,
+      own,
+      sources.paths
+    );
 
     const listed = added.map(({ end }) => end);
 
@@ -169,11 +186,12 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
       toBase,
       denied,
       unwritable,
+      sources,
     ].flatMap((lookup) => lookup.waypoints);
 
     const writeDenied = {
       except: [home, temp],
-      paths: unwritable.paths,
+      paths: [...unwritable.paths, ...sources.paths],
       patterns: config.denyWrite.filter(isRelativePattern),
       roots: [
         ...(Option.isSome(config.dir) ? [workspace] : []),
