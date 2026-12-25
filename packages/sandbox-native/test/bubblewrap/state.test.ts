@@ -404,6 +404,86 @@ describe.skipIf(!isLinux)(
       })
     );
 
+    it.live.each([
+      { name: "a link", put: "ln -s ../stolen" },
+      { name: "a file", put: "touch" },
+      { name: "a named pipe", put: "mkfifo" },
+    ])(
+      "keeps no later sandbox from starting when a command puts $name in its place",
+      Effect.fnUntraced(function* keepsNoLaterSandbox({ put }) {
+        const world = yield* visibleFolder;
+        const baseDir = `${world}/boxes`;
+
+        const attacker = yield* sandboxOf({
+          baseDir,
+          filesystem: { allowWrite: [world] },
+        });
+
+        yield* Effect.promise(
+          async () =>
+            await attacker.process.spawn(
+              `cd ${world}; until [ -e go ]; do sleep 0.02; done; at=$(cat other); mv $at stolen; ${put} $at; touch done`
+            )
+        );
+
+        const { id } = yield* sandboxOf({ baseDir });
+
+        yield* sh('echo "$2" > "$1/other" && touch "$1/go"', [world, id]);
+
+        yield* eventually(
+          sh('ls "$1"', [world]),
+          (names) => names.includes("done\n"),
+          "3 seconds"
+        );
+
+        const boxes = yield* Effect.all([
+          sandboxOf(),
+          sandboxOf({ filesystem: { allowWrite: [world] } }),
+        ]);
+
+        const ran = yield* Effect.promise(
+          async () =>
+            await Promise.all(
+              boxes.map(async ({ process }) => await process.exec("echo ran"))
+            )
+        );
+
+        expect(ran.map(({ stdout }) => stdout)).toStrictEqual([
+          "ran\n",
+          "ran\n",
+        ]);
+      })
+    );
+
+    it.live(
+      "lets no command read a file of it that is mounted at a second place, and keeps no sandbox from starting",
+      Effect.fnUntraced(function* hidesMountedFile() {
+        const world = yield* visibleFolder;
+        const first = yield* sandboxOf({ baseDir: `${world}/boxes` });
+        const again = `${world}/again`;
+
+        yield* Effect.promise(async () => {
+          await first.fs.write("file", "first");
+        });
+
+        yield* Effect.acquireRelease(
+          sh('touch "$2" && sudo -n mount --bind "$1" "$2"', [
+            `${first.id}/workspace/file`,
+            again,
+          ]),
+          () => sh('sudo -n umount "$1"', [again]).pipe(Effect.orDie)
+        );
+
+        const box = yield* sandboxOf();
+
+        const { stdout } = yield* Effect.promise(
+          async () => await box.process.exec(`cat ${again}; echo ran`)
+        );
+
+        expect(stdout).toBe("ran\n");
+      })
+    );
+
     it.live(
       "still runs commands when a file stands where the baseDir of another sandbox was",
       Effect.fnUntraced(function* stillRunsCommandsWhen() {

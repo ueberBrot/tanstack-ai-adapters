@@ -9,6 +9,7 @@ import { bubblewrapSandbox } from "../../src/Bubblewrap.ts";
 import { quote } from "../native.test-utils.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import {
+  destroyWhenScopeCloses,
   eventually,
   fileOf,
   plainHttpUrl,
@@ -19,6 +20,7 @@ import { mayFail } from "../shell.test-utils.ts";
 import {
   connectTo,
   listenOn,
+  providerIn,
   sandboxOf,
   sh,
   visibleFolder,
@@ -289,6 +291,34 @@ describe.skipIf(!isLinux)("a host process of bubblewrapSandbox()", () => {
           command: "in-end; in-inside; in-front",
         })
       ).toStrictEqual(answer("end\ninside\nfront\n"));
+    })
+  );
+
+  it.live(
+    "runs a program of a folder of PATH that lies in another sandbox",
+    Effect.fnUntraced(function* runsProgramInSandbox() {
+      const world = yield* visibleFolder;
+
+      const { fs, id } = yield* destroyWhenScopeCloses(
+        async () =>
+          await providerIn(world, { baseDir: `${world}/boxes` }).create({})
+      );
+
+      yield* Effect.promise(async () => {
+        await fs.write("bin/tool", "#!/bin/sh\necho tool\n");
+      });
+
+      const bin = `${id}/workspace/bin`;
+
+      yield* sh('chmod +x "$1/tool"', [bin]);
+
+      expect(
+        yield* inHost({
+          as: `env PATH=${bin}:"$PATH"`,
+          command: "tool",
+          stateIn: () => world,
+        })
+      ).toStrictEqual(answer("tool\n"));
     })
   );
 
