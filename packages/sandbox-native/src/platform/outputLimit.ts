@@ -4,7 +4,7 @@ import * as Stream from "effect/Stream";
 
 const limit = ByteSize.mebibytes(100);
 
-class OutputTooLarge extends Data.TaggedError("OutputTooLarge")<{
+export class OutputTooLarge extends Data.TaggedError("OutputTooLarge")<{
   readonly limit: ByteSize.ByteSize;
 }> {
   override get message() {
