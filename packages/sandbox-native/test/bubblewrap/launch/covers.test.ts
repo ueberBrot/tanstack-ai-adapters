@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
+import type * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import { createCoverageTracker, createTrace } from "vitest-spock";
 import { runSpockTrace } from "vitest-spock/node";
@@ -15,7 +15,15 @@ const repository = new URL("../../../../..", import.meta.url).pathname;
 
 const coverage = createCoverageTracker();
 
-type Step = "bind" | "cover" | "end" | "fail" | "look" | "make" | "remove";
+type Step =
+  | "bind"
+  | "cover"
+  | "end"
+  | "fail"
+  | "lead"
+  | "look"
+  | "make"
+  | "remove";
 
 interface Kind {
   readonly at: string;
@@ -38,20 +46,31 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const scope = yield* Scope.make();
-  const at = `${root}/${name}`;
+  const writable = `${root}/writable`;
+  const folder = `${writable}/folder`;
+  const outside = `${root}/outside`;
+  const at = `${folder}/${name}`;
   const alike = mode === madeByBwrap[make];
 
-  const create = (as: number) =>
-    (make === "file" ? fs.writeFileString(at, "") : fs.makeDirectory(at)).pipe(
-      Effect.andThen(fs.chmod(at, as))
-    );
+  const create = (as: number, path = at) =>
+    (make === "file"
+      ? fs.writeFileString(path, "")
+      : fs.makeDirectory(path)
+    ).pipe(Effect.andThen(fs.chmod(path, as)));
+
+  yield* fs.makeDirectory(folder, { recursive: true });
+
+  yield* fs.makeDirectory(outside);
+
+  yield* create(madeByBwrap[make], `${outside}/${name}`);
 
   yield* create(mode);
 
   let isOwned = true;
+  let isLedOut = false;
 
   const file = Effect.gen(function* lookAtFile() {
-    if (!(yield* fs.exists(at))) {
+    if (isLedOut || !(yield* fs.exists(at))) {
       return "Missing";
     }
 
@@ -64,13 +83,15 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
 
   const trace = createTrace({
     file: yield* file,
+    led_out: false,
+    outside: true,
     owned: true,
     phase: "Idle",
   });
 
   const actions: Record<
     Step,
-    () => Effect.Effect<void, unknown, FileSystem.FileSystem | Path.Path>
+    () => Effect.Effect<void, unknown, Layer.Success<typeof hostWithCommands>>
   > = {
     bind: () =>
       Effect.sync(() => trace.step("bind", [], { phase: { Bound: alike } })),
@@ -89,7 +110,11 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
       Effect.gen(function* endCommand() {
         yield* Scope.close(scope, Exit.void);
 
-        trace.step("end", [], { file: yield* file, phase: { Ended: alike } });
+        trace.step("end", [], {
+          file: yield* file,
+          outside: yield* fs.exists(`${outside}/${name}`),
+          phase: { Ended: alike },
+        });
       }),
     fail: () =>
       Effect.gen(function* endStart() {
@@ -97,11 +122,25 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
 
         trace.step("fail", [], { file: yield* file, phase: { Ended: alike } });
       }),
+    lead: () =>
+      Effect.gen(function* leadOut() {
+        yield* fs.rename(folder, `${folder}-moved`);
+
+        yield* fs.symlink(outside, folder);
+
+        isLedOut = true;
+
+        trace.step("lead_out", [], {
+          file: yield* file,
+          led_out: true,
+          owned: false,
+        });
+      }),
     look: () =>
       Effect.gen(function* planCommand() {
         yield* launch({
           plan: {
-            allowWrite: [root],
+            allowWrite: [writable],
             everything: true,
             hostPath: "",
             waypoints: [],
@@ -110,7 +149,12 @@ const againstSpec = Effect.fnUntraced(function* runSteps(
             sockets: ["/"],
             unreadable: make === "file" ? [at] : [],
             writable: [],
-            writeDenied: { except: [], paths: [], patterns: [], roots: [root] },
+            writeDenied: {
+              except: [],
+              paths: [],
+              patterns: [],
+              roots: [writable],
+            },
           },
           script: () => [],
           surroundings: { cwd: "/", env: {} },
@@ -199,6 +243,12 @@ describe("the cover over a file against spec/sandbox_native/covers.spock", () =>
       name: "keeps the file that its owner made again while the command ran",
       stands: true,
       steps: ["look", "bind", "cover", "remove", "make", "end"],
+    },
+    {
+      kind: "file",
+      name: "keeps the file outside that an older command led the path to",
+      stands: true,
+      steps: ["look", "bind", "cover", "lead", "end"],
     },
     {
       kind: "sandbox",
