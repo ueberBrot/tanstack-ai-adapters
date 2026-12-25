@@ -84,12 +84,17 @@ const pause = Effect.fnUntraced(function* pause(milliseconds: number) {
   yield* Effect.sleep(milliseconds);
 });
 
+const memoryFolder = isLinux ? { directory: "/dev/shm" } : {};
+
 const raceFolders = Effect.gen(function* folders() {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
   const root = yield* fs.realPath(
-    yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-race-" })
+    yield* fs.makeTempDirectoryScoped({
+      ...memoryFolder,
+      prefix: "seatbelt-race-",
+    })
   );
 
   const secrets = path.join(root, "fake-ssh");
@@ -115,6 +120,7 @@ const swapperBox = Effect.fnUntraced(function* swapperBox(
       Effect.promise(
         async () =>
           await nativeSandbox({
+            baseDir: `${folders.root}/boxes`,
             secrets: { deny: { files: [folders.secrets] } },
           }).create({})
       ),
@@ -316,16 +322,21 @@ describe.skipIf(!isSupported)(
         const watchOnce = async () =>
           await settle(async () => await box.fs.watch?.("w", record));
 
-        const watchers = yield* Effect.promise(
-          async () =>
-            await inSequence(
-              watchRoundsPerPart,
-              async () =>
-                await Promise.all(
-                  Array.from({ length: watchesPerRound }, watchOnce)
-                )
-            )
+        const watchRound = async () =>
+          await Promise.all(Array.from({ length: watchesPerRound }, watchOnce));
+
+        const isAccepted = (watches: Awaited<ReturnType<typeof watchRound>>) =>
+          watches.some(({ value }) => value !== undefined);
+
+        const planned = yield* Effect.promise(
+          async () => await inSequence(watchRoundsPerPart, watchRound)
         );
+
+        const watchers = planned.some(isAccepted)
+          ? planned.flat()
+          : yield* Effect.promise(watchRound).pipe(
+              Effect.repeat({ until: isAccepted })
+            );
 
         yield* Effect.promise(async () => {
           await swapper.kill("SIGKILL");
@@ -347,14 +358,13 @@ describe.skipIf(!isSupported)(
 
         yield* Effect.promise(async () => {
           await Promise.all(
-            watchers.flat().map(async ({ value }) => await value?.stop())
+            watchers.map(async ({ value }) => await value?.stop())
           );
         });
 
-        expect({
-          accepted: watchers.flat().some(({ value }) => value !== undefined),
-          outside: events.filter((path) => /activity|id_rsa/u.test(path)),
-        }).toStrictEqual({ accepted: true, outside: [] });
+        expect(
+          events.filter((path) => /activity|id_rsa/u.test(path))
+        ).toStrictEqual([]);
       })
     );
 
