@@ -150,6 +150,16 @@ const elsewhere = [
     rule: "no-unicode-trim",
   },
   {
+    code: 'import { trim as clean } from "effect/String";\nexport const go = clean;',
+    file: `${src}/net/http/plantedImport.ts`,
+    rule: "no-unicode-trim",
+  },
+  {
+    code: "const { trimEnd: clean } = String.prototype;\nexport const go = clean;",
+    file: `${src}/net/http/plantedMember.ts`,
+    rule: "no-unicode-trim",
+  },
+  {
     code: 'export { createHandle } from "../../sandbox-native/src/sandbox/handle.ts";',
     file: "packages/isolate-agentos/src/planted.ts",
     rule: "public-api",
