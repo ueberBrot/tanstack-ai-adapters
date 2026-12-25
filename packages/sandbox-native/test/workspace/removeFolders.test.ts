@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { pipe } from "effect/Function";
 
-import { isSupported, nativeSandbox } from "../platform.test-utils.ts";
+import { isLinux, isSupported, nativeSandbox } from "../platform.test-utils.ts";
 import { onHost } from "../sandbox.test-utils.ts";
 import {
   createWorld,
@@ -21,6 +21,44 @@ const lockedFolders = [
   { folder: "the home folder", lock: 'chmod 555 "$HOME"', withDir: false },
   { folder: "the temp folder", lock: 'chmod 000 "$TMPDIR"', withDir: false },
 ];
+
+const denyDelete = '"everyone deny delete"';
+
+const denyAll =
+  '"everyone deny list,search,readattr,readsecurity,writesecurity,add_file,delete,delete_child"';
+
+const locksOfMacos = [
+  {
+    lock: `: > file; ln -s missing link; chmod +a ${denyDelete} file; chmod -h +a ${denyDelete} link`,
+    name: "denied the deletion of a file and of a link",
+  },
+  {
+    lock: `mkdir -p out/in; : > out/in/.file; chmod +a ${denyAll} out/in/.file out/in out`,
+    name: "denied every use of a folder, a folder in it and a file there",
+  },
+  {
+    lock: `: > file; chmod +a ${denyAll.replace("readattr,readsecurity,", "")} . "$HOME" "$TMPDIR"`,
+    name: "denied the use of the workspace, the home and the temp folder",
+  },
+  {
+    lock: "mkdir -p out/in; : > out/in/file; ln -s missing link; chflags -h uchg link; chflags uchg out/in/file out/in; chflags uappnd out .",
+    name: "set the immutable and the append-only flag",
+  },
+  {
+    lock: `mkdir out; : > out/file; chmod +a ${denyDelete} out/file out; chmod 000 out/file; chflags uchg out/file; chflags uappnd out`,
+    name: "set a flag on what an access control list and a mode already closed",
+  },
+  {
+    lock: `perl -e 'my $name = "d" x 200; for (1..24) { mkdir $name or die $!; chdir $name or die $!; } mkdir "in" or die $!; open(F, ">in/file") or die $!; system("chmod", "+a", "everyone deny delete", "in/file", "in") and die; system("chflags", "uchg", "in/file") and die;'`,
+    name: "locked a file below more folders than the system takes in one path",
+  },
+];
+
+const unlockAll = (root: string) =>
+  sh(
+    `for run in 1 2 3 4; do find "$1" -exec chflags -h nouchg,nouappnd {} ';' -exec chmod -hN {} ';' -type d -exec sh -c 'chmod -hN "$1"/* "$1"/.[!.]*' sh {} ';'; done`,
+    [root]
+  ).pipe(Effect.orDie);
 
 describe.skipIf(!isSupported)("destroy()", () => {
   it.live.each([
@@ -124,6 +162,77 @@ describe.skipIf(!isSupported)("destroy()", () => {
           link,
         ])
       ).toBe("dr-xr-xr-x\nremoved\n");
+    })
+  );
+});
+
+describe.skipIf(!isSupported || isLinux)("destroy() on macOS", () => {
+  it.live.each(locksOfMacos)(
+    "removes the folders of a sandbox after a command $name",
+    Effect.fnUntraced(function* removesLocked({ lock }) {
+      const { base, root } = yield* createWorld;
+
+      yield* Effect.addFinalizer(() => unlockAll(root));
+
+      const box = yield* Effect.promise(
+        async () => await nativeSandbox({ baseDir: base }).create({})
+      );
+
+      yield* runInBox(box, lock);
+
+      const outcome = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect({
+        left: yield* sh('ls -A "$1"', [base]),
+        outcome,
+      }).toStrictEqual({ left: "", outcome: "resolved" });
+    })
+  );
+
+  it.live(
+    "removes dir after a command denied the deletion of a file there, and leaves a file outside with its lock and its access control list",
+    Effect.fnUntraced(function* leavesFilesOutside() {
+      const { base, dir, root } = yield* createWorld;
+
+      yield* Effect.addFinalizer(() => unlockAll(root));
+
+      yield* sh(
+        `cd "$1" && mkdir out && : > out/file && : > out/plain && chmod +a ${denyDelete} out/file out && chflags uchg out/file && ln out/plain dir/plain && ln -s "$1/out" dir/folder && ln -s "$1/out/file" dir/link`,
+        [root]
+      );
+
+      const seen = sh('cd "$1" && ls -lOed out out/file && ls out', [root]);
+      const before = yield* seen;
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            dir,
+            baseDir: base,
+            removeOnDestroy: true,
+          }).create({})
+      );
+
+      yield* runInBox(
+        box,
+        `: > file; chmod +a ${denyDelete} file; chmod -h +a ${denyDelete} folder link`
+      );
+
+      const outcome = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect({
+        outcome,
+        left: yield* sh('ls "$1"', [root]),
+        outside: yield* seen,
+      }).toStrictEqual({
+        left: "boxes\nout\n",
+        outcome: "resolved",
+        outside: before,
+      });
     })
   );
 });
