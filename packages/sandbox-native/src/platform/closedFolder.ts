@@ -5,7 +5,7 @@ import { RulesRefused } from "./rules.ts";
 
 export const closedFolder = (provider: string, at: string, folder: string) =>
   new RulesRefused({
-    message: `${provider}: the rules for ${JSON.stringify(at)} cannot be set up, because your user does not have every right on the folder ${JSON.stringify(folder)}. Run chmod 755 ${JSON.stringify(folder)}`,
+    message: `${provider}: the rules for ${JSON.stringify(at)} cannot be set up, because your user does not have every right on the folder ${JSON.stringify(folder)}. Run chmod u+rwx ${JSON.stringify(folder)}`,
   });
 
 export const refuseClosed =

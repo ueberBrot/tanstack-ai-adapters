@@ -249,7 +249,7 @@ const attackWith = Effect.fnUntraced(function* attackCase(
 
 const refusesFor = ({ closed, tree }: DeniedCase, message: string) =>
   closed.some(([folders]) =>
-    message.includes(`/root/${folders.join("/")}". Run chmod 755`)
+    message.includes(`/root/${folders.join("/")}". Run chmod u+rwx`)
   ) ||
   (tree.some(([kind]) => kind === "file") &&
     message.endsWith("leads through a path that is not a folder"));
@@ -376,7 +376,7 @@ describe.skipIf(!isLinux)("a denied path", () => {
       yield* sh('chmod 755 "$1/.github"', [dir]);
 
       for (const answer of answers) {
-        expect(answer).toContain(`chmod 755 "${dir}/.github"`);
+        expect(answer).toContain(`chmod u+rwx "${dir}/.github"`);
       }
 
       expect({
@@ -427,7 +427,7 @@ describe.skipIf(!isLinux)("a denied path", () => {
 
       yield* Fiber.join(first);
 
-      expect(second).toContain(`chmod 755 "${dir}/conf"`);
+      expect(second).toContain(`chmod u+rwx "${dir}/conf"`);
     })
   );
 
@@ -464,7 +464,7 @@ describe.skipIf(!isLinux)("a denied path", () => {
         return result;
       });
 
-      expect(answer).toContain(`chmod 755 "${dir}/vault"`);
+      expect(answer).toContain(`chmod u+rwx "${dir}/vault"`);
       expect(yield* sh('cat "$1/real"', [dir])).toBe("mine\n");
     })
   );
@@ -514,7 +514,7 @@ describe.skipIf(!isLinux)("a denied path", () => {
         await next.destroy();
       });
 
-      expect(outcome).toContain(`chmod 755 "${dir}"`);
+      expect(outcome).toContain(`chmod u+rwx "${dir}"`);
     })
   );
 });
