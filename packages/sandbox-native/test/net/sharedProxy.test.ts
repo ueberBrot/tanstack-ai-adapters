@@ -48,6 +48,7 @@ import {
   resettingServer,
   runFirst,
   requestStatus,
+  sendUntilStuck,
   slowServer,
   stalledServer,
   twoPieceServer,
@@ -719,12 +720,7 @@ describe("shared proxy", () => {
 
           yield* client.send(connectRequest(`127.0.0.1:${stalled.port}`));
 
-          yield* client
-            .send("a".repeat(8_000_000))
-            .pipe(
-              Effect.timeoutOption("300 millis"),
-              Effect.repeat({ until: Option.isNone })
-            );
+          yield* sendUntilStuck(client);
 
           yield* Scope.close(sandbox, Exit.void);
 

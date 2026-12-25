@@ -136,6 +136,20 @@ export const stalledServer = Effect.gen(function* startStalledServer() {
   return { closed: Deferred.await(closed), port };
 });
 
+export const unreadServer = (text: string) =>
+  Effect.gen(function* startUnreadServer() {
+    const answer = yield* Deferred.make<boolean>();
+
+    const port = yield* listen((_pull, _writer, socket) =>
+      Deferred.await(answer).pipe(
+        Effect.andThen(sendAndEnd(socket, text)),
+        Effect.andThen(Effect.never)
+      )
+    );
+
+    return { answer: Deferred.succeed(answer, true), port };
+  });
+
 export const resettingServer = listen((pull) =>
   pull.pipe(
     Effect.andThen(Effect.serviceOption(NodeSocket.NetSocket)),
@@ -307,6 +321,16 @@ export const openClient = (address: NetAddress.SocketAddress) =>
       readUntil,
     };
   });
+
+export const sendUntilStuck = (
+  client: Effect.Success<ReturnType<typeof openClient>>
+) =>
+  client
+    .send("a".repeat(8_000_000))
+    .pipe(
+      Effect.timeoutOption("300 millis"),
+      Effect.repeat({ until: Option.isNone })
+    );
 
 export const exchange = (address: NetAddress.SocketAddress, request: string) =>
   Effect.scoped(
