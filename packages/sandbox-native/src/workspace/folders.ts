@@ -102,7 +102,7 @@ export const removeFolders = Effect.fnUntraced(function* remove(
 
   yield* removeOwn(
     shell(
-      `find "$@" -type d ! -perm -u=rwx -exec chmod u+rwx {} ';' 2>/dev/null; rm -rf -- "$@"`,
+      `for run in -execdir -exec; do find "$@" -type d ! -perm -u=rwx "$run" chmod u+rwx {} ';' 2>/dev/null && break; done; rm -rf -- "$@"`,
       folders
     )
   ).pipe(
