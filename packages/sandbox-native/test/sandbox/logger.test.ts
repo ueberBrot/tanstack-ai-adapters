@@ -42,22 +42,33 @@ const collectWarnings = () => {
   return { logger, warnings };
 };
 
-const failingWatch = Layer.effect(
-  Platform,
-  Platform.useSync((platform) =>
-    Platform.of({
-      ...platform,
-      watch: (_root, { onReady }) =>
-        Stream.unwrap(
-          Effect.sync(() => {
-            onReady();
+const watchingWith = (watch: Platform["Service"]["watch"]) =>
+  Layer.effect(
+    Platform,
+    Platform.useSync((platform) => Platform.of({ ...platform, watch }))
+  ).pipe(Layer.provide(native.layer));
 
-            return Stream.fail(new RulesRefused({ message: "it ended" }));
-          })
-        ),
+const failingWatch = watchingWith((_root, { onReady }) =>
+  Stream.unwrap(
+    Effect.sync(() => {
+      onReady();
+
+      return Stream.fail(new RulesRefused({ message: "it ended" }));
     })
   )
-).pipe(Layer.provide(native.layer));
+);
+
+const watchOfTwoFiles = watchingWith((_root, { onReady }) =>
+  Stream.fromEffectDrain(Effect.sync(onReady)).pipe(
+    Stream.concat(
+      Stream.make(
+        { _tag: "Create" as const, path: "one" },
+        { _tag: "Create" as const, path: "two" }
+      )
+    ),
+    Stream.concat(Stream.never)
+  )
+);
 
 const loggingLayer = Layer.merge(
   native.layer,
@@ -155,6 +166,45 @@ describe.skipIf(!isSupported)("the logger option", () => {
               { error: "it ended" },
             ],
           ]);
+      });
+
+      expect(log).not.toHaveBeenCalled();
+    })
+  );
+
+  it.live(
+    "gets each failure of an fs.watch callback with its reason, and the watch goes on",
+    Effect.fnUntraced(function* getsFailedWatchCallback() {
+      const { logger, warnings } = collectWarnings();
+      const log = yield* spyOnConsoleLog;
+      const seen: string[] = [];
+
+      const provider = createProvider(
+        native.name,
+        watchOfTwoFiles,
+        Result.getOrThrow(native.decodeOptions({ logger }))
+      );
+
+      const box = yield* destroyWhenScopeCloses(
+        async () => await provider.create({})
+      );
+
+      yield* Effect.promise(async () => {
+        await box.fs.watch?.(".", ({ path }) => {
+          seen.push(path);
+
+          throw new Error(`no room for ${path}`);
+        });
+
+        await expect
+          .poll(() => ({ seen, warnings }))
+          .toStrictEqual({
+            seen: ["./one", "./two"],
+            warnings: [
+              ["fs.watch callback failed", { error: "no room for ./one" }],
+              ["fs.watch callback failed", { error: "no room for ./two" }],
+            ],
+          });
       });
 
       expect(log).not.toHaveBeenCalled();
