@@ -17,11 +17,11 @@ import type { SandboxRecord } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import type { ProfileInput } from "../platform/rules.ts";
 import type { BaseFolder } from "../workspace/baseFolder.ts";
+import { deniedPaths, deniedThroughLinks } from "../workspace/deniedPaths.ts";
 import type { FileCommands } from "../workspace/files.ts";
 import type { SandboxAccess } from "../workspace/folders.ts";
 import {
   addedWriteFolders,
-  deniedPaths,
   isWithinOnDisk,
   lookupOf,
 } from "../workspace/paths.ts";
@@ -156,22 +156,29 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
       temp,
     ];
 
+    const patterns = config.denyWrite.filter(isRelativePattern);
+
+    const roots = [
+      ...(Option.isSome(config.dir) ? [workspace] : []),
+      ...listed,
+      ...nested,
+    ];
+
+    const linked = yield* deniedThroughLinks(roots, patterns);
+
     const waypoints = [
       ...added,
       ...Option.toArray(toDir),
       denied,
       unwritable,
+      linked,
     ].flatMap((lookup) => lookup.waypoints);
 
     const writeDenied = {
       except: [home, temp],
-      paths: unwritable.paths,
-      patterns: config.denyWrite.filter(isRelativePattern),
-      roots: [
-        ...(Option.isSome(config.dir) ? [workspace] : []),
-        ...listed,
-        ...nested,
-      ],
+      paths: Arr.dedupe([...unwritable.paths, ...linked.paths]),
+      patterns,
+      roots,
     };
 
     const rules = {

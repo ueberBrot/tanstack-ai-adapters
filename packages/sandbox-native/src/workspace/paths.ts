@@ -15,8 +15,10 @@ import type { Lookup } from "./links.ts";
 export const isWithin = (path: Path.Path, parent: string, child: string) =>
   Option.isSome(path.resolveWithin(parent, path.relative(parent, child)));
 
-const nameOnDisk = ({ ignoresCase }: Platform["Service"], path: string) =>
-  ignoresCase ? ignoringCase(path) : path;
+export const nameOnDisk = (
+  { ignoresCase }: Platform["Service"],
+  path: string
+) => (ignoresCase ? ignoringCase(path) : path);
 
 export const isWithinOnDisk = (
   platform: Platform["Service"],
@@ -90,27 +92,5 @@ export const addedWriteFolders = Effect.fnUntraced(function* writeFolders(
     nested: nested
       .map(({ end }) => end)
       .filter((end) => isInAnyOnDisk(platform, path, areas, end)),
-  };
-});
-
-export const deniedPaths = Effect.fnUntraced(function* denied(
-  entries: readonly string[]
-) {
-  const path = yield* Path.Path;
-
-  const lookups = yield* pipe(
-    Arr.dedupe(entries.flatMap((entry) => [path.resolve(entry), entry])),
-    Effect.forEach(lookupOf)
-  );
-
-  return {
-    paths: Arr.dedupe(
-      lookups.flatMap(({ end, endLinks, written }) => [
-        written,
-        ...endLinks,
-        end,
-      ])
-    ),
-    waypoints: lookups.flatMap(({ waypoints }) => waypoints),
   };
 });

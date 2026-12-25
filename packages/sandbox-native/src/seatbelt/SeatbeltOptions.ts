@@ -240,8 +240,10 @@ export interface SeatbeltSandboxOptions {
      * entry. Its last name may hold `*` for any part of that name, as in
      * `.github/workflows/*.yml`. `*` never matches `/`, and is refused in a
      * folder name, because a command could move a folder of a new name into
-     * place. `?` is refused too, and so is a path that leads through more
-     * than 32 symbolic links. Matching ignores case, as macOS does.
+     * place. `?` is refused too, and so is a path with `/` or `~/` that leads
+     * through more than 32 symbolic links. Matching ignores case, as macOS
+     * does. When an entry leads through a symbolic link, what the link leads
+     * to is protected too. A link inside a protected folder is not followed.
      */
     readonly denyWrite?: readonly string[];
   };
