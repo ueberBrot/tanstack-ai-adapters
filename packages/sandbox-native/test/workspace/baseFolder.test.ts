@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as UserDirectories from "effect/persistence/UserDirectories";
@@ -11,7 +12,12 @@ import { startRuntime } from "../../src/sandbox/runtime.ts";
 import { createSandbox } from "../../src/sandbox/sandbox.ts";
 import { pinnedBaseFolder } from "../../src/workspace/baseFolder.ts";
 import { outsideRemovedDir } from "../../src/workspace/baseInDir.ts";
-import { isSupported, native, nativeSandbox } from "../platform.test-utils.ts";
+import {
+  isLinux,
+  isSupported,
+  native,
+  nativeSandbox,
+} from "../platform.test-utils.ts";
 import { hostWithCommands, onHost } from "../sandbox.test-utils.ts";
 
 const replacingNewFolderWithLinkTo =
@@ -180,6 +186,80 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
         await expect(
           nativeSandbox({ baseDir: `${root}/base${after}` }).create({})
         ).rejects.toThrow(/is a link in a folder that commands could write/u);
+      });
+    })
+  );
+
+  it.live(
+    "leads later sandboxes to no other folder when a command may write the folder of a link above baseDir",
+    Effect.fnUntraced(function* keepsLinkAboveBase() {
+      const root = yield* onHost(
+        Effect.gen(function* linkAboveBase() {
+          const fs = yield* FileSystem.FileSystem;
+
+          const made = yield* fs.realPath(
+            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+          );
+
+          yield* fs.makeDirectory(`${made}/code`);
+
+          yield* fs.makeDirectory(`${made}/data`);
+
+          yield* fs.makeDirectory(`${made}/elsewhere`);
+
+          yield* fs.symlink(`${made}/data`, `${made}/code/link`);
+
+          return made;
+        })
+      );
+
+      const createThenRun = (command: string) =>
+        Effect.tryPromise({
+          catch: String,
+          try: async () => {
+            const box = await nativeSandbox({
+              baseDir: `${root}/code/link/boxes`,
+              filesystem: { allowWrite: [`${root}/code`] },
+            }).create({});
+
+            await box.process.exec(command);
+
+            await box.destroy();
+
+            return "made";
+          },
+        }).pipe(Effect.match({ onFailure: identity, onSuccess: identity }));
+
+      const outcomes = yield* Effect.all([
+        createThenRun(
+          `rm "${root}/code/link"; ln -s "${root}/elsewhere" "${root}/code/link"`
+        ),
+        createThenRun("true"),
+      ]);
+
+      const { elsewhere, link } = yield* onHost(
+        Effect.gen(function* readFolders() {
+          const fs = yield* FileSystem.FileSystem;
+
+          return {
+            elsewhere: yield* fs.readDirectory(`${root}/elsewhere`),
+            link: yield* fs.readLink(`${root}/code/link`),
+          };
+        })
+      );
+
+      const outcome = isLinux
+        ? `leads through the symbolic link "${root}/code/link", which a command could replace`
+        : "made";
+
+      expect({
+        elsewhere,
+        link,
+        outcomes: outcomes.map((text) => text.includes(outcome)),
+      }).toStrictEqual({
+        elsewhere: [],
+        link: `${root}/data`,
+        outcomes: [true, true],
       });
     })
   );
