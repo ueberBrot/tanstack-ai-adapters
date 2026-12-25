@@ -1,6 +1,6 @@
 # deepsec
 
-[deepsec](https://github.com/vercel-labs/deepsec) looks for security holes in this repository. It runs Claude through the login of the `claude` CLI on this computer, so it needs no API key and no Vercel account.
+[deepsec](https://github.com/vercel-labs/deepsec) looks for security holes in this repository. It runs Claude through the login of the `claude` CLI on this computer, so it needs no API key and no Vercel account. Unset `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` first: deepsec hands them to Claude, which may then bill the key.
 
 Run it in this folder, after `vp install`:
 
@@ -14,6 +14,7 @@ Run it in this folder, after `vp install`:
 
 Rules:
 
+- Never run `enrich`. It commits everything in this repository and pushes it to `main`.
 - Ask the user before `process`, `revalidate` or `triage`. They use up the user's Claude plan.
 - This repository is public. Never commit a finding, and never put one in an issue or a pull request before it is fixed. Git ignores the results.
 - Check a finding against `data/tanstack-ai-adapters/INFO.md` and prove it with a test before you fix it.

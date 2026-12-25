@@ -8,12 +8,7 @@ export default defineConfig({
   defaultModel: "claude-opus-5-6",
   defaultThinkingLevel: "high",
   projects: [
-    {
-      id: "tanstack-ai-adapters",
-      root: "..",
-      githubUrl: "https://github.com/ueberBrot/tanstack-ai-adapters/blob/main",
-      priorityPaths: ["packages/sandbox-native/src/", "programs/"],
-    },
+    { id: "tanstack-ai-adapters", root: ".." },
     // <deepsec:projects-insert-above>
   ],
   plugins: [

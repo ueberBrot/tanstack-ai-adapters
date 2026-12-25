@@ -11,10 +11,10 @@ There is no web app, no database and no user account.
 The boundary is the sandbox, not a login. These parts hold it:
 
 - `src/seatbelt/profile.ts` writes the Seatbelt profile, `src/bubblewrap/plan.ts` and `launch.ts` the mounts of bubblewrap.
-- `src/net/sharedProxy.ts` is one proxy per host process. Each sandbox gets a channel of its own with the hosts of `network.allow`. `reservedPorts` and `publishedPorts` keep a sandbox from the proxy, from other channels and from ports of other sandboxes.
+- `src/net/sharedProxy.ts` is one proxy per provider. Each sandbox gets a channel of its own with the hosts of `network.allow`. `reservedPorts` and `publishedPorts` are shared by all providers of the host process. They keep a sandbox from the proxies, from other channels and from ports of other sandboxes.
 - `src/sandbox/bridges.ts` opens a tool bridge on `127.0.0.1` only for the sandbox of the run that started it.
 - `src/workspace/files.ts` runs each call of `sandbox.fs` as a small command in a sandbox of its own.
-- `src/platform/record.ts` stores the policy of a sandbox. `resume()`, `fork()` and `restoreSnapshot()` compare it and refuse another policy.
+- `src/seatbelt/record.ts` and `src/bubblewrap/record.ts` store a record of each sandbox, with its folders, `removeOnDestroy` and network policy. `resume()` compares the folders and the network policy, `restoreSnapshot()` the network policy, and `fork()` nothing. The record does not hold `secrets.deny.files`, the `filesystem` options or `keychain`: the options of the current provider count.
 
 ## Threat model
 
@@ -38,8 +38,8 @@ The host app, its options and the user's own files are trusted.
 
 ## Known false-positives
 
-- Commands may read every file except those in `secrets.deny.files`. "What it does not protect" in `packages/sandbox-native/README.md` lists this and the other accepted limits. Report a finding there only when the code does less than the README says.
+- Commands may read every file except those in `secrets.deny.files`. On Linux they also do not see `/tmp`, `/run` and the records of the sandboxes, apart from what the README names. "What it does not protect" in `packages/sandbox-native/README.md` lists this and the other accepted limits. Report a finding there only when the code does less than the README says.
 - `exec` and `spawn` take a shell command from the caller. That is the purpose of the package.
 - `packages/*/test`, `lint` and `packages/isolate-agentos/bench` hold attacks, fake secrets and servers on purpose. They are not published.
 - `.agents` and `.claude` hold third-party skills, not product code.
-- Most candidates of `insecure-crypto` are a call of `includes(`, which the matcher takes for the cipher DES.
+- Most candidates of `insecure-crypto` are a word that holds `des`, such as `destroy` or `includes`, which the matcher takes for the cipher DES.
