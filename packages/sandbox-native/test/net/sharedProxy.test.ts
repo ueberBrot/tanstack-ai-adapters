@@ -55,7 +55,9 @@ import {
   slowServer,
   stalledServer,
   twoPieceServer,
+  unreadAnswer,
   unreadServer,
+  unreadSlowServer,
   watchConnections,
 } from "./sharedProxy.test-utils.ts";
 
@@ -83,6 +85,22 @@ const run = Effect.fnUntraced(function* run<A, E>(
     Effect.provide(NodeFileSystem.layer)
   );
 });
+
+const uploadRequest = (authority: string) =>
+  `POST http://${authority}/ HTTP/1.1\r\nContent-Length: 1000000000000\r\n\r\n`;
+
+const proxiedUploads = [
+  { name: "tunnel", request: connectRequest },
+  { name: "request", request: uploadRequest },
+];
+
+const proxiedRequests = [
+  { name: "tunnel", request: connectRequest },
+  {
+    name: "request",
+    request: (authority: string) => `GET http://${authority}/ HTTP/1.1\r\n\r\n`,
+  },
+];
 
 const longText = `HTTP/1.1 200 OK\r\nX-Fill: ${"a".repeat(20_000)}\r\n\r\n`;
 
@@ -612,14 +630,7 @@ describe("shared proxy", () => {
     })
   );
 
-  it.live.each([
-    { name: "tunnel", request: connectRequest },
-    {
-      name: "request",
-      request: (authority: string) =>
-        `POST http://${authority}/ HTTP/1.1\r\nContent-Length: 1000000000000\r\n\r\n`,
-    },
-  ])(
+  it.live.each(proxiedUploads)(
     "ends a $name whose destination takes no more bytes, since it cannot tell whether the client is gone",
     Effect.fnUntraced(function* endsAStuckUpload({ request }) {
       const watched = watchConnections();
@@ -689,6 +700,136 @@ describe("shared proxy", () => {
         fromDestination: `${established}abcd`,
         toDestination: "abcd",
       });
+    })
+  );
+
+  it.live.each(proxiedRequests)(
+    "keeps the rest of an answer for a client that ended its side of a $name and reads late",
+    Effect.fnUntraced(function* keepsTheRest({ request }) {
+      const watched = watchConnections();
+
+      const received = yield* run(
+        Effect.gen(function* readLate() {
+          const server = yield* unreadAnswer(watched);
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+            listen: watched.listen,
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          const head = request(`127.0.0.1:${server.port}`);
+
+          yield* client.sendAndEnd(`${head}question`);
+
+          yield* server.isUnread;
+
+          yield* Effect.sleep("500 millis");
+
+          return yield* client.readAll;
+        })
+      );
+
+      expect(received.slice(-10)).toBe("xxxthe end");
+    })
+  );
+
+  it.live.each(proxiedRequests)(
+    "ends a $name whose client ended its side and is gone before it read the answer",
+    Effect.fnUntraced(function* endsForAGoneClient({ request }) {
+      const watched = watchConnections();
+
+      const closed = yield* run(
+        Effect.gen(function* leaveUnread() {
+          const server = yield* unreadAnswer(watched);
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+            listen: watched.listen,
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const connection = yield* Scope.make();
+
+          const client = yield* openClient(channel.address).pipe(
+            Scope.provide(connection)
+          );
+
+          const head = request(`127.0.0.1:${server.port}`);
+
+          yield* client.sendAndEnd(`${head}question`);
+
+          yield* server.isUnread;
+
+          yield* Scope.close(connection, Exit.void);
+
+          return yield* Effect.timeoutOption(watched.allClosed, "3 seconds");
+        })
+      );
+
+      expect(closed).toStrictEqual(Option.some(true));
+    })
+  );
+
+  it.live.each(proxiedUploads)(
+    "keeps the answer of a $name whose destination takes no more bytes, for as long as pieces arrive",
+    Effect.fnUntraced(function* keepsARunningAnswer({ request }) {
+      const received = yield* run(
+        Effect.gen(function* answerWithoutReading() {
+          const server = yield* unreadSlowServer(
+            ["HTTP/1.1 200 OK\r\n\r\n", "a", "b", "c", "d", "e", "f"],
+            "150 millis"
+          );
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "400 millis" },
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(request(`127.0.0.1:${server}`));
+
+          yield* client
+            .send("a".repeat(8_000_000))
+            .pipe(Effect.ignore, Effect.forkScoped);
+
+          return yield* client.readUntil((text) => text.endsWith("f"));
+        })
+      );
+
+      expect(received.slice(-10)).toBe("\r\n\r\nabcdef");
+    })
+  );
+
+  it.live(
+    "tells the client of an upload that the server took no more bytes",
+    Effect.fnUntraced(function* tellsAboutAStuckUpload() {
+      const received = yield* run(
+        Effect.gen(function* fillServer() {
+          const server = yield* unreadServer("");
+
+          const proxy = yield* proxyOf({
+            limits: { idleTimeout: "100 millis" },
+          });
+
+          const channel = yield* proxy.attach(policyOf("127.0.0.1"), tcp);
+          const client = yield* openClient(channel.address);
+
+          yield* client.send(uploadRequest(`127.0.0.1:${server.port}`));
+
+          yield* client
+            .send("a".repeat(8_000_000))
+            .pipe(Effect.ignore, Effect.forkScoped);
+
+          return yield* client.readUntil((text) => text.endsWith("\n"));
+        })
+      );
+
+      expect(received).toMatch(/^HTTP\/1\.1 504 Gateway Timeout\r\n/u);
+      expect(received).toContain("took no more bytes for 100ms");
     })
   );
 

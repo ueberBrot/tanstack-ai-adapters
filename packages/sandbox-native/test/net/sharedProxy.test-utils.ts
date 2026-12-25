@@ -254,6 +254,22 @@ export const endlessServer = (watched: Watched) =>
     )
   );
 
+export const unreadAnswer = (watched: Watched) =>
+  Effect.gen(function* startUnreadAnswer() {
+    const isUnread = yield* Deferred.make<boolean>();
+
+    const port = yield* listen((pull, writer, socket) =>
+      pull.pipe(
+        Effect.andThen(writer.write("HTTP/1.1 200 OK\r\n\r\n")),
+        Effect.andThen(watched.fill(writer.write)),
+        Effect.andThen(Deferred.succeed(isUnread, true)),
+        Effect.andThen(sendAndEnd(socket, `${"x".repeat(1_000_000)}the end`))
+      )
+    );
+
+    return { isUnread: Deferred.await(isUnread), port };
+  });
+
 export const recordingServer = (response: string) =>
   Effect.gen(function* startRecordingServer() {
     const received = yield* Deferred.make<string>();
@@ -319,6 +335,14 @@ export const slowServer = (pieces: readonly string[], pause: Duration.Input) =>
 
     return { ended: Deferred.await(ended), port };
   });
+
+export const unreadSlowServer = (
+  pieces: readonly string[],
+  pause: Duration.Input
+) =>
+  listen((_pull, writer) =>
+    sendSlowly(writer.write, pieces, pause).pipe(Effect.andThen(Effect.never))
+  );
 
 export const closedPort = Effect.scoped(
   NodeSocketServer.make({ host: "127.0.0.1", port: 0 }).pipe(
