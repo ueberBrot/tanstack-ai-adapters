@@ -41,6 +41,7 @@ export const onLinux: NativePlatform = {
     `cp ${recordFile(fromWord)} ${recordFile(toWord)}`,
   linkMode: 0o12_0777,
   lock: (word) => `sudo -n chattr +i ${word}`,
+  lockFully: (word) => `chmod 000 ${word}`,
   readRecord: (word) => `cat ${recordFile(word)}`,
   removeRecord: (word) => `rm ${recordFile(word)}`,
   sandbox: bubblewrapSandbox,
@@ -71,6 +72,7 @@ export const onLinux: NativePlatform = {
       ],
       surroundings,
     }).pipe(Effect.provide(host)),
+  stick: (word) => `sudo -n chattr +i ${word}`,
   unlock: (word) => `sudo -n chattr -R -i ${word}`,
   unprotect: (word) => `chmod 644 ${word}`,
   writeRecord: (word, record) =>

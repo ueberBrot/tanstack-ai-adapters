@@ -41,6 +41,36 @@ const readProgram = catOver("STDIN", "O_RDONLY");
 const writeProgram = `-d $ARGV[1] or system("mkdir", "-p", "--", $ARGV[1]) and exit 1;
 ${catOver("STDOUT", "O_WRONLY | O_CREAT | O_TRUNC")}`;
 
+const freeEntriesWithoutStat =
+  'for at in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$at" ] || [ -L "$at" ] || case $at in "$1/*" | "$1/.[!.]*" | "$1/..?*") ;; *) chmod -hN "$at" || chmod -N "$at" ;; esac; done';
+
+const unlockScript = (keepsFlags: boolean) => {
+  const locked = keepsFlags ? "-acl" : "-acl -o -flags +uchg,uappnd";
+
+  const clearFlags = keepsFlags
+    ? ""
+    : "-execdir chflags -h nouchg,nouappnd {} +";
+
+  const freeFolder = [
+    ...(keepsFlags ? [] : ['chflags nouchg,nouappnd "$1"']),
+    'chmod -N "$1"',
+    'chmod u+rwx "$1"',
+    freeEntriesWithoutStat,
+  ].join("; ");
+
+  const lockedFolder = String.raw`-type d \( ${locked} -o ! -perm -u=rwx \)`;
+  const lockedFile = String.raw`! -type d -links 1 \( ${locked} \)`;
+  const freeFile = String.raw`${clearFlags} \( -type l -execdir chmod -h u+rw {} + -execdir chmod -hN {} + -o -execdir chmod -N {} + \)`;
+
+  return [
+    `free='${freeFolder}'`,
+    `look='${freeEntriesWithoutStat}'`,
+    'for at; do [ -L "$at" ] || { [ -r "$at" ] && [ -x "$at" ]; } || /bin/sh -c "$free" sh "$at"; done',
+    String.raw`freeAll() { find "$@" \( ${lockedFolder} \( -depth 0 -exec /bin/sh -c "$free" sh {} ';' -o -execdir /bin/sh -c "$free" sh {} ';' \) -o ${lockedFile} ${freeFile} \); }`,
+    `freeAll "$@" || { find "$@" -type d -execdir /bin/sh -c "$look" sh {} ';'; freeAll "$@"; }`,
+  ].join("; ");
+};
+
 const publish = Effect.fnUntraced(function* publishPorts(
   ports: readonly number[]
 ) {
@@ -100,6 +130,7 @@ export const layer = Layer.effect(
           to,
         ],
         stat: ["stat", "-f", "0o%p %z", "--"],
+        unlock: unlockScript,
         write: (path, parent) => [
           "perl",
           "-e",

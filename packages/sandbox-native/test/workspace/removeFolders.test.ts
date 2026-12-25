@@ -33,8 +33,8 @@ const locksOfMacos = [
     name: "denied the deletion of a file and of a link",
   },
   {
-    lock: `mkdir -p out/in; : > out/in/.file; chmod +a ${denyAll} out/in/.file out/in out`,
-    name: "denied every use of a folder, a folder in it and a file there",
+    lock: `mkdir -p out/in; : > out/in/.file; : > file; chmod +a ${denyAll} out/in/.file; chmod 000 out/in file; chmod +a ${denyAll} out/in file; chmod 000 out; chmod +a ${denyAll} out`,
+    name: "denied every use of a folder, a folder in it and a file in each",
   },
   {
     lock: `: > file; chmod +a ${denyAll.replace("readattr,readsecurity,", "")} . "$HOME" "$TMPDIR"`,

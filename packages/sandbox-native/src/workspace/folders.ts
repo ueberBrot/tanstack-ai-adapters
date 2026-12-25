@@ -85,8 +85,11 @@ export const createRoot = Effect.fnUntraced(function* createRootFolder(
   );
 });
 
+const openScript = `for at; do [ -L "$at" ] || chmod u+rwx -- "$at"; done; for run in -execdir -exec; do find "$@" -type d ! -perm -u=rwx "$run" chmod u+rwx {} ';' && break; done`;
+
 export const removeFolders = Effect.fnUntraced(function* remove(
-  folders: readonly string[]
+  folders: readonly string[],
+  { keepsFlags = false }: { readonly keepsFlags?: boolean } = {}
 ) {
   const platform = yield* Platform;
 
@@ -102,7 +105,7 @@ export const removeFolders = Effect.fnUntraced(function* remove(
 
   yield* removeOwn(
     shell(
-      `for at; do [ -L "$at" ] || chmod u+rwx -- "$at" 2>/dev/null; done; for run in -execdir -exec; do find "$@" -type d ! -perm -u=rwx "$run" chmod u+rwx {} ';' 2>/dev/null && break; done; rm -rf -- "$@"`,
+      `{ ${openScript}; rm -rf -- "$@"; } 2>/dev/null || { { ${platform.fileTools.unlock(keepsFlags)}; } 2>/dev/null; rm -rf -- "$@"; }`,
       folders
     )
   ).pipe(

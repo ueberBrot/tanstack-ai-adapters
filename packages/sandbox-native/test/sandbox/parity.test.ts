@@ -570,7 +570,7 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
         await box.process.exec(': > "$HOME/stuck"');
       });
 
-      expect(yield* exitOnHost(native.lock('"$1"'), stuck)).toBe(0);
+      expect(yield* exitOnHost(native.stick('"$1"'), stuck)).toBe(0);
 
       yield* Effect.promise(async () => {
         await expect(box.destroy()).rejects.toThrow(box.id);

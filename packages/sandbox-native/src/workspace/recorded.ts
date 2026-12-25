@@ -282,7 +282,7 @@ const removeDir = Effect.fnUntraced(function* removeUnlessForged(
   isKnown: boolean
 ) {
   if (isKnown || !(yield* isInPlainFile(record))) {
-    yield* removeFolders([dir]).pipe(
+    yield* removeFolders([dir], { keepsFlags: true }).pipe(
       Effect.tapError(() =>
         removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)), Effect.ignore)
       )

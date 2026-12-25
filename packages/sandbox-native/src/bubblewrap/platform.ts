@@ -348,6 +348,7 @@ export const layer = Layer.effect(
           to,
         ],
         stat: ["stat", "-c", "0x%f %s", "--"],
+        unlock: () => "true",
         write: (path, parent) =>
           shell(
             `${refuseSpecial}; { [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"`,
