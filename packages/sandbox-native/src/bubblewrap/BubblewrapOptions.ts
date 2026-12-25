@@ -34,9 +34,8 @@ export interface BubblewrapSandboxOptions {
    *
    * @remarks
    * A fork gets new folders in `baseDir`, also when the provider has `dir`.
-   * It never removes `dir`, and `destroy()` always removes the fork. Its
-   * commands can write `dir` only when a provider without this `dir` resumes
-   * the fork and its `filesystem.allowWrite` holds the folder.
+   * It never writes or removes `dir`, and `destroy()` always removes the fork.
+   * So a `filesystem.allowWrite` entry in `dir` gives a fork nothing.
    * The copy leaves out the files of `secrets.deny.files`, the temp folder, and
    * the variables of `create()` and `env.set()`. The home folder is copied
    * whole, so a login that an agent keeps there is in the fork too. Commands of

@@ -64,7 +64,8 @@ const fewerWaypoints = Order.mapInput(
 
 export const addedWriteFolders = Effect.fnUntraced(function* writeFolders(
   entries: readonly string[],
-  own: readonly string[]
+  own: readonly string[],
+  sources: readonly string[]
 ) {
   const path = yield* Path.Path;
   const platform = yield* Platform;
@@ -79,7 +80,12 @@ export const addedWriteFolders = Effect.fnUntraced(function* writeFolders(
   const [nested, added] = Arr.partition(
     unique,
     Filter.fromPredicate((lookup) =>
-      reaches(platform, path, [...own, ...endsOfOthers(unique, lookup)], lookup)
+      reaches(
+        platform,
+        path,
+        [...own, ...sources, ...endsOfOthers(unique, lookup)],
+        lookup
+      )
     )
   );
 

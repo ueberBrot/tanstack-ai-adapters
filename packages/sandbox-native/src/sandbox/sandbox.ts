@@ -136,13 +136,17 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
     const unwritable = yield* deniedPaths([
       ...config.denyWrite.filter((entry) => !isRelativePattern(entry)),
       ...(record.mount === "Fork" ? Option.toArray(config.dir) : []),
+      ...Option.toArray(record.sourceDir),
     ]);
 
     const own = [workspace, home, temp];
 
     yield* refuseDenied(unreadable, own);
 
-    const { added, nested } = yield* addedWriteFolders(config.allowWrite, own);
+    const { added, nested } = yield* addedWriteFolders(config.allowWrite, own, [
+      ...Option.toArray(toDir).map(({ end }) => end),
+      ...Option.toArray(record.sourceDir),
+    ]);
 
     const listed = added.map(({ end }) => end);
 

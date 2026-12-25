@@ -243,6 +243,7 @@ export const writeRecordOf = (root: string) =>
         network: true,
         removeOnDestroy: true,
         rootFolder: { born: 3, device: 1n, inode: 2n },
+        sourceDir: Option.none(),
         workspace: `${root}/workspace`,
         workspaceFolder: { born: 3, device: 1n, inode: 2n },
         workspaceRoot: "/workspace",

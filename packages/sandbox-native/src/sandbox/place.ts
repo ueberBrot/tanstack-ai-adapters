@@ -159,7 +159,7 @@ const writeRecord = Effect.fnUntraced(function* recordPlaced(
   { adapter, network, workspaceRoot, writeWorkspace }: SandboxAccess,
   placed: Pick<
     SandboxRecord,
-    "dir" | "mount" | "removeOnDestroy" | "root" | "workspace"
+    "dir" | "mount" | "removeOnDestroy" | "root" | "sourceDir" | "workspace"
   >
 ) {
   const record = {
@@ -210,6 +210,8 @@ export const placeCopy = Effect.fnUntraced(function* copyIntoNewRoot(
   const record = yield* writeRecord(config, access, {
     dir: Option.none(),
     removeOnDestroy: removedOnDestroy(config, mount),
+    sourceDir:
+      from.mount === "Direct" ? Option.some(from.workspace) : from.sourceDir,
     mount,
     root,
     workspace,
@@ -241,6 +243,7 @@ const placeNew = Effect.fnUntraced(function* placeInNewRoot(
     dir: yield* pathOfDir(config),
     mount: Option.isSome(config.dir) ? "Direct" : "Clone",
     removeOnDestroy: config.removeOnDestroy,
+    sourceDir: Option.none(),
     workspace: prepared.workspace,
   });
 
