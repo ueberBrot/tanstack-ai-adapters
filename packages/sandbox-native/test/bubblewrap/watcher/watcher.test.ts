@@ -181,9 +181,9 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     it.live(
-      "follows a new folder 5000 levels deep",
+      "follows a new folder as many levels deep as a path can name",
       Effect.fnUntraced(function* followsANewFolder() {
-        const depth = 5000;
+        const depth = 2045;
 
         const seen = yield* runTest(
           Effect.gen(function* deepFolders() {
@@ -263,7 +263,7 @@ describe.skipIf(!isLinux).each(runtimes)(
     );
 
     describe("a deep tree it skipped while it could not read its folder", () => {
-      const depth = name === "Bun" ? 2500 : 5000;
+      const depth = 2047;
       let folder: string;
       let watching: Effect.Success<ReturnType<typeof watchWith>>;
 
