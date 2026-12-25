@@ -164,7 +164,10 @@ export const openSandbox = Effect.fnUntraced(function* openSandbox(
       ...nested,
     ];
 
-    const linked = yield* deniedThroughLinks(roots, patterns);
+    const linked = yield* deniedThroughLinks(roots, patterns, [
+      workspace,
+      ...listed,
+    ]);
 
     const waypoints = [
       ...added,

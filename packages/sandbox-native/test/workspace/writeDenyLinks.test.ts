@@ -165,6 +165,79 @@ describe.skipIf(!isSupported || isLinux)(
           expect(stdout).toContain("call\ncommand\nfile\n");
         }).pipe(Effect.provide(hostWithPlatform))
     );
+
+    it.live.each([
+      { from: "dir", name: "dir to the filesystem.allowWrite entry" },
+      { from: "entry", name: "the filesystem.allowWrite entry to dir" },
+    ] as const)(
+      "lets a later sandbox write in both when a command put a link from $name where a folder above the entry was missing",
+      ({ from }) =>
+        Effect.gen(function* staysWritableInBoth() {
+          const dir = yield* projectWith([], {});
+          const entry = yield* projectWith([], {});
+          const [at, to] = from === "dir" ? [dir, entry] : [entry, dir];
+
+          const create = destroyWhenScopeCloses(
+            async () =>
+              await nativeSandbox({
+                dir,
+                filesystem: {
+                  allowWrite: [entry],
+                  denyWrite: [".github/*.yml"],
+                },
+              }).create({})
+          );
+
+          const first = yield* create;
+
+          const { exitCode } = yield* Effect.promise(
+            async () =>
+              await first.process.exec(`ln -s '${to}' '${at}/.github'`)
+          );
+
+          const later = yield* create;
+
+          const { stdout } = yield* Effect.promise(
+            async () =>
+              await later.process.exec(
+                `echo x > '${dir}/a' && echo dir; echo x > '${entry}/a' && echo entry`
+              )
+          );
+
+          expect(exitCode).toBe(0);
+          expect(stdout).toBe("dir\nentry\n");
+        }).pipe(Effect.provide(hostWithPlatform))
+    );
+
+    it.live.each([
+      { name: "home", variable: '"$HOME"' },
+      { name: "temp", variable: '"$TMPDIR"' },
+    ])(
+      "keeps the $name folder writable after resume() when a command put a link to it where a folder above the entry was missing",
+      ({ variable }) =>
+        Effect.gen(function* keepsOwnFolder() {
+          const options = {
+            dir: yield* projectWith([], {}),
+            filesystem: { denyWrite: [".github/*.yml"] },
+          };
+
+          const box = yield* destroyWhenScopeCloses(
+            async () => await nativeSandbox(options).create({})
+          );
+
+          const result = yield* Effect.promise(async () => {
+            await box.process.exec(`ln -s ${variable} .github`);
+
+            const again = await nativeSandbox(options).resume({ id: box.id });
+
+            return await again?.process.exec(
+              `echo x > ${variable}/a && echo written`
+            );
+          });
+
+          expect(result?.stdout).toBe("written\n");
+        }).pipe(Effect.provide(hostWithPlatform))
+    );
   }
 );
 
