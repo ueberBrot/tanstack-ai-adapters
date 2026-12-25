@@ -9,6 +9,7 @@ import {
   createWorld,
   rejection,
   runInBox,
+  sh,
 } from "../sandbox/copies/copies.test-utils.ts";
 
 const lockBelow = (levels: number) =>
@@ -91,6 +92,38 @@ describe.skipIf(!isSupported)("destroy()", () => {
         left: [],
         outcome: "resolved",
       });
+    })
+  );
+
+  it.live(
+    "removes a dir that is a link, and leaves the rights of the folder that it leads to",
+    Effect.fnUntraced(function* keepsRightsBehindLink() {
+      const { base, dir, root } = yield* createWorld;
+      const link = `${root}/link`;
+
+      yield* sh('ln -s "$1" "$2"', [dir, link]);
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            baseDir: base,
+            dir: link,
+            removeOnDestroy: true,
+          }).create({})
+      );
+
+      yield* runInBox(box, "chmod 555 .");
+
+      yield* Effect.promise(async () => {
+        await box.destroy();
+      });
+
+      expect(
+        yield* sh('ls -ld "$1" | cut -c 1-10; [ -L "$2" ] || echo removed', [
+          dir,
+          link,
+        ])
+      ).toBe("dr-xr-xr-x\nremoved\n");
     })
   );
 });
