@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as UserDirectories from "effect/persistence/UserDirectories";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -26,6 +27,17 @@ export const sh = (script: string, args: readonly string[] = []) =>
       )
     ),
     Effect.provide(hostWithCommands)
+  );
+
+export const outcomeOf = <A>(call: () => Promise<A>) =>
+  Effect.tryPromise({ catch: String, try: call }).pipe(
+    Effect.match({ onFailure: identity, onSuccess: () => "done" })
+  );
+
+export const mountAgain = (from: string, at: string) =>
+  Effect.acquireRelease(
+    sh('mkdir -p "$2" && sudo -n mount --bind "$1" "$2"', [from, at]),
+    () => sh('sudo -n umount "$1"', [at]).pipe(Effect.orDie)
   );
 
 export const createVisibleFolder = FileSystem.FileSystem.pipe(

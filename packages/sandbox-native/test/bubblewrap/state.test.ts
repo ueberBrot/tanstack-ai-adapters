@@ -1,12 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { identity } from "effect/Function";
 
 import { quote } from "../native.test-utils.ts";
 import { isLinux } from "../platform.test-utils.ts";
 import { destroyWhenScopeCloses, eventually } from "../sandbox.test-utils.ts";
 import {
+  forkOf,
+  providerPausingCopies,
+  whilePaused,
+} from "../sandbox/copies/copies.test-utils.ts";
+import {
   connectTo,
+  mountAgain,
+  outcomeOf,
   providerIn,
   sandboxOf,
   sh,
@@ -17,11 +23,6 @@ const readOnly = { capabilities: { fileWrite: "deny" } } as const;
 
 const recordIn = (state: string, id: string) =>
   `${state}/tanstack-ai-sandbox-native/${id.slice(id.lastIndexOf("/") + 1)}.json`;
-
-const outcomeOf = <A>(call: () => Promise<A>) =>
-  Effect.tryPromise({ catch: String, try: call }).pipe(
-    Effect.match({ onFailure: identity, onSuccess: () => "done" })
-  );
 
 describe.skipIf(!isLinux)("the folder that holds the records on Linux", () => {
   it.live(
@@ -79,6 +80,31 @@ describe.skipIf(!isLinux)("the folder that holds the records on Linux", () => {
           Effect.catchDefect((error) => Effect.succeed(String(error)))
         )
       ).toContain(`leads through the symbolic link "${state}"`);
+    })
+  );
+
+  it.live(
+    "names XDG_STATE_HOME when it lies behind a link that a command could replace",
+    Effect.fnUntraced(function* namesTheVariable() {
+      const world = yield* visibleFolder;
+
+      yield* sh('cd "$1" && mkdir real open && ln -s ../real open/state', [
+        world,
+      ]);
+
+      const state = `${world}/open/state`;
+
+      const refused = yield* outcomeOf(async () => {
+        const box = await providerIn(state, {
+          filesystem: { allowWrite: [`${world}/open`] },
+        }).create({});
+
+        await box.destroy();
+      });
+
+      expect(refused).toContain(state);
+
+      expect(refused).toContain("XDG_STATE_HOME");
     })
   );
 
@@ -305,6 +331,140 @@ describe.skipIf(!isLinux)(
         );
 
         expect(stdout).toBe("first");
+      })
+    );
+
+    it.live(
+      "lets no command read a second mount of a folder inside another sandbox, but what is mounted into that sandbox",
+      Effect.fnUntraced(function* letsNoCommandRead() {
+        const world = yield* visibleFolder;
+
+        yield* sh(
+          'cd "$1" && mkdir boxes shared && echo shared > shared/file',
+          [world]
+        );
+
+        const [first, box] = yield* Effect.all([
+          sandboxOf({ baseDir: `${world}/boxes` }),
+          sandboxOf({ baseDir: `${world}/boxes` }),
+        ]);
+
+        yield* Effect.promise(async () => {
+          await first.fs.write("file", "first");
+        });
+
+        const workspace = `${first.id}/workspace`;
+        const seconds = [`${world}/again`, `${world}/closed/again`];
+
+        yield* Effect.all(seconds.map((at) => mountAgain(workspace, at)));
+
+        yield* mountAgain(`${world}/shared`, `${workspace}/shared`);
+
+        yield* sh('sudo -n chown 0:0 "$1" && sudo -n chmod 711 "$1"', [
+          `${world}/closed`,
+        ]);
+
+        const { stdout } = yield* Effect.promise(
+          async () =>
+            await box.process.exec(
+              `for at in ${seconds.join(" ")}; do cat $at/file; done; cat ${world}/shared/file`
+            )
+        );
+
+        expect(stdout).toBe("shared\n");
+      })
+    );
+
+    it.live(
+      "stays out of reach when a command closes the baseDir for the next command",
+      Effect.fnUntraced(function* staysOutOfReach() {
+        const world = yield* visibleFolder;
+
+        yield* sh('mkdir -p "$1/open/boxes"', [world]);
+
+        const baseDir = `${world}/open/boxes`;
+        const first = yield* sandboxOf({ baseDir });
+
+        const box = yield* sandboxOf({
+          filesystem: { allowWrite: [`${world}/open`] },
+        });
+
+        yield* Effect.promise(
+          async () => await box.process.exec(`chmod 000 ${baseDir}`)
+        );
+
+        const { stdout } = yield* Effect.promise(
+          async () =>
+            await box.process.exec(
+              `chmod 700 ${baseDir}; echo evil > ${first.id}/workspace/file; echo ran`
+            )
+        );
+
+        yield* sh('chmod 700 "$1"', [baseDir]);
+
+        expect({
+          files: yield* sh('ls "$1/workspace"', [first.id]),
+          stdout,
+        }).toStrictEqual({ files: "", stdout: "ran\n" });
+      })
+    );
+
+    it.live(
+      "shows no command the files of a fork that is still being copied",
+      Effect.fnUntraced(function* showsNoCommandThe() {
+        const world = yield* visibleFolder;
+
+        const provider = providerPausingCopies({ baseDir: world, fork: true });
+
+        const source = yield* destroyWhenScopeCloses(
+          async () => await provider.create({})
+        );
+
+        yield* Effect.promise(async () => {
+          await source.fs.write("file", "source");
+        });
+
+        const box = yield* sandboxOf({ baseDir: world });
+
+        const { acted, made } = yield* whilePaused(
+          world,
+          async () => await forkOf(source),
+          (half) =>
+            Effect.promise(
+              async () => await box.process.exec(`ls -A ${half}/..; echo end`)
+            )
+        );
+
+        yield* destroyWhenScopeCloses(async () => await Promise.resolve(made));
+
+        expect(acted.stdout).toBe("end\n");
+      })
+    );
+
+    it.live(
+      "still runs commands when a file stands where the baseDir of another sandbox was",
+      Effect.fnUntraced(function* stillRunsCommandsWhen() {
+        const world = yield* visibleFolder;
+
+        yield* sh('mkdir "$1/boxes"', [world]);
+
+        yield* sandboxOf({ baseDir: `${world}/boxes` });
+
+        yield* Effect.acquireRelease(
+          sh('cd "$1" && mv boxes moved && touch boxes', [world]),
+          () =>
+            sh('cd "$1" && rm boxes && mv moved boxes', [world]).pipe(
+              Effect.orDie
+            )
+        );
+
+        const box = yield* sandboxOf({ baseDir: world });
+
+        const { stdout } = yield* Effect.promise(
+          async () => await box.process.exec("echo ran")
+        );
+
+        expect(stdout).toBe("ran\n");
       })
     );
   }
