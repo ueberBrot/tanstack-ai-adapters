@@ -15,10 +15,8 @@ import type { Lookup } from "./links.ts";
 export const isWithin = (path: Path.Path, parent: string, child: string) =>
   Option.isSome(path.resolveWithin(parent, path.relative(parent, child)));
 
-export const nameOnDisk = (
-  { ignoresCase }: Platform["Service"],
-  path: string
-) => (ignoresCase ? ignoringCase(path) : path);
+const nameOnDisk = ({ ignoresCase }: Platform["Service"], path: string) =>
+  ignoresCase ? ignoringCase(path) : path;
 
 export const isWithinOnDisk = (
   platform: Platform["Service"],

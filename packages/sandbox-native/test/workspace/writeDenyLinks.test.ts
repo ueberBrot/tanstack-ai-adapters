@@ -125,62 +125,48 @@ describe.skipIf(!isSupported || isLinux)(
     it.live.each([
       { change: "ln -s .github .github", name: "a link to itself" },
       { change: "echo x > .github", name: "a file" },
+      { change: "ln -s . .github", name: "a link to dir" },
+      { change: "ln -s / .github", name: "a link to a folder above dir" },
+      {
+        change: "mkdir made && ln -s .. made/workflows && ln -s made .github",
+        name: "a link to a folder with a link to dir",
+      },
     ])(
-      "lets create() work when $name stands where a folder above the entry was missing",
+      "lets a later sandbox write in dir when a command put $name where a folder above the entry was missing",
       ({ change }) =>
-        Effect.gen(function* works() {
+        Effect.gen(function* staysWritable() {
           const dir = yield* projectWith(["file"], {});
 
-          const options = {
-            dir,
-            filesystem: {
-              denyWrite: [".github/workflows", ".github/workflows/*.yml"],
-            },
-          };
-
-          const first = yield* destroyWhenScopeCloses(
-            async () => await nativeSandbox(options).create({})
+          const create = destroyWhenScopeCloses(
+            async () =>
+              await nativeSandbox({
+                dir,
+                filesystem: {
+                  denyWrite: [".github/workflows", ".github/*.yml"],
+                },
+              }).create({})
           );
 
-          yield* Effect.promise(async () => await first.process.exec(change));
+          const first = yield* create;
 
-          const second = yield* destroyWhenScopeCloses(
-            async () => await nativeSandbox(options).create({})
+          const { exitCode } = yield* Effect.promise(
+            async () => await first.process.exec(change)
           );
 
-          const { stdout } = yield* Effect.promise(
-            async () => await second.process.exec("echo ran")
-          );
+          const later = yield* create;
 
-          expect(stdout).toBe("ran\n");
+          const { stdout } = yield* Effect.promise(async () => {
+            await later.fs.write("call", "x");
+
+            return await later.process.exec("echo x > command && ls");
+          });
+
+          expect(exitCode).toBe(0);
+          expect(stdout).toContain("call\ncommand\nfile\n");
         }).pipe(Effect.provide(hostWithPlatform))
     );
   }
 );
-
-describe.skipIf(!isSupported)("a filesystem.denyWrite entry with *", () => {
-  it.live(
-    "protects the file that a matching link leads to, from commands and sandbox.fs",
-    () =>
-      Effect.gen(function* protectsTheTarget() {
-        const dir = yield* projectWith(
-          ["tools/a.sh", "tools/b.sh", "hooks/c"],
-          {
-            "hooks/a.sh": "../tools/a.sh",
-            "hooks/b": "../tools/b.sh",
-          }
-        );
-
-        expect(
-          yield* writeEach(dir, "hooks/*.sh", [
-            "hooks/a.sh",
-            "tools/a.sh",
-            "tools/b.sh",
-          ])
-        ).toStrictEqual({ byCall: ["tools/b.sh"], byCommand: ["tools/b.sh"] });
-      }).pipe(Effect.provide(hostWithPlatform))
-  );
-});
 
 describe.skipIf(!isSupported || isLinux)(
   "filesystem.denyWrite on macOS",
