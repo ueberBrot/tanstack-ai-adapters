@@ -10,7 +10,7 @@ Run coding agents such as Claude Code in a native sandbox on your own computer, 
 Both take the same options, except `keychain` and `trustd`, which only macOS has. Where the systems differ, this page says so.
 
 > [!WARNING]
-> This package is still in development and not on npm yet. Until 1.0, a new minor version such as 0.2.0 can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
+> This package is new. Until 1.0, a new minor version such as 0.2.0 can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
 
 This is a community package. It is not affiliated with TanStack or Anthropic.
 
