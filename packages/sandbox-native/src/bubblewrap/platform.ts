@@ -32,6 +32,7 @@ import {
 } from "./availability.ts";
 import { bwrap, launch } from "./launch.ts";
 import { coverMode, standInMode } from "./placeholders.ts";
+import { unanswered } from "./plan/others.ts";
 import {
   readRecord,
   recordedRoots,
@@ -348,6 +349,7 @@ export const layer = Layer.effect(
           to,
         ],
         stat: ["stat", "-c", "0x%f %s", "--"],
+        unlock: () => "true",
         write: (path, parent) =>
           shell(
             `${refuseSpecial}; { [ -d "$2" ] || mkdir -p -- "$2"; } && exec cat > "$1"`,
@@ -367,7 +369,9 @@ export const layer = Layer.effect(
                 Effect.andThen(tryRules(rules)),
                 Effect.retry({
                   times: startRetries,
-                  while: ({ message }) => !message.includes(relayFailure),
+                  while: ({ message }) =>
+                    !message.includes(relayFailure) &&
+                    !message.includes(unanswered),
                 })
               )
             )

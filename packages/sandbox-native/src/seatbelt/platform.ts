@@ -41,6 +41,51 @@ const readProgram = catOver("STDIN", "O_RDONLY");
 const writeProgram = `-d $ARGV[1] or system("mkdir", "-p", "--", $ARGV[1]) and exit 1;
 ${catOver("STDOUT", "O_WRONLY | O_CREAT | O_TRUNC")}`;
 
+const unlockProgram = `my ($setattrlist, $noFollow, $noFollowAny) = (221, 0x1, 0x801);
+my ($openFolder, $isGone) = (0x100100, 2);
+my $flags = [0x40000, pack "L", 0];
+my $accessRules = [0x400000, pack "l L L x32 l L", 8, 44, 0x12cc16d, -1, 0];
+my @locks = shift eq "keep-flags" ? $accessRules : ($flags, $accessRules);
+sub unlock {
+  my ($at, $options) = @_;
+  for (@locks) {
+    my ($attribute, $none) = @$_;
+    syscall $setattrlist, $at, pack("S2 L5", 5, 0, $attribute), $none, length $none, $options;
+  }
+}
+sub unlockUnseen {
+  local $/ = "\\0";
+  open my $single, "-|", "/usr/bin/find", qw(. -maxdepth 1 ! -type d -links 1 -print0) or return;
+  while (my $at = <$single>) {
+    chomp $at;
+    unlock($at, $noFollow);
+  }
+}
+sub unlockAll {
+  my $at = shift;
+  lstat $at or unlock("$at/", $noFollowAny);
+  my ($mode, $names) = (lstat $at)[2, 3];
+  defined $mode or return;
+  -d _ or $names > 1 or unlock($at, $noFollow);
+  -d _ or return;
+  unlock($at, $noFollow);
+  chmod $mode & 07777 | 0700, $at;
+  opendir my $above, "." or return;
+  sysopen my $folder, $at, $openFolder or return;
+  chdir $folder or return;
+  close $folder;
+  opendir my $inside, ".";
+  my @names = grep !/^\\.\\.?\\z/, readdir $inside;
+  closedir $inside;
+  unlockUnseen() if grep { !lstat && $! != $isGone } @names;
+  unlockAll("./$_") for @names;
+  chdir $above or exit 1;
+}
+-l or unlockAll($_) for @ARGV;`;
+
+const unlockScript = (keepsFlags: boolean) =>
+  `ulimit -n 10240; /usr/bin/perl -e '${unlockProgram}' ${keepsFlags ? "keep-flags" : "clear-flags"} "$@"`;
+
 const publish = Effect.fnUntraced(function* publishPorts(
   ports: readonly number[]
 ) {
@@ -100,6 +145,7 @@ export const layer = Layer.effect(
           to,
         ],
         stat: ["stat", "-f", "0o%p %z", "--"],
+        unlock: unlockScript,
         write: (path, parent) => [
           "perl",
           "-e",

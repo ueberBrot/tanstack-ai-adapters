@@ -1,16 +1,16 @@
-% A test's shell string that names `syscall` runs `/usr/bin/perl`, never a `perl` from PATH.
+% A shell string that names `syscall` runs `/usr/bin/perl`, never a `perl` from PATH.
 %
 % Homebrew's perl on the macOS runner is built without `syscall()`. A swapper that ran it died at
 % its first `syscall(488, ...)`, so the destroy race of test/workspace/fileRace.test.ts never
-% swapped a folder on CI, and its test passed for months. The system's `/usr/bin/perl` has the
-% call. So a string or template of packages/*/test that runs perl and holds the word `syscall`,
-% called with parentheses or without, names `/usr/bin/perl` in the same string, and starts no
+% swapped a folder on CI, and its test passed for months. In src, `destroy()` would fail on such a
+% Mac. The system's `/usr/bin/perl` has the call. So a string or template of packages/*/test or
+% packages/*/src that runs perl and holds the word `syscall`, called with parentheses or without, names `/usr/bin/perl` in the same string, and starts no
 % bare `perl` there: not through `env`, not as `"perl"`, `$(command -v perl)` or `PERL=perl`.
 % A string runs perl when a word `perl` or `PERL` in it is followed by an option or a heredoc, as in
 % `perl -e`, `"$PERL" -e` or `perl <<`. A test's title or message that names `syscall` runs nothing.
 %
 % A perl program may sit in a string of its own, which a template or an array runs:
-% `perl -e '${program}'` or `["perl", "-e", program]`. So a string of packages/*/test that runs no
+% `perl -e '${program}'` or `["perl", "-e", program]`. So such a string that runs no
 % perl itself but calls `syscall` with a number or a `$` argument is a program, and the code that
 % runs it names `/usr/bin/perl`: a template or array that holds the program, or the name it is
 % bound to. A program that no such code runs fails where it is written, and a template or array
@@ -26,12 +26,12 @@ text(E, T, File, Line) :- ts:expr(E, _, string, T, File, Line).
 text(E, T, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, _, T, _).
 runs_perl(E) :- text(E, T, _, _), matchesRegex(T, "(?i)\bperl[\x22'`})]*\s+(-|<<)").
 calls_syscall(E, File, Line) :- text(E, T, File, Line), matchesRegex(T, "\bsyscall\b"), runs_perl(E),
-  startsWith(File, "packages/"), contains(File, "/test/").
+  startsWith(File, "packages/"), matchesRegex(File, "/(src|test)/").
 system_perl(E) :- text(E, T, _, _), contains(T, "/usr/bin/perl").
 bare_perl(E) :- text(E, T, _, _), matchesRegex(T, "(^|[\s;&|(`'\x22=])perl([\s`'\x22);&|]|$)").
 title(E) :- ts:argument(Call, 0, E), ts:argument(Call, I, F), I > 0, ts:expr(F, _, function, _, _, _).
 program(E, File, Line) :- text(E, T, File, Line), matchesRegex(T, "\bsyscall\s*\(?\s*[0-9$]"), !runs_perl(E), !title(E),
-  startsWith(File, "packages/"), contains(File, "/test/").
+  startsWith(File, "packages/"), matchesRegex(File, "/(src|test)/").
 holds(B, E) :- ts:binding_init(B, E), program(E, _, _).
 item(Array, Item) :- ts:expr(Array, _, array, _, _, _), ts:expr_node(Array, Node), ts:parent(ItemNode, Node), ts:expr_node(Item, ItemNode).
 runner_text(R, T) :- text(R, T, _, _).

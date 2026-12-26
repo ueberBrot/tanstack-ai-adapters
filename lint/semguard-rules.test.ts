@@ -52,6 +52,11 @@ const inSrc = {
     'import * as NodeSocketServer from "@effect/platform-node-shared/NodeSocketServer";\nexport const go = NodeSocketServer.make({ port: 0 });',
     'import { make } from "@effect/platform-node-shared/NodeSocketServer";\nexport const go = make({ port: 0 });',
   ],
+  "missing-permission-is-an-answer": [
+    'import * as Effect from "effect/Effect";\nexport const seen = Effect.catchReason("PlatformError", "PermissionDenied", () => Effect.succeedNone);',
+    'import * as Effect from "effect/Effect";\nexport const seen = Effect.catchReason("PlatformError", `PermissionDenied`, () => Effect.succeedNone);',
+    'import * as Effect from "effect/Effect";\nexport const seen = Effect.catchReasons("PlatformError", { PermissionDenied: () => Effect.succeedNone });',
+  ],
   "no-effect-run": [
     'import * as Effect from "effect/Effect";\nexport const go = () => Effect.runPromise(Effect.void);',
   ],
@@ -76,9 +81,13 @@ const inSrc = {
     'import * as Effect from "effect/Effect";\nconst E = Effect;\nexport const go = E.void;',
     "const { parse } = JSON;\nexport const go = parse;",
   ],
+  "no-path-in-a-written-command": [
+    `export const advice = (folder: string) => \`Run chmod u+rwx \${JSON.stringify(folder)}\`;`,
+  ],
   "no-try-in-effect-generator": [
     'import * as Effect from "effect/Effect";\nexport const go = Effect.gen(function* g() {\n  try {\n    yield* Effect.void;\n  } finally {\n    yield* Effect.void;\n  }\n});',
   ],
+  "perl-with-syscall": ["export const s = `perl -e 'syscall(1)'`;"],
   "process-start-chokepoint": [
     'import * as ChildProcess from "effect/process/ChildProcess";\nexport const go = () => ChildProcess.make("ls", [], { env: {}, extendEnv: false });',
     'export const go = (s: { spawn: (x: string) => string }) => s.spawn("ls");',

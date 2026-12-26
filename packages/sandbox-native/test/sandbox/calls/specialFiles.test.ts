@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { SandboxFs } from "@tanstack/ai-sandbox";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 
 import {
   isLinux,
@@ -92,6 +93,15 @@ const swaps = {
   },
 };
 
+const isRefused = (end: string) => end.endsWith("not a regular file");
+
+const isStillOpen = (end: string) => end === "still open";
+
+const moreRounds = 5;
+
+const moveAwayNewFolders =
+  'old=$(mktemp -d "$TMPDIR/old.XXXXXX") && for at in new*; do [ ! -d "$at" ] || mv "$at" "$old"; done';
+
 describe.skipIf(isLinux || !isSupported)(
   "a sandbox.fs call that finds a named pipe only when it opens its file",
   () => {
@@ -110,15 +120,25 @@ describe.skipIf(isLinux || !isSupported)(
 
         yield* runInBox(box, "until [ -d ready ]; do sleep 0.01; done");
 
-        const ends = yield* Effect.forEach(
-          paths,
-          (path) => endOf(async (signal) => await call(box.fs, path, signal)),
-          { concurrency: 10 }
+        const round = runInBox(box, moveAwayNewFolders).pipe(
+          Effect.andThen(
+            Effect.forEach(
+              paths,
+              (path) =>
+                endOf(async (signal) => await call(box.fs, path, signal)),
+              { concurrency: 10 }
+            )
+          )
         );
 
+        const ends = yield* Effect.repeat(round, {
+          times: moreRounds,
+          until: Arr.some(Predicate.or(isRefused, isStillOpen)),
+        });
+
         expect({
-          refused: ends.some((end) => end.endsWith("not a regular file")),
-          stillOpen: ends.filter((end) => end === "still open"),
+          refused: ends.some(isRefused),
+          stillOpen: ends.filter(isStillOpen),
         }).toStrictEqual({ refused: true, stillOpen: [] });
       })
     );

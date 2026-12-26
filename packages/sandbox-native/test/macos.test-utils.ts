@@ -26,6 +26,8 @@ export const onMacos: NativePlatform = {
     `${xattr} -w -s ${recordAttribute} "$(${xattr} -p -s ${recordAttribute} ${fromWord})" ${toWord}`,
   linkMode: 0o12_0755,
   lock: (word) => `chflags uchg ${word}`,
+  lockFully: (word) =>
+    `chmod +a "everyone deny delete" ${word} && chflags uchg ${word}`,
   readRecord: (word) => `${xattr} -p -s ${recordAttribute} ${word}`,
   removeRecord: (word) => `${xattr} -c ${word}`,
   sandbox: seatbeltSandbox,
@@ -50,7 +52,9 @@ export const onMacos: NativePlatform = {
         writeDenied,
       })
     ),
-  unlock: (word) => `chflags -R nouchg ${word}`,
+  stick: (word) => `ln ${word} ${word}.twin && chflags uchg ${word}`,
+  unlock: (word) =>
+    `chflags -R nouchg ${word} && find ${word} -exec chmod -hN {} +`,
   unprotect: (word) => `chflags nouchg ${word}`,
   writeRecord: (word, record) =>
     `${xattr} -w -s ${recordAttribute} ${quote(record)} ${word}`,

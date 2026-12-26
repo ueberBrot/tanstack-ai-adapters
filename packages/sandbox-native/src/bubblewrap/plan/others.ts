@@ -7,13 +7,24 @@ import * as Path from "effect/Path";
 import * as Record from "effect/Record";
 
 import { RulesRefused } from "../../platform/rules.ts";
+import { followLinks } from "../../workspace/links.ts";
 import { isBelow, isIn } from "../walk.ts";
 import type { RecordedRoot } from "./input.ts";
 import { isPrivate, nearest, PlaceOf } from "./places.ts";
 import { isClosedOff, isWrite } from "./planner.ts";
 import type { Planner } from "./planner.ts";
+import { privateFolders } from "./programs.ts";
 
 const { Hidden, Other } = PlaceOf;
+
+const answerLimit = "10 seconds";
+
+export const unanswered = `gave no answer for ${answerLimit}`;
+
+const noAnswer = ({ record, root }: RecordedRoot) =>
+  new RulesRefused({
+    message: `bubblewrap: the folder of the sandbox ${JSON.stringify(root)} ${unanswered}, so it cannot be hidden from commands. A network drive may hang, also one that holds another sandbox: connect it again or unmount it. Remove the record ${JSON.stringify(record)} only when this sandbox is on that drive and is gone`,
+  });
 
 const mayBeThere = Effect.fnUntraced(function* exists(
   at: string,
@@ -37,32 +48,57 @@ const mayBeThere = Effect.fnUntraced(function* exists(
   );
 });
 
+const whereItLies = Effect.fnUntraced(function* withLinksFollowed(
+  root: string
+) {
+  const path = yield* Path.Path;
+
+  return yield* followLinks(path.dirname(root)).pipe(
+    Effect.map(({ end }) => path.join(end, path.basename(root))),
+    Effect.orElseSucceed(() => root)
+  );
+});
+
 const shownFoldersOf = Effect.fnUntraced(function* shownOf(
-  { input, needed, places, secondPaths }: Planner,
+  { input, mountOf, needed, places, roots, secondPaths }: Planner,
   sandbox: RecordedRoot
 ) {
   const path = yield* Path.Path;
-  const { everything, readable, writable, writeDenied } = input;
-  const { parts, same } = secondPaths(sandbox.root);
-  const mounted = new Set([...readable, ...writable]);
+  const { everything, readable, writeDenied } = input;
+  const mounted = new Set([...readable, ...input.writable]);
 
   const isInRoots = (at: string) =>
-    writeDenied.roots.some((root) => isBelow(root, at));
+    writeDenied.roots.some((writable) => isBelow(writable, at));
 
   const isSeenOutside = (at: string) =>
     everything &&
     !isPrivate(nearest(places, at)) &&
     !needed.some((folder) => isIn(at, folder));
 
-  const shown = [sandbox.root, ...same, ...parts].filter(
-    (at) => !mounted.has(at) && (isInRoots(at) || isSeenOutside(at))
+  const shownFrom = (root: string) => {
+    const { parts, same } = secondPaths(root);
+
+    return [root, ...same, ...parts].filter(
+      (at) => !mounted.has(at) && (isInRoots(at) || isSeenOutside(at))
+    );
+  };
+
+  const isOnOtherDrive = ["/", ...privateFolders, ...roots].every(
+    (known) => mountOf(known) !== mountOf(sandbox.root)
   );
+
+  if (isOnOtherDrive && shownFrom(sandbox.root).length === 0) {
+    return [];
+  }
+
+  const root = yield* whereItLies(sandbox.root);
+  const shown = shownFrom(root);
 
   if (shown.length === 0) {
     return [];
   }
 
-  return (yield* mayBeThere(path.join(sandbox.root, "tmp"), sandbox))
+  return (yield* mayBeThere(path.join(root, "tmp"), sandbox))
     ? shown
     : yield* pipe(
         shown.filter(isInRoots),
@@ -78,7 +114,13 @@ export const hideOthers = Effect.fnUntraced(function* hideFoldersOfOthers(
 
   const shown = yield* Effect.forEach(
     input.otherSandboxes,
-    (sandbox) => shownFoldersOf(planner, sandbox),
+    (sandbox) =>
+      shownFoldersOf(planner, sandbox).pipe(
+        Effect.timeoutOrElse({
+          duration: answerLimit,
+          orElse: () => Effect.fail(noAnswer(sandbox)),
+        })
+      ),
     { concurrency: 16 }
   );
 

@@ -29,6 +29,7 @@ export interface NativePlatform {
   readonly layer: PlatformLayer;
   readonly linkMode: number;
   readonly lock: (word: string) => string;
+  readonly lockFully: (word: string) => string;
   readonly name: string;
   readonly protect: (word: string) => string;
   readonly readRecord: (word: string) => string;
@@ -43,6 +44,7 @@ export interface NativePlatform {
     writable: readonly string[],
     writeDenied: ProfileInput["writeDenied"]
   ) => LaunchOf<readonly string[]>;
+  readonly stick: (word: string) => string;
   readonly unlock: (word: string) => string;
   readonly unprotect: (word: string) => string;
   readonly writeRecord: (word: string, record: string) => string;

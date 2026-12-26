@@ -8,6 +8,7 @@ import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 
+import { refuseClosed } from "../../platform/closedFolder.ts";
 import { patternRegex, RulesRefused } from "../../platform/rules.ts";
 import { isRealFolder } from "../../workspace/disk.ts";
 import { pathOnDisk } from "../../workspace/links.ts";
@@ -27,6 +28,8 @@ import { privateFolders, programFolders } from "./programs.ts";
 const { $is, Absent, Hidden, Link, Private, Read, Write } = PlaceOf;
 
 const isAbsent = $is("Absent");
+
+const isOther = $is("Other");
 
 const madeByBubblewrap = ["/dev", "/proc"];
 
@@ -196,6 +199,7 @@ const denyNames = Effect.fnUntraced(function* denyNamesOf(
   folder: string,
   pattern: string
 ) {
+  const path = yield* Path.Path;
   const { places, roots, secondPaths, typeOf } = planner;
   const found = yield* walkTo(typeOf, roots, folder);
 
@@ -214,11 +218,16 @@ const denyNames = Effect.fnUntraced(function* denyNamesOf(
     isWrite(nearest(places, second))
   );
 
-  yield* denyNamesIn(planner, found.at, matches);
+  const denyIn = (at: string) =>
+    denyNamesIn(planner, at, matches).pipe(
+      refuseClosed("bubblewrap", path.join(at, pattern), at)
+    );
+
+  yield* denyIn(found.at);
 
   for (const second of writableSeconds) {
     if (!(yield* isClosedOff(planner, second, "Read", reaching(second)))) {
-      yield* denyNamesIn(planner, second, matches);
+      yield* denyIn(second);
     }
   }
 });
@@ -341,15 +350,22 @@ const hideSockets = Effect.fnUntraced(function* hideHostSockets(
   }
 });
 
-const visible = (places: Places) =>
-  [...places]
+const visible = (places: Places, own: readonly string[]) => {
+  const isShownIn = (above: string, at: string) =>
+    own.some((folder) => isBelow(above, folder) && isIn(folder, at));
+
+  return [...places]
     .filter(
       ([at]) =>
         ![...places].some(
-          ([above, place]) => isBelow(above, at) && isOpaque(place)
+          ([above, place]) =>
+            isBelow(above, at) &&
+            isOpaque(place) &&
+            !(isOther(place) && isShownIn(above, at))
         )
     )
     .toSorted(Order.mapInput(Order.String, ([at]) => at));
+};
 
 export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
   const places: Places = new Map();
@@ -369,7 +385,7 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
     }
   }
 
-  const everySecondPath = yield* mountedTwice;
+  const mounts = yield* mountedTwice;
 
   addOwnFolders(places, input);
 
@@ -386,8 +402,9 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
     !madeByBubblewrap.some((folder) => isIn(folder, at));
 
   const planner: Planner = {
+    mountOf: mounts.mountOf,
     secondPaths: (at) => {
-      const { ofMountsInside, parts, same } = everySecondPath(at);
+      const { ofMountsInside, parts, same } = mounts.secondPaths(at);
 
       return {
         ofMountsInside: ofMountsInside.filter(isHideable),
@@ -418,7 +435,7 @@ export const placesOf = Effect.fnUntraced(function* plan(given: PlanInput) {
 
   yield* pinFoldersAbove(planner);
 
-  return visible(places);
+  return visible(places, [...roots, ...input.readable]);
 });
 
 export const placeholdersOf = (

@@ -1189,7 +1189,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
           const { exitCode } = yield* Effect.promise(
             async () =>
               await handle.process.exec(
-                'mkdir -p "$HOME/locked" && touch "$HOME/locked/file" && chmod 555 "$HOME/locked"'
+                `[ -d "$HOME/locked" ] || { mkdir "$HOME/locked" && : > "$HOME/locked/file" && ${native.lockFully('"$HOME/locked/file"')} && chmod 555 "$HOME/locked"; }`
               )
           );
 
@@ -1333,7 +1333,7 @@ const observe = (root: string, mounts: Readonly<Record<Prov, MountName>>) => {
 
           yield* onBox(
             b,
-            `mkdir -p "$1/home" && : > "$1/home/stuck" && ${native.lock('"$1/home/stuck"')}`
+            `mkdir -p "$1/home" && : > "$1/home/stuck" && ${native.stick('"$1/home/stuck"')}`
           );
 
           stuck.add(b);

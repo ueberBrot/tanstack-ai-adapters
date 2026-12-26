@@ -854,7 +854,8 @@ impl Life {
         }
     }
 
-    // A command makes a folder in its workspace or home read-only. Only a bug model looks at
+    // A command makes a folder in its workspace or home read-only, and locks a file in it with
+    // its mode, or on macOS with an access control list and a flag. Only a bug model looks at
     // that.
     action lock(self, p: Prov, b: Box) -> Life {
         require let Live(_r) = self.slot[p][b];

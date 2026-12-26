@@ -1,0 +1,13 @@
+% A template in sandbox-native's src never puts a value behind a shell command that it writes out.
+%
+% `Run chmod u+rwx ${JSON.stringify(folder)}` put the name of a folder into a line that a person or
+% an agent may paste into a shell. JSON's double quotes keep `$()` and backticks alive, and a
+% command names folders: `mkdir '$(id)'` was enough to run `id` outside the sandbox. Build the whole
+% line with `CommandLine.join` of effect/process/CommandLine, as platform/closedFolder.ts does, or
+% hand the value to the shell as an argument and name it `"$1"`.
+%
+% Gap: the rule knows only the commands of its list, and reads one template at a time.
+written(E, I, File, Line) :- ts:expr(E, _, template, _, File, Line), ts:template_part(E, I, T, _),
+  startsWith(File, "packages/sandbox-native/src/"),
+  matchesRegex(T, "\b(chattr|chflags|chgrp|chmod|chown|cp|ln|mkdir|mv|rm|rmdir|setfacl|sudo|umount)(\s+[^\s.,:;]+)*\s+[\x22']?$").
+written(E, I, File, Line), ts:template_part(E, J, _, _), J > I

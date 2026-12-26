@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Path from "effect/Path";
 
+import { closedFolder } from "../platform/closedFolder.ts";
 import { Platform } from "../platform/platform.ts";
 import { ignoringCase, RulesRefused } from "../platform/rules.ts";
 import { linkLimit } from "./disk.ts";
@@ -29,12 +30,24 @@ const tooManyLinks = (provider: string, written: string) =>
     message: `${provider}: ${JSON.stringify(written)} leads through more than ${linkLimit} symbolic links: name the path that they lead to`,
   });
 
-export const lookupOf = (written: string) =>
-  followLinks(written).pipe(
+export const lookupOf = Effect.fnUntraced(function* lookup(written: string) {
+  const path = yield* Path.Path;
+  const { name } = yield* Platform;
+
+  return yield* followLinks(written).pipe(
     Effect.catchTag("TooManyLinks", () =>
-      Platform.use(({ name }) => Effect.fail(tooManyLinks(name, written)))
+      Effect.fail(tooManyLinks(name, written))
+    ),
+    Effect.catchReason(
+      "PlatformError",
+      "PermissionDenied",
+      ({ pathOrDescriptor = written }) =>
+        Effect.fail(
+          closedFolder(name, written, path.dirname(String(pathOrDescriptor)))
+        )
     )
   );
+});
 
 export const isInAnyOnDisk = (
   platform: Platform["Service"],

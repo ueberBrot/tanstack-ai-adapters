@@ -94,16 +94,18 @@ const onBlocked = () => {
   throw new Error("the app failed", { cause: new Error("its disk is full") });
 };
 
-const attachToClosedPort = Effect.gen(function* attachToClosedPort() {
+const listenWithClosedAddress = Effect.fnUntraced(function* listenElsewhere() {
+  const server = yield* NodeSocketServer.make({ host: "127.0.0.1", port: 0 });
   const port = yield* closedPort;
-  const address = NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", port);
 
-  const listen = () =>
-    NodeSocketServer.make({ host: "127.0.0.1", port: 0 }).pipe(
-      Effect.map((server) => ({ ...server, address }))
-    );
+  return {
+    ...server,
+    address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", port),
+  };
+});
 
-  const proxy = yield* proxyOf({ listen });
+const attachToClosedPort = Effect.gen(function* attachToClosedPort() {
+  const proxy = yield* proxyOf({ listen: listenWithClosedAddress });
 
   yield* proxy.attach(policyOf(), Listeners.Tcp());
 }).pipe(Effect.scoped);

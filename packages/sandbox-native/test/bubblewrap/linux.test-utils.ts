@@ -34,6 +34,11 @@ export const outcomeOf = <A>(call: () => Promise<A>) =>
     Effect.match({ onFailure: identity, onSuccess: () => "done" })
   );
 
+export const stdoutOf = (call: () => Promise<{ readonly stdout: string }>) =>
+  Effect.tryPromise({ catch: String, try: call }).pipe(
+    Effect.match({ onFailure: identity, onSuccess: ({ stdout }) => stdout })
+  );
+
 export const mountAgain = (from: string, at: string) =>
   Effect.acquireRelease(
     sh('mkdir -p "$2" && sudo -n mount --bind "$1" "$2"', [from, at]),

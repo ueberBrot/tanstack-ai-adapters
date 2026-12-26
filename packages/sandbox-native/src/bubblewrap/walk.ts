@@ -6,6 +6,7 @@ import { pipe } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 
+import { refuseClosed } from "../platform/closedFolder.ts";
 import { recordsFolderName } from "../platform/record.ts";
 import { RulesRefused } from "../platform/rules.ts";
 import { typeIfThere } from "../workspace/disk.ts";
@@ -102,10 +103,14 @@ export const walkTo = Effect.fnUntraced(function* walk(
   let here: Walker = { at: "/", links: 0, names: target.split("/") };
 
   while (here.names.length > 0) {
-    const step = yield* stepFrom(typeOf, here);
+    const step = yield* stepFrom(typeOf, here).pipe(
+      refuseClosed("bubblewrap", written, here.at)
+    );
 
     if (Predicate.isTagged(step, "Missing")) {
-      return yield* missingAt(roots, here.at, step.next.at);
+      return yield* missingAt(roots, here.at, step.next.at).pipe(
+        refuseClosed("bubblewrap", written, here.at)
+      );
     }
 
     if (Predicate.isTagged(step, "NotFolder")) {

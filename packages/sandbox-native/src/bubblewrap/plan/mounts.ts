@@ -94,13 +94,15 @@ export const mountedTwice = Effect.gen(function* readMountTable() {
     return { parts, same };
   };
 
-  return (at: string) => ({
+  const secondPaths = (at: string) => ({
     ...secondsOf(at),
     ofMountsInside: mounts
       .filter((mount) => isBelow(at, mount.at) && isVisible(mount))
       .flatMap((mount) => Object.values(secondsOf(mount.at)).flat())
       .filter((second) => !isIn(at, second)),
   });
+
+  return { mountOf: (at: string) => holderOf(at)?.id, secondPaths };
 });
 
-export type SecondPaths = Effect.Success<typeof mountedTwice>;
+export type Mounts = Effect.Success<typeof mountedTwice>;

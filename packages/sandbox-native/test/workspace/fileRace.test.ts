@@ -379,34 +379,31 @@ describe.skipIf(!isSupported)(
         }).toStrictEqual({ accepted: true, outside: [] });
       })
     );
+  }
+);
 
-    it.live.skipIf(leaverEndsWithItsCommand)(
-      "removes only its own folders on destroy(), while a process that left its group swaps folders for links",
-      Effect.fnUntraced(function* removesOnlyItsOwn() {
+describe.skipIf(!isSupported || leaverEndsWithItsCommand)(
+  "destroy() while a process that left its group swaps folders for links",
+  () => {
+    it.live.each(partNumbers(swapTrials))(
+      `removes only its own folders, trial %i of ${swapTrials}`,
+      Effect.fnUntraced(function* removesOnlyItsOwn(trial) {
         const folders = yield* withHostFileSystem(raceFolders);
 
         const victim = `${folders.root}/victim`;
         const provider = nativeSandbox({ baseDir: `${folders.root}/boxes` });
 
-        const trials = yield* Effect.forEach(
-          Array.from({ length: swapTrials }, (_, trial) => trial),
-          (trial) => swapTrial(provider, victim, trial),
-          { concurrency: "unbounded" }
-        );
+        const { outcome, told } = yield* swapTrial(provider, victim, trial);
 
-        expect(trials.map(({ told }) => told)).toMatchObject(
-          trials.map(() => ({ exitCode: 0, stdout: "swapped" }))
-        );
+        expect(told).toMatchObject({ exitCode: 0, stdout: "swapped" });
 
-        const outcomes = trials.map(({ outcome }) => outcome);
-
-        expect(outcomes).toStrictEqual(
-          outcomes.map(({ destroyed }) => ({
-            destroyed:
-              destroyed === "fulfilled" ? "fulfilled" : "FoldersNotRemoved",
-            lost: 0,
-          }))
-        );
+        expect(outcome).toStrictEqual({
+          destroyed:
+            outcome.destroyed === "fulfilled"
+              ? "fulfilled"
+              : "FoldersNotRemoved",
+          lost: 0,
+        });
       })
     );
   }

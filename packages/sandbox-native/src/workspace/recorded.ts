@@ -1,6 +1,7 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import { pipe } from "effect/Function";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -19,6 +20,7 @@ import {
 } from "./folders.ts";
 import { pathOnDisk, withCanonicalParent } from "./links.ts";
 import { isWithinOnDisk } from "./paths.ts";
+import { refuseUnseen } from "./unseenDir.ts";
 
 const ownName = new RegExp(
   `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
@@ -276,13 +278,32 @@ export const removeSnapshot = Effect.fnUntraced(function* removeOwnSnapshot(
   }
 });
 
+const mayRemoveDir = Effect.fnUntraced(function* removesDirOfRecord(
+  config: SandboxConfig,
+  record: SandboxRecord
+) {
+  const isSameDir = yield* pathOfDir(config).pipe(
+    Effect.match({
+      onFailure: () => true,
+      onSuccess: (dir) => Equal.equals(dir, record.dir),
+    })
+  );
+
+  return (
+    isSameDir &&
+    record.mount === "Direct" &&
+    record.removeOnDestroy &&
+    config.removeOnDestroy
+  );
+});
+
 const removeDir = Effect.fnUntraced(function* removeUnlessForged(
   record: SandboxRecord,
   dir: string,
   isKnown: boolean
 ) {
   if (isKnown || !(yield* isInPlainFile(record))) {
-    yield* removeFolders([dir]).pipe(
+    yield* removeFolders([dir], { keepsFlags: true }).pipe(
       Effect.tapError(() =>
         removeRoot(record).pipe(Effect.when(isSymbolicLink(dir)), Effect.ignore)
       )
@@ -314,6 +335,12 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
     yield* forgetIfGone(record);
 
     return;
+  }
+
+  if (yield* mayRemoveDir(config, record)) {
+    yield* pipe(record.dir, Option.map(refuseUnseen), Effect.transposeOption);
+
+    yield* refuseUnseen(record.workspace);
   }
 
   const { home, temp } = yield* foldersOf(record.root, Option.none());
