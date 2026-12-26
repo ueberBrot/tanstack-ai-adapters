@@ -76,19 +76,9 @@ describe.skipIf(!isSupported)("a process that leaves its group", () => {
           const fs = yield* FileSystem.FileSystem;
 
           return yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-orphan-" })
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-orphan-" })
           );
         })
-      );
-
-      yield* Effect.addFinalizer(() =>
-        onHost(
-          Effect.gen(function* removeKept() {
-            const fs = yield* FileSystem.FileSystem;
-
-            yield* fs.remove(kept, { force: true, recursive: true });
-          })
-        ).pipe(Effect.orDie)
       );
     })
   );

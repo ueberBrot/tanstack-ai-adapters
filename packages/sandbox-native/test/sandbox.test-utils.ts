@@ -220,9 +220,8 @@ export const recordOf = (root: string) =>
     Effect.provide(hostWithCommands)
   );
 
-export const onHost = <A, E>(
-  effect: Effect.Effect<A, E, Layer.Success<typeof hostWithPlatform>>
-) => effect.pipe(Effect.provide(hostWithPlatform));
+export const onHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.provide(hostWithPlatform));
 
 export const textOf = async (output: AsyncIterable<string>) => {
   let text = "";

@@ -1,0 +1,19 @@
+% Tests make temp folders and files with `makeTempDirectoryScoped` and `makeTempFileScoped`, never without a scope.
+%
+% The scope of the test removes the folder, also when the test fails. Tests that had to remove
+% their folder by hand forgot to, and every run left folders behind on the developer's machine.
+% `makeTempFile` makes a folder for its file. Both names count as a member, computed or not, and
+% taken out of an object with `{ }`. The `unscoped` list is in .semguard/lib/allowlists.dl.
+%
+% Gap: the shell's `mktemp`, and a locked folder, which the scope cannot remove.
+temp("makeTempDirectory").
+temp("makeTempFile").
+makes(Make, File, Line) :- temp(Name), ts:expr(Make, _, member, Name, File, Line).
+taken(File, Line) :- temp(Name), ts:node(_, "BindingProperty", Line, _, _), ts:file(File), ts:identifier(Name, _, File, Line).
+inside(Symbol, Symbol) :- symbol(Symbol, _, _).
+inside(Symbol, Ancestor) :- parent(Symbol, Parent), inside(Parent, Ancestor).
+holder(Make, Symbol) :- makes(Make, _, _), symbol(Symbol, _, _), startsWith(Make, Symbol).
+inner(Make, Symbol) :- holder(Make, Symbol), holder(Make, Inner), Inner != Symbol, startsWith(Inner, Symbol).
+may_make(Make) :- holder(Make, Symbol), !inner(Make, Symbol), unscoped(Listed), inside(Symbol, Listed).
+makes(Make, File, Line), matchesRegex(File, "^packages/[^/]+/test/"), !may_make(Make);
+taken(File, Line), matchesRegex(File, "^packages/[^/]+/test/")

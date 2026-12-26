@@ -1,4 +1,5 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,9 +18,7 @@ const root = await onHost(
   Effect.gen(function* createFolders() {
     const fs = yield* FileSystem.FileSystem;
 
-    const folder = yield* fs.realPath(
-      yield* fs.makeTempDirectory({ prefix: "seatbelt-watch-case-" })
-    );
+    const folder = yield* fs.realPath(yield* Config.String("HOST_ROOT"));
 
     yield* fs.makeDirectory(`${folder}/work/Se\u0301crets\u1E9E`, {
       recursive: true,
@@ -85,14 +84,6 @@ await pause(800);
 await Promise.all(watches.map(async (handle) => await handle?.stop()));
 
 await sandbox.destroy();
-
-await onHost(
-  Effect.gen(function* removeFolders() {
-    const fs = yield* FileSystem.FileSystem;
-
-    yield* fs.remove(root, { recursive: true });
-  })
-);
 
 await Effect.runPromise(
   Console.log(

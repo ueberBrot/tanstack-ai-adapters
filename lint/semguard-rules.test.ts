@@ -118,6 +118,13 @@ const inTests = {
     'export const s = "rm x 2>&-; echo ok";',
   ],
   "perl-with-syscall": ["export const s = `perl -e 'syscall(1)'`;"],
+  "test-folders-go-away": [
+    'import * as Effect from "effect/Effect";\nimport * as FileSystem from "effect/FileSystem";\nexport const made = Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeTempDirectory());',
+    'import * as Effect from "effect/Effect";\nimport * as FileSystem from "effect/FileSystem";\nexport const made = Effect.flatMap(FileSystem.FileSystem, (fs) => fs["makeTempDirectory"]());',
+    'import * as Effect from "effect/Effect";\nimport * as FileSystem from "effect/FileSystem";\nexport const made = Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeTempFile());',
+    'import * as Effect from "effect/Effect";\nimport * as FileSystem from "effect/FileSystem";\nexport const made = Effect.flatMap(FileSystem.FileSystem, ({ makeTempDirectory }) => makeTempDirectory());',
+    'import * as Effect from "effect/Effect";\nimport * as FileSystem from "effect/FileSystem";\nexport const made = Effect.flatMap(FileSystem.FileSystem, (fs) => {\n  const { makeTempFile: make } = fs;\n  return make();\n});',
+  ],
 };
 
 const inPrograms = {

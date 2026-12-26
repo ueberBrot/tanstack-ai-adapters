@@ -186,27 +186,15 @@ const connectTo = (channel: string, url: string, live: number) =>
       .join("; ");
   });
 
-const removeKept = (kept: string) =>
+const createKept = () =>
   onHost(
-    Effect.gen(function* removeFolder() {
+    Effect.gen(function* makeFolder() {
       const fs = yield* FileSystem.FileSystem;
 
-      yield* fs.remove(kept, { force: true, recursive: true });
+      return yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-lifecycle-" })
+      );
     })
-  ).pipe(Effect.orDie);
-
-const createKept = () =>
-  Effect.acquireRelease(
-    onHost(
-      Effect.gen(function* makeFolder() {
-        const fs = yield* FileSystem.FileSystem;
-
-        return yield* fs.realPath(
-          yield* fs.makeTempDirectory({ prefix: "seatbelt-lifecycle-" })
-        );
-      })
-    ),
-    removeKept
   );
 
 const viaProxyIn = (file: string) => `-x "$(cat ${quote(file)})"`;

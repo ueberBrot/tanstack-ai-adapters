@@ -278,17 +278,9 @@ describe.skipIf(!isSupported)("fs.list and fs.write of a sandbox", () => {
         const fs = yield* FileSystem.FileSystem;
 
         return yield* fs.realPath(
-          yield* fs.makeTempDirectory({ prefix: "seatbelt-fs-" })
+          yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-fs-" })
         );
       }).pipe(Effect.provide(hostWithCommands));
-
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function* removeDir() {
-          const fs = yield* FileSystem.FileSystem;
-
-          yield* fs.remove(dir, { force: true, recursive: true });
-        }).pipe(Effect.provide(hostWithCommands), Effect.orDie)
-      );
 
       box = yield* Effect.acquireRelease(
         Effect.promise(async () => await nativeSandbox({ dir }).create({})),

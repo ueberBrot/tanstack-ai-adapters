@@ -156,7 +156,7 @@ const hostFolders = onHost(
     const path = yield* Path.Path;
 
     const root = yield* fs.realPath(
-      yield* fs.makeTempDirectory({ prefix: "seatbelt-escape-" })
+      yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-escape-" })
     );
 
     const secrets = path.join(root, "fake-ssh");
@@ -188,16 +188,6 @@ describe.skipIf(!isSupported)("the native sandbox", () => {
       folders = yield* hostFolders;
 
       home = yield* hostHome;
-
-      yield* Effect.addFinalizer(() =>
-        onHost(
-          Effect.gen(function* removeFolders() {
-            const fs = yield* FileSystem.FileSystem;
-
-            yield* fs.remove(folders.root, { recursive: true });
-          })
-        ).pipe(Effect.orDie)
-      );
 
       upstream = yield* startUpstream("127.0.0.1", "upstream-body");
 

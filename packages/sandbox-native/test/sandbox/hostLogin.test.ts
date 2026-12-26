@@ -18,7 +18,7 @@ const fakeHome = onHost(
     const path = yield* Path.Path;
 
     const home = yield* fs.realPath(
-      yield* fs.makeTempDirectory({ prefix: "seatbelt-fake-home-" })
+      yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-fake-home-" })
     );
 
     const authFile = path.join(home, ".codex", "auth.json");
@@ -48,16 +48,6 @@ describe.skipIf(!isSupported)("a host login lent to a Seatbelt sandbox", () => {
   beforeAll(
     Effect.fnUntraced(function* setUp() {
       host = yield* fakeHome;
-
-      yield* Effect.addFinalizer(() =>
-        onHost(
-          Effect.gen(function* removeFakeHome() {
-            const fs = yield* FileSystem.FileSystem;
-
-            yield* fs.remove(host.home, { recursive: true });
-          })
-        ).pipe(Effect.orDie)
-      );
 
       sandbox = yield* Effect.acquireRelease(
         Effect.promise(async () => await nativeSandbox().create({})),

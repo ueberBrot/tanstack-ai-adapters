@@ -202,19 +202,9 @@ describe.skipIf(!isSupported)("parity with localProcessSandbox", () => {
           const fs = yield* FileSystem.FileSystem;
 
           return yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-parity-" })
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-parity-" })
           );
         })
-      );
-
-      yield* Effect.addFinalizer(() =>
-        onHost(
-          Effect.gen(function* removeBase() {
-            const fs = yield* FileSystem.FileSystem;
-
-            yield* fs.remove(base, { force: true, recursive: true });
-          })
-        ).pipe(Effect.orDie)
       );
     })
   );

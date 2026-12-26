@@ -121,19 +121,9 @@ describe.skipIf(!isSupported)(
             const fs = yield* FileSystem.FileSystem;
 
             return yield* fs.realPath(
-              yield* fs.makeTempDirectory({ prefix: "seatbelt-above-" })
+              yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-above-" })
             );
           })
-        );
-
-        yield* Effect.addFinalizer(() =>
-          onHost(
-            Effect.gen(function* removeRoot() {
-              const fs = yield* FileSystem.FileSystem;
-
-              yield* fs.remove(root, { force: true, recursive: true });
-            })
-          ).pipe(Effect.orDie)
         );
       })
     );
@@ -577,7 +567,7 @@ describe.skipIf(!isSupported)(
           Effect.gen(function* makeWorld() {
             const fs = yield* FileSystem.FileSystem;
 
-            return yield* fs.makeTempDirectory({
+            return yield* fs.makeTempDirectoryScoped({
               directory: root,
               prefix: "taken-",
             });
@@ -931,19 +921,11 @@ describe.skipIf(!isSupported)(
               const fs = yield* FileSystem.FileSystem;
 
               return yield* fs.realPath(
-                yield* fs.makeTempDirectory({ prefix: "seatbelt-entries-" })
+                yield* fs.makeTempDirectoryScoped({
+                  prefix: "seatbelt-entries-",
+                })
               );
             })
-          );
-
-          yield* Effect.addFinalizer(() =>
-            onHost(
-              Effect.gen(function* removeRoot() {
-                const fs = yield* FileSystem.FileSystem;
-
-                yield* fs.remove(root, { force: true, recursive: true });
-              })
-            ).pipe(Effect.orDie)
           );
 
           volume = yield* caseSensitiveVolume;
