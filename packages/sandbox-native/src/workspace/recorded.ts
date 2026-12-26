@@ -1,6 +1,7 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import { pipe } from "effect/Function";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -306,6 +307,10 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
 
   if (record.mount === "Snapshot") {
     return;
+  }
+
+  if (record.removeOnDestroy) {
+    yield* pipe(record.dir, Option.map(typeIfThere), Effect.transposeOption);
   }
 
   const { disposable, own } = yield* assess(config, record);

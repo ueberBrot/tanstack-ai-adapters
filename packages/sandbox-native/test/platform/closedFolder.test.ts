@@ -21,11 +21,15 @@ const FolderName = Schema.Array(
     " ",
     "*",
     "a",
+    "ä.b",
+    "x-1",
   ])
 ).check(Schema.isMinLength(1), Schema.isMaxLength(4));
 
 const lineIn = (message: string) =>
-  message.slice(message.indexOf("chmod u+rwx"));
+  message.includes("chmod")
+    ? message.slice(message.indexOf("chmod u+rwx"))
+    : 'chmod u+rwx "$2"';
 
 const afterTheLine = Effect.fnUntraced(
   function* runTheLine(name: string) {
@@ -37,7 +41,7 @@ const afterTheLine = Effect.fnUntraced(
 
     const { message } = closedFolder("sandbox", "/denied", folder);
 
-    yield* sh(`cd "$1" && { ${lineIn(message)}\n}`, [root]);
+    yield* sh(`cd "$1" && { ${lineIn(message)}\n}`, [root, folder]);
 
     const { mode } = yield* fs.stat(folder);
 
@@ -63,10 +67,28 @@ describe("the advice to open a folder", () => {
     { arbitrary: { runs: 50 } }
   );
 
-  it.each(["\ntouch made\n", "\u0003", "\u001B[201~", "\t", "\u009B"])(
-    "gives no line to paste for a folder whose name has the control character %j, which a terminal or a log acts on",
-    (control) => {
-      const { message } = closedFolder("sandbox", "/denied", `/dir/${control}`);
+  it.each(["-R", "a b", "ä.b", "@scope+x:1,2_3"])(
+    "gives a line to paste for a folder with the plain name %j",
+    (name) => {
+      const { message } = closedFolder("sandbox", "/denied", `/dir/${name}`);
+
+      expect(message).toContain("run: chmod u+rwx ");
+    }
+  );
+
+  it.each([
+    "\ntouch made\n",
+    "\u0003",
+    "\u001B[201~",
+    "\t",
+    "\u009B",
+    "\u202E",
+    "a'$(touch made)'",
+    "`touch made`",
+  ])(
+    "gives no line to paste for a folder with the name %j, which a shell, a terminal or a log can act on",
+    (name) => {
+      const { message } = closedFolder("sandbox", "/denied", `/dir/${name}`);
 
       expect(message).toContain("give your user every right on it");
       expect(message).not.toContain("chmod");

@@ -5,11 +5,14 @@ import * as Result from "effect/Result";
 
 import { RulesRefused } from "./rules.ts";
 
+const isPlain = (folder: string) =>
+  /^[\p{L}\p{M}\p{N} _@+:,./-]+$/u.test(folder);
+
 const openingOf = (folder: string) =>
   CommandLine.join(["chmod", "u+rwx", folder]).pipe(
     Result.filterOrFail(
-      (line) => !/\p{Cc}/u.test(line),
-      () => "a control character"
+      () => isPlain(folder),
+      () => "a name that a shell or a terminal can act on"
     ),
     Result.match({
       onFailure: () => "give your user every right on it",

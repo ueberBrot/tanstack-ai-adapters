@@ -713,6 +713,38 @@ describe("the places of a command", () => {
   );
 
   it.effect(
+    "hides a sandbox on a drive of its own that commands see",
+    Effect.fnUntraced(function* hidesOnSeenDrive() {
+      const root = "/mnt/usb/boxes/a";
+
+      const places = yield* placesOf({
+        ...socketPlan,
+        otherSandboxes: [{ record: "/state/a.json", root }],
+      }).pipe(
+        Effect.provide([
+          FileSystem.layerNoop({
+            access: () => Effect.void,
+            exists: () => Effect.succeed(true),
+            lstat: () => Effect.succeed(folderInfo),
+            readFileString: (path) =>
+              Effect.succeed(
+                path === "/proc/self/mountinfo"
+                  ? "1 0 0:1 / / rw - ext4 /dev/disk rw\n2 1 0:2 / /mnt/usb rw - ext4 /dev/usb rw\n"
+                  : ""
+              ),
+          }),
+          NodePath.layer,
+        ])
+      );
+
+      expect(places).toContainEqual([
+        root,
+        PlaceOf.Other({ inWritable: false }),
+      ]);
+    })
+  );
+
+  it.effect(
     "hides a sandbox where commands see it, when its record names a link below /run",
     Effect.fnUntraced(function* hidesBehindUnseenLink() {
       const places = yield* placesOf({

@@ -76,7 +76,7 @@ const locksOfMacos = [
 
 const unlockAll = (root: string) =>
   sh(
-    `for run in 1 2 3 4; do find "$1" -exec chflags -h nouchg,nouappnd {} ';' -exec chmod -hN {} ';' -type d -exec sh -c 'chmod -hN "$1"/* "$1"/.[!.]*' sh {} ';'; done`,
+    `for run in 1 2 3 4; do find "$1" -exec chflags -h nouchg,nouappnd {} ';' -exec chmod -hN {} ';' -type d -exec sh -c 'for at in "$1"/* "$1"/.[!.]*; do chmod -hN "$at" || chmod -N "$at"; done' sh {} ';'; done`,
     [root]
   ).pipe(Effect.orDie);
 
@@ -208,6 +208,76 @@ describe.skipIf(!isSupported || isLinux)("destroy() on macOS", () => {
         left: yield* sh('ls -A "$1"', [base]),
         outcome,
       }).toStrictEqual({ left: "", outcome: "resolved" });
+    })
+  );
+
+  it.live(
+    "rejects and names dir when a command denied everyone every look at it, and removes it once that is undone",
+    Effect.fnUntraced(function* rejectsUnseen() {
+      const { base, dir, root } = yield* createWorld;
+
+      yield* Effect.addFinalizer(() => unlockAll(root));
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            dir,
+            baseDir: base,
+            removeOnDestroy: true,
+          }).create({})
+      );
+
+      yield* runInBox(box, ': > file; chmod +a "everyone deny readattr" .');
+
+      const first = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      const kept = yield* sh('chmod -N "$1" && ls "$1"', [dir]);
+
+      const second = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect(first).toContain(dir);
+
+      expect({
+        kept,
+        second,
+        left: yield* sh('ls "$1"; ls "$1/boxes"', [root]),
+      }).toStrictEqual({
+        kept: "file\n",
+        left: "boxes\n",
+        second: "resolved",
+      });
+    })
+  );
+
+  it.live.each(["HOME", "TMPDIR"])(
+    "removes $%s of a sandbox that keeps its workspace after a command denied everyone every look at it",
+    Effect.fnUntraced(function* removesUnseen(name) {
+      const { base, root } = yield* createWorld;
+
+      yield* Effect.addFinalizer(() => unlockAll(root));
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            baseDir: base,
+            removeOnDestroy: false,
+          }).create({})
+      );
+
+      yield* runInBox(box, `chmod +a "everyone deny readattr" "$${name}"`);
+
+      const outcome = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect({
+        left: yield* sh('ls "$1"', [box.id]),
+        outcome,
+      }).toStrictEqual({ left: "workspace\n", outcome: "resolved" });
     })
   );
 
