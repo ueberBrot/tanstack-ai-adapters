@@ -80,7 +80,7 @@ const locksOfMacos = [
 
 const unlockAll = (root: string) =>
   sh(
-    `for run in 1 2 3 4; do ls -AROel "$1" 2>&1 | grep -qE "uchg|uappnd| deny |denied" || break; find "$1" -exec chflags -h nouchg,nouappnd {} ';' -exec chmod -hN {} ';' -type d -exec sh -c 'for at in "$1"/* "$1"/.[!.]*; do chmod -hN "$at" || chmod -N "$at"; done' sh {} ';'; done`,
+    `for run in 1 2 3 4; do chmod -R u+rwx "$1"; rm -rf "$1"; [ -e "$1" ] || break; find "$1" -exec chflags -h nouchg,nouappnd {} ';' -exec chmod -hN {} ';' -type d -exec sh -c 'for at in "$1"/* "$1"/.[!.]*; do chmod -hN "$at" || chmod -N "$at"; done' sh {} ';'; done`,
     [root]
   ).pipe(Effect.orDie);
 
@@ -259,6 +259,83 @@ describe.skipIf(!isSupported)("destroy()", () => {
         left: yield* sh('ls -A "$1"', [above]),
         second,
       }).toStrictEqual({ left: "", second: "resolved" });
+    })
+  );
+
+  it.live.each([
+    { name: "keeps dir", options: { removeOnDestroy: false } },
+    { name: "has another dir", options: { removeOnDestroy: true } },
+  ])(
+    "removes its own folders for a provider that $name, also when the folder above the recorded dir is closed",
+    Effect.fnUntraced(function* removesForOther({ options }) {
+      const { base, dir: other, root } = yield* createWorld;
+      const above = `${root}/above`;
+      const dir = options.removeOnDestroy ? other : `${above}/dir`;
+
+      yield* sh('mkdir -p "$1/dir"', [above]);
+
+      const id = yield* Effect.promise(async () => {
+        const box = await nativeSandbox({
+          baseDir: base,
+          dir: `${above}/dir`,
+          removeOnDestroy: true,
+        }).create({});
+
+        return box.id;
+      });
+
+      yield* sh('chmod 000 "$1"', [above]);
+
+      const outcome = yield* rejection(async () => {
+        await nativeSandbox({ ...options, baseDir: base, dir }).destroy({ id });
+      });
+
+      expect({
+        left: yield* sh('ls -A "$1"; chmod 700 "$2" && ls "$2"', [base, above]),
+        outcome,
+      }).toStrictEqual({ left: "dir\n", outcome: "resolved" });
+    })
+  );
+
+  it.live(
+    "rejects when dir is a link to a folder that it cannot look at, and removes the link once it can",
+    Effect.fnUntraced(function* rejectsUnseenTarget() {
+      const { base, root } = yield* createWorld;
+      const above = `${root}/above`;
+      const link = `${root}/link`;
+
+      yield* sh('mkdir -p "$1/dir" && ln -s "$1/dir" "$2"', [above, link]);
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            baseDir: base,
+            dir: link,
+            removeOnDestroy: true,
+          }).create({})
+      );
+
+      yield* sh('chmod 000 "$1"', [above]);
+
+      const first = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      yield* sh('chmod 700 "$1"', [above]);
+
+      const second = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect(first).toContain("your user may not look at it");
+
+      expect({
+        left: yield* sh('ls "$1" "$2"', [root, above]),
+        second,
+      }).toStrictEqual({
+        left: `${root}:\nabove\nboxes\ndir\n\n${above}:\ndir\n`,
+        second: "resolved",
+      });
     })
   );
 
