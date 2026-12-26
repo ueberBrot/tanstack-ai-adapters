@@ -479,6 +479,10 @@ const createLinkedWorld = Effect.fnUntraced(function* createLinkedWorld(
 ) {
   const { base, root } = yield* createWorld();
 
+  yield* Effect.addFinalizer(() =>
+    sh('chmod -R u+rwx "$1"', [root]).pipe(Effect.orDie)
+  );
+
   yield* sh(
     [
       'mkdir "$1/real" "$1/one" "$1/two" && echo files > "$1/real/keep"',
@@ -640,8 +644,6 @@ const createLinkedWorld = Effect.fnUntraced(function* createLinkedWorld(
     yield* Effect.promise(async () => {
       await provider.destroy({ id });
     });
-
-    yield* sh('rm -rf "$1"', [root]);
 
     return { kept: real.length > 0, outcome: report.outcome };
   });

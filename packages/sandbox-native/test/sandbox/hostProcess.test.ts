@@ -56,6 +56,12 @@ const outputOf = Effect.fnUntraced(function* outputOf(
   );
 });
 
+const tempFolder = withHostFileSystem(
+  FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.makeTempDirectoryScoped())
+  )
+);
+
 describe.each(runtimes)("proxy in a $name host process", ({ command }) => {
   let output = "";
 
@@ -92,11 +98,7 @@ describe.skipIf(!isSupported).each(runtimes)(
     it.live(
       "keeps the process while a command waits for an answer, and lets it exit after the command",
       Effect.fnUntraced(function* keepsTheProcessWhile() {
-        const folder = yield* withHostFileSystem(
-          FileSystem.FileSystem.pipe(
-            Effect.flatMap((fs) => fs.makeTempDirectoryScoped())
-          )
-        );
+        const folder = yield* tempFolder;
 
         const upstream = yield* startUpstream("127.0.0.1", "answered");
 
@@ -136,7 +138,9 @@ describe.skipIf(!isSupported).each(runtimes)(
 
     beforeAll(
       Effect.fnUntraced(function* setUp() {
-        output = yield* outputOf(command, "watchCase.ts", "20 seconds");
+        output = yield* outputOf(command, "watchCase.ts", "20 seconds", {
+          HOST_ROOT: yield* tempFolder,
+        });
       })
     );
 
