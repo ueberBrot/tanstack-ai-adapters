@@ -76,7 +76,7 @@ const locksOfMacos = [
 
 const unlockAll = (root: string) =>
   sh(
-    `for run in 1 2 3 4; do find "$1" -exec chflags -h nouchg,nouappnd {} ';' -exec chmod -hN {} ';' -type d -exec sh -c 'for at in "$1"/* "$1"/.[!.]*; do chmod -hN "$at" || chmod -N "$at"; done' sh {} ';'; done`,
+    `for run in 1 2 3 4; do ls -AROel "$1" 2>&1 | grep -qE "uchg|uappnd| deny |denied" || break; find "$1" -exec chflags -h nouchg,nouappnd {} ';' -exec chmod -hN {} ';' -type d -exec sh -c 'for at in "$1"/* "$1"/.[!.]*; do chmod -hN "$at" || chmod -N "$at"; done' sh {} ';'; done`,
     [root]
   ).pipe(Effect.orDie);
 
