@@ -1,6 +1,6 @@
 {
   "name": "@ueberbrot/tanstack-ai-sandbox-native",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Seatbelt and Bubblewrap sandbox provider for TanStack AI.",
   "homepage": "https://github.com/ueberBrot/tanstack-ai-adapters/tree/main/packages/sandbox-native#readme",
   "bugs": {
