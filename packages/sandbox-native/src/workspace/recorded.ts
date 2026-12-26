@@ -20,6 +20,7 @@ import {
 } from "./folders.ts";
 import { pathOnDisk, withCanonicalParent } from "./links.ts";
 import { isWithinOnDisk } from "./paths.ts";
+import { refuseUnseen } from "./unseenDir.ts";
 
 const ownName = new RegExp(
   `^${sandboxFolderName.prefix}[\\dA-Za-z]{${sandboxFolderName.randomLength}}$`,
@@ -310,7 +311,7 @@ export const removeRecorded = Effect.fnUntraced(function* removeLeftovers(
   }
 
   if (record.removeOnDestroy) {
-    yield* pipe(record.dir, Option.map(typeIfThere), Effect.transposeOption);
+    yield* pipe(record.dir, Option.map(refuseUnseen), Effect.transposeOption);
   }
 
   const { disposable, own } = yield* assess(config, record);

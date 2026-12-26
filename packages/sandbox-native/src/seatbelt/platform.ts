@@ -75,7 +75,7 @@ sub unlockAll {
   chdir $folder or return;
   close $folder;
   opendir my $inside, ".";
-  my @names = grep !/^\\.\\.?$/, readdir $inside;
+  my @names = grep !/^\\.\\.?\\z/, readdir $inside;
   closedir $inside;
   unlockUnseen() if grep { !lstat && $! != $isGone } @names;
   unlockAll("./$_") for @names;

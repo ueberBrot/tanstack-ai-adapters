@@ -61,6 +61,10 @@ const locksOfMacos = [
     name: "denied the use of the workspace, the home and the temp folder",
   },
   {
+    lock: `for at in "$(printf '.\\nx')" "$(printf '..\\nx')"; do at=\${at%x}; : > "$at"; chmod +a ${denyDelete} "$at"; done`,
+    name: "denied the deletion of files whose names are dots and a line break",
+  },
+  {
     lock: "mkdir -p out/in; : > out/in/file; ln -s missing link; chflags -h uchg link; chflags uchg out/in/file out/in; chflags uappnd out .",
     name: "set the immutable and the append-only flag",
   },
@@ -153,6 +157,111 @@ describe.skipIf(!isSupported)("destroy()", () => {
     })
   );
 
+  it.live.each([
+    { dirBelow: "new\nline/dir", name: "above dir", withBase: false },
+    { dirBelow: "dir\n", name: "at the end of dir", withBase: false },
+    { dirBelow: "plain", name: "in baseDir", withBase: true },
+  ])(
+    "removes everything when the path has a line break $name",
+    Effect.fnUntraced(function* removesLineBreak({ dirBelow, withBase }) {
+      const { base, root } = yield* createWorld;
+      const dir = `${root}/${dirBelow}`;
+      const baseDir = withBase ? `${base}/new\nline` : base;
+
+      yield* sh('mkdir -p "$1" "$2"', [dir, baseDir]);
+
+      const outcome = yield* rejection(async () => {
+        const box = await nativeSandbox({
+          baseDir,
+          dir,
+          removeOnDestroy: true,
+        }).create({});
+
+        await box.destroy();
+      });
+
+      expect({
+        left: yield* sh('ls -A "$1"; [ ! -d "$2" ] || echo dir', [
+          baseDir,
+          dir,
+        ]),
+        outcome,
+      }).toStrictEqual({ left: "", outcome: "resolved" });
+    })
+  );
+
+  it.live(
+    "removes its own folders when a file took the place of the folder above dir",
+    Effect.fnUntraced(function* removesWithoutDir() {
+      const { base, root } = yield* createWorld;
+      const dir = `${root}/above/dir`;
+
+      yield* sh('mkdir -p "$1"', [dir]);
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            dir,
+            baseDir: base,
+            removeOnDestroy: true,
+          }).create({})
+      );
+
+      yield* sh('mv "$1/above" "$1/moved" && : > "$1/above"', [root]);
+
+      const outcome = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect({
+        left: yield* sh('ls -A "$1/boxes" "$1/moved"', [root]),
+        outcome,
+      }).toStrictEqual({
+        left: `${root}/boxes:\n\n${root}/moved:\ndir\n`,
+        outcome: "resolved",
+      });
+    })
+  );
+
+  it.live(
+    "rejects and says what to do when the folder above dir is closed, and removes dir once it is open",
+    Effect.fnUntraced(function* rejectsClosedAbove() {
+      const { base, root } = yield* createWorld;
+      const above = `${root}/above`;
+      const dir = `${above}/dir`;
+
+      yield* sh('mkdir -p "$1"', [dir]);
+
+      const box = yield* Effect.promise(
+        async () =>
+          await nativeSandbox({
+            dir,
+            baseDir: base,
+            removeOnDestroy: true,
+          }).create({})
+      );
+
+      yield* sh('chmod 000 "$1"', [above]);
+
+      const first = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      yield* sh('chmod 700 "$1"', [above]);
+
+      const second = yield* rejection(async () => {
+        await box.destroy();
+      });
+
+      expect(first).toContain(`cannot remove "${dir}": your user may not look`);
+
+      expect({
+        left: yield* sh('ls -A "$1"', [above]),
+        second,
+      }).toStrictEqual({ left: "", second: "resolved" });
+    })
+  );
+
   it.live(
     "removes a dir that is a link, and leaves the rights of the folder that it leads to",
     Effect.fnUntraced(function* keepsRightsBehindLink() {
@@ -239,7 +348,7 @@ describe.skipIf(!isSupported || isLinux)("destroy() on macOS", () => {
         await box.destroy();
       });
 
-      expect(first).toContain(dir);
+      expect(first).toContain(`cannot remove "${dir}": your user may not look`);
 
       expect({
         kept,

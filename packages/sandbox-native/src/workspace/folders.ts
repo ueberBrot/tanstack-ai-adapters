@@ -87,7 +87,14 @@ export const createRoot = Effect.fnUntraced(function* createRootFolder(
 
 const openScript = `for at; do [ -L "$at" ] || chmod u+rwx -- "$at"; done; for run in -execdir -exec; do find "$@" -type d ! -perm -u=rwx "$run" chmod u+rwx {} ';' && break; done`;
 
-const removeScript = `remove() { rm -rf -- "$@" && ! LC_ALL=C ls -d -- "$@" 2>&1 | grep -v "No such file or directory$" >&2; }`;
+const removeScript = `remove() {
+  rm -rf -- "$@" || return
+  for at; do
+    found=$(LC_ALL=C ls -d -- "$at" 2>&1) || case $found in *": No such file or directory" | *": Not a directory") continue ;; esac
+    printf 'still there: %s\\n' "$found" >&2
+    return 1
+  done
+}`;
 
 export const removeFolders = Effect.fnUntraced(function* remove(
   folders: readonly string[],
@@ -107,7 +114,8 @@ export const removeFolders = Effect.fnUntraced(function* remove(
 
   yield* removeOwn(
     shell(
-      `${removeScript}; { ${openScript}; remove "$@"; } 2>/dev/null || { { ${platform.fileTools.unlock(keepsFlags)}; } 2>/dev/null; remove "$@"; }`,
+      `${removeScript}
+{ ${openScript}; remove "$@"; } 2>/dev/null || { { ${platform.fileTools.unlock(keepsFlags)}; } 2>/dev/null; remove "$@"; }`,
       folders
     )
   ).pipe(
