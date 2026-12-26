@@ -83,19 +83,9 @@ Then reply with the output of: cat marker.txt`;
             const fs = yield* FileSystem.FileSystem;
 
             return yield* fs.realPath(
-              yield* fs.makeTempDirectory({ prefix: "seatbelt-live-" })
+              yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-live-" })
             );
           })
-        );
-
-        yield* Effect.addFinalizer(() =>
-          onHost(
-            Effect.gen(function* removeWorkspace() {
-              const fs = yield* FileSystem.FileSystem;
-
-              yield* fs.remove(workspace, { force: true, recursive: true });
-            })
-          ).pipe(Effect.orDie)
         );
 
         const options = {

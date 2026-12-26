@@ -171,7 +171,7 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
           const fs = yield* FileSystem.FileSystem;
 
           const made = yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-base-" })
           );
 
           yield* fs.makeDirectory(`${made}/target`);
@@ -198,7 +198,7 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
           const fs = yield* FileSystem.FileSystem;
 
           const made = yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-base-" })
           );
 
           yield* fs.makeDirectory(`${made}/code`);
@@ -277,7 +277,7 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
           const fs = yield* FileSystem.FileSystem;
 
           const made = yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-base-" })
           );
 
           yield* fs.makeDirectory(`${made}/real`);
@@ -314,7 +314,7 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
           const fs = yield* FileSystem.FileSystem;
 
           const root = yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-base-" })
           );
 
           yield* fs.makeDirectory(`${root}/target`);
@@ -376,7 +376,7 @@ describe.skipIf(!isSupported)("the baseDir that create() pinned", () => {
           const fs = yield* FileSystem.FileSystem;
 
           const root = yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-base-" })
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-base-" })
           );
 
           yield* fs.makeDirectory(`${root}/${target}`, { recursive: true });

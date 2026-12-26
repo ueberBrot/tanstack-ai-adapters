@@ -61,7 +61,7 @@ const createWorld = Effect.fnUntraced(function* createWorld() {
       const fs = yield* FileSystem.FileSystem;
 
       return yield* fs.realPath(
-        yield* fs.makeTempDirectory({ prefix: "seatbelt-record-" })
+        yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-record-" })
       );
     })
   );
@@ -418,10 +418,6 @@ describe.skipIf(!isSupported)(
           removeOnDestroy: true,
         });
 
-        yield* Effect.addFinalizer(() =>
-          sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
-        );
-
         const box = yield* Effect.promise(
           async () => await provider.create({})
         );
@@ -454,10 +450,6 @@ describe.skipIf(!isSupported)(
       "removes dir and the sandbox folder through the handle that create() returned, also when the record on disk is gone",
       Effect.fnUntraced(function* removesDirAndThe() {
         const world = yield* createWorld();
-
-        yield* Effect.addFinalizer(() =>
-          sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
-        );
 
         const box = yield* Effect.promise(
           async () =>
@@ -767,10 +759,6 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
         return yield* sh('printf %s "$(stat -f %B "$1")"', [dir]);
       });
 
-      yield* Effect.addFinalizer(() =>
-        sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
-      );
-
       const box = yield* Effect.promise(
         async () => await nativeSandbox(options).create({})
       );
@@ -815,10 +803,6 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
 
       const options = { dir, baseDir: world.base, removeOnDestroy: true };
 
-      yield* Effect.addFinalizer(() =>
-        sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
-      );
-
       const box = yield* Effect.promise(
         async () => await nativeSandbox(options).create({})
       );
@@ -859,10 +843,6 @@ describe.skipIf(isLinux || !isSupported)("a sandbox on an exFAT volume", () => {
       const world = yield* createWorld();
       const dir = `${mount}/born-${later}-later`;
       const options = { dir, baseDir: world.base, removeOnDestroy: true };
-
-      yield* Effect.addFinalizer(() =>
-        sh('rm -rf "$1"', [world.root]).pipe(Effect.orDie)
-      );
 
       const { id } = yield* Effect.promise(
         async () => await nativeSandbox(options).create({})

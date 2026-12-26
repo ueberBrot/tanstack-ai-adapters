@@ -282,3 +282,9 @@ power("programs/bubblewrap/watcher.ts", "node:fs", "closeSync").
 power("programs/bubblewrap/watcher.ts", "node:fs", "readdirSync").
 power("programs/bubblewrap/watcher.ts", "node:fs", "watch").
 power("programs/bubblewrap/watcher.ts", "process", "versions").
+
+% test-folders-go-away: the tests' functions that make a temp folder without a scope. The two
+% `createWorld` unlock the folder before they remove it. The third stands in for the file system.
+unscoped("packages/sandbox-native/test/sandbox/copies/copies.test-utils.ts#createWorld").
+unscoped("packages/sandbox-native/test/workspace/folders.test.ts#createWorld").
+unscoped("packages/sandbox-native/test/workspace/baseFolder.test.ts#replacingNewFolderWithLinkTo").

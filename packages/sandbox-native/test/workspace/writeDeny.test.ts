@@ -233,19 +233,9 @@ describe.skipIf(!isSupported)("filesystem.denyWrite", () => {
           const fs = yield* FileSystem.FileSystem;
 
           return yield* fs.realPath(
-            yield* fs.makeTempDirectory({ prefix: "seatbelt-deny-" })
+            yield* fs.makeTempDirectoryScoped({ prefix: "seatbelt-deny-" })
           );
         })
-      );
-
-      yield* Effect.addFinalizer(() =>
-        onHost(
-          Effect.gen(function* removeRoot() {
-            const fs = yield* FileSystem.FileSystem;
-
-            yield* fs.remove(root, { force: true, recursive: true });
-          })
-        ).pipe(Effect.orDie)
       );
     })
   );

@@ -45,13 +45,9 @@ describe("escape attempts", () => {
         const path = yield* Path.Path;
         const server = yield* HttpServer.HttpServer;
 
-        const made = yield* fs.makeTempDirectory({
+        const made = yield* fs.makeTempDirectoryScoped({
           prefix: "escape-attempts-",
         });
-
-        yield* Effect.addFinalizer(() =>
-          fs.remove(made, { recursive: true }).pipe(Effect.orDie)
-        );
 
         const file = path.join(made, "secret");
 

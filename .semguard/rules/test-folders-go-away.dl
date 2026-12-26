@@ -1,0 +1,9 @@
+% A test makes a temp folder with `makeTempDirectoryScoped`, never with `makeTempDirectory`.
+%
+% The scope of the test removes the folder, also when the test fails. Tests that had to remove
+% their folder by hand forgot to, and every run left folders behind on the developer's machine.
+% The `unscoped` list is in .semguard/lib/allowlists.dl.
+%
+% Gap: the shell's `mktemp`, and the programs in test/fixtures, which have no test scope.
+may_make(Make) :- ts:expr(Make, _, member, "makeTempDirectory", _, _), unscoped(Symbol), startsWith(Make, Symbol).
+ts:expr(Make, _, member, "makeTempDirectory", File, Line), matchesRegex(File, "^packages/.*/test/.*\.test(-utils)?\.ts$"), !may_make(Make)
