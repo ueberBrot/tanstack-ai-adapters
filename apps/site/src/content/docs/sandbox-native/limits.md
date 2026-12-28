@@ -9,7 +9,7 @@ A sandbox on your own computer cannot separate everything. These are the limits 
 
 **Commands read most files.** They can read every file that is not on the list of secret files, also other projects and their `.env` files. Add your secret files to [`secrets.deny.files`](/tanstack-ai-adapters/sandbox-native/secrets/#hide-files).
 
-**Allowed hosts can receive your data.** A command can send everything that it can read to an allowed host and to the model hosts. The proxy checks only the name of the host.
+**Allowed hosts can receive your data.** A command can send everything that it can read to an allowed host and to the model hosts. The proxy checks only the name of the host. When many sites share one address, a command can reach another site through an allowed one.
 
 **Your project folder is open with `dir`.** A command can change Git hooks, scripts and other files that you run later. See [Clone or real folder](/tanstack-ai-adapters/sandbox-native/your-code/#real-folder).
 
@@ -21,7 +21,7 @@ A sandbox on your own computer cannot separate everything. These are the limits 
 
 ## macOS
 
-**Commands can read the environment of your other programs**, including your app. See [Secrets and logins](/tanstack-ai-adapters/sandbox-native/secrets/#pass-variables).
+**Commands can read the environment and the arguments of your other programs**, including your app. See [Secrets and logins](/tanstack-ai-adapters/sandbox-native/secrets/#pass-variables).
 
 **A process can outlive the sandbox.** A process that leaves its group survives `destroy()`. It keeps its rights to read and write files. Its way to the network closes, unless you set `network.allowLocalBinding`, `publishPorts` or `trustd`.
 
@@ -33,7 +33,9 @@ A sandbox on your own computer cannot separate everything. These are the limits 
 
 ## Linux
 
-**Rules apply to what exists when a command starts.** When you add a secret file while a command runs, that command can read it. The next command cannot.
+**Rules apply to what exists when a command starts.** When you add a secret file, a protected file, a socket or another sandbox while a command runs, that command can use it. The next command cannot. The same holds for a new drive, such as a USB stick: the running command can write to it. Think of this with long commands.
+
+**Commands can read the keys of the kernel** that your app has in its session. [Linux](/tanstack-ai-adapters/sandbox-native/linux/#start-with-empty-keys) shows how to start without them.
 
 **Named pipes stay open.** A command can use the named pipes of your programs, when your user may open them. Put such a pipe into `secrets.deny.files`.
 

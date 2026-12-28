@@ -7,24 +7,26 @@ The agent can work in a clone of your repository or directly in your project fol
 
 |  | Clone | Real folder |
 | --- | --- | --- |
-| How you choose it | Leave out `dir` | Set `dir` |
+| How you choose it | Leave out `dir`, name the repository | Set `dir` |
 | Where the agent writes | In a new folder | In your project |
 | How you get the work | As commits | The files change at once |
 | Use it for | Work that you do not trust | Work that you watch and review |
 
 ## Clone
 
-This is the default. Each sandbox gets a new folder, and TanStack clones your repository into it:
+Without `dir`, each sandbox gets a new, empty folder. With a source of the type `"git"`, TanStack clones your repository into it. Allow the host of the repository:
 
 ```ts
 const sandbox = defineSandbox({
   id: "my-project",
-  provider: seatbeltSandbox(),
-  workspace: { source: { type: "git", url } },
+  provider: seatbeltSandbox({ network: { allow: hosts.github } }),
+  workspace: {
+    source: { type: "git", url: "https://github.com/you/my-project.git" },
+  },
 });
 ```
 
-The agent never writes your repository. Bring its commits back with `git fetch` or a pull request. Commits never carry Git hooks, `.git/config` or ignored files, so you see every change in the diff.
+The agent never writes your repository. Bring its commits back with `git fetch` or a pull request. Commits never carry `.git/hooks`, `.git/config` or files that git does not track. The diff shows every other change. Review it, also the hooks and scripts that your repository tracks.
 
 :::caution[Do not run git in the folder of the sandbox]
 The Git hooks and the Git settings there come from the agent. They would run outside the sandbox.
@@ -50,10 +52,12 @@ List the files and folders that the agent must not change:
 seatbeltSandbox({
   dir: "~/code/my-project",
   filesystem: {
-    denyWrite: [".envrc", ".vscode", ".husky", ".github/workflows"],
+    denyWrite: [".envrc", ".vscode", ".husky", ".github"],
   },
 });
 ```
+
+On macOS, name a folder that exists. When `.github` is missing, the entry `.github/workflows` does not stop a command from making both. The entry `.github` does.
 
 There is no built-in list, and no list is complete, because your code itself also runs outside the sandbox.
 

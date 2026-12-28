@@ -6,7 +6,7 @@ editUrl: false
 lastUpdated: false
 hero:
   title: Run coding agents in a sandbox on your computer
-  tagline: Community adapters for TanStack AI, on macOS and Linux. Claude Code, Codex and Grok Build can change only the folder that you give them, and call only allowed hosts. You need no Docker and no virtual machine.
+  tagline: Community adapters for TanStack AI, on macOS and Linux. The commands of Claude Code, Codex and Grok Build write only inside their sandbox, and a proxy checks each host that they call. You need no Docker and no virtual machine.
 ---
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
@@ -112,7 +112,7 @@ const result = await chat({
 
 ### A clone
 
-This is the default. TanStack clones your repository into a new folder. The agent never writes your repository, and its work comes back as commits. Use it for work that you do not trust.
+Leave out `dir` and name your repository as the source. TanStack then clones it into a new folder. The agent never writes your repository, and its work comes back as commits. Use it for work that you do not trust.
 
 </div>
 <div>

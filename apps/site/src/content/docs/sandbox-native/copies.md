@@ -36,7 +36,7 @@ if (snapshot) {
 }
 ```
 
-Snapshots work only without `dir`. A snapshot stays on your disk until you delete it, also after a restart of your app. You can restore it as often as you like.
+Snapshots work only without `dir`. You can restore a snapshot as often as you like. It stays until you delete it, also after a restart of your app. But the default place is the system temp folder, and the system can empty it. Set `baseDir` to another folder for snapshots that must last.
 
 :::note[TanStack makes snapshots by itself when the option is on]
 `defineSandbox()` then saves a snapshot after each setup. Set `lifecycle.snapshot` to `"after-run"` to save one after each run, or to `"none"` to save none.
@@ -56,6 +56,6 @@ Snapshots work only without `dir`. A snapshot stays on your disk until you delet
 - A file that your user cannot read makes the copy fail.
 - A copy needs no space for unchanged files on APFS, Btrfs and XFS. On ext4, it needs as much space as the original.
 - Many files take time. A project with 50,000 files took 12 seconds on a Mac and 2 to 7 seconds on Linux.
-- After you change the network options, an old snapshot cannot be restored.
+- After you change the network options, an old snapshot cannot be restored, unless its policy denied the network.
 
 The README lists [all details](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#forks-and-snapshots).

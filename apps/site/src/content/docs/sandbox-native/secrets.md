@@ -33,8 +33,8 @@ seatbeltSandbox({ passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"] });
 
 `secrets.deny.env` keeps a variable out, also when another setting passes it on.
 
-:::caution[On macOS, commands can read the environment of your other programs]
-This includes your app. `secrets.deny.env` does not stop it, and no Seatbelt rule can. Start your app without secrets in its environment. For example, read them from a file that is in `secrets.deny.files`.
+:::caution[On macOS, commands can read the environment and the arguments of your other programs]
+This includes your app. `secrets.deny.env` does not stop it, and no Seatbelt rule can. Start your app without secrets in its environment or its arguments. For example, read them from a file that is in `secrets.deny.files`.
 :::
 
 ## Give the agent its login

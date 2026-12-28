@@ -3,7 +3,7 @@ title: Network access
 description: Choose the hosts that commands can reach, and see what was blocked.
 ---
 
-Commands reach the network only through a proxy that runs in your app. The proxy forwards a request when the host is allowed.
+Commands reach the network through a proxy that runs in your app. The proxy forwards a request when the name of the host is allowed. [The limits](/tanstack-ai-adapters/sandbox-native/limits/) name the ways around it.
 
 ## What is open from the start
 
@@ -33,8 +33,10 @@ const provider = seatbeltSandbox({
 
 `allow: "all"` opens every public host. It never opens the addresses of your own computer, and no private, link-local or cloud metadata address. It does open another machine in your network when that machine has a public address.
 
+On Linux, the proxy does not know an IPv6 address that only a `local` route gives to your computer. Do not use `"all"` on such a computer.
+
 :::caution[An allowed host can receive everything that a command can read]
-This includes the model hosts. The proxy checks the name of the host. It does not look into HTTPS. Allow only the hosts that the agent needs.
+This includes the model hosts. The proxy checks the name of the host and does not look into HTTPS. When many sites share one address, a command can reach another site through an allowed one. Allow only the hosts that the agent needs.
 :::
 
 ## Close the network
@@ -48,11 +50,11 @@ const sandbox = defineSandbox({
 });
 ```
 
-Then commands reach nothing, also not the model host. An agent that runs in the sandbox needs its model, so use this only for commands that you run yourself.
+Then commands get no proxy, so they reach no website and no model host. Unix sockets in the folders of the sandbox still work. On Linux, [vsock](/tanstack-ai-adapters/sandbox-native/linux/#close-vsock) stays open too. An agent that runs in the sandbox needs its model, so use this only for commands that you run yourself.
 
 ## See what was blocked
 
-A command gets status 403 and the reason. Your app gets the same through `network.onBlocked`:
+A command gets status 403 and the reason. Your app can get the same through `network.onBlocked`:
 
 ```ts
 seatbeltSandbox({
@@ -64,6 +66,8 @@ seatbeltSandbox({
 });
 ```
 
+Use it to see what is missing on your list, not as a complete record. While 100 calls of your function are not done, the provider skips more calls.
+
 A command can also ask for the last 20 blocked hosts of its own sandbox. The bridge middleware tells the agent about this address:
 
 ```bash
@@ -72,7 +76,7 @@ curl -s http://tanstack-sandbox.internal/blocked
 
 ## Show blocked hosts in your chat
 
-Set `network.reportBlocked: true` and use the bridge middleware. Each blocked request then arrives as an event in the stream of the run:
+Set `network.reportBlocked: true` and use the bridge middleware. Blocked requests then arrive as events in the stream of the run:
 
 ```ts
 import { chat, type StreamChunk } from "@tanstack/ai";
@@ -89,19 +93,24 @@ for await (const chunk of stream) {
 }
 ```
 
-The README lists [the limits of these events](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#network-access).
+The setup of the workspace gives no events, and the provider skips events while 1,000 of them wait. The README lists [all limits of these events](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#network-access).
 
 ## Run tests that start a server
 
-Without an option, a command cannot call a server on `127.0.0.1`. Set `network.allowLocalBinding: true` when a test suite starts its own server and calls it.
+Set `network.allowLocalBinding: true` when a test suite starts its own server and calls it on `127.0.0.1`.
+
+- **macOS.** Without the option, commands can neither listen on a port nor call one, except the ports in `publishPorts`.
+- **Linux.** Each command has its own loopback and can always listen on it. But its requests go to the proxy, which refuses them. With the option, they go to the server directly.
 
 :::caution[On macOS, this option opens more than the test server]
-Commands can then connect to every port of your Mac, for example your local databases. Their own servers can be reachable from your network. On Linux, each command has its own loopback, so the rest of your computer stays closed.
+Commands can then connect to every port of your Mac, for example to your local databases. They can also use the hosts that another sandbox allows, and the tool bridges of other runs. Their own servers can be reachable from your network. On Linux, your computer stays closed.
 :::
 
 ## Resume a sandbox
 
 Use the same network settings, the same `publishPorts` and the same `trustd` as at the creation. With other settings, `resume()` returns `null`.
+
+A sandbox keeps the model hosts of the adapter that created it. When a thread changes to another adapter, list the hosts of the second one in `network.allow`. When you create a sandbox with `ensure()` before the run, pass it the `adapterName`.
 
 ## What does not work
 

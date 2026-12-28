@@ -22,7 +22,11 @@ const { url } = await handle.ports.connect(5173);
 
 `url` starts with `http://127.0.0.1:` and ends with the port on your computer. `connect()` does not wait for the server, so try your request again until the server answers. HTTP, WebSockets and every other protocol over TCP work.
 
-:::caution[Treat the page like a website that you do not trust] The page comes from the agent. Your browser also sends it the cookies of your other servers on `127.0.0.1`. :::
+:::caution[Treat the page like a website that you do not trust]
+
+The page comes from the agent. Your browser also sends it the cookies of your other servers on `127.0.0.1`.
+
+:::
 
 ## Differences between the systems
 
@@ -32,7 +36,7 @@ const { url } = await handle.ports.connect(5173);
 The port on your computer is the same as the port in the sandbox.
 
 - Let the server listen on `127.0.0.1`. A server on `0.0.0.0` is open to your network, unless a firewall stops it.
-- Give each sandbox its own ports. Two servers cannot share one port.
+- Give each sandbox its own ports, and none that another program uses. Otherwise commands can connect to that program, and `url` can lead to it.
 - For hot reload, let the dev server look at the files itself. In Vite, set `server.watch.usePolling: true`.
 - A process can outlive `destroy()` and keep the port. See [Limits](/tanstack-ai-adapters/sandbox-native/limits/#macos).
 

@@ -37,6 +37,14 @@ sudo sysctl net.vsock.child_ns_mode=local
 
 Run it before you start your app. It stays until the next restart, and it also applies to containers.
 
+## Start with empty keys
+
+A command can read the keys in the session keyring of your app. Few programs keep secrets there. This command starts your app with an empty one:
+
+```bash
+keyctl session - node app.js
+```
+
 ## Good to know
 
 - **Each command has its own `/tmp`.** Put a file for a later command into `$TMPDIR`.

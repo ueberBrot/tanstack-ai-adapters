@@ -180,15 +180,9 @@ code {
   border-bottom-color: transparent;
 }
 
-[data-has-hero] .sl-markdown-content > h2:not(:where(.not-content *)) {
-  margin-top: 6rem;
+[data-has-hero] .sl-markdown-content .level-h2 h2:not(:where(.not-content *)) {
+  margin-top: 4.5rem;
   font-size: clamp(1.625rem, 3vw, 2rem);
-}
-
-[data-has-hero]
-  .sl-markdown-content
-  > h2:first-child:not(:where(.not-content *)) {
-  margin-top: 0;
 }
 
 [data-has-hero] .sl-markdown-content > :is(p, ul) {
@@ -213,7 +207,7 @@ code {
   margin-top: -0.375rem;
 }
 
-.sl-markdown-content > h2 + .sides:not(:where(.not-content *)) {
+.sl-markdown-content > .level-h2 + .sides:not(:where(.not-content *)) {
   margin-top: 1.5rem;
 }
 

@@ -3,7 +3,7 @@ title: Options
 description: All options of seatbeltSandbox() and bubblewrapSandbox().
 ---
 
-`seatbeltSandbox()` and `bubblewrapSandbox()` take the same options, except `keychain` and `trustd`. All options are optional. A path is absolute or starts with `~/`.
+`seatbeltSandbox()` and `bubblewrapSandbox()` take the same options, except `keychain` and `trustd`. All options are optional. A path is absolute or starts with `~/`. Only `filesystem.denyWrite` also takes relative paths.
 
 An option that is not valid throws a `TypeError` that names it.
 
@@ -15,7 +15,9 @@ An option that is not valid throws a `TypeError` that names it.
 | `baseDir` | Where the folders of the sandboxes are. The default is the system temp folder. |
 | `removeOnDestroy` | Whether `destroy()` removes the workspace. The default is `true` without `dir` and `false` with it. |
 | `filesystem.allowWrite` | More files and folders that commands may write. |
-| `filesystem.denyWrite` | Files and folders in `dir` and in `allowWrite` that stay read-only. The last part of a path can contain `*`, as in `.github/workflows/*.yml`. |
+| `filesystem.denyWrite` | Files and folders in `dir` and in `allowWrite` that stay read-only. A relative path applies in each of these folders. |
+
+The last part of a `denyWrite` path can contain `*`, as in `.github/workflows/*.yml`. On Linux, commands can then make no new file in that folder, and a `*` directly in `dir`, such as `.env*`, is not allowed. Name the files instead.
 
 See [Clone or real folder](/tanstack-ai-adapters/sandbox-native/your-code/).
 
@@ -24,9 +26,9 @@ See [Clone or real folder](/tanstack-ai-adapters/sandbox-native/your-code/).
 | Option | What it does |
 | --- | --- |
 | `network.allow` | The hosts that commands can reach, or `"all"`. The default is only the model hosts of the agent. |
-| `network.onBlocked` | A function that gets each refused request. |
-| `network.reportBlocked` | Sends each refused request into the chat stream. It needs the bridge middleware. The default is `false`. |
-| `network.allowLocalBinding` | Lets commands start a server and call it on `127.0.0.1`. On macOS, it opens every port of your Mac to commands. The default is `false`. |
+| `network.onBlocked` | A function that gets refused requests. |
+| `network.reportBlocked` | Sends refused requests into the chat stream. It needs the bridge middleware. The default is `false`. |
+| `network.allowLocalBinding` | Lets commands call their own server on `127.0.0.1`. On macOS, it opens every port of your Mac to commands. The default is `false`. |
 | `publishPorts` | Ports of the sandbox that you can open from your computer. The default is none. |
 
 See [Network access](/tanstack-ai-adapters/sandbox-native/network/) and [Open a server](/tanstack-ai-adapters/sandbox-native/ports/).
