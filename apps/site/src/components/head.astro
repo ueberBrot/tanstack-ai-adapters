@@ -1,0 +1,11 @@
+---
+import StarlightHead from "@astrojs/starlight/components/Head.astro";
+import { Font } from "astro:assets";
+
+const parts = { Font, StarlightHead };
+---
+
+<parts.StarlightHead />
+<parts.Font cssVariable="--font-title" preload />
+<parts.Font cssVariable="--font-text" preload />
+<parts.Font cssVariable="--font-code" />

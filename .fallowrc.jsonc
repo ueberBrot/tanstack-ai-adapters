@@ -13,7 +13,14 @@
     "packages/sandbox-native/test/fixtures/watchCase.ts",
   ],
   // `vp pack` loads both packages, so no file imports them.
-  "ignoreDependencies": ["@arethetypeswrong/cli", "publint"],
+  // The fonts of the site are named as text in its Astro config.
+  "ignoreDependencies": [
+    "@arethetypeswrong/cli",
+    "publint",
+    "@fontsource-variable/bricolage-grotesque",
+    "@fontsource-variable/hanken-grotesk",
+    "@fontsource-variable/jetbrains-mono",
+  ],
   "health": {
     "ignore": ["packages/*/bench/**", "packages/*/test/**", "vite.config.ts"],
   },

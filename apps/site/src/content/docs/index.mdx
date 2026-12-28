@@ -1,0 +1,60 @@
+---
+title: Run coding agents in a sandbox
+description: Run the commands of coding agents in a sandbox on your own computer. Community adapters for TanStack AI, on macOS and Linux.
+template: splash
+editUrl: false
+lastUpdated: false
+hero:
+  title: Run coding agents in a sandbox on your computer
+  tagline: Community adapters for TanStack AI, on macOS and Linux. Claude Code, Codex and Grok Build run their commands in the sandbox, and a proxy checks every host. You need no Docker and no virtual machine.
+---
+
+import Commands from "../../components/commands.astro";
+import Setup from "../../components/setup.astro";
+
+<Commands />
+
+## Add it to your app
+
+Give the sandbox to `chat()` as middleware. The agent then runs its commands in it. Choose what it may do, and copy the code. [Your first run](/tanstack-ai-adapters/sandbox-native/first-run/) shows the login of Claude Code and the other steps. [Open a server](/tanstack-ai-adapters/sandbox-native/ports/) shows how to reach a server in the sandbox.
+
+<Setup />
+
+## Copy a sandbox and go back
+
+<div class="sides">
+<div>
+
+### Fork it
+
+[`fork`](/tanstack-ai-adapters/sandbox-native/copies/) copies a sandbox into a second one. After that, each one changes on its own. Let two agents try two ways, and keep the better one.
+
+</div>
+<div>
+
+### Save it
+
+[`snapshots`](/tanstack-ai-adapters/sandbox-native/copies/) save a sandbox, so that you can restore it after a bad run. They work only without `dir`.
+
+</div>
+</div>
+
+## Know where the protection ends
+
+- A command can read most files on your computer, including the `.env` files of other projects.
+- A command can send everything that it can read to a host that you allow, and to the model hosts of the agent.
+- On macOS, a command can read the environment variables of your other running programs, including your app.
+- With `dir`, a command can change files that your own tools run later.
+
+[Read all limits](/tanstack-ai-adapters/sandbox-native/limits/)
+
+## Packages
+
+| Package | What it does |
+| --- | --- |
+| [`sandbox-native`](/tanstack-ai-adapters/sandbox-native/install/) | Runs commands under Seatbelt on macOS and in bubblewrap on Linux. Ready to use. |
+| agentOS | Runs code in a local agentOS VM. Not released yet. |
+
+Until version 1.0, a new minor version can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
+
+This is a community project. It is not affiliated with TanStack.

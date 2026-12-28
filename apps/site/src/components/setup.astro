@@ -1,0 +1,237 @@
+---
+import { initialSetup, partsOf, setupLines } from "../elements/setup-code.ts";
+
+const lines = setupLines(initialSetup)
+  .filter(({ shown }) => shown)
+  .map(({ text }) => partsOf(text));
+
+const choices = [
+  {
+    checked: initialSetup.realFolder,
+    label: "Work in my real folder",
+    name: "realFolder",
+    text: "Without it, the agent works in a clone, and commands can also reach the hosts of GitHub.",
+  },
+  {
+    checked: initialSetup.npm,
+    label: "Allow the npm registry",
+    name: "npm",
+    text: "The model hosts of the agent are always open.",
+  },
+  {
+    checked: initialSetup.hideFile,
+    label: "Hide the .env of another project",
+    name: "hideFile",
+    text: "Folders like ~/.ssh and ~/.aws are hidden from the start.",
+  },
+  {
+    checked: initialSetup.port,
+    label: "Open a server from the sandbox",
+    name: "port",
+    text: "Your app can then get the address of a dev server on port 5173.",
+  },
+  {
+    checked: initialSetup.logBlocked,
+    label: "Log blocked hosts",
+    name: "logBlocked",
+    text: "Your app prints requests that the proxy refuses.",
+  },
+];
+---
+
+<site-setup class="setup not-content">
+  <form class="choices">
+    <fieldset class="systems">
+      <legend class="sr-only">Operating system</legend>
+      <label>
+        <input type="radio" name="system" value="mac" checked /> macOS
+      </label>
+      <label>
+        <input type="radio" name="system" value="linux" /> Linux
+      </label>
+    </fieldset>
+    {choices.map(({ checked, label, name, text }) => (
+      <label class="choice">
+        <input
+          type="checkbox"
+          role="switch"
+          name={name}
+          checked={checked}
+          aria-describedby={`choice-${name}`}
+        />
+        <span class="label">{label}</span>
+        <span class="text" id={`choice-${name}`}>
+          {text}
+        </span>
+      </label>
+    ))}
+  </form>
+  <div class="panel">
+    <div class="bar">
+      <span>chat.ts</span>
+      <button type="button" class="copy" aria-live="polite">
+        Copy
+      </button>
+    </div>
+    <pre
+      tabindex="0"
+      aria-label="Your code"
+    ><code>{lines.map((parts) => (<span class="line">{parts.map((part) => <span class={part.kind}>{part.text}</span>)}{"\n"}</span>))}</code></pre>
+  </div>
+</site-setup>
+
+<script>
+  import "../elements/setup.ts";
+</script>
+
+<style>
+  .setup {
+    display: grid;
+    gap: 2rem 3.5rem;
+  }
+
+  .choices {
+    display: grid;
+    align-content: start;
+  }
+
+  .systems {
+    display: flex;
+    gap: 1.5rem;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    border: 0;
+  }
+
+  .systems label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    color: var(--ink);
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .systems input {
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: 0;
+    accent-color: var(--orange);
+  }
+
+  .choice {
+    display: grid;
+    grid-template-columns: 2.5rem 1fr;
+    gap: 0.125rem 1rem;
+    padding-block: 0.875rem;
+    border-top: 1px solid var(--rule);
+    cursor: pointer;
+  }
+
+  .choice input {
+    position: relative;
+    width: 2.5rem;
+    height: 1.5rem;
+    margin: 0.0625rem 0 0;
+    border-radius: 1rem;
+    background: var(--off);
+    appearance: none;
+    cursor: pointer;
+  }
+
+  .choice input::before {
+    position: absolute;
+    inset: 3px auto auto 3px;
+    width: 1.125rem;
+    height: 1.125rem;
+    border-radius: 50%;
+    background: #fff;
+    content: "";
+  }
+
+  .choice input:checked {
+    background: var(--orange-deep);
+  }
+
+  .choice input:checked::before {
+    transform: translateX(1rem);
+  }
+
+  .label {
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .text {
+    grid-column: 2;
+    color: var(--soft);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  .panel {
+    min-width: 0;
+  }
+
+  pre {
+    min-height: 42.125rem;
+    margin: 0;
+    padding: 1.125rem 1.25rem;
+    overflow-x: auto;
+    font-size: 0.8125rem;
+    line-height: 1.375rem;
+  }
+
+  pre :global(.line) {
+    display: block;
+    height: 1.375rem;
+    overflow-y: clip;
+    white-space: pre;
+  }
+
+  pre :global(.line[data-off]) {
+    width: 0;
+    height: 0;
+    overflow: clip;
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  pre :global(.keyword) {
+    color: var(--code-keyword);
+  }
+
+  pre :global(.string) {
+    color: var(--code-string);
+  }
+
+  @media (scripting: none) {
+    .choices {
+      display: none;
+    }
+  }
+
+  @media (min-width: 60rem) and (scripting: enabled) {
+    .setup {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .choice input::before {
+      transition: transform 180ms var(--ease-out);
+    }
+
+    .choice input {
+      transition: background-color 180ms ease;
+    }
+
+    pre :global(.line) {
+      transition:
+        height 220ms var(--ease-out),
+        opacity 180ms ease,
+        visibility 220ms;
+    }
+  }
+</style>
