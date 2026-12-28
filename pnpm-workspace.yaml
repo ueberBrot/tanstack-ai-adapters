@@ -16,6 +16,8 @@ catalog:
   vitest-spock: 0.18.0
 overrides:
   minimatch@10: ^11.0.8
+  svgo@4>css-select: ^7.0.0
+  svgo@4>css-what: ^8.1.0
   vite@*: "catalog:"
 allowBuilds:
   cbor-extract: true
