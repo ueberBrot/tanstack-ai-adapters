@@ -6,6 +6,5 @@
     "@changesets/changelog-github",
     { "disableThanks": true, "repo": "ueberBrot/tanstack-ai-adapters" }
   ],
-  "format": false,
-  "privatePackages": { "tag": false, "version": false }
+  "format": false
 }

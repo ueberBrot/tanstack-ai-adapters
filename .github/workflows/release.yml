@@ -6,11 +6,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Without it, GitHub drops a waiting run, and with it a version that nobody would publish later.
-  queue: max
-
 jobs:
   validation:
     name: Validation
@@ -49,6 +44,7 @@ jobs:
     needs: select-mode
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency: release-version
     permissions:
       contents: write
       pull-requests: write
@@ -83,17 +79,21 @@ jobs:
           publish-plan-artifact-id: ${{ needs.select-mode.outputs.publish-plan-artifact-id }}
 
   # npm trusts this workflow and this environment, so there is no token to store.
+  # When GitHub has no free macOS machine, the validation fails. Run the failed jobs again then: a later
+  # push with a changeset does not publish this version.
   publish:
     name: Publish
     needs: [pack, validation]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: npm
+    concurrency:
+      group: release-publish
+      # Without it, GitHub drops a waiting job, and with it a version that nobody would publish later.
+      queue: max
     permissions:
       contents: write
       id-token: write
-    outputs:
-      published: ${{ steps.publish.outputs.published }}
     steps:
       - *checkout
       # This job can publish, so no install script runs in it.
@@ -103,15 +103,13 @@ jobs:
           install: false
           runtime: node@26
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - id: publish
-        uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+      - uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
 
   # The docs describe the released version, so they go online with it.
   website:
     name: Website
-    if: needs.publish.outputs.published == 'true'
     needs: publish
     permissions:
       contents: read
