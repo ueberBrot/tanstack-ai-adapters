@@ -72,4 +72,4 @@ macOS loads the addresses that a certificate names, outside the sandbox and its 
 | --- | --- |
 | `logger` | An object with a `warn(message, meta)` function that gets the warnings of the provider. Without it, they go to the console. |
 
-The README has [every detail of each option](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#options).
+[Options in detail](/tanstack-ai-adapters/sandbox-native/details/options/) has the rules and the special cases of each option.

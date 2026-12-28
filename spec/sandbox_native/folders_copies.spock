@@ -23,7 +23,7 @@
 // aborts, removes its folder and its record.
 //
 // A command can change the files of its own sandbox while they are copied. The spec takes the
-// copy as one step at its end, and the README names that limit.
+// copy as one step at its end, and the docs name that limit.
 
 type Box;
 

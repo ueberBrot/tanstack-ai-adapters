@@ -76,7 +76,7 @@ curl -s http://tanstack-sandbox.internal/blocked
 
 ## Show blocked hosts in your chat
 
-Set `network.reportBlocked: true` and use the bridge middleware. Blocked requests then arrive as events in the stream of the run:
+Set `network.reportBlocked: true` and use the bridge middleware. Blocked requests then arrive as events in the stream of the run. The value of an event has the type `BlockedRequest`, which both modules export:
 
 ```ts
 import { chat, type StreamChunk } from "@tanstack/ai";
@@ -93,7 +93,7 @@ for await (const chunk of stream) {
 }
 ```
 
-The setup of the workspace gives no events, and the provider skips events while 1,000 of them wait. The README lists [all limits of these events](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#network-access).
+The setup of the workspace gives no events, and the provider skips events while 1,000 of them wait. [Network in detail](/tanstack-ai-adapters/sandbox-native/details/network/#events-for-blocked-requests) lists all limits of these events.
 
 ## Run tests that start a server
 

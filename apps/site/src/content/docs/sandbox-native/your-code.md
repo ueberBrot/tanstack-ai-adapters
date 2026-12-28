@@ -78,4 +78,6 @@ seatbeltSandbox({
 });
 ```
 
+As with `dir`, review the files there that you run later.
+
 Do not allow `~/Library` on macOS or `~/.config` on Linux. A command could add a program there that starts at your next login.

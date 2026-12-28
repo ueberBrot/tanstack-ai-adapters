@@ -26,7 +26,7 @@
 // command connects, and a command may rename what lies in those folders, so it reaches such a
 // socket by moving it, or its folder, to its temp folder first. The spec assumes that no program of
 // the host listens in dir or a filesystem.allowWrite entry, and models only the direct connect. The
-// README names that limit.
+// docs name that limit.
 //
 // On macOS, programs of the host also serve commands over Mach. One of them, trustd, checks
 // certificates and fetches the URL that a certificate names, outside the sandbox and the proxy.
@@ -69,8 +69,8 @@
 // starts, so they cover what exists at that moment. While a command runs, another provider may
 // make a sandbox in a folder that the command writes, and that command can write it. Its record
 // stays out of reach. A model below shows that cost. The same holds for a file or a unix socket
-// that the host adds during a command; the spec assumes that the host adds none, and the README
-// names that limit.
+// that the host adds during a command; the spec assumes that the host adds none, and the docs
+// name that limit.
 //
 // Both providers keep secrets.deny.env names out of command environments. Secrets passed
 // explicitly under other names are ordinary data and outside these invariants.
@@ -128,7 +128,7 @@ type Bug =
     // the environment that the provider gives a command. A command can also read the environment of
     // every process of the same user, the host process included, through sysctl KERN_PROCARGS2, and
     // no Seatbelt rule stops that. So the spec assumes the host process holds no denied secret in
-    // its own environment. The README names that limit.
+    // its own environment. The docs name that limit.
     | InheritEnv
     // The proxy trusts the sandbox that a request claims to come from.
     | TrustClaim

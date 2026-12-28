@@ -38,7 +38,7 @@ The host app, its options and the user's own files are trusted.
 
 ## Known false-positives
 
-- Commands may read every file except those in `secrets.deny.files`. On Linux they also do not see `/tmp`, `/run` and the records of the sandboxes, apart from what the README names. "What it does not protect" in `packages/sandbox-native/README.md` lists this and the other accepted limits. Report a finding there only when the code does less than the README says.
+- Commands may read every file except those in `secrets.deny.files`. On Linux they also do not see `/tmp`, `/run` and the records of the sandboxes, apart from what the docs name. `protection.md` ("What it does not protect") and `linux.md` in `apps/site/src/content/docs/sandbox-native/details/` list this and the other accepted limits. Report a finding there only when the code does less than these pages say.
 - `exec` and `spawn` take a shell command from the caller. That is the purpose of the package.
 - `packages/*/test`, `lint` and `packages/isolate-agentos/bench` hold attacks, fake secrets and servers on purpose. They are not published.
 - `.agents` and `.claude` hold third-party skills, not product code.

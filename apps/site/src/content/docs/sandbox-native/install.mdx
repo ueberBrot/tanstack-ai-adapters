@@ -14,9 +14,9 @@ pnpm add @tanstack/ai @tanstack/ai-sandbox \
   @ueberbrot/tanstack-ai-sandbox-native
 ```
 
-You need Node.js 22.19 or newer, or Bun.
+You need Node.js 22.19 or newer, or Bun. The tests run on Node.js 24 and 26 and on Bun 1.4.
 
-The package uses [Effect](https://effect.website) 4 as a peer dependency. npm, pnpm and Bun install it for you. With Yarn, also add `effect` and `@effect/platform-node-shared`.
+The package uses [Effect](https://effect.website) 4 as a peer dependency. npm, pnpm and Bun install it for you. With Yarn, also add `effect` and `@effect/platform-node-shared`. An app that already uses Effect 4.2.1 or newer keeps its one copy.
 
 ## Prepare your system
 
@@ -38,7 +38,7 @@ Install bubblewrap:
 | Alpine | `sudo apk add bubblewrap` |
 | openSUSE | `sudo zypper install -y bubblewrap` |
 
-The tests run on Debian 13 and on Ubuntu 24.04 and 26.04. The other commands are not tested. NixOS does not work, because it has no `/usr/bin/bwrap`.
+The tests run on Debian 13 (bubblewrap 0.12), Ubuntu 24.04 (0.9) and Ubuntu 26.04 (0.11). The other commands are not tested. NixOS does not work, because it has no `/usr/bin/bwrap`.
 
 On Ubuntu 24.04, also load the AppArmor profile that Ubuntu ships for bubblewrap:
 
