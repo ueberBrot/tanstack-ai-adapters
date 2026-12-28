@@ -1,0 +1,153 @@
+---
+title: Run coding agents in a sandbox
+description: Run the commands of coding agents in a sandbox on your own computer. Community adapters for TanStack AI, on macOS and Linux.
+template: splash
+editUrl: false
+lastUpdated: false
+hero:
+  title: Run coding agents in a sandbox on your computer
+  tagline: Community adapters for TanStack AI, on macOS and Linux. Claude Code, Codex and Grok Build can change only the folder that you give them, and call only allowed hosts. You need no Docker and no virtual machine.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+import Wall from "../../components/wall.astro";
+
+<Wall />
+
+## Packages
+
+| Package | What it does |
+| --- | --- |
+| [`sandbox-native`](/tanstack-ai-adapters/sandbox-native/install/) | Runs commands under Seatbelt on macOS and in bubblewrap on Linux. Ready to use. |
+| agentOS | Runs code in a local agentOS VM. In development, not on npm. |
+
+## Add it to your app
+
+<div class="sides code">
+<div>
+
+Install [`sandbox-native`](/tanstack-ai-adapters/sandbox-native/install/) and give the sandbox to `chat()` as middleware. The agent then runs its commands in it. The bridge middleware lets the agent call your TanStack tools.
+
+Both systems take the same options, except two that only macOS has. This example lets the agent work in your real project folder and use the npm registry.
+
+It also needs `@tanstack/ai-claude-code`, the `claude` CLI and a token. [Your first run](/tanstack-ai-adapters/sandbox-native/first-run/) shows each step.
+
+</div>
+<div>
+
+<Tabs syncKey="system">
+<TabItem label="macOS">
+
+```ts
+import { chat } from "@tanstack/ai";
+import { claudeCodeText } from "@tanstack/ai-claude-code";
+import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
+import {
+  hosts,
+  seatbeltSandbox,
+  withSeatbeltBridge,
+} from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt";
+
+const sandbox = defineSandbox({
+  id: "my-project",
+  provider: seatbeltSandbox({
+    dir: "~/code/my-project",
+    network: { allow: hosts.npm },
+    passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
+  }),
+  workspace: { source: { type: "none" } },
+});
+
+const result = await chat({
+  adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
+  messages: [{ role: "user", content: "Fix the failing tests." }],
+  middleware: [withSandbox(sandbox), withSeatbeltBridge],
+  stream: false,
+  threadId: "my-project",
+});
+```
+
+</TabItem>
+<TabItem label="Linux">
+
+```ts
+import { chat } from "@tanstack/ai";
+import { claudeCodeText } from "@tanstack/ai-claude-code";
+import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
+import {
+  bubblewrapSandbox,
+  hosts,
+  withBubblewrapBridge,
+} from "@ueberbrot/tanstack-ai-sandbox-native/bubblewrap";
+
+const sandbox = defineSandbox({
+  id: "my-project",
+  provider: bubblewrapSandbox({
+    dir: "~/code/my-project",
+    network: { allow: hosts.npm },
+    passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
+  }),
+  workspace: { source: { type: "none" } },
+});
+
+const result = await chat({
+  adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
+  messages: [{ role: "user", content: "Fix the failing tests." }],
+  middleware: [withSandbox(sandbox), withBubblewrapBridge],
+  stream: false,
+  threadId: "my-project",
+});
+```
+
+</TabItem>
+</Tabs>
+
+</div>
+</div>
+
+## Choose how the agent gets your code
+
+<div class="sides">
+<div>
+
+### A clone
+
+This is the default. TanStack clones your repository into a new folder. The agent never writes your repository, and its work comes back as commits. Use it for work that you do not trust.
+
+</div>
+<div>
+
+### Your real folder
+
+With `dir`, the agent works directly in your project. It can change every file there, also Git hooks that run later outside the sandbox. You can keep some paths read-only.
+
+</div>
+</div>
+
+[Compare the two ways](/tanstack-ai-adapters/sandbox-native/your-code/)
+
+## Turn on what you need
+
+These options are off by default.
+
+| Option | What you get |
+| --- | --- |
+| [`publishPorts`](/tanstack-ai-adapters/sandbox-native/ports/) | Open a server of the sandbox from your computer, such as the preview of a dev server. |
+| [`fork`](/tanstack-ai-adapters/sandbox-native/copies/) | Copy a sandbox into a second one. After that, each one changes on its own. |
+| [`snapshots`](/tanstack-ai-adapters/sandbox-native/copies/) | Save a sandbox and restore it later. This works only without `dir`. |
+| [`network.reportBlocked`](/tanstack-ai-adapters/sandbox-native/network/#show-blocked-hosts-in-your-chat) | Show in your chat which hosts the sandbox refused. |
+
+## Know where the protection ends
+
+- A command can read most files on your computer, also the `.env` files of other projects.
+- A command can send everything that it can read to a host that you allow, and to the model hosts of the agent.
+- On macOS, a command can read the environment variables of your other running programs, also those of your app.
+- With `dir`, a command can change files that your own tools run later.
+
+[Read all limits](/tanstack-ai-adapters/sandbox-native/limits/)
+
+## About this project
+
+Until version 1.0, a new minor version can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
+
+This is a community project. It is not affiliated with TanStack.

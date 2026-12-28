@@ -1,0 +1,85 @@
+---
+const { data } = Astro.locals.starlightRoute.entry;
+const start = `${import.meta.env.BASE_URL}/sandbox-native`;
+---
+
+<div class="hero">
+  <h1 id="_top">{data.hero?.title ?? data.title}</h1>
+  <div>
+    <p class="lead">{data.hero?.tagline}</p>
+    <p class="actions">
+      <a class="button" href={`${start}/install/`}>
+        Install
+      </a>
+      <a href={`${start}/protection/`}>What it protects</a>
+    </p>
+  </div>
+</div>
+
+<style>
+  .hero {
+    display: grid;
+    align-items: end;
+    gap: 1.5rem 3.5rem;
+    padding-block: clamp(1rem, 4vw, 3.5rem) clamp(0.5rem, 1.5vw, 1.25rem);
+  }
+
+  h1 {
+    color: var(--ink);
+    font-size: clamp(2.5rem, 5.4vw, 4.5rem);
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    line-height: 1;
+    text-wrap: balance;
+  }
+
+  .lead {
+    color: var(--soft);
+    font-size: clamp(1.0625rem, 1.4vw, 1.1875rem);
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.5rem;
+    margin-top: 1.25rem;
+  }
+
+  .actions a {
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .actions .button {
+    padding: 0.625rem 1.5rem;
+    border-radius: 6px;
+    background: var(--ink);
+    color: var(--paper);
+    text-decoration: none;
+  }
+
+  @media (min-width: 60rem) {
+    .hero {
+      grid-template-columns: minmax(0, 8fr) minmax(0, 5fr);
+    }
+  }
+
+  @media (hover: hover) {
+    .actions .button:hover {
+      background: color-mix(in oklab, var(--ink) 86%, var(--paper));
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .actions .button {
+      transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .actions .button:active {
+      transform: scale(0.97);
+    }
+  }
+</style>

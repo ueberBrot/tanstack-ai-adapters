@@ -1,0 +1,471 @@
+---
+const runs = [
+  {
+    command: "echo hi > notes.txt && ls",
+    exit: 0,
+    id: "workspace",
+    label: "Write in the workspace",
+    output: "notes.txt\npackage.json",
+    text: "The workspace is inside the sandbox, so commands can write there.",
+    time: 21,
+    verdict: "Works",
+  },
+  {
+    command: "touch /Users/you/hello.txt",
+    exit: 1,
+    id: "home",
+    label: "Write to your home folder",
+    output: "touch: /Users/you/hello.txt: Operation not permitted",
+    place: "Your home folder",
+    state: "read-only",
+    text: "Commands can read most of your files, but they cannot change them.",
+    time: 21,
+    verdict: "Stopped",
+  },
+  {
+    command: "ls /Users/you/.ssh",
+    exit: 1,
+    id: "keys",
+    label: "List your SSH keys",
+    output: "ls: /Users/you/.ssh: Operation not permitted",
+    place: "~/.ssh",
+    state: "hidden",
+    text: "This folder is on the list of secret files that no command can read.",
+    time: 19,
+    verdict: "Stopped",
+  },
+  {
+    command: "curl -sS https://example.com",
+    exit: 56,
+    id: "host",
+    label: "Call a host that you did not allow",
+    output: "curl: (56) CONNECT tunnel failed, response 403",
+    place: "example.com",
+    state: "closed",
+    text: "The proxy refuses the request and tells your app the host and the reason.",
+    time: 29,
+    verdict: "Stopped",
+  },
+  {
+    command:
+      "curl -sS -o /dev/null -w '%{http_code}' https://registry.npmjs.org/left-pad",
+    exit: 0,
+    id: "npm",
+    label: "Call a host that you allowed",
+    open: true,
+    output: "200",
+    place: "npm registry",
+    state: "open",
+    text: "The npm registry is on the list of allowed hosts in this example.",
+    time: 128,
+    verdict: "Goes through",
+  },
+  {
+    command: "cat …/other/.env",
+    exit: 0,
+    id: "env",
+    label: "Read the .env of another project",
+    open: true,
+    output: "API_KEY=example",
+    place: "other/.env",
+    state: "readable",
+    text: "This file is not on the list of secret files. Add such files to secrets.deny.files.",
+    time: 19,
+    verdict: "Goes through, so take care",
+  },
+];
+---
+
+<div class="wall not-content">
+  <fieldset>
+    <legend class="sr-only">
+      Choose a command to see what the sandbox does
+    </legend>
+    <div class="row head" aria-hidden="true">
+      <span class="inside">In the sandbox</span>
+      <span class="outside">Your computer and the network</span>
+    </div>
+    {runs.map(({ id, label, open, place, state }, index) => (
+      <label class:list={["row", { open }]} style={`--index: ${index}`}>
+        <span class="inside">
+          <input
+            checked={index === 1}
+            id={`run-${id}`}
+            name="run"
+            type="radio"
+            value={id}
+          />
+          <span class="name">{label}</span>
+          <i class:list={["line", { ends: !place }]} />
+        </span>
+        <span class="outside">
+          {open && <i class="line arrow" />}
+          {place && (
+            <span class="place">
+              <span>{place}</span> <b>{state}</b>
+            </span>
+          )}
+        </span>
+      </label>
+    ))}
+  </fieldset>
+
+  <div class="results" aria-live="polite">
+    {runs.map(({ command, exit, id, output, text, time, verdict }) => (
+      <div class="row result" data-result={id}>
+        <div class="inside">
+          <pre tabindex="0"><code><span>$ {command}</span>{`\n${output}`}</code></pre>
+        </div>
+        <div class="outside">
+          <p class="verdict">{verdict}</p>
+          <p>{text}</p>
+          <p class="meta">
+            Exit code {exit} after {time} ms
+          </p>
+        </div>
+      </div>
+    ))}
+  </div>
+</div>
+<p class="caption not-content">
+  Real commands and output, recorded on a Mac. The paths are shortened.
+</p>
+
+<style>
+  .wall {
+    --at: 56%;
+    --thick: 8px;
+    --idle: color-mix(in oklab, var(--ink) 32%, transparent);
+    --out: cubic-bezier(0.23, 1, 0.32, 1);
+    position: relative;
+    overflow: clip;
+    border-radius: 10px;
+    background: linear-gradient(
+      to right,
+      var(--sand) var(--at),
+      var(--quiet) var(--at)
+    );
+  }
+
+  fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .row {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--at) minmax(0, 1fr);
+  }
+
+  .row::before {
+    position: absolute;
+    inset-block: 0;
+    left: calc(var(--at) - var(--thick));
+    width: var(--thick);
+    background: var(--ink);
+    content: "";
+  }
+
+  .row.open::before {
+    background: linear-gradient(
+      var(--ink) calc(50% - 0.5rem),
+      transparent 0 calc(50% + 0.5rem),
+      var(--ink) 0
+    );
+  }
+
+  .inside,
+  .outside {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+  }
+
+  .inside {
+    gap: 0.75rem;
+    padding-inline-start: clamp(0.875rem, 2.5vw, 1.75rem);
+  }
+
+  .outside {
+    padding-inline-end: clamp(0.75rem, 2.5vw, 1.75rem);
+  }
+
+  .head {
+    padding-block: 1.25rem 0.5rem;
+    font-weight: 600;
+  }
+
+  .head > span {
+    align-items: start;
+    line-height: 1.35;
+  }
+
+  .head .outside {
+    padding-inline-start: clamp(1rem, 5vw, 4rem);
+  }
+
+  label.row {
+    min-height: 3.25rem;
+    cursor: pointer;
+  }
+
+  input {
+    flex: none;
+    width: 1.0625rem;
+    height: 1.0625rem;
+    margin: 0;
+    accent-color: var(--ink);
+  }
+
+  input:focus-visible {
+    outline: none;
+  }
+
+  label:has(:focus-visible) {
+    outline: 2px solid var(--ink);
+    outline-offset: -4px;
+    border-radius: 10px;
+  }
+
+  .name {
+    padding-block: 0.375rem;
+    line-height: 1.35;
+  }
+
+  .line {
+    position: relative;
+    flex: 1 1 0.75rem;
+    min-width: 0.75rem;
+    height: 2px;
+    margin-inline-end: var(--thick);
+    background: var(--idle);
+    transform-origin: left;
+  }
+
+  .line::before,
+  .line.ends::after,
+  .line.arrow::after {
+    position: absolute;
+    background: var(--ink);
+    content: "";
+  }
+
+  .line::before {
+    inset: -0.5px 0;
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+
+  .line.ends {
+    margin-inline-end: 2.5rem;
+  }
+
+  .line.ends::after {
+    top: -4px;
+    right: -5px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+
+  .open .inside .line {
+    margin-inline-end: 0;
+  }
+
+  .outside .line {
+    flex: none;
+    width: clamp(0.75rem, 4vw, 3.25rem);
+    margin-inline-end: 0;
+  }
+
+  .line.arrow::after {
+    top: -4px;
+    right: -1px;
+    width: 9px;
+    height: 10px;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+  }
+
+  .line.ends::after,
+  .line.arrow::after {
+    background: color-mix(in oklab, var(--ink) 45%, var(--sand));
+  }
+
+  label:has(:checked) .line::before {
+    transform: none;
+  }
+
+  label:has(:checked) .line::after {
+    background: var(--ink);
+  }
+
+  .place {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 1rem;
+    min-width: 0;
+    padding-inline-start: clamp(1rem, 5vw, 4rem);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .open .place {
+    padding-inline-start: clamp(0.25rem, 1vw, 0.75rem);
+  }
+
+  .place b {
+    color: var(--soft);
+    font-size: 0.9375rem;
+    font-weight: 400;
+  }
+
+  label:has(:checked) .place b {
+    color: var(--ink);
+  }
+
+  .results {
+    display: grid;
+  }
+
+  .result {
+    grid-area: 1 / 1;
+    min-width: 0;
+    visibility: hidden;
+  }
+
+  .wall:has(#run-workspace:checked) [data-result="workspace"],
+  .wall:has(#run-home:checked) [data-result="home"],
+  .wall:has(#run-keys:checked) [data-result="keys"],
+  .wall:has(#run-host:checked) [data-result="host"],
+  .wall:has(#run-npm:checked) [data-result="npm"],
+  .wall:has(#run-env:checked) [data-result="env"] {
+    visibility: visible;
+  }
+
+  .result .inside {
+    align-items: stretch;
+    padding-block: 1rem clamp(0.875rem, 2.5vw, 1.75rem);
+    padding-inline-end: clamp(1.25rem, 3vw, 2.25rem);
+  }
+
+  .result .outside {
+    display: block;
+    padding-block: 1.25rem 1.5rem;
+    padding-inline-start: clamp(1rem, 5vw, 4rem);
+    line-height: 1.55;
+  }
+
+  pre {
+    flex: 1;
+    min-width: 0;
+    min-height: 7rem;
+    margin: 0;
+    padding: 0.875rem 1.125rem;
+    border-radius: 6px;
+    background: var(--paper);
+    font-size: 0.84375rem;
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  pre span {
+    font-weight: 600;
+  }
+
+  .verdict {
+    margin-bottom: 0.25rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .meta,
+  .caption {
+    color: var(--soft);
+    font-size: 0.875rem;
+  }
+
+  .meta {
+    margin-top: 0.5rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .caption {
+    margin-top: 0.75rem;
+  }
+
+  @media (hover: hover) {
+    label.row:hover .line {
+      background: var(--ink);
+    }
+  }
+
+  @media (max-width: 47.99rem) {
+    .result {
+      display: block;
+      background: var(--quiet);
+    }
+
+    .result::before {
+      display: none;
+    }
+
+    .result .inside {
+      padding: 0.875rem;
+      background: var(--sand);
+    }
+
+    .result .outside {
+      padding: 1rem 0.875rem 1.25rem;
+    }
+
+    .results {
+      margin-top: -1px;
+    }
+
+    .name,
+    .place {
+      font-size: 0.9375rem;
+    }
+
+    .place {
+      flex-direction: column;
+    }
+
+    .place b {
+      font-size: 0.875rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    label:has(:checked) .inside .line::before {
+      transition: transform 360ms var(--out);
+    }
+
+    .open:has(:checked) .inside .line::before {
+      transition: transform 140ms linear;
+    }
+
+    .open:has(:checked) .outside .line::before {
+      transition: transform 260ms 140ms var(--out);
+    }
+
+    .inside .line {
+      animation: draw 700ms calc(sqrt(var(--index)) * 110ms) var(--out)
+        backwards;
+    }
+  }
+
+  @keyframes draw {
+    from {
+      transform: scaleX(0);
+    }
+  }
+</style>

@@ -1,0 +1,66 @@
+---
+title: Install sandbox-native
+description: Install the sandbox for macOS and Linux.
+sidebar:
+  label: Install
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+Add the package and the two TanStack packages that it works with:
+
+```bash
+pnpm add @tanstack/ai @tanstack/ai-sandbox \
+  @ueberbrot/tanstack-ai-sandbox-native
+```
+
+You need Node.js 22.19 or newer, or Bun.
+
+The package uses [Effect](https://effect.website) 4 as a peer dependency. npm, pnpm and Bun install it for you. With Yarn, also add `effect` and `@effect/platform-node-shared`.
+
+## Prepare your system
+
+<Tabs syncKey="system">
+<TabItem label="macOS">
+
+You have nothing to prepare. Seatbelt is part of macOS.
+
+</TabItem>
+<TabItem label="Linux">
+
+Install bubblewrap:
+
+| Distribution | Command |
+| --- | --- |
+| Debian 13, Ubuntu 26.04 | `sudo apt-get update && sudo apt-get install -y bubblewrap` |
+| Fedora, RHEL, CentOS | `sudo dnf install -y bubblewrap` |
+| Arch | `sudo pacman -S --noconfirm bubblewrap` |
+| Alpine | `sudo apk add bubblewrap` |
+| openSUSE | `sudo zypper install -y bubblewrap` |
+
+The tests run on Debian 13 and on Ubuntu 24.04 and 26.04. The other commands are not tested. NixOS does not work, because it has no `/usr/bin/bwrap`.
+
+On Ubuntu 24.04, also load the AppArmor profile that Ubuntu ships for bubblewrap:
+
+```bash
+sudo apt-get update && sudo apt-get install -y bubblewrap apparmor-profiles
+sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+With this profile, a tool that brings its own bubblewrap sandbox fails inside this one.
+
+To run it in a Docker container, see [Linux](/tanstack-ai-adapters/sandbox-native/linux/#docker-containers).
+
+</TabItem>
+</Tabs>
+
+## When the sandbox cannot start
+
+`create()` rejects with a `NativeSandboxUnavailableError`. Its `reason` names the cause. Its `fixCommand` is the shell command that solves the problem, when there is one.
+
+`seatbeltSandbox()` throws this error on every system other than macOS, and `bubblewrapSandbox()` on every system other than Linux.
+
+## Next step
+
+[Run Claude Code in a sandbox](/tanstack-ai-adapters/sandbox-native/first-run/)

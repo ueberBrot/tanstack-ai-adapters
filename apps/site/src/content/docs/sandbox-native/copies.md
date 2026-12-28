@@ -1,0 +1,61 @@
+---
+title: Forks and snapshots
+description: Copy a sandbox, or save it and restore it later.
+---
+
+A fork is a second sandbox that starts as a copy of the first one. A snapshot is a saved copy that no command of its sandbox can change. Both are off by default.
+
+## Fork a sandbox
+
+```ts
+const provider = seatbeltSandbox({ fork: true });
+
+const sandbox = await provider.create({});
+const copy = await sandbox.fork?.();
+```
+
+The fork has a copy of the workspace and of the sandbox's home folder. After that, each side changes on its own.
+
+A fork also works with `dir`. It copies the folder and never writes the original. The first sandbox still writes in your real folder.
+
+## Save and restore a sandbox
+
+```ts
+const provider = seatbeltSandbox({ snapshots: true });
+
+const sandbox = await provider.create({});
+const snapshot = await sandbox.snapshot?.("before the upgrade");
+
+await sandbox.destroy();
+
+if (snapshot) {
+  const snapshotId = snapshot.id;
+  const restored = await provider.restoreSnapshot?.({ snapshotId });
+
+  await provider.deleteSnapshot?.({ snapshotId });
+}
+```
+
+Snapshots work only without `dir`. A snapshot stays on your disk until you delete it, also after a restart of your app. You can restore it as often as you like.
+
+:::note[TanStack makes snapshots by itself when the option is on]
+`defineSandbox()` then saves a snapshot after each setup. Set `lifecycle.snapshot` to `"after-run"` to save one after each run, or to `"none"` to save none.
+:::
+
+## What a copy holds
+
+- It keeps files, links, modes and times.
+- It leaves out the files in `secrets.deny.files` and the temp folder.
+- It leaves out the environment variables of the first sandbox. Give them to the copy again.
+- It has the home folder with every login in it.
+- It has the same network rules.
+
+## Limits
+
+- Commands keep running during a copy. Stop the ones that write first, or a file can be half old and half new.
+- A file that your user cannot read makes the copy fail.
+- A copy needs no space for unchanged files on APFS, Btrfs and XFS. On ext4, it needs as much space as the original.
+- Many files take time. A project with 50,000 files took 12 seconds on a Mac and 2 to 7 seconds on Linux.
+- After you change the network options, an old snapshot cannot be restored.
+
+The README lists [all details](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#forks-and-snapshots).

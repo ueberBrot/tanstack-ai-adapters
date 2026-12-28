@@ -1,0 +1,54 @@
+---
+title: Open a server
+description: Reach a server in the sandbox from your computer.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+List a port in `publishPorts` to reach a server that runs in the sandbox, for example the preview of a dev server:
+
+```ts
+const provider = seatbeltSandbox({
+  dir: "~/code/my-project",
+  publishPorts: [5173],
+});
+
+const handle = await provider.create({});
+
+await handle.process.spawn("npm run dev -- --host 127.0.0.1 --port 5173");
+
+const { url } = await handle.ports.connect(5173);
+```
+
+`url` starts with `http://127.0.0.1:` and ends with the port on your computer. `connect()` does not wait for the server, so try your request again until the server answers. HTTP, WebSockets and every other protocol over TCP work.
+
+:::caution[Treat the page like a website that you do not trust] The page comes from the agent. Your browser also sends it the cookies of your other servers on `127.0.0.1`. :::
+
+## Differences between the systems
+
+<Tabs syncKey="system">
+<TabItem label="macOS">
+
+The port on your computer is the same as the port in the sandbox.
+
+- Let the server listen on `127.0.0.1`. A server on `0.0.0.0` is open to your network, unless a firewall stops it.
+- Give each sandbox its own ports. Two servers cannot share one port.
+- For hot reload, let the dev server look at the files itself. In Vite, set `server.watch.usePolling: true`.
+- A process can outlive `destroy()` and keep the port. See [Limits](/tanstack-ai-adapters/sandbox-native/limits/#macos).
+
+</TabItem>
+<TabItem label="Linux">
+
+Each command has its own network, so your computer uses another free port on `127.0.0.1`. It opens with the first `connect()` and closes with `destroy()`.
+
+- The server can listen on `127.0.0.1`, on `::1` or on every address. Your network cannot reach it, but every program on your computer can.
+- You cannot publish port `61080`, because the proxy uses it.
+
+</TabItem>
+</Tabs>
+
+## When it does not work
+
+- Without `publishPorts`, `connect()` throws, and `capabilities.ports` is `false`.
+- `connect()` rejects for a port that is not in the list, after `destroy()`, and when the policy denies the network.
+- A command that calls its own server gets status 403 from the proxy. `curl --noproxy '*'` calls the server directly.

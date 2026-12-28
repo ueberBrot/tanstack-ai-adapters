@@ -1,0 +1,123 @@
+---
+title: Your first run
+description: Run Claude Code in a sandbox with TanStack AI.
+---
+
+import { TabItem, Tabs } from "@astrojs/starlight/components";
+
+This example lets Claude Code run the tests of a project and fix what fails.
+
+## Prepare Claude Code
+
+1. Install the `claude` CLI.
+2. Add its TanStack adapter with `pnpm add @tanstack/ai-claude-code`.
+3. Run `claude setup-token` and put the token into the environment variable `CLAUDE_CODE_OAUTH_TOKEN`.
+
+Claude Code needs the token because commands cannot use your login Keychain. They also get their own home folder, so your `~/.claude` is not there.
+
+## Run it
+
+<Tabs syncKey="system">
+<TabItem label="macOS">
+
+```ts
+import { chat } from "@tanstack/ai";
+import { claudeCodeText } from "@tanstack/ai-claude-code";
+import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
+import {
+  hosts,
+  seatbeltSandbox,
+  withSeatbeltBridge,
+} from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt";
+
+const sandbox = defineSandbox({
+  id: "my-project",
+  provider: seatbeltSandbox({
+    dir: "~/code/my-project",
+    network: { allow: hosts.npm },
+    passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
+  }),
+  workspace: { source: { type: "none" } },
+});
+
+const result = await chat({
+  adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
+  messages: [{ role: "user", content: "Fix the failing tests." }],
+  middleware: [withSandbox(sandbox), withSeatbeltBridge],
+  stream: false,
+  threadId: "my-project",
+});
+```
+
+</TabItem>
+<TabItem label="Linux">
+
+```ts
+import { chat } from "@tanstack/ai";
+import { claudeCodeText } from "@tanstack/ai-claude-code";
+import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
+import {
+  bubblewrapSandbox,
+  hosts,
+  withBubblewrapBridge,
+} from "@ueberbrot/tanstack-ai-sandbox-native/bubblewrap";
+
+const sandbox = defineSandbox({
+  id: "my-project",
+  provider: bubblewrapSandbox({
+    dir: "~/code/my-project",
+    network: { allow: hosts.npm },
+    passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
+  }),
+  workspace: { source: { type: "none" } },
+});
+
+const result = await chat({
+  adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
+  messages: [{ role: "user", content: "Fix the failing tests." }],
+  middleware: [withSandbox(sandbox), withBubblewrapBridge],
+  stream: false,
+  threadId: "my-project",
+});
+```
+
+</TabItem>
+</Tabs>
+
+- `dir` is the project folder in which the agent works. The agent can change every file in it. For work that you do not trust, [use a clone](/tanstack-ai-adapters/sandbox-native/your-code/).
+- `network.allow` adds the npm registry. The model hosts of Claude Code are open already, because its adapter creates the sandbox.
+- `passEnv` lists the environment variables that commands get.
+- The bridge middleware lets the agent call your TanStack tools. Without it, Claude Code also cannot ask your `policy` for approval.
+
+## Support both systems
+
+Both modules load on macOS and on Linux, so one app can choose:
+
+```ts
+const onMac = process.platform === "darwin";
+const provider = onMac ? seatbeltSandbox(options) : bubblewrapSandbox(options);
+const bridge = onMac ? withSeatbeltBridge : withBubblewrapBridge;
+```
+
+## Use another agent
+
+- **Codex** needs `sandboxMode: "danger-full-access"`, because it cannot start its own sandbox inside this one.
+- **Grok Build** gets its model hosts without an entry too.
+- **Every other agent**, such as OpenCode, needs its model hosts in `network.allow`.
+
+Runs with the real Claude Code and Codex were tested on macOS only.
+
+## Remove sandboxes
+
+TanStack keeps a sandbox after a run, so that the next run of the same thread can resume it. If you never resume, remove it after each run:
+
+```ts
+const sandbox = defineSandbox({
+  id: "my-project",
+  lifecycle: { destroyOnComplete: true },
+  provider,
+  workspace: { source: { type: "none" } },
+});
+```
+
+`destroy()` removes the folder of the sandbox. It keeps your `dir`, unless you set `removeOnDestroy: true`.

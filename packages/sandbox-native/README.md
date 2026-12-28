@@ -148,8 +148,10 @@ seatbeltSandbox({
 To show blocked hosts in your chat UI, set `network.reportBlocked: true`. The bridge middleware then sends each blocked request into the stream of the run, as a `CUSTOM` event with the name `sandbox.network.blocked`. Its value is a `BlockedRequest`, the same object that `network.onBlocked` gets. Both modules export the type.
 
 ```ts
-const stream = chat({
-  // the adapter and messages
+import { chat, type StreamChunk } from "@tanstack/ai";
+
+const stream: AsyncIterable<StreamChunk> = chat({
+  // the adapter, the messages and the thread ID
   middleware: [withSandbox(sandbox), withSeatbeltBridge],
 });
 
