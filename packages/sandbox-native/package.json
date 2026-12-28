@@ -1,6 +1,6 @@
 {
   "name": "@ueberbrot/tanstack-ai-sandbox-native",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Run coding agents in a sandbox on your own computer. A TanStack AI sandbox provider for macOS (Seatbelt) and Linux (bubblewrap).",
   "keywords": [
     "ai-agents",
