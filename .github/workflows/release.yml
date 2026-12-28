@@ -12,6 +12,12 @@ concurrency:
   queue: max
 
 jobs:
+  validation:
+    name: Validation
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   select-mode:
     name: Select mode
     runs-on: ubuntu-latest
@@ -70,7 +76,7 @@ jobs:
     steps:
       - *checkout
       - *setup
-      - run: pnpm exec vp run -r build
+      - run: pnpm exec vp run --filter './packages/*' build
       - id: pack
         uses: changesets/action/pack@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
@@ -79,13 +85,15 @@ jobs:
   # npm trusts this workflow and this environment, so there is no token to store.
   publish:
     name: Publish
-    needs: pack
+    needs: [pack, validation]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: npm
     permissions:
       contents: write
       id-token: write
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - *checkout
       # This job can publish, so no install script runs in it.
@@ -95,6 +103,18 @@ jobs:
           install: false
           runtime: node@26
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+      - id: publish
+        uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
+
+  # The docs describe the released version, so they go online with it.
+  website:
+    name: Website
+    if: needs.publish.outputs.published == 'true'
+    needs: publish
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/website.yml
