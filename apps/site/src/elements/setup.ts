@@ -11,7 +11,7 @@ const readSetup = (form: HTMLFormElement) => {
     npm: data.has("npm"),
     port: data.has("port"),
     realFolder: data.has("realFolder"),
-    reportBlocked: data.has("reportBlocked"),
+    logBlocked: data.has("logBlocked"),
   } satisfies Setup;
 };
 
@@ -37,7 +37,7 @@ class SiteSetup extends HTMLElement {
       this.render(form);
     });
 
-    copyOnClick(this.querySelector(".copy"), () =>
+    copyOnClick(this.querySelector(".copy"), this.querySelector("code"), () =>
       setupLines(readSetup(form))
         .filter(({ shown }) => shown)
         .map(({ text }) => `${text}\n`)

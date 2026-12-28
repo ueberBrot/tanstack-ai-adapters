@@ -75,6 +75,7 @@ const commands = [
       <div
         class="result"
         role="tabpanel"
+        tabindex="0"
         id={`result-${index}`}
         aria-labelledby={`command-${index}`}
         data-active={index === 0 ? "" : undefined}
@@ -137,7 +138,8 @@ const commands = [
     cursor: pointer;
   }
 
-  button:focus-visible {
+  button:focus-visible,
+  .result:focus-visible {
     outline-offset: -2px;
   }
 
@@ -242,7 +244,7 @@ const commands = [
     }
   }
 
-  @media (prefers-reduced-motion: no-preference) {
+  @media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
     .marker {
       transition: transform 220ms var(--ease-out);
     }

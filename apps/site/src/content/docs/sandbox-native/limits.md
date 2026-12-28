@@ -23,7 +23,7 @@ A sandbox on your own computer cannot separate everything. These are the limits 
 
 **Commands can read the environment and the arguments of your other programs**, including your app. See [Secrets and logins](/tanstack-ai-adapters/sandbox-native/secrets/#pass-variables).
 
-**A process can outlive the sandbox.** A process that leaves its group survives `destroy()`. It keeps its rights to read and write files. Its way to the network closes, unless you set `network.allowLocalBinding`, `publishPorts` or `trustd`.
+**A process can outlive the sandbox.** A process that leaves its group survives `destroy()`. It keeps its rights to read and write files. Its way to the network closes, unless you set `network.allowLocalBinding`, `publishPorts` or `trustd`. But the process can still connect to the old port of the proxy on your computer. Your app keeps that port until the provider has destroyed 64 more sandboxes or your app ends. After that, another program can use the port, and the process can reach it.
 
 **Commands can read the workspaces of other sandboxes.**
 

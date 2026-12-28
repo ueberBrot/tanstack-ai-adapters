@@ -4,7 +4,7 @@ export interface Setup {
   npm: boolean;
   port: boolean;
   realFolder: boolean;
-  reportBlocked: boolean;
+  logBlocked: boolean;
 }
 
 export const initialSetup: Setup = {
@@ -13,7 +13,7 @@ export const initialSetup: Setup = {
   npm: true,
   port: false,
   realFolder: true,
-  reportBlocked: false,
+  logBlocked: false,
 };
 
 interface Line {
@@ -36,7 +36,7 @@ const networkOptions = (setup: Setup) => {
 
   return [
     ...(allow === undefined ? [] : [`allow: ${allow}`]),
-    ...(setup.reportBlocked ? ["reportBlocked: true"] : []),
+    ...(setup.logBlocked ? ["onBlocked: console.log"] : []),
   ];
 };
 

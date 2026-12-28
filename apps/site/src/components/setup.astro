@@ -11,13 +11,13 @@ const choices = [
     checked: initialSetup.realFolder,
     label: "Work in my real folder",
     name: "realFolder",
-    text: "Without it, the agent gets a clone and its work comes back as commits.",
+    text: "Without it, the agent works in a clone, and commands can also reach the hosts of GitHub.",
   },
   {
     checked: initialSetup.npm,
     label: "Allow the npm registry",
     name: "npm",
-    text: "The model hosts of the agent are open already. Every other host is closed.",
+    text: "The model hosts of the agent are always open.",
   },
   {
     checked: initialSetup.hideFile,
@@ -29,13 +29,13 @@ const choices = [
     checked: initialSetup.port,
     label: "Open a server from the sandbox",
     name: "port",
-    text: "See the preview of a dev server on port 5173 in your browser.",
+    text: "Your app can then get the address of a dev server on port 5173.",
   },
   {
-    checked: initialSetup.reportBlocked,
-    label: "Show blocked hosts in my chat",
-    name: "reportBlocked",
-    text: "Each refused request arrives as an event in the stream.",
+    checked: initialSetup.logBlocked,
+    label: "Log blocked hosts",
+    name: "logBlocked",
+    text: "Your app prints requests that the proxy refuses.",
   },
 ];
 ---
@@ -70,7 +70,7 @@ const choices = [
   <div class="panel">
     <div class="bar">
       <span>chat.ts</span>
-      <button type="button" class="copy">
+      <button type="button" class="copy" aria-live="polite">
         Copy
       </button>
     </div>
@@ -187,12 +187,14 @@ const choices = [
   .line {
     display: block;
     height: 1.375rem;
-    overflow: hidden;
+    overflow-y: clip;
     white-space: pre;
   }
 
   .line[data-off] {
+    width: 0;
     height: 0;
+    overflow: clip;
     opacity: 0;
     visibility: hidden;
   }
@@ -205,7 +207,13 @@ const choices = [
     color: var(--code-string);
   }
 
-  @media (min-width: 60rem) {
+  @media (scripting: none) {
+    .choices {
+      display: none;
+    }
+  }
+
+  @media (min-width: 60rem) and (scripting: enabled) {
     .setup {
       grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
     }

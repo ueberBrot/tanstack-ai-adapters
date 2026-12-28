@@ -108,7 +108,7 @@ Commands can then connect to every port of your Mac, for example to your local d
 
 ## Resume a sandbox
 
-To resume a sandbox, use the network settings, `publishPorts` and `trustd` that you created it with. With other settings, `resume()` returns `null`.
+To resume a sandbox, use the same `network.allow`, `network.allowLocalBinding`, `publishPorts` and `trustd` that you created it with. With other values, `resume()` returns `null`, unless the policy of the sandbox denied the network.
 
 A sandbox keeps the model hosts of the adapter that created it. When a thread changes to another adapter, list the hosts of the second one in `network.allow`. When you create a sandbox with `ensure()` before the run, pass it the `adapterName`.
 

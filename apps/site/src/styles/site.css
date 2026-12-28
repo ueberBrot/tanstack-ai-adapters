@@ -271,6 +271,12 @@ code {
   cursor: pointer;
 }
 
+@media (scripting: none) {
+  .copy {
+    display: none;
+  }
+}
+
 @media (hover: hover) {
   .copy:hover {
     color: var(--orange-text);

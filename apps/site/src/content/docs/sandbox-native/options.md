@@ -17,7 +17,7 @@ An option that is not valid throws a `TypeError` that names it.
 | `filesystem.allowWrite` | More files and folders that commands may write. |
 | `filesystem.denyWrite` | Files and folders in `dir` and in `allowWrite` that stay read-only. A relative path applies in each of these folders. |
 
-The last part of a `denyWrite` path can contain `*`, as in `.github/workflows/*.yml`. On Linux, commands can then make no new file in that folder, and a `*` directly in `dir`, such as `.env*`, is not allowed. Name the files instead.
+The last part of a relative `denyWrite` path can contain `*`, as in `.github/workflows/*.yml`. On Linux, commands can then make no new file in that folder, and a `*` directly in `dir`, such as `.env*`, is not allowed. Name the files instead.
 
 See [Clone or real folder](/tanstack-ai-adapters/sandbox-native/your-code/).
 
