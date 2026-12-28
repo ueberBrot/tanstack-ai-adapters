@@ -35,7 +35,7 @@ Two providers with the same `baseDir` do not wait for each other, so do not call
 
 A signal that aborts while a call waits stops it before it does anything. A `destroy()` that has started runs to its end, and then rejects with the abort.
 
-## When its folder goes away
+## When the folder of a sandbox goes away
 
 `destroy()` removes the sandbox's folder. With `removeOnDestroy: false` and no `dir`, the workspace in it stays.
 
@@ -51,7 +51,7 @@ As in `localProcessSandbox`, a sandbox that you do not destroy keeps its folder 
 
 If the proxy of the sandbox cannot let your process exit, for example on a runtime whose connections do not tell their server, it logs a warning, and the sandbox keeps your process alive. On macOS this lasts also after `destroy()`, as long as the provider keeps the port of the sandbox's channel bound, see Network under [What the sandbox protects](/tanstack-ai-adapters/sandbox-native/details/protection/#what-the-sandbox-protects), until 64 more sandboxes of the provider are destroyed.
 
-Node.js and Bun let your process exit. An open `sandbox.fs.watch` and a running command do, also one from `spawn()`: stop the watch, and end the command. A connection to a server that does not end its side keeps your process alive for up to 10 minutes after its command ended.
+With Node.js and Bun, the proxy lets your process exit. An open `sandbox.fs.watch` or a running command, also one from `spawn()`, keeps it alive. Stop the watch, and end the command. A connection to a server that does not end its side keeps your process alive for up to 10 minutes after its command ended.
 
 ## Resume and destroy in a new process
 
@@ -61,7 +61,7 @@ They act only on a folder directly in `baseDir` whose name starts with `tanstack
 
 ### The record of a sandbox
 
-The provider keeps that policy in a record that no command of any provider can write, also when its `filesystem.allowWrite` holds the sandbox's folder.
+The provider keeps the network and file write policy in a record that no command of any provider can write, also when its `filesystem.allowWrite` holds the sandbox's folder.
 
 On macOS the record is the extended attribute `tanstack-seatbelt.record` of that folder. On Linux it is a file in `~/.local/state/tanstack-ai-sandbox-native`, or in `$XDG_STATE_HOME/tanstack-ai-sandbox-native`, which commands cannot see and `sandbox.fs` refuses, also when `dir` holds it. Forks leave it out.
 

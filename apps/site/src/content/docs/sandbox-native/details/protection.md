@@ -19,7 +19,7 @@ macOS knows such a folder by its name (`tanstack-sandbox-` and six letters or di
 
 Linux knows it by the sandbox's record and hides it, when the sandbox exists before the command starts. Linux also has a limit with named pipes, see [What it does not protect](/tanstack-ai-adapters/sandbox-native/details/protection/#what-it-does-not-protect).
 
-So a command cannot write another sandbox of the provider when `baseDir` lies there, and cannot write its own workspace when the policy denies file writes. For the sandboxes of other providers there, see the limits below.
+So a command cannot write another sandbox of the provider when `baseDir` lies in `dir` or in a `filesystem.allowWrite` entry, and cannot write its own workspace when the policy denies file writes. For the sandboxes of other providers there, see the limits below.
 
 On macOS, an entry that is itself named like a sandbox folder, or lies inside one, stays writable when neither `dir` nor another entry holds it.
 
@@ -59,11 +59,11 @@ On Linux, every command has its own network with nothing but its own loopback, w
 
 On macOS, commands connect to a port of the proxy, on its IPv4 address only, so a listener on the IPv6 loopback address with the same port is out of their reach.
 
-After `destroy()`, the provider there keeps the port of the sandbox's channel bound and closes every connection to it at once, for the last 64 sandboxes of the provider that were destroyed. Meanwhile no later channel and no other listener in your process can take the port, so a process that outlives `destroy()` reaches nothing on it.
+On macOS, after `destroy()`, the provider keeps the port of the sandbox's channel bound and closes every connection to it at once, for the last 64 sandboxes of the provider that were destroyed. Meanwhile no later channel and no other listener in your process can take the port, so a process that outlives `destroy()` reaches nothing on it.
 
 With `network.allowLocalBinding`, that process can still connect straight to every port of your Mac.
 
-This costs one file descriptor per kept port, 64 at most per provider, and does not keep your process alive, unless the proxy could not let it exit, see [Lifecycle](/tanstack-ai-adapters/sandbox-native/details/lifecycle/#when-your-process-can-exit).
+Keeping these ports costs one file descriptor each, 64 at most per provider, and does not keep your process alive, unless the proxy could not let it exit, see [Lifecycle](/tanstack-ai-adapters/sandbox-native/details/lifecycle/#when-your-process-can-exit).
 
 #### Ports that the proxy never opens
 

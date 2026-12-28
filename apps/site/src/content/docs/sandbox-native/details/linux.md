@@ -1,11 +1,11 @@
 ---
 title: Linux in detail
-description: Every limit and every special case on Linux.
+description: More limits and special cases on Linux.
 sidebar:
   label: Linux
 ---
 
-[Linux](/tanstack-ai-adapters/sandbox-native/linux/) has the setup for containers and hardened kernels.
+[Linux](/tanstack-ai-adapters/sandbox-native/linux/) has the setup for containers and hardened kernels. Protection in detail has the limits for [named pipes](/tanstack-ai-adapters/sandbox-native/details/protection/#named-pipes-of-your-programs-linux) and [vsock](/tanstack-ai-adapters/sandbox-native/details/protection/#vsock-linux).
 
 ## Tools that bring their own sandbox on Ubuntu 24.04
 

@@ -1,6 +1,6 @@
 # @ueberbrot/tanstack-ai-sandbox-native
 
-Run coding agents in a sandbox on your own computer. This package is a sandbox provider for [TanStack AI](https://tanstack.com/ai). Claude Code, Codex and Grok Build run their commands in Seatbelt on macOS and in [bubblewrap](https://github.com/containers/bubblewrap) on Linux. You need no Docker, no virtual machine and no cloud account.
+Run coding agents in a sandbox on your own computer. This package is a sandbox provider for [TanStack AI](https://tanstack.com/ai). Claude Code, Codex and Grok Build run their commands in Seatbelt, the sandbox of macOS, and in [bubblewrap](https://github.com/containers/bubblewrap) on Linux. You need no Docker, no virtual machine and no cloud account.
 
 [Documentation](https://ueberbrot.github.io/tanstack-ai-adapters/) · [Options](https://ueberbrot.github.io/tanstack-ai-adapters/sandbox-native/options/) · [Limits](https://ueberbrot.github.io/tanstack-ai-adapters/sandbox-native/limits/) · [Releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases)
 
@@ -40,7 +40,7 @@ const sandbox = defineSandbox({
     dir: "~/code/my-project",
     // The model hosts of Claude Code are open already. This adds npm.
     network: { allow: hosts.npm },
-    // Commands get only the environment variables that you list.
+    // Of your environment variables, commands get only these, PATH, LANG and LC_ALL.
     passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
   }),
   workspace: { source: { type: "none" } },
@@ -56,13 +56,13 @@ const result = await chat({
 });
 ```
 
-On Linux, import `bubblewrapSandbox` and `withBubblewrapBridge` from `@ueberbrot/tanstack-ai-sandbox-native/bubblewrap`. They take the same options. Both modules load on both systems, so [one app can support both](https://ueberbrot.github.io/tanstack-ai-adapters/sandbox-native/first-run/#support-both-systems).
+On Linux, import `bubblewrapSandbox` and `withBubblewrapBridge` from `@ueberbrot/tanstack-ai-sandbox-native/bubblewrap`. They take the same options, except `keychain` and `trustd`, which only macOS has. Both modules load on both systems, so [one app can support both](https://ueberbrot.github.io/tanstack-ai-adapters/sandbox-native/first-run/#support-both-systems).
 
 ## What a command may do
 
 |  | By default | Change it with |
 | --- | --- | --- |
-| Write files | Only in the workspace and in the sandbox's own home and temp folders | `dir`, `filesystem.allowWrite`, `filesystem.denyWrite` |
+| Write files | Only in the workspace (your `dir`, or a new folder without it) and in the sandbox's own home and temp folders | `dir`, `filesystem.allowWrite`, `filesystem.denyWrite` |
 | Read files | Everything except a list of secret files and folders, such as `~/.ssh` and `~/.aws` | `secrets.deny.files` |
 | Use the network | Only the model hosts of the agent | `network.allow` |
 | Read environment variables | Only the ones that you pass, `PATH`, `LANG`, `LC_ALL` and those that the sandbox sets | `passEnv` |

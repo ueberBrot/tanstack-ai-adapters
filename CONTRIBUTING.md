@@ -8,7 +8,9 @@ You need [Vite+](https://viteplus.dev/guide/). It installs the right versions of
 vp install
 ```
 
-`.node-version` names the Node.js version that CI uses.
+`.node-version` names the Node.js version for your computer. CI uses Node.js 26, and one job uses Node.js 24.
+
+On Linux, the tests also need bubblewrap and Bun. The `test` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) shows the setup, also for Ubuntu 24.04.
 
 ## Check your change
 

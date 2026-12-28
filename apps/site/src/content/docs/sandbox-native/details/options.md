@@ -43,9 +43,9 @@ The provider resolves each entry once, following links and `..` as the system do
 
 It drops an entry that the sandbox reaches through its workspace, home or temp folder or through another entry that it grants, also when a link there points outside: a command could point that link elsewhere for a later sandbox. For a fork, it also drops an entry that leads through `dir`. List the target of such a link instead.
 
-The relative `filesystem.denyWrite` entries still apply to the folder that it reaches inside those folders.
+The relative `filesystem.denyWrite` entries still apply to the folder that a dropped entry reaches in the workspace, home or temp folder.
 
-Without such entries, the folders above it stay free, so on macOS `npm ci` can still remove `node_modules` when an entry lies inside it. With them, `npm ci` fails there and leaves `node_modules` nearly empty.
+Without relative `filesystem.denyWrite` entries, the folders above a dropped entry stay free, so on macOS `npm ci` can still remove `node_modules` when an entry lies inside it. With them, `npm ci` fails there and leaves `node_modules` nearly empty.
 
 On Linux, `create()` makes a missing entry as a folder, except where a deny rule or a read-only workspace lets no command make it, and a command can change a listed file but not replace it with another one.
 

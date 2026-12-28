@@ -96,6 +96,9 @@ With `network: "allow"`, programs can open every public address. They can then a
 - A shell command that a program starts sometimes hangs until the timeout. We saw this in up to 4% of our test runs and [reported it](https://github.com/rivet-dev/agentos/pull/2166).
 - A tool result or tool error above 16 MB reaches the program as the error "Tool result is too large (limit: 16 MB)". agentOS escapes every tool response once more, and one message above 16 MiB breaks every running VM.
 - Python has no internet access when a program starts it. We [reported it](https://github.com/rivet-dev/agentos/issues/2170). Use `fetch` instead.
+- `v8HeapLimitMb` does not limit `WebAssembly.Memory` ([#2181](https://github.com/rivet-dev/agentos/issues/2181)).
+- Python stops after 30 s of CPU time, even with a higher `cpuTimeLimitMs` ([#2183](https://github.com/rivet-dev/agentos/issues/2183)).
+- A tool with arguments above 256 KiB runs, but the program gets an error ([#2186](https://github.com/rivet-dev/agentos/issues/2186)).
 - The package works in Node.js and Bun. A short Bun script must call `process.exit()` at the end, because it does not stop on its own.
 
 ## Known agentOS issues

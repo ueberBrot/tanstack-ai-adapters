@@ -39,9 +39,9 @@ The bridge middleware tells the agent about the address that [lists blocked host
 
 ## Events for blocked requests
 
-A run gets these events from the start of the bridge middleware until the run ends. These are the limits:
+With `network.reportBlocked: true`, a run gets each blocked request as a `sandbox.network.blocked` event, from the start of the bridge middleware until the run ends. These are the limits:
 
-- Without the bridge middleware, the option does nothing.
+- Without the bridge middleware, `network.reportBlocked` does nothing.
 - Runs that use one sandbox at the same time each get the events of the whole sandbox. A subagent with `subagents.sandbox: "inherit"` is such a run: its events also pass through the parent's stream, there with a `subagentRunId`, so the parent's stream shows each request twice.
 - Put a middleware that drops or changes these events after the bridge middleware. Before it, the provider cannot count the dropped events as read, and stops at the limit below.
 - While the adapter sends nothing and no tool runs, TanStack AI holds an event back until the adapter's next chunk.
@@ -62,7 +62,7 @@ The page comes from the agent, so treat it like a website that you do not trust.
 
 The sandbox has no network of its own, so the port on your computer is the same port, and it opens when the server does. Commands may listen on it and connect to it, and on no other port.
 
-- Let the server listen on `127.0.0.1`, as in the example. Some dev servers listen only on `::1` by default, and `url` does not reach them there. A server on `0.0.0.0` is open to your network unless a firewall stops it, because Seatbelt cannot limit a listener to loopback.
+- Let the server listen on `127.0.0.1`, as in [Open a server](/tanstack-ai-adapters/sandbox-native/ports/). Some dev servers listen only on `::1` by default, and `url` does not reach them there. A server on `0.0.0.0` is open to your network unless a firewall stops it, because Seatbelt cannot limit a listener to loopback.
 - Give each sandbox its own ports. Two servers cannot share one, and `url` leads to whichever program has it. When a program of your computer has the port, commands can connect to that program. They can also take the port before it.
 - A process that outlives `destroy()` keeps the port, see [What it does not protect](/tanstack-ai-adapters/sandbox-native/details/protection/#what-it-does-not-protect).
 - Commands cannot watch a folder for changes through macOS. For hot reload, let the dev server look at the files itself, in Vite with `server.watch.usePolling: true`.

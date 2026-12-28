@@ -7,7 +7,7 @@ sidebar:
 
 ## File events
 
-`sandbox.fs.watch` reports file events as there, so TanStack's `watchWorkspace` gets native events. It does not follow symbolic links.
+`sandbox.fs.watch` reports file events as `localProcessSandbox` does, so TanStack's `watchWorkspace` gets native events. It does not follow symbolic links.
 
 When your callback throws, or returns a promise that rejects, the provider logs a warning, and the watch goes on. The next event does not wait for that promise.
 
@@ -41,7 +41,7 @@ If the workspace folder itself is renamed, Bun can report `rename <name>` for an
 
 ### Systems without a list of watches, such as gVisor
 
-Without birth times and without Linux's list of watches, as on gVisor, an entry of that name that is made and removed before the watcher looks ends the watcher: it cannot tell that from the workspace folder made again with the same inode.
+Without birth times and without Linux's list of watches, as on gVisor, an entry with the name of the workspace folder that is made and removed before the watcher looks ends the watcher: it cannot tell that from the workspace folder made again with the same inode.
 
 One case of the reverse is a known limit. On Bun without birth times, when the watcher has no line of its watch in that list, as on gVisor, or cannot read the list at that moment, a workspace folder that is removed, made again with the same inode, made unreadable with `chmod 311`, and given an entry of its own name, all before the watcher looks, does not end the watcher. It goes on with the watch of the removed folder and reports nothing more.
 
