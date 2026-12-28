@@ -7,7 +7,7 @@ A sandbox on your own computer cannot separate everything. These are the limits 
 
 ## On both systems
 
-**Commands read most files.** They can read every file that is not on the list of secret files, also other projects and their `.env` files. Add your secret files to [`secrets.deny.files`](/tanstack-ai-adapters/sandbox-native/secrets/#hide-files).
+**Commands read most files.** They can read every file that is not on the list of secret files, including other projects and their `.env` files. Add your secret files to [`secrets.deny.files`](/tanstack-ai-adapters/sandbox-native/secrets/#hide-files).
 
 **Allowed hosts can receive your data.** A command can send everything that it can read to an allowed host and to the model hosts. The proxy checks only the name of the host. When many sites share one address, a command can reach another site through an allowed one.
 
@@ -15,7 +15,7 @@ A sandbox on your own computer cannot separate everything. These are the limits 
 
 **Commands can read the secrets that you pass.** This includes the login of the agent.
 
-**Your programs can be a way out.** When a program such as Docker has its socket in `dir` or in an `allowWrite` folder, a command can sometimes talk to it. Keep such sockets outside these folders.
+**Your other programs can let a command out.** When a program such as Docker has its socket in `dir` or in an `allowWrite` folder, a command can sometimes talk to it. Keep such sockets outside these folders.
 
 **Some folders start programs.** A command that may write `~/Library` on macOS or `~/.config` on Linux can add a program that starts at your next login.
 
@@ -27,7 +27,7 @@ A sandbox on your own computer cannot separate everything. These are the limits 
 
 **Commands can read the workspaces of other sandboxes.**
 
-**A second name of a file can get around a rule.** Write normal paths in `secrets.deny.files` and `denyWrite`, not paths through `/.vol` or `/.nofollow`.
+**A rule can miss a file that a command opens by a second path.** Write normal paths in `secrets.deny.files` and `denyWrite`, not paths through `/.vol` or `/.nofollow`.
 
 **Some programs ignore `TMPDIR`** and write into the temp folder of your user. They fail. An example is `mktemp` without a template.
 
@@ -37,6 +37,6 @@ A sandbox on your own computer cannot separate everything. These are the limits 
 
 **Commands can read the keys of the kernel** that your app has in its session. [Linux](/tanstack-ai-adapters/sandbox-native/linux/#start-with-empty-keys) shows how to start without them.
 
-**Named pipes stay open.** A command can use the named pipes of your programs, when your user may open them. Put such a pipe into `secrets.deny.files`.
+**Commands can use your named pipes,** when your user may open them. Put such a pipe into `secrets.deny.files`.
 
-**Virtual machines have one more way out.** When your computer is a virtual machine or runs some, a command can connect to vsock services, also with a closed network. [Linux](/tanstack-ai-adapters/sandbox-native/linux/#close-vsock) shows how to close this.
+**Virtual machines have one more way out.** When your computer is a virtual machine or runs some, a command can connect to vsock services, even with a closed network. [Linux](/tanstack-ai-adapters/sandbox-native/linux/#close-vsock) shows how to close this.

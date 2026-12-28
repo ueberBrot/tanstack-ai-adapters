@@ -3,7 +3,7 @@ title: Forks and snapshots
 description: Copy a sandbox, or save it and restore it later.
 ---
 
-A fork is a second sandbox that starts as a copy of the first one. A snapshot is a saved copy that no command of its sandbox can change. Both are off by default.
+A fork is a second sandbox that starts as a copy of the first one. A snapshot is a saved copy. The commands of its sandbox cannot change it. Both are off by default.
 
 ## Fork a sandbox
 
@@ -16,7 +16,7 @@ const copy = await sandbox.fork?.();
 
 The fork has a copy of the workspace and of the sandbox's home folder. After that, each side changes on its own.
 
-A fork also works with `dir`. It copies the folder and never writes the original. The first sandbox still writes in your real folder.
+A fork also works with `dir`. It copies the folder and never writes to the original. The first sandbox still writes in your real folder.
 
 ## Save and restore a sandbox
 
@@ -36,7 +36,7 @@ if (snapshot) {
 }
 ```
 
-Snapshots work only without `dir`. You can restore a snapshot as often as you like. It stays until you delete it, also after a restart of your app. But the default place is the system temp folder, and the system can empty it. Set `baseDir` to another folder for snapshots that must last.
+Snapshots work only without `dir`. You can restore a snapshot as often as you like. It stays until you delete it, even after a restart of your app. But the default place is the system temp folder, and the system can empty it. Set `baseDir` to another folder for snapshots that must last.
 
 :::note[TanStack makes snapshots by itself when the option is on]
 `defineSandbox()` then saves a snapshot after each setup. Set `lifecycle.snapshot` to `"after-run"` to save one after each run, or to `"none"` to save none.
@@ -44,7 +44,7 @@ Snapshots work only without `dir`. You can restore a snapshot as often as you li
 
 ## What a copy holds
 
-- It keeps files, links, modes and times.
+- It keeps files, links, file permissions and times.
 - It leaves out the files in `secrets.deny.files` and the temp folder.
 - It leaves out the environment variables of the first sandbox. Give them to the copy again.
 - It has the home folder with every login in it.

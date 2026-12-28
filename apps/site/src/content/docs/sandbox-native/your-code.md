@@ -26,7 +26,7 @@ const sandbox = defineSandbox({
 });
 ```
 
-The agent never writes your repository. Bring its commits back with `git fetch` or a pull request. Commits never carry `.git/hooks`, `.git/config` or files that git does not track. The diff shows every other change. Review it, also the hooks and scripts that your repository tracks.
+The agent never writes to your repository. Bring its commits back with `git fetch` or a pull request. Commits never carry `.git/hooks`, `.git/config` or files that git does not track. The diff shows every other change. Review it, including the hooks and scripts that your repository tracks.
 
 :::caution[Do not run git in the folder of the sandbox]
 The Git hooks and the Git settings there come from the agent. They would run outside the sandbox.

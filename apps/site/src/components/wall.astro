@@ -71,7 +71,7 @@ const runs = [
     state: "readable",
     text: "This file is not on the list of secret files. Add such files to secrets.deny.files.",
     time: 19,
-    verdict: "Goes through, so take care",
+    verdict: "Not stopped, take care",
   },
 ];
 ---
@@ -96,7 +96,8 @@ const runs = [
             value={id}
           />
           <span class="name">{label}</span>
-          <i class:list={["line", { ends: !place }]} />
+          <i class:list={["line", { short: !place }]} />
+          {!place && <span class="stays">stays inside</span>}
         </span>
         <span class="outside">
           {open && <i class="line arrow" />}
@@ -114,7 +115,7 @@ const runs = [
     {runs.map(({ command, exit, id, output, text, time, verdict }) => (
       <div class="row result" data-result={id}>
         <div class="inside">
-          <pre tabindex="0"><code><span>$ {command}</span>{`\n${output}`}</code></pre>
+          <pre><code><span>$ {command}</span>{`\n${output}`}</code></pre>
         </div>
         <div class="outside">
           <p class="verdict">{verdict}</p>
@@ -135,7 +136,7 @@ const runs = [
   .wall {
     --at: 56%;
     --thick: 8px;
-    --idle: color-mix(in oklab, var(--ink) 32%, transparent);
+    --idle: color-mix(in oklab, var(--ink) 50%, transparent);
     --out: cubic-bezier(0.23, 1, 0.32, 1);
     position: relative;
     overflow: clip;
@@ -221,13 +222,8 @@ const runs = [
   }
 
   input:focus-visible {
-    outline: none;
-  }
-
-  label:has(:focus-visible) {
     outline: 2px solid var(--ink);
-    outline-offset: -4px;
-    border-radius: 10px;
+    outline-offset: 2px;
   }
 
   .name {
@@ -246,7 +242,6 @@ const runs = [
   }
 
   .line::before,
-  .line.ends::after,
   .line.arrow::after {
     position: absolute;
     background: var(--ink);
@@ -259,16 +254,18 @@ const runs = [
     transform-origin: left;
   }
 
-  .line.ends {
-    margin-inline-end: 2.5rem;
+  .line.short {
+    margin-inline-end: 0;
   }
 
-  .line.ends::after {
-    top: -4px;
-    right: -5px;
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
+  .stays {
+    margin-inline-end: 2.25rem;
+    color: var(--soft);
+    font-size: 0.9375rem;
+  }
+
+  label:has(:checked) .stays {
+    color: var(--ink);
   }
 
   .open .inside .line {
@@ -289,9 +286,8 @@ const runs = [
     clip-path: polygon(0 0, 100% 50%, 0 100%);
   }
 
-  .line.ends::after,
   .line.arrow::after {
-    background: color-mix(in oklab, var(--ink) 45%, var(--sand));
+    background: color-mix(in oklab, var(--ink) 55%, var(--quiet));
   }
 
   label:has(:checked) .line::before {
@@ -402,37 +398,39 @@ const runs = [
   }
 
   @media (hover: hover) {
-    label.row:hover .line {
-      background: var(--ink);
+    label.row:hover .name {
+      text-decoration: underline 1.5px var(--sand-line);
+      text-underline-offset: 0.2em;
     }
   }
 
   @media (max-width: 47.99rem) {
-    .result {
-      display: block;
-      background: var(--quiet);
+    .wall {
+      --at: 60%;
     }
 
-    .result::before {
+    .inside {
+      gap: 0.5rem;
+    }
+
+    .inside .line {
+      flex-basis: 1.75rem;
+      min-width: 1.75rem;
+    }
+
+    .inside .line.short {
       display: none;
     }
 
-    .result .inside {
-      padding: 0.875rem;
-      background: var(--sand);
-    }
-
-    .result .outside {
-      padding: 1rem 0.875rem 1.25rem;
-    }
-
-    .results {
-      margin-top: -1px;
+    .stays {
+      margin-inline: auto 1.25rem;
+      font-size: 0.8125rem;
+      line-height: 1.35;
     }
 
     .name,
     .place {
-      font-size: 0.9375rem;
+      font-size: 0.875rem;
     }
 
     .place {
@@ -440,7 +438,39 @@ const runs = [
     }
 
     .place b {
+      font-size: 0.8125rem;
+    }
+
+    .head {
+      padding-block: 1rem 0.375rem;
       font-size: 0.875rem;
+    }
+
+    label.row {
+      min-height: 2.875rem;
+    }
+
+    .result {
+      display: flex;
+      flex-direction: column-reverse;
+      justify-content: flex-end;
+      background: var(--quiet);
+    }
+
+    .result::before {
+      display: none;
+    }
+
+    .result .outside {
+      padding: 1rem 0.875rem 0;
+    }
+
+    .result .inside {
+      padding: 0.75rem 0.875rem 0.875rem;
+    }
+
+    pre {
+      min-height: 0;
     }
   }
 

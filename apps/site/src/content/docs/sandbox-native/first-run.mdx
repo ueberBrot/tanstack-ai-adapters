@@ -102,7 +102,7 @@ const bridge = onMac ? withSeatbeltBridge : withBubblewrapBridge;
 ## Use another agent
 
 - **Codex** needs `sandboxMode: "danger-full-access"`, because it cannot start its own sandbox inside this one.
-- **Grok Build** gets its model hosts without an entry too.
+- **Grok Build** also needs no entry for its model hosts.
 - **Every other agent**, such as OpenCode, needs its model hosts in `network.allow`.
 
 Runs with the real Claude Code and Codex were tested on macOS only.

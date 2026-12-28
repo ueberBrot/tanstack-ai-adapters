@@ -40,7 +40,7 @@ See [Network access](/tanstack-ai-adapters/sandbox-native/network/) and [Open a 
 | `passEnv` | Environment variables of your computer that commands get. |
 | `secrets.deny.env` | Environment variables that commands never get. |
 | `secrets.deny.files` | Files and folders that commands can neither read nor change. They add to the built-in list. |
-| `scrubEnv` | The same as `secrets.deny.env`, with the name from `localProcessSandbox`. |
+| `scrubEnv` | Another name for `secrets.deny.env`. `localProcessSandbox` uses this name. |
 
 See [Secrets and logins](/tanstack-ai-adapters/sandbox-native/secrets/).
 

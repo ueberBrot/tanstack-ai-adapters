@@ -6,7 +6,7 @@ editUrl: false
 lastUpdated: false
 hero:
   title: Run coding agents in a sandbox on your computer
-  tagline: Community adapters for TanStack AI, on macOS and Linux. The commands of Claude Code, Codex and Grok Build write only inside their sandbox, and a proxy checks each host that they call. You need no Docker and no virtual machine.
+  tagline: Community adapters for TanStack AI, on macOS and Linux. The commands of Claude Code, Codex and Grok Build write only inside their sandbox, and a proxy checks every host. You need no Docker and no virtual machine.
 ---
 
 import { TabItem, Tabs } from "@astrojs/starlight/components";
@@ -26,11 +26,11 @@ import Wall from "../../components/wall.astro";
 <div class="sides code">
 <div>
 
-Install [`sandbox-native`](/tanstack-ai-adapters/sandbox-native/install/) and give the sandbox to `chat()` as middleware. The agent then runs its commands in it. The bridge middleware lets the agent call your TanStack tools.
+Install [`sandbox-native`](/tanstack-ai-adapters/sandbox-native/install/) and give the sandbox to `chat()` as middleware. The agent then runs its commands in it. Add the bridge middleware too, so that the agent can call your TanStack tools.
 
-Both systems take the same options, except two that only macOS has. This example lets the agent work in your real project folder and use the npm registry.
+macOS and Linux have the same options. macOS has two more. This example lets the agent work in your real project folder and use the npm registry.
 
-It also needs `@tanstack/ai-claude-code`, the `claude` CLI and a token. [Your first run](/tanstack-ai-adapters/sandbox-native/first-run/) shows each step.
+The example also needs `@tanstack/ai-claude-code`, the `claude` CLI and a token. [Your first run](/tanstack-ai-adapters/sandbox-native/first-run/) shows each step.
 
 </div>
 <div>
@@ -112,14 +112,14 @@ const result = await chat({
 
 ### A clone
 
-Leave out `dir` and name your repository as the source. TanStack then clones it into a new folder. The agent never writes your repository, and its work comes back as commits. Use it for work that you do not trust.
+Leave out `dir` and name your repository as the source. TanStack then clones it into a new folder. The agent never writes to your repository, and its work comes back as commits. Use it for work that you do not trust.
 
 </div>
 <div>
 
 ### Your real folder
 
-With `dir`, the agent works directly in your project. It can change every file there, also Git hooks that run later outside the sandbox. You can keep some paths read-only.
+With `dir`, the agent works directly in your project. It can change every file there, even Git hooks that run later outside the sandbox. You can keep some paths read-only.
 
 </div>
 </div>
@@ -132,16 +132,16 @@ These options are off by default.
 
 | Option | What you get |
 | --- | --- |
-| [`publishPorts`](/tanstack-ai-adapters/sandbox-native/ports/) | Open a server of the sandbox from your computer, such as the preview of a dev server. |
+| [`publishPorts`](/tanstack-ai-adapters/sandbox-native/ports/) | Open a server that runs in the sandbox, such as the preview of a dev server. |
 | [`fork`](/tanstack-ai-adapters/sandbox-native/copies/) | Copy a sandbox into a second one. After that, each one changes on its own. |
 | [`snapshots`](/tanstack-ai-adapters/sandbox-native/copies/) | Save a sandbox and restore it later. This works only without `dir`. |
 | [`network.reportBlocked`](/tanstack-ai-adapters/sandbox-native/network/#show-blocked-hosts-in-your-chat) | Show in your chat which hosts the sandbox refused. |
 
 ## Know where the protection ends
 
-- A command can read most files on your computer, also the `.env` files of other projects.
+- A command can read most files on your computer, including the `.env` files of other projects.
 - A command can send everything that it can read to a host that you allow, and to the model hosts of the agent.
-- On macOS, a command can read the environment variables of your other running programs, also those of your app.
+- On macOS, a command can read the environment variables of your other running programs, including your app.
 - With `dir`, a command can change files that your own tools run later.
 
 [Read all limits](/tanstack-ai-adapters/sandbox-native/limits/)

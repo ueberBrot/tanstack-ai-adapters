@@ -7,7 +7,7 @@ Commands reach the network through a proxy that runs in your app. The proxy forw
 
 ## What is open from the start
 
-A sandbox allows the model hosts of the adapter that creates it, so the agent works without an entry. This holds for Claude Code, Codex and Grok Build. For every other agent, list the model hosts yourself.
+When an adapter creates a sandbox, its model hosts are already allowed. You do not have to list them. This holds for Claude Code, Codex and Grok Build. For every other agent, list the model hosts yourself.
 
 Everything else is closed.
 
@@ -31,7 +31,7 @@ const provider = seatbeltSandbox({
 | An IP address | This address |
 | `...hosts.npm` | The hosts of a tool. There are lists for `claudeCode`, `codex`, `github`, `grokBuild` and `npm`. |
 
-`allow: "all"` opens every public host. It never opens the addresses of your own computer, and no private, link-local or cloud metadata address. It does open another machine in your network when that machine has a public address.
+`allow: "all"` opens every public host. It never opens the addresses of your own computer, private addresses, link-local addresses or cloud metadata addresses. It does open another machine in your network when that machine has a public address.
 
 On Linux, the proxy does not know an IPv6 address that only a `local` route gives to your computer. Do not use `"all"` on such a computer.
 
@@ -108,7 +108,7 @@ Commands can then connect to every port of your Mac, for example to your local d
 
 ## Resume a sandbox
 
-Use the same network settings, the same `publishPorts` and the same `trustd` as at the creation. With other settings, `resume()` returns `null`.
+To resume a sandbox, use the network settings, `publishPorts` and `trustd` that you created it with. With other settings, `resume()` returns `null`.
 
 A sandbox keeps the model hosts of the adapter that created it. When a thread changes to another adapter, list the hosts of the second one in `network.allow`. When you create a sandbox with `ensure()` before the run, pass it the `adapterName`.
 

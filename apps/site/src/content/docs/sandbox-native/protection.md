@@ -3,9 +3,11 @@ title: What it protects
 description: What the sandbox stops, and which part of the system does it.
 ---
 
-macOS and Linux enforce the file rules themselves. The network rules come from a proxy in your app. The system closes the other ways to the network, with a few exceptions. [The limits](/tanstack-ai-adapters/sandbox-native/limits/) name them, so read both pages together.
+macOS and Linux enforce the file rules. A proxy in your app applies the network rules. The system closes the other ways to the network, with a few exceptions. [The limits](/tanstack-ai-adapters/sandbox-native/limits/) name them, so read both pages together.
 
-|  | Without an option |
+These rules apply when you set no options:
+
+|  | By default |
 | --- | --- |
 | **Write files** | Only in the workspace and in the sandbox's own home and temp folders |
 | **Read files** | Everything except a list of secret files and folders |
@@ -16,11 +18,11 @@ macOS and Linux enforce the file rules themselves. The network rules come from a
 
 Commands get their own home folder, and `destroy()` removes it. They cannot change your real home folder, except in `dir` and in the folders of `filesystem.allowWrite`. They can read it, except [the secret files](/tanstack-ai-adapters/sandbox-native/secrets/#hide-files).
 
-`sandbox.fs` has the same borders. It refuses paths outside the workspace and the home folder of the sandbox. The system checks the path that a call really opens, so a symbolic link cannot lead it out.
+`sandbox.fs` has the same limits. It refuses paths outside the workspace and the home folder of the sandbox. The system checks the path that a call really opens, so a symbolic link cannot lead it out.
 
 ## Network
 
-The proxy compares the name of the host with your list. It does not look into HTTPS. Every sandbox has its own way into the proxy and its own list. The proxy refuses the addresses of your computer and private addresses, also when a public name leads to one. It allows such an address only when your list names it.
+The proxy compares the name of the host with your list. It does not look into HTTPS. Every sandbox has its own way into the proxy and its own list. The proxy refuses the addresses of your computer and private addresses, even when a public name points to one. It allows such an address only when your list names it.
 
 On macOS, three options open more. With [`network.allowLocalBinding`](/tanstack-ai-adapters/sandbox-native/network/#run-tests-that-start-a-server), a command can also use the list of another sandbox. See also [`publishPorts`](/tanstack-ai-adapters/sandbox-native/ports/) and [`trustd`](/tanstack-ai-adapters/sandbox-native/options/#only-on-macos).
 

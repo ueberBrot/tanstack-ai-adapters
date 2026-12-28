@@ -47,10 +47,10 @@ keyctl session - node app.js
 
 ## Good to know
 
-- **Each command has its own `/tmp`.** Put a file for a later command into `$TMPDIR`.
+- **Each command has its own `/tmp`.** If a later command needs a file, put it in `$TMPDIR`.
 - **Each command has its own loopback.** A server that one command starts cannot be reached from another command. Use [`publishPorts`](/tanstack-ai-adapters/sandbox-native/ports/) to reach it yourself.
 - **You can see empty folders in your project while a command runs.** They keep commands from creating a path that you denied. The provider removes them when the command ends.
 - **A `*` entry in `denyWrite` gets slow with many files.** A command takes about 0.5 seconds to start with 500 files in that folder, and 2 seconds with 1,000. It fails with more than about 2,500.
-- **A single file made from Node.js does not work.** Run your app with `node` or `bun`, or compile it with `bun build --compile`. Electron is not tested.
+- **A single executable file built with Node.js does not work.** Run your app with `node` or `bun`, or compile it with `bun build --compile`. Electron is not tested.
 
 The README has [all limits on Linux](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#limits-on-linux).

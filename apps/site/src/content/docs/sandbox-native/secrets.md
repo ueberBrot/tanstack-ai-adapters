@@ -31,7 +31,7 @@ Commands always get `PATH`, `LANG` and `LC_ALL`. They get no other variable of y
 seatbeltSandbox({ passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"] });
 ```
 
-`secrets.deny.env` keeps a variable out, also when another setting passes it on.
+`secrets.deny.env` keeps a variable out, even when another setting passes it on.
 
 :::caution[On macOS, commands can read the environment and the arguments of your other programs]
 This includes your app. `secrets.deny.env` does not stop it, and no Seatbelt rule can. Start your app without secrets in its environment or its arguments. For example, read them from a file that is in `secrets.deny.files`.
@@ -52,4 +52,4 @@ Tools such as git do not see the settings in your home folder. Point them to you
 
 ## Open the Keychain on macOS
 
-`keychain: true` lets commands use your login Keychain. They can then read every entry that a command line tool may read without a question, also the logins of `gh` and `git`. Use a token in the environment instead when you can.
+`keychain: true` lets commands use your login Keychain. They can then read every entry that a command line tool can read without asking you, including the logins of `gh` and `git`. Use a token in the environment instead when you can.

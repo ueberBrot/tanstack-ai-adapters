@@ -37,7 +37,7 @@ The port on your computer is the same as the port in the sandbox.
 
 - Let the server listen on `127.0.0.1`. A server on `0.0.0.0` is open to your network, unless a firewall stops it.
 - Give each sandbox its own ports, and none that another program uses. Otherwise commands can connect to that program, and `url` can lead to it.
-- For hot reload, let the dev server look at the files itself. In Vite, set `server.watch.usePolling: true`.
+- For hot reload, make the dev server poll for file changes. In Vite, set `server.watch.usePolling: true`.
 - A process can outlive `destroy()` and keep the port. See [Limits](/tanstack-ai-adapters/sandbox-native/limits/#macos).
 
 </TabItem>
