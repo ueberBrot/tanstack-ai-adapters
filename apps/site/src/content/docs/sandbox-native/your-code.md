@@ -26,7 +26,13 @@ const sandbox = defineSandbox({
 });
 ```
 
-The agent never writes to your repository. Bring its commits back with `git fetch` or a pull request. Commits never carry `.git/hooks`, `.git/config` or files that git does not track. The diff shows every other change. Review it, including the hooks and scripts that your repository tracks.
+The agent never writes to your repository. Ask it to commit its work. The clone is in the folder `workspace` of the sandbox. The folder of the sandbox is in `baseDir`, which is the system temp folder by default. Set `baseDir` to find it easily, and get the commits into your own repository:
+
+```bash
+git fetch ~/sandboxes/tanstack-sandbox-…/workspace HEAD
+```
+
+Commits never carry `.git/hooks`, `.git/config` or files that git does not track. The diff shows every other change. Review it, including the hooks and scripts that your repository tracks.
 
 :::caution[Do not run git in the folder of the sandbox]
 The Git hooks and the Git settings there come from the agent. They would run outside the sandbox.

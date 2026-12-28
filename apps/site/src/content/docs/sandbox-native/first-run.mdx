@@ -109,7 +109,7 @@ Runs with the real Claude Code and Codex were tested on macOS only.
 
 ## Remove sandboxes
 
-TanStack keeps a sandbox after a run, so that the next run of the same thread can resume it. If you never resume, remove it after each run:
+TanStack keeps a sandbox after a run, so that the next run of the same thread can resume it. It forgets its sandboxes when your app ends, unless you give `withSandbox()` a store in the option `instances`. If you never resume, remove it after each run:
 
 ```ts
 const sandbox = defineSandbox({

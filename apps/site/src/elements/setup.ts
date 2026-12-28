@@ -25,6 +25,14 @@ const colored = (text: string) =>
     return span;
   });
 
+const emptyLine = () => {
+  const line = document.createElement("span");
+
+  line.className = "line";
+
+  return line;
+};
+
 class SiteSetup extends HTMLElement {
   connectedCallback() {
     const form = this.querySelector("form");
@@ -42,6 +50,10 @@ class SiteSetup extends HTMLElement {
         .filter(({ shown }) => shown)
         .map(({ text }) => `${text}\n`)
         .join("")
+    );
+
+    this.querySelector("code")?.replaceChildren(
+      ...setupLines(readSetup(form)).map(emptyLine)
     );
 
     this.render(form);

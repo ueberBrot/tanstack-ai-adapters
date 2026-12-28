@@ -14,6 +14,8 @@ These rules apply when you set no options:
 | **Network** | Only the model hosts of the agent, through the proxy |
 | **Environment variables** | Only the ones that you pass, `PATH`, `LANG`, `LC_ALL` and those that the sandbox sets |
 
+On macOS, a command can also read the environment of your app and of your other programs. [Secrets and logins](/tanstack-ai-adapters/sandbox-native/secrets/#pass-variables) shows what you can do.
+
 ## Files
 
 Commands get their own home folder, and `destroy()` removes it. They cannot change your real home folder, except in `dir` and in the folders of `filesystem.allowWrite`. They can read it, except [the secret files](/tanstack-ai-adapters/sandbox-native/secrets/#hide-files).
@@ -22,7 +24,7 @@ Commands get their own home folder, and `destroy()` removes it. They cannot chan
 
 ## Network
 
-The proxy compares the name of the host with your list. It does not look into HTTPS. Every sandbox has its own way into the proxy and its own list. The proxy refuses the addresses of your computer and private addresses, even when a public name points to one. It allows such an address only when your list names it.
+The proxy compares the name of the host with your list. It does not look into HTTPS. Every sandbox has its own way into the proxy and its own list. The proxy refuses the addresses of your computer and private addresses, even when a public name points to one. It allows such an address only when your list names it. The tool bridge of the run is the one exception.
 
 On macOS, three options open more. With [`network.allowLocalBinding`](/tanstack-ai-adapters/sandbox-native/network/#run-tests-that-start-a-server), a command can also use the list of another sandbox. See also [`publishPorts`](/tanstack-ai-adapters/sandbox-native/ports/) and [`trustd`](/tanstack-ai-adapters/sandbox-native/options/#only-on-macos).
 

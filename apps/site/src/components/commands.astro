@@ -80,7 +80,7 @@ const commands = [
         aria-labelledby={`command-${index}`}
         data-active={index === 0 ? "" : undefined}
       >
-        <pre><code><span class="command">{command}</span><span class="output">{output}</span></code></pre>
+        <pre><code><span class="command">{command}{"\n"}</span><span class="output">{output}</span></code></pre>
         <p>{text}</p>
       </div>
     ))}

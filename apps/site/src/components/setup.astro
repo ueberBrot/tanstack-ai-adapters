@@ -1,10 +1,9 @@
 ---
 import { initialSetup, partsOf, setupLines } from "../elements/setup-code.ts";
 
-const lines = setupLines(initialSetup).map(({ shown, text }) => ({
-  parts: partsOf(text),
-  shown,
-}));
+const lines = setupLines(initialSetup)
+  .filter(({ shown }) => shown)
+  .map(({ text }) => partsOf(text));
 
 const choices = [
   {
@@ -77,7 +76,7 @@ const choices = [
     <pre
       tabindex="0"
       aria-label="Your code"
-    ><code>{lines.map(({ parts, shown }) => (<span class="line" data-off={shown ? undefined : ""}>{parts.map((part) => <span class={part.kind}>{part.text}</span>)}{"\n"}</span>))}</code></pre>
+    ><code>{lines.map((parts) => (<span class="line">{parts.map((part) => <span class={part.kind}>{part.text}</span>)}{"\n"}</span>))}</code></pre>
   </div>
 </site-setup>
 
@@ -184,14 +183,14 @@ const choices = [
     line-height: 1.375rem;
   }
 
-  .line {
+  pre :global(.line) {
     display: block;
     height: 1.375rem;
     overflow-y: clip;
     white-space: pre;
   }
 
-  .line[data-off] {
+  pre :global(.line[data-off]) {
     width: 0;
     height: 0;
     overflow: clip;
@@ -199,11 +198,11 @@ const choices = [
     visibility: hidden;
   }
 
-  .keyword {
+  pre :global(.keyword) {
     color: var(--code-keyword);
   }
 
-  .string {
+  pre :global(.string) {
     color: var(--code-string);
   }
 
@@ -228,7 +227,7 @@ const choices = [
       transition: background-color 180ms ease;
     }
 
-    .line {
+    pre :global(.line) {
       transition:
         height 220ms var(--ease-out),
         opacity 180ms ease,
