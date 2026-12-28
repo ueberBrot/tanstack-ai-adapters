@@ -1,16 +1,24 @@
 interface Palette {
   background: string;
   comment: string;
+  keyword: string;
   name: "dark" | "light";
   string: string;
   text: string;
 }
 
-const codeTheme = ({ background, comment, name, string, text }: Palette) => ({
+const codeTheme = ({
+  background,
+  comment,
+  keyword,
+  name,
+  string,
+  text,
+}: Palette) => ({
   bg: background,
   colors: { "editor.background": background, "editor.foreground": text },
   fg: text,
-  name: `quiet-${name}`,
+  name: `warm-${name}`,
   settings: [
     { settings: { background, foreground: text } },
     {
@@ -22,8 +30,13 @@ const codeTheme = ({ background, comment, name, string, text }: Palette) => ({
       settings: { foreground: string },
     },
     {
-      scope: ["keyword.control", "storage.type", "storage.modifier"],
-      settings: { fontStyle: "bold", foreground: text },
+      scope: [
+        "constant.language",
+        "keyword.control",
+        "storage.modifier",
+        "storage.type",
+      ],
+      settings: { foreground: keyword },
     },
   ],
   type: name,
@@ -31,17 +44,19 @@ const codeTheme = ({ background, comment, name, string, text }: Palette) => ({
 
 export const codeThemes = [
   codeTheme({
-    background: "#1f1f1d",
-    comment: "#a19f96",
+    background: "#191918",
+    comment: "#aba7a0",
+    keyword: "#f98a58",
     name: "dark",
-    string: "#dcc08a",
-    text: "#e9e8e4",
+    string: "#a8d3ae",
+    text: "#f5f3ef",
   }),
   codeTheme({
-    background: "#f5f4f1",
-    comment: "#65635b",
+    background: "#f5f4f3",
+    comment: "#5c5853",
+    keyword: "#b23d0c",
     name: "light",
-    string: "#7a5410",
-    text: "#1c1c1a",
+    string: "#1f6d38",
+    text: "#171615",
   }),
 ];

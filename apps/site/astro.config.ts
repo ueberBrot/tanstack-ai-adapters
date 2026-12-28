@@ -14,6 +14,16 @@ export default defineConfig({
   devToolbar: { enabled: false },
   fonts: [
     {
+      cssVariable: "--font-title",
+      fallbacks: ["sans-serif"],
+      name: "Bricolage Grotesque Variable",
+      options: { package: "@fontsource-variable/bricolage-grotesque" },
+      provider: fontProviders.npm({ remote: false }),
+      styles: ["normal"],
+      subsets: ["latin"],
+      weights: ["200 800"],
+    },
+    {
       cssVariable: "--font-text",
       fallbacks: ["sans-serif"],
       name: "Hanken Grotesk Variable",
@@ -47,7 +57,7 @@ export default defineConfig({
       expressiveCode: {
         defaultProps: { frame: "none", hangingIndent: 2, wrap: true },
         styleOverrides: {
-          borderRadius: "6px",
+          borderRadius: "10px",
           borderWidth: "0",
           codeFontFamily: "var(--sl-font-mono)",
           codeFontSize: "0.84375rem",

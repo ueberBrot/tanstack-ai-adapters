@@ -1,0 +1,277 @@
+---
+const commands = [
+  {
+    allowed: true,
+    command: "echo hi > notes.txt && ls",
+    label: "Write in the project",
+    output: "notes.txt\npackage.json",
+    text: "The project is the workspace of the sandbox, so commands can write there.",
+  },
+  {
+    allowed: false,
+    command: "touch /Users/you/hello.txt",
+    label: "Write in your home folder",
+    output: "touch: /Users/you/hello.txt: Operation not permitted",
+    text: "Outside the workspace, commands write only in the home and temp folders of the sandbox.",
+  },
+  {
+    allowed: false,
+    command: "ls /Users/you/.ssh",
+    label: "Look for your SSH keys",
+    output: "ls: /Users/you/.ssh: Operation not permitted",
+    text: "This folder is on the built-in list of secret files. No command can read it.",
+  },
+  {
+    allowed: true,
+    command: "cat …/other/.env",
+    label: "Read another project",
+    output: "API_KEY=example",
+    text: "Commands can read most files. Add the ones that you want to hide.",
+  },
+  {
+    allowed: false,
+    command: "curl -sS https://example.com",
+    label: "Call an unknown host",
+    output: "curl: (56) CONNECT tunnel failed, response 403",
+    text: "A proxy in your app checks each host and refuses this one.",
+  },
+  {
+    allowed: true,
+    command:
+      "curl -sS -o /dev/null -w '%{http_code}' https://registry.npmjs.org/left-pad",
+    label: "Call the npm registry",
+    output: "200",
+    text: "This host is on the list of allowed hosts in the example.",
+  },
+];
+---
+
+<site-commands class="commands not-content">
+  <div
+    class="list"
+    role="tablist"
+    aria-label="Commands"
+    aria-orientation="vertical"
+  >
+    <span class="marker" aria-hidden="true"></span>
+    {commands.map(({ allowed, label }, index) => (
+      <button
+        type="button"
+        role="tab"
+        id={`command-${index}`}
+        aria-controls={`result-${index}`}
+        aria-selected={index === 0 ? "true" : "false"}
+        tabindex={index === 0 ? 0 : -1}
+      >
+        <span>{label}</span>
+        <span class:list={["verdict", { allowed }]}>
+          {allowed ? "Allowed" : "Blocked"}
+        </span>
+      </button>
+    ))}
+  </div>
+  <div class="results">
+    {commands.map(({ command, output, text }, index) => (
+      <div
+        class="result"
+        role="tabpanel"
+        id={`result-${index}`}
+        aria-labelledby={`command-${index}`}
+        data-active={index === 0 ? "" : undefined}
+      >
+        <pre><code><span class="command">{command}</span><span class="output">{output}</span></code></pre>
+        <p>{text}</p>
+      </div>
+    ))}
+  </div>
+</site-commands>
+<p class="note not-content">
+  Recorded in a real sandbox on macOS. Linux has the same rules, but some
+  messages are different.
+</p>
+
+<script>
+  import "../elements/commands.ts";
+</script>
+
+<style>
+  .commands {
+    --row: 3rem;
+
+    display: grid;
+    overflow: hidden;
+    border-radius: 10px;
+    background: var(--panel);
+  }
+
+  .list {
+    position: relative;
+    display: grid;
+    grid-auto-rows: var(--row);
+    padding: 0.75rem;
+  }
+
+  .marker {
+    position: absolute;
+    inset: 0.75rem 0.75rem auto;
+    height: var(--row);
+    border-radius: 6px;
+    background: var(--raised);
+    transform: translateY(calc(var(--active, 0) * var(--row)));
+  }
+
+  button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0 1rem;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--soft);
+    font: inherit;
+    font-size: 0.9375rem;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  button[aria-selected="true"] {
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .verdict {
+    color: var(--orange-text);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  .verdict.allowed {
+    color: var(--green-text);
+  }
+
+  .results {
+    display: grid;
+    min-width: 0;
+    border-top: 1px solid var(--rule);
+  }
+
+  .result {
+    display: flex;
+    flex-direction: column;
+    grid-area: 1 / 1;
+    gap: 1.5rem;
+    min-width: 0;
+    padding: 1.5rem;
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .result[data-active] {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  pre {
+    margin: 0;
+    font-size: 0.9375rem;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .command,
+  .output {
+    display: block;
+  }
+
+  .command {
+    color: var(--ink);
+  }
+
+  .command::before {
+    color: var(--orange-text);
+    content: "$ ";
+  }
+
+  .output {
+    color: var(--soft);
+  }
+
+  .result p {
+    max-width: 34rem;
+    margin: auto 0 0;
+    color: var(--soft);
+    line-height: 1.55;
+  }
+
+  .note {
+    margin-top: 0.875rem;
+    color: var(--soft);
+    font-size: 0.875rem;
+  }
+
+  @media (hover: hover) {
+    button:hover {
+      color: var(--ink);
+    }
+  }
+
+  @media (min-width: 52rem) {
+    .commands {
+      grid-template-columns: 21rem minmax(0, 1fr);
+    }
+
+    .results {
+      border-top: 0;
+      border-inline-start: 1px solid var(--rule);
+    }
+
+    .result {
+      padding: 1.75rem 2rem;
+    }
+
+    pre {
+      font-size: 1rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .marker {
+      transition: transform 220ms var(--ease-out);
+    }
+
+    .output {
+      transition:
+        opacity 200ms ease,
+        transform 260ms var(--ease-out);
+    }
+
+    .result[data-active] .output {
+      transition-delay: 120ms;
+    }
+
+    .result:not([data-active]) .output {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
+  @media (scripting: none) {
+    .result {
+      grid-area: auto;
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .marker {
+      display: none;
+    }
+  }
+</style>

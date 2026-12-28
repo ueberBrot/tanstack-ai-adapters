@@ -17,6 +17,7 @@
   "ignoreDependencies": [
     "@arethetypeswrong/cli",
     "publint",
+    "@fontsource-variable/bricolage-grotesque",
     "@fontsource-variable/hanken-grotesk",
     "@fontsource-variable/jetbrains-mono",
   ],

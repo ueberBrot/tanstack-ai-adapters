@@ -6,136 +6,38 @@ editUrl: false
 lastUpdated: false
 hero:
   title: Run coding agents in a sandbox on your computer
-  tagline: Community adapters for TanStack AI, on macOS and Linux. The commands of Claude Code, Codex and Grok Build write only inside their sandbox, and a proxy checks every host. You need no Docker and no virtual machine.
+  tagline: Community adapters for TanStack AI, on macOS and Linux. Claude Code, Codex and Grok Build run their commands in the sandbox, and a proxy checks every host. You need no Docker and no virtual machine.
 ---
 
-import { TabItem, Tabs } from "@astrojs/starlight/components";
-import Wall from "../../components/wall.astro";
+import Commands from "../../components/commands.astro";
+import Setup from "../../components/setup.astro";
 
-<Wall />
-
-## Packages
-
-| Package | What it does |
-| --- | --- |
-| [`sandbox-native`](/tanstack-ai-adapters/sandbox-native/install/) | Runs commands under Seatbelt on macOS and in bubblewrap on Linux. Ready to use. |
-| agentOS | Runs code in a local agentOS VM. In development, not on npm. |
+<Commands />
 
 ## Add it to your app
 
-<div class="sides code">
-<div>
+Give the sandbox to `chat()` as middleware. The agent then runs its commands in it. Choose what it may do, and copy the code. [Your first run](/tanstack-ai-adapters/sandbox-native/first-run/) shows the login of Claude Code and the other steps.
 
-Install [`sandbox-native`](/tanstack-ai-adapters/sandbox-native/install/) and give the sandbox to `chat()` as middleware. The agent then runs its commands in it. Add the bridge middleware too, so that the agent can call your TanStack tools.
+<Setup />
 
-macOS and Linux have the same options. macOS has two more. This example lets the agent work in your real project folder and use the npm registry.
-
-The example also needs `@tanstack/ai-claude-code`, the `claude` CLI and a token. [Your first run](/tanstack-ai-adapters/sandbox-native/first-run/) shows each step.
-
-</div>
-<div>
-
-<Tabs syncKey="system">
-<TabItem label="macOS">
-
-```ts
-import { chat } from "@tanstack/ai";
-import { claudeCodeText } from "@tanstack/ai-claude-code";
-import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
-import {
-  hosts,
-  seatbeltSandbox,
-  withSeatbeltBridge,
-} from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt";
-
-const sandbox = defineSandbox({
-  id: "my-project",
-  provider: seatbeltSandbox({
-    dir: "~/code/my-project",
-    network: { allow: hosts.npm },
-    passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
-  }),
-  workspace: { source: { type: "none" } },
-});
-
-const result = await chat({
-  adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
-  messages: [{ role: "user", content: "Fix the failing tests." }],
-  middleware: [withSandbox(sandbox), withSeatbeltBridge],
-  stream: false,
-  threadId: "my-project",
-});
-```
-
-</TabItem>
-<TabItem label="Linux">
-
-```ts
-import { chat } from "@tanstack/ai";
-import { claudeCodeText } from "@tanstack/ai-claude-code";
-import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
-import {
-  bubblewrapSandbox,
-  hosts,
-  withBubblewrapBridge,
-} from "@ueberbrot/tanstack-ai-sandbox-native/bubblewrap";
-
-const sandbox = defineSandbox({
-  id: "my-project",
-  provider: bubblewrapSandbox({
-    dir: "~/code/my-project",
-    network: { allow: hosts.npm },
-    passEnv: ["USER", "CLAUDE_CODE_OAUTH_TOKEN"],
-  }),
-  workspace: { source: { type: "none" } },
-});
-
-const result = await chat({
-  adapter: claudeCodeText("claude-sonnet-5-5", { authMode: "host" }),
-  messages: [{ role: "user", content: "Fix the failing tests." }],
-  middleware: [withSandbox(sandbox), withBubblewrapBridge],
-  stream: false,
-  threadId: "my-project",
-});
-```
-
-</TabItem>
-</Tabs>
-
-</div>
-</div>
-
-## Choose how the agent gets your code
+## Copy a sandbox and go back
 
 <div class="sides">
 <div>
 
-### A clone
+### Fork it
 
-Leave out `dir` and name your repository as the source. TanStack then clones it into a new folder. The agent never writes to your repository, and its work comes back as commits. Use it for work that you do not trust.
+[`fork`](/tanstack-ai-adapters/sandbox-native/copies/) copies a sandbox into a second one. After that, each one changes on its own. Let two agents try two ways, and keep the better one.
 
 </div>
 <div>
 
-### Your real folder
+### Save it
 
-With `dir`, the agent works directly in your project. It can change every file there, even Git hooks that run later outside the sandbox. You can keep some paths read-only.
+[`snapshots`](/tanstack-ai-adapters/sandbox-native/copies/) save a sandbox, so that you can restore it after a bad run. They work only without `dir`.
 
 </div>
 </div>
-
-[Compare the two ways](/tanstack-ai-adapters/sandbox-native/your-code/)
-
-## Turn on what you need
-
-These options are off by default.
-
-| Option | What you get |
-| --- | --- |
-| [`publishPorts`](/tanstack-ai-adapters/sandbox-native/ports/) | Open a server that runs in the sandbox, such as the preview of a dev server. |
-| [`fork`](/tanstack-ai-adapters/sandbox-native/copies/) | Copy a sandbox into a second one. After that, each one changes on its own. |
-| [`snapshots`](/tanstack-ai-adapters/sandbox-native/copies/) | Save a sandbox and restore it later. This works only without `dir`. |
-| [`network.reportBlocked`](/tanstack-ai-adapters/sandbox-native/network/#show-blocked-hosts-in-your-chat) | Show in your chat which hosts the sandbox refused. |
 
 ## Know where the protection ends
 
@@ -146,7 +48,12 @@ These options are off by default.
 
 [Read all limits](/tanstack-ai-adapters/sandbox-native/limits/)
 
-## About this project
+## Packages
+
+| Package | What it does |
+| --- | --- |
+| [`sandbox-native`](/tanstack-ai-adapters/sandbox-native/install/) | Runs commands under Seatbelt on macOS and in bubblewrap on Linux. Ready to use. |
+| agentOS | Runs code in a local agentOS VM. In development, not on npm. |
 
 Until version 1.0, a new minor version can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
 
