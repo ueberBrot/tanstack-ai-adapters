@@ -1,11 +1,11 @@
 # @ueberbrot/tanstack-ai-isolate-agentos
 
-Run [TanStack AI Code Mode](https://tanstack.com/ai) programs in a local Linux VM with files, a shell and Python. The VM comes from [agentOS](https://github.com/rivet-dev/agentos) and runs on your own server, so you need no cloud account.
+Run [TanStack AI Code Mode](https://tanstack.com/ai) programs in a local Linux VM with files, a shell and Python. The VM comes from [agentOS](https://github.com/rivet-dev/agentos) and runs on your own server. You need no cloud account.
 
 > [!WARNING]
-> This package is still in development and not on npm yet. It uses a pre-release of agentOS, which still has bugs. Some of them can stop all running VMs. Work on this package is paused until agentOS fixes the [known issues](#known-agentos-issues). Until 1.0, a new minor version such as 0.2.0 can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
+> You cannot install this package yet, because it is not on npm. It uses a pre-release of agentOS, and some bugs there can stop all running VMs. Work on this package is paused until agentOS fixes them. See [Known agentOS issues](#known-agentos-issues).
 
-This is a community package. It is not affiliated with TanStack or Rivet.
+To run coding agents in a sandbox today, use [`@ueberbrot/tanstack-ai-sandbox-native`](../sandbox-native/README.md).
 
 ## When to use it
 
@@ -27,6 +27,8 @@ Use another driver in these cases:
 A small program takes about 13 ms here and 0.5 ms in QuickJS. Twenty programs at once use about 430 MB here and 60 MB in QuickJS. For heavy computation, agentOS is 6 to 9 times as fast as QuickJS. See the [benchmarks](bench/README.md).
 
 ## Install
+
+This command will work after the first release:
 
 ```bash
 pnpm add --allow-build=cbor-extract @tanstack/ai @tanstack/ai-code-mode @ueberbrot/tanstack-ai-isolate-agentos zod
@@ -98,29 +100,17 @@ With `network: "allow"`, programs can open every public address. They can then a
 
 ## Known agentOS issues
 
-We found these bugs in agentOS while building this package and reported them. Work on this package is paused until they are fixed. The [full list](https://github.com/rivet-dev/agentos/issues?q=is%3Aissue%20author%3AueberBrot) on GitHub shows their current state.
+We found bugs in agentOS while we built this package, and we reported them. These can stop the sidecar, the process that runs all VMs:
 
-**Stability**
+- [#2167](https://github.com/rivet-dev/agentos/issues/2167): A lone surrogate in a string crashes the sidecar.
+- [#2168](https://github.com/rivet-dev/agentos/issues/2168): The result of a host function above 16 MiB breaks all running VMs.
+- [#2169](https://github.com/rivet-dev/agentos/issues/2169): `v8HeapLimitMb` below 10 crashes the sidecar.
+- [#2180](https://github.com/rivet-dev/agentos/issues/2180): Many large results of host functions at once crash the sidecar.
 
-- [#2167](https://github.com/rivet-dev/agentos/issues/2167): A lone surrogate in a string crashes the sidecar
-- [#2168](https://github.com/rivet-dev/agentos/issues/2168): A host function result over 16 MiB breaks all running VMs
-- [#2180](https://github.com/rivet-dev/agentos/issues/2180): Many large host function results at once crash the sidecar
-- [#2169](https://github.com/rivet-dev/agentos/issues/2169): `v8HeapLimitMb` below 10 crashes the sidecar
+GitHub shows [all issues that we reported](https://github.com/rivet-dev/agentos/issues?q=is%3Aissue%20author%3AueberBrot) and their state.
 
-**Limits**
+## Versions and license
 
-- [#2181](https://github.com/rivet-dev/agentos/issues/2181): `WebAssembly.Memory` is not limited by `v8HeapLimitMb`
-- [#2183](https://github.com/rivet-dev/agentos/issues/2183): Python stops after 30 s of CPU time, even with a higher `cpuTimeLimitMs`
-- [#2186](https://github.com/rivet-dev/agentos/issues/2186): A host function runs but returns an error when its arguments exceed 256 KiB
+Until version 1.0, a new minor version such as 0.2.0 can contain breaking changes. The [releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) list them.
 
-**Lifecycle**
-
-- [#2188](https://github.com/rivet-dev/agentos/issues/2188): `dispose()` fails after 5 s while a host function is running
-- [#2187](https://github.com/rivet-dev/agentos/issues/2187): A host function `timeout` keeps Node.js running after the call
-- [#2182](https://github.com/rivet-dev/agentos/issues/2182): `AgentOs.create()` fails when the install path contains a space
-
-**Output and Python**
-
-- [#2184](https://github.com/rivet-dev/agentos/issues/2184): `Command failed` errors do not include stderr
-- [#2185](https://github.com/rivet-dev/agentos/issues/2185): `util.inspect` and `console.log` print Map and BigInt as `{}`
-- [#2170](https://github.com/rivet-dev/agentos/issues/2170): Python has no network access when started with `python3`
+This is a community package. It is not affiliated with TanStack or Rivet. The license is [ISC](LICENSE).

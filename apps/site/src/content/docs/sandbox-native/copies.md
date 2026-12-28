@@ -58,4 +58,4 @@ Snapshots work only without `dir`. You can restore a snapshot as often as you li
 - Many files take time. A project with 50,000 files took 12 seconds on a Mac and 2 to 7 seconds on Linux.
 - After you change `network.allow`, `network.allowLocalBinding`, `publishPorts` or `trustd`, an old snapshot cannot be restored, unless its policy denied the network.
 
-The README lists [all details](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#forks-and-snapshots).
+[Forks and snapshots in detail](/tanstack-ai-adapters/sandbox-native/details/copies/) lists everything else.

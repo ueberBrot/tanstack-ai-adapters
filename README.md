@@ -1,23 +1,52 @@
-# TanStack AI adapters
+# TanStack AI Adapters
 
-Community adapters for [TanStack AI](https://tanstack.com/ai). Each adapter is its own npm package in `packages/`.
+Community adapters for [TanStack AI](https://tanstack.com/ai). They run coding agents and the code that a model writes on your own computer, without a cloud account.
 
-| Package | What it does |
-| --- | --- |
-| [`@ueberbrot/tanstack-ai-isolate-agentos`](packages/isolate-agentos/README.md) | Runs TanStack AI Code Mode programs in a local agentOS VM. Not released yet; work is paused. |
-| [`@ueberbrot/tanstack-ai-sandbox-native`](packages/sandbox-native/README.md) | Runs coding agents such as Claude Code in a native sandbox on macOS and Linux. |
+[Documentation](https://ueberbrot.github.io/tanstack-ai-adapters/) · [Releases](https://github.com/ueberBrot/tanstack-ai-adapters/releases) · [Issues](https://github.com/ueberBrot/tanstack-ai-adapters/issues)
 
-## Development
+## Packages
+
+This repository holds several npm packages. Install only the one that you need.
+
+| Package | What it does | Status |
+| --- | --- | --- |
+| [`@ueberbrot/tanstack-ai-sandbox-native`](packages/sandbox-native/README.md) | Runs Claude Code, Codex and other coding agents in a sandbox: Seatbelt on macOS, bubblewrap on Linux | Ready to use |
+| [`@ueberbrot/tanstack-ai-isolate-agentos`](packages/isolate-agentos/README.md) | Runs the programs of TanStack AI Code Mode in a local agentOS VM | Not released yet |
+
+## Quick start
 
 ```bash
-vp install
-vp check
-vp test
-vp run verify
+pnpm add @tanstack/ai @tanstack/ai-sandbox @ueberbrot/tanstack-ai-sandbox-native
 ```
 
-`.node-version` sets Node.js 26.15.1, the version CI uses; fnm and other version managers read it.
+Give the sandbox to `chat()` as middleware. The agent then runs its commands in it:
 
-semguard checks the project's rules before each commit and each push of `HEAD` (`.vite-hooks/`), and in CI. Like semguard's own Git hooks, the commit check reads the working tree, so unstaged and untracked work counts too. Claude Code (`.claude/settings.json`) and Codex (`.codex/hooks.json`) also run it each turn: when a turn adds a violation, the agent must fix it before it finishes. Codex runs project hooks only in a folder you trust, and in a linked worktree it reads them from the main checkout. Both agents get semguard's MCP server (`.mcp.json`, `.codex/config.toml`). `SEMGUARD_BIN` points all of them at another semguard.
+```ts
+import { defineSandbox, withSandbox } from "@tanstack/ai-sandbox";
+import {
+  hosts,
+  seatbeltSandbox,
+  withSeatbeltBridge,
+} from "@ueberbrot/tanstack-ai-sandbox-native/seatbelt";
 
-[`AGENTS.md`](AGENTS.md) lists the project rules.
+const sandbox = defineSandbox({
+  id: "my-project",
+  provider: seatbeltSandbox({
+    dir: "~/code/my-project",
+    network: { allow: hosts.npm },
+  }),
+  workspace: { source: { type: "none" } },
+});
+
+const middleware = [withSandbox(sandbox), withSeatbeltBridge];
+```
+
+[Your first run](https://ueberbrot.github.io/tanstack-ai-adapters/sandbox-native/first-run/) shows the complete example with the login of Claude Code, for macOS and for Linux.
+
+Before you use it, read [what the sandbox does not protect](https://ueberbrot.github.io/tanstack-ai-adapters/sandbox-native/limits/).
+
+## Contribute
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) shows how to set up the repository and run the tests.
+
+This is a community project. It is not affiliated with TanStack. The license is [ISC](LICENSE).

@@ -3,7 +3,7 @@ title: Limits
 description: What the sandbox does not protect.
 ---
 
-A sandbox on your own computer cannot separate everything. These are the limits that matter most. The README has [the complete list](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#what-it-does-not-protect).
+A sandbox on your own computer cannot separate everything. These are the limits that matter most. [Protection in detail](/tanstack-ai-adapters/sandbox-native/details/protection/#what-it-does-not-protect) has the complete list.
 
 ## On both systems
 

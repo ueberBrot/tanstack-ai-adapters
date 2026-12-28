@@ -53,4 +53,4 @@ keyctl session - node app.js
 - **A `*` entry in `denyWrite` gets slow with many files.** A command takes about 0.5 seconds to start with 500 files in that folder, and 2 seconds with 1,000. It fails with more than about 2,500.
 - **A single executable file built with Node.js does not work.** Run your app with `node` or `bun`, or compile it with `bun build --compile`. Electron is not tested.
 
-The README has [all limits on Linux](https://github.com/ueberBrot/tanstack-ai-adapters/blob/main/packages/sandbox-native/README.md#limits-on-linux).
+[Linux in detail](/tanstack-ai-adapters/sandbox-native/details/linux/) has all limits.

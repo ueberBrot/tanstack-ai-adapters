@@ -10,4 +10,4 @@ First release. This package is a sandbox provider for TanStack AI. It runs codin
 - Commands can connect only to the model hosts of the agent (Claude Code, Codex or Grok Build) and to the hosts that you allow.
 - You can turn on forks, snapshots, access to servers in the sandbox, and events for blocked requests.
 
-The [README](https://github.com/ueberBrot/tanstack-ai-adapters/tree/main/packages/sandbox-native#readme) describes the options and what the sandbox does not protect.
+The [documentation](https://ueberbrot.github.io/tanstack-ai-adapters/) describes the options and [what the sandbox does not protect](https://ueberbrot.github.io/tanstack-ai-adapters/sandbox-native/limits/).
